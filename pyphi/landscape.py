@@ -42,19 +42,14 @@ the units decides which ``signed_phi`` is reported.
 
 **IIT 3.0.** The analyses have no specified states of the system, margins or
 signed values. A regime then depends on the partition alone, and Φ can jump
-within it where the purview of a concept changes. Φ is also rounded to
-``config.numerics.precision`` decimal places, which limits derivatives (see
-:func:`perturb`).
+within it where the purview of a concept changes.
 """
 
 from __future__ import annotations
 
-import ast
 import functools
 import math
-import re
 import time
-import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -97,7 +92,6 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
-from pyphi.warnings import PyPhiWarning
 
 _QUANTITIES = frozenset({"phi", "signed_phi", "normalized_phi", "signed_normalized_phi"})
 
@@ -123,16 +117,6 @@ _COLUMNS: tuple[str, ...] = (
     "effectively_tied",
     "regime",
 )
-
-# Versions whose analyses round the system value to
-# ``config.numerics.precision`` decimal places
-# (``pyphi.formalism.iit3``).
-_ROUNDED_FORMALISMS = frozenset({"IIT_3_0"})
-
-# A central difference of rounded values is a multiple of
-# ``10**-precision / (2h)``; ``perturb`` warns when that spacing exceeds this
-# fraction of the estimate.
-_DERIVATIVE_RESOLUTION = 0.01
 
 
 def weight_axis(
@@ -211,84 +195,6 @@ def _part_id(partition: Any) -> str | None:
     from pyphi.models.partitions import concise_partition
 
     return None if partition is None else concise_partition(partition)
-
-
-_RC_PARTITION_ID = re.compile(r"^(\[.*\]|[A-Za-z]+)\|(\[.*\])$")
-
-
-@functools.cache
-def _set_partition_ids(
-    unit_indices: tuple[int, ...], unit_labels: Any
-) -> dict[str, str]:
-    """Map the release-candidate string of each directed set partition of
-    ``unit_indices`` to the string :func:`_part_id` writes for it."""
-    from pyphi.partition import DirectedSetPartition
-    from pyphi.partition import directed_set_partitions
-
-    ids = {}
-    for partition in directed_set_partitions(unit_indices, unit_labels=unit_labels):
-        if not isinstance(partition, DirectedSetPartition):
-            continue
-        blocks = sorted(sorted(block) for block in partition.set_partition)
-        ids[f"{blocks}|{sorted(partition.removed_edges())}"] = _part_id(partition)
-    return ids
-
-
-def _is_rc_part_id(value: Any) -> bool:
-    """Whether ``value`` is a partition string in the release-candidate form."""
-    return isinstance(value, str) and (
-        value == "NullCut" or _RC_PARTITION_ID.match(value) is not None
-    )
-
-
-def _upgrade_part_id(value: Any, unit_indices: Sequence[int], unit_labels: Any) -> Any:
-    """Convert the partition text of a row saved by release candidates 1-3 to the form
-    that :func:`_part_id` writes.
-
-    The saved form is ``"NullCut"`` or ``"<parts>|<severed connections>"``, where
-    ``<parts>`` is a set partition's sorted blocks of positions in
-    ``unit_indices`` or the partition type's name. A value in any other form
-    is returned unchanged.
-    """
-    from pyphi.direction import Direction
-    from pyphi.models.partitions import DirectedBipartition
-    from pyphi.models.partitions import EdgeCut
-    from pyphi.models.partitions import NullCut
-    from pyphi.models.partitions import TotalCut
-
-    if not isinstance(value, str):
-        return value
-    unit_indices = tuple(int(i) for i in unit_indices)
-    if value == "NullCut":
-        return _part_id(NullCut(unit_indices, unit_labels))
-    match = _RC_PARTITION_ID.match(value)
-    if match is None:
-        return value
-    parts, edges = match.group(1), ast.literal_eval(match.group(2))
-    position = {unit: i for i, unit in enumerate(unit_indices)}
-    matrix = np.zeros((len(unit_indices), len(unit_indices)), dtype=int)
-    for a, b in edges:
-        matrix[position[a], position[b]] = 1
-    if parts.startswith("["):
-        # The saved blocks are sorted, but the string orders them as the
-        # partition generator does, so the partition is found among those
-        # the generator yields.
-        return _set_partition_ids(unit_indices, unit_labels).get(value, value)
-    partition: Any
-    if parts == "DirectedBipartition":
-        partition = DirectedBipartition(
-            Direction.EFFECT,
-            tuple(sorted({a for a, _ in edges})),
-            tuple(sorted({b for _, b in edges})),
-            unit_labels,
-        )
-    elif parts == "TotalCut":
-        partition = TotalCut(unit_indices, unit_labels)
-    elif parts == "EdgeCut":
-        partition = EdgeCut(unit_indices, matrix, unit_labels)
-    else:
-        return value
-    return _part_id(partition)
 
 
 def _direction_phi(analysis: Any) -> float:
@@ -372,79 +278,29 @@ def _row(sia: Any) -> dict[str, Any]:
 
 
 def _analyze(
-    substrate: Any,
-    state: tuple[int, ...],
-    subset: Sequence[int] | None,
-    formalism: str | None,
-    *,
-    every_partition: bool = True,
-    apply_context: bool = True,
+    substrate: Any, state: tuple[int, ...], subset: Sequence[int] | None
 ) -> tuple[dict[str, Any], Any]:
-    """Return the table row and the system irreducibility analysis of one
-    candidate system.
+    """Return the table row and the system irreducibility analysis of one system.
 
-    With ``every_partition``, the analysis runs with
-    ``shortcircuit_sia=False`` to disable early stopping at a
-    nonpositive signed φ. Otherwise the active setting is used, or
-    the preset's when ``formalism`` names one. When ``apply_context`` is
-    ``False``, the caller has already installed the resolved configuration
-    context (such as inside :func:`pyphi._workflow.run_batch`).
+    The analysis uses the active settings.
     """
     from pyphi.system import System
 
-    if not apply_context:
-        sia: Any = System(substrate, state, subset=subset).sia()
-        return _row(sia), sia
-
-    # ``formalism`` applies the whole preset, which carries its own
-    # ``shortcircuit_sia``; the option is therefore set inside the preset's
-    # context.
-    override = {"shortcircuit_sia": False} if every_partition else {}
-    with presets.use(formalism), config.override(**override):
-        sia = System(substrate, state, subset=subset).sia()
-        return _row(sia), sia
+    sia: Any = System(substrate, state, subset=subset).sia()
+    return _row(sia), sia
 
 
 def _eval_point(
-    builder: Callable[[float], Any],
-    theta: float,
-    state: tuple[int, ...],
-    subset: Sequence[int] | None,
-    formalism: str | None,
-    *,
-    apply_context: bool = True,
-) -> tuple[dict[str, Any], Any]:
-    """Evaluate one SIA at ``theta``, over every partition, and extract its
-    row."""
-    return _analyze(
-        builder(float(theta)),
-        state,
-        subset,
-        formalism,
-        apply_context=apply_context,
-    )
-
-
-def _eval_point_worker(
     theta: float,
     *,
     builder: Callable[[float], Any],
     state: tuple[int, ...],
     subset: Sequence[int] | None,
-    formalism: str | None,
     skip: bool,
-    apply_context: bool = False,
 ) -> tuple[dict[str, Any], Any] | None:
     """Evaluate one point of :func:`landscape_section`; ``None`` if it is skipped."""
     try:
-        return _eval_point(
-            builder,
-            theta,
-            state,
-            subset,
-            formalism,
-            apply_context=apply_context,
-        )
+        return _analyze(builder(theta), state, subset)
     except _UNREACHABLE:
         if skip:
             return None
@@ -719,13 +575,7 @@ def landscape_section(
         resolved_config = config.snapshot()
 
     worker = functools.partial(
-        _eval_point_worker,
-        builder=builder,
-        state=state_arg,
-        subset=subset_arg,
-        formalism=formalism,
-        skip=skip,
-        apply_context=False,
+        _eval_point, builder=builder, state=state_arg, subset=subset_arg, skip=skip
     )
     outcomes = run_batch(
         worker,
@@ -969,8 +819,7 @@ def perturb(
     theta : float
         The parameter value.
     h : float, optional
-        The step to each side of ``theta``. The default, 10⁻⁴, suits IIT 4.0. Under
-        IIT 3.0, use about 10⁻³ (see Notes).
+        The step to each side of ``theta``.
     quantity : str, optional
         What to differentiate. The default, ``"signed_phi"``, is φₛ before a
         negative value is replaced by 0. The others are ``"phi"``,
@@ -998,22 +847,13 @@ def perturb(
     StateUnreachableError
         If the state cannot be reached at one of the three values.
 
-    Warns
-    -----
-    PyPhiWarning
-        Under IIT 3.0, if ``h`` is too small for the rounding of Φ.
-
     Notes
     -----
     This takes three full analyses, with every partition evaluated
     (``shortcircuit_sia=False``) as in :func:`landscape_section`.
 
-    IIT 3.0 rounds Φ to ``config.numerics.precision`` decimal places, 6 with the
-    ``iit3`` preset. The central difference is then a multiple of
-    ``10**-precision / (2 * h)``, which is 0.005 with the default step. The warning
-    appears if this is more than 1% of the estimate. A larger step gives a more
-    exact derivative unless Φ jumps within it, and only a difference between the
-    one-sided derivatives shows that.
+    Under IIT 3.0, Φ can jump between the three values without a change of the
+    partition. Only a difference between the one-sided derivatives shows that.
     """
     start = time.perf_counter()
     if quantity not in _QUANTITIES:
@@ -1036,9 +876,7 @@ def perturb(
         resolved_config = config.snapshot()
         # The point itself is evaluated first, so a quantity the formalism does
         # not define is reported after one analysis, not three.
-        center_point = _eval_point(
-            builder, theta, state_arg, subset_arg, formalism, apply_context=False
-        )
+        center_point = _analyze(builder(theta), state_arg, subset_arg)
         version = _version(center_point[1])
         if getattr(center_point[1], quantity, None) is None:
             raise ValueError(
@@ -1046,40 +884,14 @@ def perturb(
                 "use quantity='phi'"
             )
         rows_and_sias = [
-            _eval_point(
-                builder,
-                theta - h,
-                state_arg,
-                subset_arg,
-                formalism,
-                apply_context=False,
-            ),
+            _analyze(builder(theta - h), state_arg, subset_arg),
             center_point,
-            _eval_point(
-                builder,
-                theta + h,
-                state_arg,
-                subset_arg,
-                formalism,
-                apply_context=False,
-            ),
+            _analyze(builder(theta + h), state_arg, subset_arg),
         ]
     rows = [row for row, _ in rows_and_sias]
     sias = tuple(sia for _, sia in rows_and_sias)
     left, center, right = (row[quantity] for row in rows)
     derivative = (right - left) / (2 * h)
-    if version in _ROUNDED_FORMALISMS and not left == center == right == 0.0:
-        precision = int(sias[1].config.numerics.precision)
-        spacing = 10.0**-precision / (2 * h)
-        if spacing > _DERIVATIVE_RESOLUTION * abs(derivative):
-            warnings.warn(
-                f"{version} values are rounded to {precision} decimal places, "
-                f"so with h={h:g} the central difference is a multiple of "
-                f"{spacing:g} and the estimate {derivative:g} is not resolved "
-                f"to 1%; use a larger h",
-                PyPhiWarning,
-                stacklevel=2,
-            )
 
     margin_keys = {name: f"{name}_margin" for name in _MARGIN_NAMES}
     margins = {name: rows[1][margin_keys[name]] for name in _MARGIN_NAMES}

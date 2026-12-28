@@ -15,6 +15,7 @@ from pyphi.serialize import load
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
 from test.campaign.helpers import _run_all
+from test.campaign.helpers import load_output
 
 
 @pytest.mark.parametrize(
@@ -39,7 +40,7 @@ def test_shard_outputs_align_with_items(tmp_path, budget, expected):
     seen = set()
     for row in manifest["tasks"]:
         task = load(directory / "tasks" / f"task-{row['task_id']:04d}.json.gz")
-        out = load(directory / "outputs" / f"task-{row['task_id']:04d}.json.gz")
+        out = load_output(directory, row["task_id"])
         seen.add("sia" if row["kind"] == "sia_shard" else task.spec.payload_kind)
         if row["kind"] == "sia_shard":
             assert len(out.entries) >= 1
@@ -147,9 +148,8 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
         units_per_job=SPLIT_BUDGET,
     )
     _run_all(directory)
-    unbounded = {
-        f.name: load(f) for f in sorted((directory / "outputs").glob("task-*.json.gz"))
-    }
+    n_tasks = len(list((directory / "tasks").glob("task-*.json.gz")))
+    unbounded = {task_id: load_output(directory, task_id) for task_id in range(n_tasks)}
 
     bounded_dir = tmp_path / "camp_bounded"
     prepare_ces(
@@ -168,8 +168,8 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
         cache_utils.memory_full = real_memory_full
         repertoire_algebra.clear_caches()
 
-    for name, expected in unbounded.items():
-        got = load(bounded_dir / "outputs" / name)
+    for task_id, expected in unbounded.items():
+        got = load_output(bounded_dir, task_id)
         assert [e.status for e in got.entries] == [e.status for e in expected.entries]
         assert [str(e.result) for e in got.entries] == [
             str(e.result) for e in expected.entries
@@ -198,9 +198,10 @@ def test_a_shard_allowed_too_little_memory_to_cache_still_runs(tmp_path, monkeyp
             assert shard_cache_budget_bytes(128 * 1024**2) == 0
         _run_all(directory)
         directories[name] = directory
-    for f in sorted((directories["unbounded"] / "outputs").glob("task-*.json.gz")):
-        expected = load(f)
-        got = load(directories["small"] / "outputs" / f.name)
+    n_tasks = len(list((directories["unbounded"] / "tasks").glob("task-*.json.gz")))
+    for task_id in range(n_tasks):
+        expected = load_output(directories["unbounded"], task_id)
+        got = load_output(directories["small"], task_id)
         assert [str(e.result) for e in got.entries] == [
             str(e.result) for e in expected.entries
         ]
@@ -233,8 +234,8 @@ def test_bottleneck_ordering_gives_same_results(tmp_path, monkeypatch):
     assert collect_one(a) == collect_one(b)
     manifest = json.loads((a / "manifest.json").read_text())
     for row in manifest["tasks"]:
-        oa = load(a / "outputs" / f"task-{row['task_id']:04d}.json.gz")
-        ob = load(b / "outputs" / f"task-{row['task_id']:04d}.json.gz")
+        oa = load_output(a, row["task_id"])
+        ob = load_output(b, row["task_id"])
         for ea, eb in zip(oa.entries, ob.entries, strict=True):
             assert ea.status == eb.status == "ok"
             assert float(ea.result.phi) == float(eb.result.phi)
@@ -287,7 +288,7 @@ def test_shard_output_records_what_the_shard_cost(tmp_path, monkeypatch):
     manifest = json.loads((directory / "manifest.json").read_text())
     seen_kinds = set()
     for row in manifest["tasks"]:
-        out = load(directory / "outputs" / f"task-{row['task_id']:04d}.json.gz")
+        out = load_output(directory, row["task_id"])
         metrics = out.metrics
         assert metrics is not None
         assert metrics["cpu_s"] == 0.125
@@ -344,9 +345,7 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
     for row in manifest["tasks"]:
         if row["kind"] != "ces_shard":
             continue
-        metrics = load(
-            directory / "outputs" / f"task-{row['task_id']:04d}.json.gz"
-        ).metrics
+        metrics = load_output(directory, row["task_id"]).metrics
         observed.setdefault(metrics["payload_kind"], []).append(
             metrics["cpu_s"] / metrics["units"]
         )

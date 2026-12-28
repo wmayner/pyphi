@@ -34,6 +34,7 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
 from pyphi.utils import NO_DEFAULT
+from pyphi.utils import missing_attribute
 
 from . import cmp
 from . import fmt
@@ -209,14 +210,12 @@ class AcRepertoireIrreducibilityAnalysis(
     @property
     def mechanism_label(self) -> str:
         """The labels of the mechanism."""
-        return fmt.fmt_units(self.mechanism, unit_labels=self.unit_labels)
+        return fmt.fmt_units(self.mechanism, self.unit_labels)
 
     @property
     def purview_label(self) -> str:
         """The labels of the purview."""
-        if self.purview is None:
-            return fmt.EMPTY_SET
-        return fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
+        return fmt.fmt_units(self.purview or (), self.unit_labels)
 
     def explain(self) -> Explanation:
         """Explain what determined α.
@@ -231,7 +230,9 @@ class AcRepertoireIrreducibilityAnalysis(
             for reason in (self.reasons or [])
         ]
         if self.purview:
-            findings.append(Finding(kind="purview", label="Purview", value=self.purview))
+            findings.append(
+                Finding(kind="purview", label="Purview", value=self.purview_label)
+            )
         if self.partition is not None:
             findings.append(
                 Finding(
@@ -300,8 +301,8 @@ class AcRepertoireIrreducibilityAnalysis(
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        mechanism_str = fmt.fmt_mechanism(self.mechanism, self.unit_labels)
-        purview_str = fmt.fmt_mechanism(self.purview, self.unit_labels)
+        mechanism_str = self.mechanism_label
+        purview_str = self.purview_label
         partition_str = (
             concise_partition(self.partition) if self.partition is not None else None
         )
@@ -448,9 +449,10 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
 
     @property
     def _formatted_purview(self) -> str:
-        if self.extended_purview:
-            return fmt.fmt_extended_purview(self.extended_purview, self.unit_labels)
-        return fmt.fmt_mechanism(self.purview, self.unit_labels)
+        return " or ".join(
+            fmt.fmt_units(purview or (), self.unit_labels)
+            for purview in self.extended_purview or (self.purview,)
+        )
 
     @property
     def _purview_key(self):
@@ -529,7 +531,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         findings.extend(
             Finding(
                 kind="winning_partition",
-                label=f"Partition for [{ria.purview_label}]",
+                label=f"Partition for {ria.purview_label}",
                 value=concise_partition(ria.partition),
             )
             for ria in self.purview_ties or (self.ria,)
@@ -583,8 +585,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        unit_labels = self.unit_labels
-        mechanism_str = fmt.fmt_mechanism(self.mechanism, unit_labels)
+        mechanism_str = self.mechanism_label
         purview_str = self._formatted_purview
         return Description(
             title=cls,
@@ -873,7 +874,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             self.causal_links,
             lambda link: (
                 str(link.direction),
-                fmt.fmt_mechanism(link.mechanism, link.unit_labels),
+                link.mechanism_label,
                 link._formatted_purview,
                 link.alpha,
             ),
@@ -906,7 +907,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             Finding(
                 kind="link",
                 label=(
-                    f"{link.direction}: [{link.mechanism_label}] → "
+                    f"{link.direction}: {link.mechanism_label} → "
                     f"{link._formatted_purview}"
                 ),
                 value=link.alpha,
@@ -1237,9 +1238,9 @@ class AcSystemIrreducibilityAnalysis(
         }
 
     def _system_label(self) -> str | None:
-        from pyphi.display.description import system_label
-
-        return system_label(self)
+        if self.unit_indices is None:
+            return None
+        return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
@@ -1249,22 +1250,18 @@ class AcSystemIrreducibilityAnalysis(
         partition_str = (
             concise_partition(self.partition) if self.partition is not None else None
         )
-        before_str = (
-            fmt.state(self.before_state) if self.before_state is not None else None
-        )
-        after_str = fmt.state(self.after_state) if self.after_state is not None else None
         sections = [
             Section(
                 rows=(
-                    Row("α", self.alpha),
+                    Row("𝒜", self.alpha),
                     Row(
                         "Direction",
                         str(self.direction) if self.direction is not None else None,
                         tone=tone_of(self.direction),
                     ),
                     Row("System", self._system_label()),
-                    Row("Before state", before_str),
-                    Row("After state", after_str),
+                    Row("Before state", self.before_state),
+                    Row("After state", self.after_state),
                     Row("Partition", partition_str),
                     Row("Causal links", num_links),
                     Row("Σα", sum_alpha),
@@ -1278,7 +1275,7 @@ class AcSystemIrreducibilityAnalysis(
         return Description(
             title=cls,
             sections=tuple(sections),
-            compact=f"{cls}(α={format_value(self.alpha)})",
+            compact=f"{cls}(𝒜={format_value(self.alpha)})",
         )
 
     def explain(self) -> Explanation:
@@ -1305,7 +1302,7 @@ class AcSystemIrreducibilityAnalysis(
                 )
             )
         return Explanation(
-            subject=f"α = {format_value(self.alpha)}",
+            subject=f"𝒜 = {format_value(self.alpha)}",
             level="system",
             findings=tuple(findings),
         )
@@ -1336,13 +1333,13 @@ class AcSystemIrreducibilityAnalysis(
             )
         common = _diff_common(self, other)
         return ResultDiff(
-            subject=f"Δα = {format_value(common['delta_phi'])}",
+            subject=f"Δ𝒜 = {format_value(common['delta_phi'])}",
             level="system",
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
-            delta_phi_label="Δα",
+            delta_phi_label="Δ𝒜",
         )
 
     def is_orderable_with(self, other: object) -> bool:
@@ -1353,10 +1350,7 @@ class AcSystemIrreducibilityAnalysis(
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name == "cut":
-            message += ". PyPhi 2.0 renamed it `partition`"
-        raise AttributeError(message)
+        return missing_attribute(self, name, {"cut": "partition"})
 
     def order_by(self):
         """Return the values that comparison operators use.

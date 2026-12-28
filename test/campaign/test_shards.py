@@ -218,15 +218,15 @@ def test_memory_classes_stratify_purview_ranges():
 
 
 def test_plan_bounds_the_purview_enumeration(monkeypatch):
-    """The planner's purview enumerations carry the scope's order bound."""
+    """The planner never lists a purview that is larger than the scope allows."""
     from pyphi.core import repertoire_algebra as ra
 
-    calls = []
+    listed = []
     orig = ra.potential_purviews
 
-    def spy(cs, direction, mechanism, purviews=None, max_order=None):
-        calls.append(max_order)
-        return orig(cs, direction, mechanism, purviews=purviews, max_order=max_order)
+    def spy(cs, direction, mechanism, purviews):
+        listed.extend(purviews)
+        return orig(cs, direction, mechanism, purviews)
 
     monkeypatch.setattr(ra, "potential_purviews", spy)
     scope = CESScope(
@@ -235,8 +235,7 @@ def test_plan_bounds_the_purview_enumeration(monkeypatch):
     )
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         plan_ces_shards(_system(), scope, units_per_job=2.0)
-    assert calls
-    assert all(mo == 2 for mo in calls)
+    assert {len(purview) for purview in listed} == {1, 2}
 
 
 def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():

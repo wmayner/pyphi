@@ -33,6 +33,7 @@ from pyphi.serializable import Serializable
 from pyphi.validate import state_indices
 
 from . import cmp
+from . import fmt
 from .frozen import set_fields
 from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
@@ -234,16 +235,14 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         self.__setattr__("unit_labels", value)
 
     @property
-    def purview_label(self) -> Any:
+    def purview_label(self) -> str:
         """The labels of the purview, showing the state specified for each unit.
 
         A unit is in upper case if its state is 1 (ON) and in lower case if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`. Without
-        labels, this is the tuple of unit indices.
+        labels, the unit indices take their place.
         """
-        if self._unit_labels is None:
-            return self.purview
-        return self._unit_labels.label_string(self.purview, self.state)
+        return fmt.fmt_units(self.purview, self._unit_labels, self.state)
 
     @property
     def ties(self) -> tuple[StateSpecification, ...]:

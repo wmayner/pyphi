@@ -90,7 +90,7 @@ def _repertoire_table(
     marks = set(mark_states or [])
     rows = []
     for state in utils.all_states(r.shape):
-        label = "(" + ",".join(map(str, state)) + ")"
+        label = str(state)
         if state in marks:
             label += " *"
         cells: list[Any] = [label, float(r[state])]
@@ -297,12 +297,7 @@ class RepertoireIrreducibilityAnalysis(
         A unit is in upper case if its state is 1 (ON) and in lower case if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
-        assert self.unit_labels is not None
-        return self.unit_labels.label_string(
-            self.mechanism,
-            # ``mechanism_state`` is optional; a label needs it set.
-            self.mechanism_state,  # pyright: ignore[reportArgumentType]
-        )
+        return fmt.fmt_units(self.mechanism, self.unit_labels, self.mechanism_state)
 
     @property
     def mechanism_state(self):
@@ -322,10 +317,8 @@ class RepertoireIrreducibilityAnalysis(
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`. If no state is
         specified, as under IIT 3.0, the labels are shown as they are.
         """
-        assert self.unit_labels is not None
-        if self.specified_state is None:
-            return fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
-        return self.unit_labels.label_string(self.purview, self.specified_state.state)
+        state = None if self.specified_state is None else self.specified_state.state
+        return fmt.fmt_units(self.purview, self.unit_labels, state)
 
     @property
     def current_state(self):
@@ -440,7 +433,9 @@ class RepertoireIrreducibilityAnalysis(
             for reason in (self.reasons or [])
         ]
         if self.purview:
-            findings.append(Finding(kind="purview", label="Purview", value=self.purview))
+            findings.append(
+                Finding(kind="purview", label="Purview", value=self.purview_label)
+            )
         if self.partition is not None:
             findings.append(
                 Finding(
@@ -699,8 +694,6 @@ class RepertoireIrreducibilityAnalysis(
         if verbosity == LOW:
             return Description(title=cls, compact=compact)
 
-        mech = fmt.fmt_mechanism(self.mechanism, self.unit_labels)
-        purv = fmt.fmt_mechanism(self.purview, self.unit_labels)
         summary: list[Row] = [
             Row(fmt.SMALL_PHI, self.phi),
             Row(f"Normalized {fmt.SMALL_PHI}", self.normalized_phi),
@@ -709,8 +702,8 @@ class RepertoireIrreducibilityAnalysis(
                 self.direction.name if self.direction is not None else None,
                 tone=tone_of(self.direction),
             ),
-            Row("Mechanism", mech),
-            Row("Purview", purv),
+            Row("Mechanism", self.mechanism_label),
+            Row("Purview", self.purview_label),
         ]
         if self.specified_state is not None:
             ss = self.specified_state

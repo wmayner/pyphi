@@ -18,6 +18,8 @@ Notes
 The workers receive the current settings with each chunk of items, so they do
 not have to be configured.
 
+Warnings that are given on a worker appear in the log of that worker.
+
 Only the outermost level of parallel work is divided among the workers. A
 parallel computation that starts inside a worker runs there, one item after
 another. If it waited for other workers, they could all end up waiting for one
@@ -141,13 +143,14 @@ class DaskScheduler:
             ) from exc
 
         snapshot = config_snapshot if config_snapshot is not None else config.snapshot()
+        threads: Any = client.nthreads()
+        worker_count = len(threads)
 
         from pyphi.parallel.chunking import iter_chunks
         from pyphi.parallel.sampling import plan_workload
 
         if isinstance(reducer, Fold):
             resolved_total = fallback(try_len(items, *more_items), progress.total)
-            worker_count = len(client.scheduler_info()["workers"])
             num_workers = (
                 worker_count
                 if worker_count > 0
@@ -258,7 +261,6 @@ class DaskScheduler:
         materialized = [plan.items, *plan.more_items]
         total = len(plan.items)
 
-        worker_count = len(client.scheduler_info()["workers"])
         # Adaptive clusters (e.g. dask-jobqueue) may start with 0 workers until
         # tasks are submitted; fall back to at least 2 chunks when total allows
         # so the scheduler actually scales out instead of collapsing to local

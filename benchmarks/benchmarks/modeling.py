@@ -6,6 +6,7 @@ from functools import partial
 
 import numpy as np
 
+from pyphi import Direction
 from pyphi import automorphism
 from pyphi import config
 from pyphi import connectivity
@@ -59,12 +60,13 @@ class Automorphism:
             sys3 = examples.grid3_system()
             self.ces_grid3 = sys3.ces()
             perm = (2, 0, 1)
-            cm_p = np.asarray(sys3.substrate.cm, dtype=int)[np.ix_(perm, perm)]
-            tpm_p = automorphism._relabel_joint(sys3.substrate.tpm.to_joint(), perm)
             from pyphi.substrate import Substrate
             from pyphi.system import System
 
-            sub_p = Substrate(tpm_p, cm=cm_p)
+            sub_p = Substrate.from_factored(
+                sys3.substrate.factored_tpm.permute_units(perm),
+                cm=np.asarray(sys3.substrate.cm)[np.ix_(perm, perm)],
+            )
             state_p = tuple(sys3.state[i] for i in perm)
             self.ces_grid3_permuted = System(sub_p, state_p).ces()
 
@@ -104,8 +106,10 @@ class TopologyAndTimescale:
     def time_connectivity_is_strong_50u(self) -> None:
         connectivity.is_strong(self.ring50_cm)
 
-    def time_connectivity_block_cm_16u(self) -> None:
-        connectivity.block_cm(self.block16_cm)
+    def time_connectivity_irreducibility_16u(self) -> None:
+        units = tuple(range(16))
+        test = connectivity.irreducibility_test(self.block16_cm, Direction.EFFECT, units)
+        test(units)
 
     def time_graph_topology_pure_20u(self) -> None:
         graph.is_strongly_connected(self.sub20_ring)

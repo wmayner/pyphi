@@ -2367,7 +2367,6 @@ def _restore_state_column(frame: Any) -> Any:
 def _register_sweep_result() -> None:
     from pyphi.sweeps import SweepResult
     from pyphi.sweeps import _cell_key
-    from pyphi.sweeps import _long_format
 
     _ENCODERS[SweepResult] = lambda r: schema.SweepResultSchema(
         df=frames.dataframe_to_schema(r.df),
@@ -2381,7 +2380,7 @@ def _register_sweep_result() -> None:
 
     def _decode_sweep_result(s: schema.SweepResultSchema) -> Any:
         results = [_dec_optional(obj) for obj in s.results]
-        frame = _long_format(frames.schema_to_dataframe(s.df), results)
+        frame = frames.schema_to_dataframe(s.df)
         context = _DEC_FRAME.get()
         if context.legacy_json:
             _compat.sweep_scalars(
@@ -2448,21 +2447,9 @@ def _register_landscape() -> None:
     )
 
     def _decode_landscape_section(s: schema.LandscapeSectionSchema) -> Any:
-        from pyphi.landscape import _is_rc_part_id
-        from pyphi.landscape import _part_id
-
-        df = frames.schema_to_dataframe(s.df)
-        sias = [from_schema(sia) for sia in s.sias]
-        # Release candidates wrote another partition string; the analyses
-        # the rows came from give the current one.
-        if "partition" in df.columns and len(sias) == len(df):
-            df["partition"] = [
-                _part_id(sia.partition) if _is_rc_part_id(value) else value
-                for value, sia in zip(df["partition"], sias, strict=True)
-            ]
         return LandscapeSection(
-            df=df,
-            sias=sias,
+            df=frames.schema_to_dataframe(s.df),
+            sias=[from_schema(sia) for sia in s.sias],
             skipped=[from_schema(t) for t in s.skipped],
             config=_compat.config_snapshot(s.config),
             provenance=_dec_optional(s.provenance),
@@ -2531,28 +2518,14 @@ def _register_optimization_result() -> None:
     _ENCODERS[OptimizationResult] = _encode_optimization_result
 
     def _decode_optimization_result(s: schema.OptimizationResultSchema) -> Any:
-        from pyphi.landscape import _upgrade_part_id
-
-        best_substrate = from_schema(s.best_substrate)
-        best_sia = _dec_optional(s.best_sia)
-        trajectory = frames.schema_to_dataframe(s.trajectory)
-        # Release candidates wrote another partition string. Every row
-        # analyzed the same units, which the best analysis names.
-        if best_sia is not None and "partition" in trajectory.columns:
-            trajectory["partition"] = [
-                _upgrade_part_id(
-                    value, best_sia.unit_indices, best_substrate.unit_labels
-                )
-                for value in trajectory["partition"]
-            ]
         return OptimizationResult(
             best_params=arrays.bytes_to_array(s.best_params),
             best_objective=math.nan
             if s.best_objective is None
             else from_schema(s.best_objective),
-            best_substrate=best_substrate,
-            best_sia=best_sia,
-            trajectory=trajectory,
+            best_substrate=from_schema(s.best_substrate),
+            best_sia=_dec_optional(s.best_sia),
+            trajectory=frames.schema_to_dataframe(s.trajectory),
             bounds=[(from_schema(lo), from_schema(hi)) for lo, hi in s.bounds],
             seed=s.seed,
             goal=_compat.renamed(s, "goal", "direction"),

@@ -73,7 +73,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import hashlib
 import math
 import weakref
 from collections.abc import Callable
@@ -116,7 +115,7 @@ from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.models.state_specification import StateSpecification
-from pyphi.substrate import irreducible_purviews
+from pyphi.numerics import SMALLEST_NORMAL as _SMALLEST_NORMAL
 from pyphi.validate import state_index as _state_index
 
 type _Probabilities = NDArray[np.float64]
@@ -309,9 +308,6 @@ def _single_unit_effect_repertoire(
 
 
 _FLOAT_EPSILON = float(np.finfo(np.float64).eps)
-_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
-"""The smallest positive normal float64; a smaller positive value is
-subnormal and has lost some or all of its significant bits."""
 
 
 def _rescaled_product(
@@ -860,7 +856,7 @@ def compact_cause_repertoire_bundle(
     -------
     tuple of numpy.ndarray
         The three repertoires, each with one axis per purview unit, in ascending
-        order.
+        order. For an empty purview, each has a single entry.
     """
     extracted = compact_directional_unit_factors(cs)
     if extracted is None:
@@ -869,10 +865,7 @@ def compact_cause_repertoire_bundle(
     _, _, tables, inputs = extracted
     ordered_purview = tuple(sorted(purview))
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
-    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
-    if not ordered_purview:
-        one = _freeze(np.array([1.0], dtype=np.float64))
-        return one, one, one
+    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview) or (1,)
     _validate_array_size(
         math.prod(p_shape), "forward cause repertoire over purview", ordered_purview
     )
@@ -1485,7 +1478,9 @@ def forward_cause_repertoire(
     -------
     numpy.ndarray
         The probabilities, with one axis per unit of the substrate. Axes of units
-        outside the purview have size 1. In general they do not sum to 1.
+        outside the purview have size 1. In general they do not sum to 1. For an
+        empty purview, this is the probability of the mechanism's state with all its
+        inputs averaged out.
 
     Raises
     ------
@@ -1520,10 +1515,6 @@ def _forward_cause_repertoire_inner(
     shape = repertoire_shape(
         cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
     )
-    if not purview:
-        # An empty purview constrains nothing; the repertoire is the
-        # multiplicative identity, as for ``cause_repertoire``.
-        return np.array([1.0]).reshape(shape)
     _validate_array_size(
         math.prod(shape), "forward cause repertoire over purview", purview
     )
@@ -2196,39 +2187,6 @@ def _unconstrained_forward_effect_split_elim(
     return _freeze(out.reshape(shape))
 
 
-def contract_factor_mean(
-    factors: Sequence[tuple[Any, tuple[Any, ...]]],
-    sizes: dict[Any, int],
-    *,
-    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
-) -> float | None:
-    """Return the average of a product of factors over all of its variables.
-
-    Parameters
-    ----------
-    factors : sequence of tuple
-        The factors, each an array and its ``("m", i)`` variables.
-    sizes : dict
-        The number of states of each variable.
-    max_entries : int, optional
-        The largest number of entries in an intermediate table.
-
-    Returns
-    -------
-    float or None
-        The average, or ``None`` if it needs a larger table.
-    """
-    order = _elimination_order(
-        [variables for _, variables in factors], sizes, max_entries
-    )
-    if order is None:
-        return None
-    current = list(factors)
-    for variable in order:
-        current = _sum_out(current, variable, sizes)
-    return math.prod(float(np.asarray(arr).item()) for arr, _ in current)
-
-
 def _align_log_factors(
     touched: Sequence[tuple[Any, tuple[Any, ...]]],
     sizes: dict[Any, int],
@@ -2408,40 +2366,6 @@ def contract_log_posteriors(
             return -math.inf, -math.inf, assignment, -math.inf
         components.append(math.log(m.item()) + e.item() * ln2)
     return first - log_free, second - log_free, assignment, math.fsum(components)
-
-
-def contract_log_max_top2(
-    log_factors: Sequence[tuple[Any, tuple[Any, ...]]],
-    sizes: dict[Any, int],
-    *,
-    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
-) -> tuple[float, float, dict[Any, int]] | None:
-    """Return the two largest values of a product of factors, and where the first is.
-
-    Parameters
-    ----------
-    log_factors : sequence of tuple
-        The factors, each an array of natural logarithms and its ``("m", i)``
-        variables. A probability of 0 is ``-inf``.
-    sizes : dict
-        The number of states of each variable, including those that no factor
-        depends on.
-    max_entries : int, optional
-        The largest number of entries in an intermediate table.
-
-    Returns
-    -------
-    tuple or None
-        ``(largest, second, state)``. The first two are logarithms, equal if two
-        states tie, and ``state`` gives the state of every variable. ``None`` if a
-        larger table is needed.
-    """
-    order = _elimination_order(
-        [variables for _, variables in log_factors], sizes, max_entries
-    )
-    if order is None:
-        return None
-    return _log_max_top2_in_order(log_factors, sizes, order)
 
 
 def _log_max_top2_in_order(
@@ -3420,57 +3344,6 @@ They do not depend on the system's state or transition probabilities.
 """
 
 
-def _connections_fingerprint(cm: Any, units: tuple[int, ...]) -> bytes:
-    """Return a hash of the connections ``cm`` and of ``units``."""
-    cm = np.asarray(cm)
-    h = hashlib.blake2b(digest_size=24)
-    h.update(str(cm.shape[0]).encode())
-    h.update(b"|")
-    h.update(np.asarray(units, dtype=np.int64).tobytes())
-    h.update(b"|")
-    h.update((cm != 0).tobytes())
-    return h.digest()
-
-
-def reachable_units(
-    cm: Any, direction: Direction, mechanism: tuple[int, ...], units: tuple[int, ...]
-) -> tuple[int, ...]:
-    """Return the units that a mechanism has connections to or from.
-
-    No other unit can be in a purview over which the mechanism is irreducible.
-
-    Parameters
-    ----------
-    cm : numpy.ndarray
-        The connectivity matrix.
-    direction : Direction
-        ``CAUSE`` for units with a connection to the mechanism, or ``EFFECT`` for units
-        with a connection from it.
-    mechanism : tuple of int
-        The indices of the mechanism's units.
-    units : tuple of int
-        The units to consider.
-
-    Returns
-    -------
-    tuple of int
-        Those of ``units`` that are connected to at least one mechanism unit.
-    """
-    rows, bits = _connectivity._cm_masks(cm)
-    if direction == Direction.EFFECT:
-        mech_out = 0
-        for i in mechanism:
-            mech_out |= rows[i]
-        return tuple(j for j in units if mech_out & bits[j])
-    if direction == Direction.CAUSE:
-        mech_mask = 0
-        for i in mechanism:
-            mech_mask |= bits[i]
-        return tuple(j for j in units if rows[j] & mech_mask)
-    _validate.direction(direction)
-    raise AssertionError("unreachable")
-
-
 def potential_purviews(
     cs: Any,
     direction: Direction,
@@ -3482,10 +3355,10 @@ def potential_purviews(
 ) -> tuple[tuple[int, ...], ...]:
     """Return the candidates for the purview of a mechanism's cause or effect.
 
-    A purview is left out if its connections with the mechanism split into separate
-    blocks (:func:`pyphi.connectivity.block_reducible`). It can't be the best. Either φ
-    is zero, or a purview unit has no connection with the mechanism, and φ is at least
-    as large without this unit.
+    A purview is left out if the connections make φ zero over it
+    (:func:`pyphi.connectivity.irreducibility_test`). Without ``purviews``, one with a
+    unit that has no connection with the mechanism is left out too. Only connections on
+    which the transition probabilities depend count.
 
     :meth:`System.potential_purviews <pyphi.system.System.potential_purviews>` calls this
     function.
@@ -3526,61 +3399,33 @@ def potential_purviews(
     # attached to a null MICE (``pyphi.formalism.queries._null_mice_reason``)
     # depends on this. Purviews that the transition probabilities rule out
     # are left out later, by ``pyphi.formalism.iit4._dependence``.
-    # Explicit transition purview indices (actual causation) keep declared
-    # connectivity; system purview searches use effective TPM connectivity so
-    # unused declared edges cannot introduce constant-unit purview ties.
-    cm = cs.cm if purview_indices is not None else cs._effective_cm
-    if purview_indices is not None:
-        purview_indices = tuple(
-            sorted(set(cs.unit_indices).intersection(purview_indices))
-        )
+    _validate.direction(direction)
+    if not mechanism:
+        return ()
+    if purview_indices is None:
+        within = tuple(cs.unit_indices)
+    else:
+        within = tuple(sorted(set(cs.unit_indices).intersection(purview_indices)))
+
+    cm = cs._effective_cm
+    irreducible = _connectivity.irreducibility_test(cm, direction, mechanism)
     if purviews is not None:
-        candidates = _utils.explicit_subsets(
-            cs.unit_indices if purview_indices is None else purview_indices,
-            purviews,
-            max_size=max_order,
-        )
-        if not candidates or not mechanism:
-            return ()
-        _validate.direction(direction)
-        return tuple(irreducible_purviews(cm, direction, mechanism, candidates))
+        candidates = _utils.explicit_subsets(within, purviews, max_size=max_order)
+        return tuple(filter(irreducible, candidates))
 
     def compute() -> tuple[tuple[int, ...], ...]:
-        if not mechanism or (max_order is not None and max_order <= 0):
+        units = _connectivity.reachable_units(cm, direction, mechanism, within)
+        # If φ is zero over all the units, it is zero over every set of them.
+        if not irreducible(units):
             return ()
-        units = (
-            tuple(sorted(cs.unit_indices))
-            if purview_indices is None
-            else purview_indices
-        )
-        reachable = reachable_units(cm, direction, mechanism, units)
-        if not reachable:
-            return ()
-        # Bipartite connectivity is monotone in the purview: if ``mechanism``
-        # is already block-reducible against all reachable units, no subset can
-        # be irreducible.
-        _from, to = direction.order(mechanism, reachable)
-        if _connectivity.block_reducible(cm, _from, to):
-            return ()
-        if len(mechanism) == 1:
-            return tuple(_utils.powerset(reachable, nonempty=True, max_size=max_order))
-        candidates = _utils.powerset(reachable, nonempty=True, max_size=max_order)
-        return tuple(
-            sorted(
-                irreducible_purviews(cm, direction, mechanism, candidates),
-                key=lambda purview: (len(purview), purview),
-            )
-        )
+        candidates = _utils.powerset(units, nonempty=True, max_size=max_order)
+        return tuple(filter(irreducible, candidates))
 
-    fingerprint = (
-        cs._purview_fingerprint
-        if purview_indices is None
-        else _connections_fingerprint(cm, cs.unit_indices)
-    )
+    fingerprint = cs._purview_fingerprint
     _PURVIEW_CACHE.observe(cs, fingerprint)
     return _PURVIEW_CACHE.get_or_compute(
         fingerprint,
-        (direction, mechanism, max_order, purview_indices),
+        (direction, mechanism, max_order, within),
         compute,
         store=config.infrastructure.cache_potential_purviews,
     )

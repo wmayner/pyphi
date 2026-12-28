@@ -13,10 +13,10 @@ INTERNAL_MODULES = frozenset(
         "pyphi.campaign.integrity",
         "pyphi.campaign.merge",
         "pyphi.campaign.runner",
-        "pyphi.campaign.scope",
         "pyphi.campaign.shards",
         "pyphi.campaign.store",
         "pyphi.conf.constraints",
+        "pyphi.conf.registered",
         "pyphi.display.numbers",
         "pyphi.display.provenance",
         "pyphi.display.render",
@@ -39,7 +39,9 @@ INTERNAL_MODULES = frozenset(
         "pyphi.serialize.convert",
         "pyphi.serialize.frames",
         "pyphi.serialize.schema",
+        "pyphi.visualize.ces",
         "pyphi.visualize.render",
+        "pyphi.visualize.results",
     }
 )
 

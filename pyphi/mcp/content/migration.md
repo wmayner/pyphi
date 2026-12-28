@@ -509,8 +509,8 @@ read this section before anything else.
   `unit_indices`; `Analysis.to_pandas()` starts with `formalism`, `subset`,
   `state` (the substrate's state, as in sweep rows) and `current_state` (the
   subset's); the `partition` column of landscape and optimization tables uses
-  the SIA string (`2 parts: {AB,C}; cut C→A, C→B`, `None` for no partition),
-  and tables saved by a release candidate get it when they load. The `Complex`
+  the SIA string (`2 parts: {AB,C}; cut C→A, C→B`, `None` for no partition).
+  Tables saved by a release candidate load as they were saved. The `Complex`
   card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
   longer counts candidates excluded without computing φₛ, which a "Gated
   candidates (φₛ not computed)" row counts when there are any. `PhiPosterior` compares by

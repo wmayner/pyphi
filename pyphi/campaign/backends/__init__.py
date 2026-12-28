@@ -41,15 +41,18 @@ _NAMED_BACKENDS: dict[str, type[Any]] = {
 }
 
 
-def resolve_backend(backend: Any) -> Any:
+def resolve_backend(backend: Any, **options: Any) -> Any:
     """Return the backend with a given name.
 
     Parameters
     ----------
     backend : CampaignBackend or str
         ``"local"``, ``"dask"``, ``"slurm"`` or ``"htcondor"`` (also
-        ``"condor"`` or ``"chtc"``), for a backend with its default settings. A
-        backend object is returned unchanged.
+        ``"condor"`` or ``"chtc"``), or a backend object, which is returned
+        unchanged.
+    **options
+        Settings for a backend that is given by name. They can't be combined
+        with a backend object, which has its own.
 
     Returns
     -------
@@ -61,7 +64,8 @@ def resolve_backend(backend: Any) -> Any:
     ValueError
         If the name is unknown.
     TypeError
-        If ``backend`` is neither a name nor a backend.
+        If ``backend`` is neither a name nor a backend, or doesn't have one of
+        the options.
     """
     if isinstance(backend, str):
         key = backend.strip().lower()
@@ -71,8 +75,13 @@ def resolve_backend(backend: Any) -> Any:
             raise ValueError(
                 f"unknown campaign backend {backend!r}; expected one of {valid}"
             )
-        return cls()
+        return cls(**options)
     if isinstance(backend, CampaignBackend):
+        if options:
+            raise TypeError(
+                f"{', '.join(options)} can't be combined with a backend object; "
+                f"set them in {type(backend).__name__}(...)"
+            )
         return backend
     raise TypeError(
         f"backend must be a CampaignBackend or backend name string; "

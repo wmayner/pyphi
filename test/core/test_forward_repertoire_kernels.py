@@ -340,9 +340,9 @@ def test_blas_unconstrained_effect_matches_explicit_state_average(system, monkey
 
 
 def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
-    """Bitmask narrowing and bipartite-connectivity early exit match brute-force
-    irreducible_purviews over sparse, disconnected, and subset systems."""
-    from pyphi.substrate import irreducible_purviews
+    """The candidates are the sets of connected units that pass the irreducibility
+    test, in sparse, disconnected and subset systems."""
+    from pyphi.connectivity import irreducibility_test
 
     rng = np.random.default_rng(2026)
     for trial in range(20):
@@ -360,16 +360,19 @@ def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
         sys = System(sub, (0,) * n, subset=subset)
         dense_sys = System(Substrate(tpm, cm=None), (0,) * n, subset=subset)
         units = tuple(sorted(sys.unit_indices))
-        all_subsets = list(powerset(units))
+        all_subsets = list(powerset(units, nonempty=True))
         for direction in (Direction.CAUSE, Direction.EFFECT):
-            for mechanism in powerset(units):
-                got = ra.potential_purviews(sys, direction, mechanism)
+            assert ra.potential_purviews(sys, direction, ()) == ()
+            for mechanism in powerset(units, nonempty=True):
+                irreducible = irreducibility_test(sys.cm, direction, mechanism)
+                links = sys.cm if direction == Direction.EFFECT else sys.cm.T
+                connected = links[list(mechanism)].any(axis=0)
                 expected = tuple(
-                    sorted(
-                        irreducible_purviews(sys.cm, direction, mechanism, all_subsets),
-                        key=lambda p: (len(p), p),
-                    )
+                    purview
+                    for purview in all_subsets
+                    if irreducible(purview) and connected[list(purview)].all()
                 )
+                got = ra.potential_purviews(sys, direction, mechanism)
                 assert got == expected
                 # Unused connections in cm=None do not add spurious purviews.
                 assert ra.potential_purviews(dense_sys, direction, mechanism) == got
@@ -417,11 +420,11 @@ def test_full_contraction_retries_a_mixed_cycle_with_a_smaller_peak():
         np.arange(1, sizes[i] * sizes[j] + 1).reshape(sizes[i], sizes[j]) / 16
         for i, j in scopes
     ]
-    factors = list(zip(arrays, scopes, strict=True))
-    expected = np.einsum("ab,bc,cd,da->", *arrays) / math.prod(sizes.values())
-    actual = ra.contract_factor_mean(factors, sizes, max_entries=24)
-    assert actual == pytest.approx(expected, abs=1e-15, rel=0)
-    assert ra.contract_factor_mean(factors, sizes, max_entries=23) is None
+    log_factors = [(np.log(a), scope) for a, scope in zip(arrays, scopes, strict=True)]
+    expected = math.log(np.einsum("ab,bc,cd,da->", *arrays))
+    actual = ra.contract_log_sum_exp(log_factors, sizes, max_entries=24)
+    assert actual == pytest.approx(expected, abs=1e-14, rel=0)
+    assert ra.contract_log_sum_exp(log_factors, sizes, max_entries=23) is None
 
 
 def test_full_contraction_looks_ahead_on_binary_inputs():
@@ -519,9 +522,9 @@ def test_split_purview_elimination_matches_exact_on_permuted_ring_and_kary():
     np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-13)
 
 
-def test_contract_log_sum_exp_and_top2_exact_parity():
-    """Log-space elimination helpers match brute-force sums, top-1, top-2, ties,
-    zero probabilities, and disconnected variables."""
+def test_contract_log_sum_exp_and_posteriors_match_all_assignments():
+    """The sum and the two most probable assignments, with a probability of zero, a
+    variable that no factor depends on, and the tie that it causes."""
     rng = np.random.default_rng(123)
     # Mixed-alphabet 4-variable factor graph with one disconnected variable (v=3)
     sizes = {("m", 0): 2, ("m", 1): 3, ("m", 2): 2, ("m", 3): 2}
@@ -550,17 +553,19 @@ def test_contract_log_sum_exp_and_top2_exact_parity():
     assert got_lse is not None
     assert math.isclose(got_lse, expected_lse, rel_tol=1e-12, abs_tol=1e-12)
 
-    got_top2 = ra.contract_log_max_top2(log_factors, sizes)
-    assert got_top2 is not None
-    t1, t2, assign = got_top2
-    assert math.isclose(t1, vals[0][0], rel_tol=1e-12, abs_tol=1e-12)
-    # Variable 3 is disconnected with size 2, so top-2 must tie top-1!
+    factors = [(f0, (("m", 0), ("m", 1))), (f1, (("m", 1), ("m", 2)))]
+    posteriors = ra.contract_log_posteriors(factors, sizes)
+    assert posteriors is not None
+    t1, t2, assign, log_mass = posteriors
+    assert math.isclose(log_mass, expected_lse, rel_tol=1e-12, abs_tol=1e-12)
+    assert math.isclose(t1 + log_mass, vals[0][0], rel_tol=1e-12, abs_tol=1e-12)
+    # No factor depends on variable 3, so its two states tie.
     assert math.isclose(t2, t1, rel_tol=1e-12, abs_tol=1e-12)
     chosen = (assign[("m", 0)], assign[("m", 1)], assign[("m", 2)], assign[("m", 3)])
     chosen_lp = math.log(float(f0[chosen[0], chosen[1]] * f1[chosen[1], chosen[2]]))
-    assert math.isclose(chosen_lp, t1, rel_tol=1e-12, abs_tol=1e-12)
+    assert math.isclose(chosen_lp, t1 + log_mass, rel_tol=1e-12, abs_tol=1e-12)
 
-    # Without the disconnected variable, top-2 must strictly match the true runner-up
+    # Without that variable, the second value is that of the true runner-up.
     sizes3 = {("m", 0): 2, ("m", 1): 3, ("m", 2): 2}
     vals3 = sorted(
         (
@@ -573,10 +578,11 @@ def test_contract_log_sum_exp_and_top2_exact_parity():
         ),
         reverse=True,
     )
-    got_top2_3 = ra.contract_log_max_top2(log_factors, sizes3)
-    assert got_top2_3 is not None
-    assert math.isclose(got_top2_3[0], vals3[0], rel_tol=1e-12, abs_tol=1e-12)
-    assert math.isclose(got_top2_3[1], vals3[1], rel_tol=1e-12, abs_tol=1e-12)
+    posteriors3 = ra.contract_log_posteriors(factors, sizes3)
+    assert posteriors3 is not None
+    first, second, _, log_mass = posteriors3
+    assert math.isclose(first + log_mass, vals3[0], rel_tol=1e-12, abs_tol=1e-12)
+    assert math.isclose(second + log_mass, vals3[1], rel_tol=1e-12, abs_tol=1e-12)
 
 
 def test_prescribed_posterior_takes_logs_only_at_the_requested_state(monkeypatch):

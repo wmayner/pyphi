@@ -23,8 +23,10 @@ from pyphi.provenance import _recorded_precision
 from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
 from pyphi.utils import NO_DEFAULT
+from pyphi.utils import missing_attribute
 
 from . import cmp
+from . import fmt
 from .diff import ResultDiff
 from .diff import _diff_common
 from .diff import _distinction_changes
@@ -141,9 +143,9 @@ class IIT3SystemIrreducibilityAnalysis(
         self.config, self.provenance = _result_metadata(config, provenance)
 
     def _system_label(self) -> str | None:
-        from pyphi.display.description import system_label
-
-        return system_label(self)
+        if self.unit_indices is None:
+            return None
+        return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _pandas_record(self):
         from pyphi.models.quality import system_quality
@@ -328,10 +330,7 @@ class IIT3SystemIrreducibilityAnalysis(
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name in _RENAMED_ATTRIBUTES:
-            message += f". PyPhi 2.0 renamed it `{_RENAMED_ATTRIBUTES[name]}`"
-        raise AttributeError(message)
+        return missing_attribute(self, name, _RENAMED_ATTRIBUTES)
 
     def order_by(self) -> tuple[Any, bytes]:
         """Return the values that comparison operators use.

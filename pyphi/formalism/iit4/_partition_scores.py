@@ -40,11 +40,9 @@ from numpy.typing import NDArray
 
 from pyphi.core.tpm import _dyadic
 from pyphi.direction import Direction
+from pyphi.numerics import GUARD
+from pyphi.numerics import REL_TIE_TOL
 
-# Rounding in the likelihood reductions, products, logarithms and division
-# by the cut weight can affect both ends of a comparison. This window only
-# adds comparisons. It never declares two values equal.
-GUARD = 1e-13
 # Fixed partition tie tolerances for nonzero IIT 4.0 partition scores.
 # Absorbs IEEE-754 binary64 decimal representation differences in both
 # strong connections (relative to the score) and weak connections (where
@@ -53,7 +51,6 @@ GUARD = 1e-13
 # genuinely distinct losses like 1e-13 couplings stay separated), while
 # staying well inside GUARD and keeping exact zero strictly separated from
 # every positive or negative loss.
-REL_TIE_TOL = 1e-14
 _REL_TIE_FRAC = Fraction(1, 10**14)
 LOG_TIE_TOL = 5e-16
 _LOG_TIE_FRAC = Fraction(5, 10**16)

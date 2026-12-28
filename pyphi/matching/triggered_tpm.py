@@ -281,17 +281,12 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         n_stimuli = math.prod(self.sensory_alphabet_sizes)
         n_sys_states = math.prod(self.system_alphabet_sizes)
-        sensory_labels = ", ".join(
-            map(str, self.unit_labels.indices2labels(self.sensory_indices))
-        )
-        system_labels = ", ".join(
-            map(str, self.unit_labels.indices2labels(self.system_indices))
-        )
+        label = self.unit_labels.label_string
         rows = (
-            Row("Sensory interface", f"{sensory_labels} {self.sensory_indices}"),
-            Row("System units", f"{system_labels} {self.system_indices}"),
-            Row("Stimuli", f"{n_stimuli} {self.sensory_alphabet_sizes}"),
-            Row("System states", f"{n_sys_states} {self.system_alphabet_sizes}"),
+            Row("Sensory interface", label(self.sensory_indices)),
+            Row("System units", label(self.system_indices)),
+            Row("Stimuli", n_stimuli),
+            Row("System states", n_sys_states),
         )
         return Description(
             title="TriggeredTPM",

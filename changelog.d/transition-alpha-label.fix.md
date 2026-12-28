@@ -1,0 +1,1 @@
+The analysis of a transition (`pyphi.actual.sia`) shows its value as 𝒜, the symbol that Albantakis et al. (2019) use. It was labelled α, which is the strength of a single causal link. The attribute is still called `alpha`.

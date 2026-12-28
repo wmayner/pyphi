@@ -17,7 +17,6 @@ from typing import runtime_checkable
 from pyphi.campaign.integrity import STAGED_INPUTS
 from pyphi.campaign.integrity import staged_digest
 from pyphi.campaign.models import CampaignManifest
-from pyphi.campaign.store import _lock_output
 from pyphi.campaign.store import atomic_write_text
 from pyphi.warnings import PyPhiWarning
 
@@ -35,7 +34,6 @@ __all__ = [
 _RESERVED_CAMPAIGN_NAMES = frozenset(
     {
         STAGED_INPUTS,
-        ".stage.lock",
         "code",
         "logs",
         "manifest.json",
@@ -108,7 +106,7 @@ def resolve_task_ids(campaign: Campaign, task_ids: Sequence[int] | None) -> list
         If the campaign has no task with one of the numbers.
     """
     if task_ids is None:
-        st = campaign.sync()
+        st = campaign.status()
         return sorted(set(st.pending) | set(st.failed))
     n = campaign.n_tasks
     resolved: set[int] = set()
@@ -187,32 +185,28 @@ def stage_extra_files(
             (code if is_code else extra).append(name)
 
     record = directory / STAGED_INPUTS
-    with (directory / ".stage.lock").open("ab") as lock:
-        _lock_output(lock)
-        digests = {name: staged_digest(src) for name, src in sources.items()}
-        if record.exists():
-            if digests != json.loads(record.read_text(encoding="utf-8")):
-                raise ValueError(
-                    "staged code or data changed; prepare a new campaign directory"
-                )
-        elif sources and any((directory / "outputs").rglob("task-*.json.gz")):
+    digests = {name: staged_digest(src) for name, src in sources.items()}
+    if record.exists():
+        if digests != json.loads(record.read_text(encoding="utf-8")):
             raise ValueError(
-                "cannot add staged files to a campaign with existing results"
+                "staged code or data changed; prepare a new campaign directory"
             )
-        for name, src in sources.items():
-            dst = directory / name
-            if not dst.exists() and not record.exists():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                if src.is_dir():
-                    shutil.copytree(
-                        src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-                    )
-                else:
-                    shutil.copy2(src, dst)
-            if not dst.exists() or staged_digest(dst) != digests[name]:
-                raise ValueError(f"staged input digest mismatch for {name}")
-        if not record.exists():
-            atomic_write_text(record, json.dumps(digests, sort_keys=True))
+    elif sources and any((directory / "outputs").glob("task-*.json.gz")):
+        raise ValueError("cannot add staged files to a campaign with existing results")
+    for name, src in sources.items():
+        dst = directory / name
+        if not dst.exists() and not record.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(
+                    src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+                )
+            else:
+                shutil.copy2(src, dst)
+        if not dst.exists() or staged_digest(dst) != digests[name]:
+            raise ValueError(f"staged input digest mismatch for {name}")
+    if not record.exists():
+        atomic_write_text(record, json.dumps(digests, sort_keys=True))
     return code, extra
 
 

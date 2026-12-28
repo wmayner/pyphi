@@ -456,20 +456,17 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         return records_to_frame(rows, columns=["unit", "label", "role", "alphabet_size"])
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        labels = self.unit_labels
-        sys_str = ", ".join(map(str, labels.indices2labels(self.system_indices)))
-        sens_str = ", ".join(map(str, labels.indices2labels(self.sensory_indices)))
+        label = self.unit_labels.label_string
+        system = label(self.system_indices)
+        sensory = label(self.sensory_indices)
         rows = (
             Row("Substrate units", self.substrate.size),
-            Row("System units", f"{sys_str} {self.system_indices}"),
-            Row("Sensory interface", f"{sens_str} {self.sensory_indices}"),
-            Row("Environment units", self.environment_indices),
+            Row("System units", system),
+            Row("Sensory interface", sensory),
+            Row("Environment units", label(self.environment_indices)),
         )
         return Description(
             title="PerceptualSystem",
             sections=(Section(rows=rows),),
-            compact=(
-                f"PerceptualSystem(system={self.system_indices}, "
-                f"sensory={self.sensory_indices})"
-            ),
+            compact=f"PerceptualSystem(system={system}, sensory={sensory})",
         )

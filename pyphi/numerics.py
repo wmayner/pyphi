@@ -15,16 +15,45 @@ cases from the probabilities themselves, whatever the precision is.
 """
 
 import math
+import sys
 
 import numpy as np
 
 from .conf import config
 
+SMALLEST_NORMAL = sys.float_info.min
+"""The smallest positive float with full precision, about 2.2 × 10⁻³⁰⁸.
 
-def _epsilon(precision: int | None = None) -> float:
+Smaller floats have fewer significant digits, so the logarithm of a product or a ratio
+that falls below this value can be far off.
+"""
+
+GUARD = 1e-13
+"""The difference up to which two IIT 4.0 scores are compared by their probabilities.
+
+It is absolute, or relative to scores above 1, and exceeds the rounding error of a score.
+Scores further apart are in the right order. Closer ones are not necessarily equal.
+"""
+
+REL_TIE_TOL = 1e-14
+"""How far apart two nonzero IIT 4.0 scores can be, relative to the smaller, and tie.
+
+Probabilities such as 0.1 have no exact float. This allows for the difference that it
+makes to the scores of equivalent partitions.
+"""
+
+
+def tolerance(precision: int | None = None) -> float:
+    """Return 10⁻ᵖ, the largest difference between values that count as equal.
+
+    Parameters
+    ----------
+    precision : int, optional
+        The number of decimal places p. Defaults to ``config.numerics.precision``.
+    """
     if precision is None:
         precision = config.numerics.precision
-    return 10 ** (-int(precision))
+    return 10.0 ** -int(precision)
 
 
 def probability_increase(p: float, q: float) -> bool:
@@ -40,7 +69,7 @@ def probability_increase(p: float, q: float) -> bool:
     q : float
         The probability to compare it with.
     """
-    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
+    return bool(p > q and not math.isclose(p, q, rel_tol=tolerance(), abs_tol=0.0))
 
 
 def eq(x: float, y: float, *, precision: int | None = None) -> bool:
@@ -60,7 +89,7 @@ def eq(x: float, y: float, *, precision: int | None = None) -> bool:
     >>> eq(0.1 + 0.2, 0.3)
     True
     """
-    epsilon = _epsilon(precision)
+    epsilon = tolerance(precision)
     return math.isclose(x, y, rel_tol=epsilon, abs_tol=epsilon)
 
 
@@ -173,7 +202,7 @@ def eq_mask(
     Each element is compared as by :func:`eq`. The tolerance of
     :func:`numpy.isclose` is defined differently, so its result can differ.
     """
-    epsilon = _epsilon(precision)
+    epsilon = tolerance(precision)
     a = np.asarray(array, dtype=float)
     value = float(value)
     if not math.isfinite(value) or epsilon == 0:
@@ -207,7 +236,7 @@ def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndar
     numpy.ndarray
         A Boolean array of the same shape.
     """
-    epsilon = _epsilon(precision)
+    epsilon = tolerance(precision)
     # NumPy would round a Python float threshold to a float32 array's dtype.
     a = np.asarray(array, dtype=float)
     if epsilon >= 1.0:

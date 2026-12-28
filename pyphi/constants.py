@@ -2,11 +2,7 @@
 # constants.py
 """Constants that several modules of PyPhi use."""
 
-import pickle
 from pathlib import Path
-
-#: The protocol used for pickling objects.
-PICKLE_PROTOCOL: int = pickle.HIGHEST_PROTOCOL
 
 DISK_CACHE_LOCATION: Path = Path("__pyphi_cache__")
 
@@ -18,7 +14,3 @@ MIGRATION_GUIDE_URL: str = (
 #: Node states
 OFF: tuple[int, ...] = (0,)
 ON: tuple[int, ...] = (1,)
-
-
-# Probability value below which we issue a warning about precision.
-TPM_WARNING_THRESHOLD: float = 1e-10

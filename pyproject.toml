@@ -178,8 +178,7 @@ include = [
 ]
 
 [tool.hatch.build.targets.wheel]
-# No `include` here: an allowlist would filter the package contents (an
-# `include` of only pyphi/data/** ships a wheel with zero .py files).
+# No `include` here: an allowlist would filter the package contents.
 # `packages` alone picks up the whole package, data files included.
 packages = ["pyphi"]
 

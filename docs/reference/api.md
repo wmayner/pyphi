@@ -114,15 +114,16 @@ These functions and classes are part of {mod}`pyphi.matching` too:
 (plots)=
 ### Plots
 
-{func}`pyphi.visualize.plot_ces` plots a cause-effect structure,
-{func}`pyphi.visualize.plot_system` a network, {func}`pyphi.visualize.plot_tpm` its transition
-probabilities and {func}`pyphi.visualize.plot_repertoires` the repertoires of a system. These
-are for other results:
+{func}`pyphi.visualize.plot_system` plots a network, {func}`pyphi.visualize.plot_tpm` its
+transition probabilities and {func}`pyphi.visualize.plot_repertoires` the repertoires of a
+system. These are for cause-effect structures and other results:
 
 ```{eval-rst}
 .. autosummary::
    :toctree: _autosummary
 
+   pyphi.visualize.plot_ces
+   pyphi.visualize.highlight_phi_fold
    pyphi.visualize.plot_complexes
    pyphi.visualize.plot_diff
    pyphi.visualize.plot_sweep

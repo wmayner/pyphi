@@ -15,9 +15,9 @@ A measure is an ordinary function, and its parameters determine its kind:
 Each returns a ``float`` or a :class:`~pyphi.measures.distribution.DistanceResult`.
 
 The ``satisfies_*`` functions tell which kind a function is from the names of its
-parameters. The registries of :mod:`pyphi.measures.distribution` use them to check
-a function when it is registered. ``isinstance`` cannot tell the kinds apart,
-because it looks only for attributes such as ``name`` and not at the parameters.
+parameters, and a :class:`MeasureRegistry` checks them when a function is registered.
+``isinstance`` cannot tell the kinds apart, because it looks only for attributes such
+as ``name`` and not at the parameters.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from __future__ import annotations
 import functools
 import inspect
 from typing import TYPE_CHECKING
+from typing import Any
 from typing import Protocol
 from typing import runtime_checkable
 
@@ -34,9 +35,11 @@ from pyphi.cache import registry as _cache_registry
 from pyphi.cache.policy import (
     _FunctoolsCacheAdapter,  # pyright: ignore[reportPrivateUsage]
 )
+from pyphi.registry import Registry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Sequence
 
     from pyphi.measures.distribution import DistanceResult
 
@@ -100,12 +103,11 @@ class CompositeMeasure(Protocol):
 
     def __call__(
         self,
-        forward: ArrayLike,
-        partitioned: ArrayLike,
-        selectivity: ArrayLike | None = None,
-        *,
-        state: object | None = None,
-    ) -> DistanceResult: ...
+        forward_repertoire: ArrayLike,
+        partitioned_forward_repertoire: ArrayLike,
+        selectivity_repertoire: ArrayLike,
+        state: Any = None,
+    ) -> Any: ...
 
 
 @runtime_checkable
@@ -145,9 +147,12 @@ def _required_params(func: Callable[..., object]) -> list[str]:
     ]
 
 
-def _all_params(func: Callable[..., object]) -> list[str]:
-    """Return the names of all of a function's parameters."""
-    return list(inspect.signature(func).parameters.keys())
+# The names of the parameters that PyPhi passes to a composite measure.
+COMPOSITE_PARAMETERS = (
+    "forward_repertoire",
+    "partitioned_forward_repertoire",
+    "selectivity_repertoire",
+)
 
 
 # These classifiers introspect ``func``'s signature, which is immutable, and
@@ -168,21 +173,12 @@ def satisfies_state_aware_measure(func: Callable[..., object]) -> bool:
 
 @functools.cache
 def satisfies_composite_measure(func: Callable[..., object]) -> bool:
-    """Return whether a function's first three parameters fit a composite measure.
+    """Return whether a function's required parameters are those of a composite measure.
 
-    The names must contain ``forward``, ``partitioned`` and ``selectivity``, in that
-    order. PyPhi calls composite measures with the full names
-    ``forward_repertoire``, ``partitioned_forward_repertoire`` and
+    They are ``forward_repertoire``, ``partitioned_forward_repertoire`` and
     ``selectivity_repertoire``.
     """
-    params = _all_params(func)
-    if len(params) < 3:
-        return False
-    return (
-        "forward" in params[0]
-        and "partitioned" in params[1]
-        and "selectivity" in params[2]
-    )
+    return _required_params(func) == list(COMPOSITE_PARAMETERS)
 
 
 @functools.cache
@@ -201,3 +197,89 @@ for _cache_name, _cached_fn in (
     ),
 ):
     _cache_registry.register(_FunctoolsCacheAdapter(_cache_name, _cached_fn))
+
+
+class MeasureRegistry(Registry[Any]):
+    """A registry for measures of one kind.
+
+    PyPhi's own are in :mod:`pyphi.measures.distribution` and
+    :mod:`pyphi.measures.ces`.
+
+    Parameters
+    ----------
+    desc : str
+        What the measures are, for error messages.
+    parameters : sequence of str, optional
+        The names of the parameters that every measure of this kind requires. By
+        default, functions are registered without a check.
+
+    Examples
+    --------
+    >>> registry = MeasureRegistry("distances", ("p", "q"))
+    >>> @registry.register("MAX_DIFFERENCE")
+    ... def max_difference(p, q):
+    ...     return max(abs(a - b) for a, b in zip(p, q))
+    >>> registry["MAX_DIFFERENCE"]([0.75, 0.25], [0.5, 0.5])
+    0.25
+    """
+
+    def __init__(self, desc: str, parameters: Sequence[str] | None = None) -> None:
+        super().__init__()
+        self.desc = desc
+        self._parameters = None if parameters is None else list(parameters)
+
+    def register(
+        self,
+        name: str,
+        asymmetric: bool = False,
+        applies_intrinsic_information_requirement: bool = False,
+        partition_measure: Callable[..., Any] | None = None,
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """Register the decorated function as a measure.
+
+        The arguments are stored as attributes of the function.
+
+        Parameters
+        ----------
+        name : str
+            The name to register the measure under.
+        asymmetric : bool, optional
+            Whether the measure depends on the order of the two things it compares.
+        applies_intrinsic_information_requirement : bool, optional
+            For a composite measure, whether φₛ computed with it is limited by the
+            intrinsic information of the system's specified state (Mayner et al.
+            2026, Eq. 23).
+        partition_measure : callable, optional
+            The composite measure that scores each partition when this one is
+            selected for the system. ``None`` uses this measure itself.
+
+        Returns
+        -------
+        callable
+            The decorator, which returns the function itself.
+
+        Raises
+        ------
+        TypeError
+            From the decorator, if the function's required parameters are not those
+            of this kind of measure.
+        """
+
+        def register_func(func: Callable[..., Any]) -> Callable[..., Any]:
+            required = _required_params(func)
+            if self._parameters not in (None, required):
+                raise TypeError(
+                    f"Cannot register {func!r} as {name!r}: the required parameters "
+                    f"of {self.desc} are {self._parameters}; got {required}."
+                )
+            measure: Any = func
+            measure.name = name
+            measure.asymmetric = asymmetric
+            measure.applies_intrinsic_information_requirement = (
+                applies_intrinsic_information_requirement
+            )
+            measure.partition_measure = partition_measure
+            self.store[name] = func
+            return func
+
+        return register_func

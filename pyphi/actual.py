@@ -71,6 +71,7 @@ from .serializable import Serializable
 from .substrate import Substrate
 from .substrate import _coerce_state_to_indices
 from .substrate import _StateIndices
+from .system import _RENAMED_ATTRIBUTES
 from .system import System
 
 if TYPE_CHECKING:
@@ -438,9 +439,8 @@ class TransitionSystem(Serializable):
         return len(self.unit_indices)
 
     def __str__(self) -> str:
-        labels = self.unit_labels.coerce_to_labels(self.unit_indices)
-        joined = ", ".join(str(label) for label in labels)
-        return f"TransitionSystem({self.direction}, {joined})"
+        units = fmt.fmt_units(self.unit_indices, self.unit_labels)
+        return f"TransitionSystem({self.direction}, {units})"
 
     def __getattr__(self, name: str) -> Any:
         """Read an attribute of the underlying system.
@@ -450,13 +450,7 @@ class TransitionSystem(Serializable):
         """
         if name in _DELEGATED_TO_SYSTEM:
             return getattr(self._underlying_system, name)
-        from pyphi.system import _RENAMED_ATTRIBUTES
-
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        new = _RENAMED_ATTRIBUTES.get(name)
-        if new is not None and hasattr(self, new):
-            message += f". PyPhi 2.0 renamed it `{new}`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, _RENAMED_ATTRIBUTES)
 
     def sia(self, **kw: Any) -> Any:
         """Not defined here; use :func:`pyphi.actual.sia` instead.
@@ -670,7 +664,7 @@ class Transition(Serializable):
     >>> gates = ("OR", "AND")
     >>> transition = pyphi.actual.Transition(substrate, (1, 0), (1, 0), gates, gates)
     >>> transition
-    Transition([OR,AND] ━━▶ [OR,AND])
+    Transition(OR,AND ━━▶ OR,AND)
     >>> round(transition.effect_ratio(("OR",), ("OR",)), 3)
     0.415
     >>> link = transition.find_actual_cause(gates)
@@ -751,7 +745,9 @@ class Transition(Serializable):
         return len(self) > 0
 
     def __repr__(self) -> str:
-        return fmt.fmt_transition(self)
+        cause = fmt.fmt_units(self.cause_indices, self.unit_labels)
+        effect = fmt.fmt_units(self.effect_indices, self.unit_labels)
+        return f"Transition({cause} ━━▶ {effect})"
 
     def __str__(self) -> str:
         return repr(self)
@@ -812,10 +808,7 @@ class Transition(Serializable):
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name == "apply_cut":
-            message += ". PyPhi 2.0 renamed it `apply_partition`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, {"apply_cut": "apply_partition"})
 
     def apply_partition(self, partition: DirectedBipartition) -> "Transition":
         """A copy of this transition with a partition applied.
@@ -947,20 +940,20 @@ class Transition(Serializable):
         """Normalize and check both domains for a distribution or a single state."""
         direction = validate._coerce_direction(direction)
         mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
-        mechanisms, purviews = direction.order(self.cause_indices, self.effect_indices)
-        if not set(purview).issubset(purviews):
+        if not set(purview).issubset(self.purview_indices(direction)):
             raise ValueError(
-                f"{fmt.fmt_mechanism(purview, self.unit_labels)} is not a "
-                f"{direction} purview in {self}"
+                f"{fmt.fmt_units(purview, self.unit_labels)} is not one of the "
+                f"{direction} purviews in {self}"
             )
-
-        if not set(mechanism).issubset(mechanisms):
-            raise ValueError(
-                f"{fmt.fmt_mechanism(mechanism, self.unit_labels)} is not a "
-                f"{direction} mechanism in {self}"
-            )
-
+        self._check_mechanism(direction, mechanism)
         return direction, mechanism, purview
+
+    def _check_mechanism(self, direction, mechanism):
+        if not set(mechanism).issubset(self.mechanism_indices(direction)):
+            raise ValueError(
+                f"{fmt.fmt_units(mechanism, self.unit_labels)} is not one of the "
+                f"{direction} mechanisms in {self}"
+            )
 
     def state_probability(
         self,
@@ -1331,8 +1324,9 @@ class Transition(Serializable):
         """The candidate purviews in the search for an actual cause or effect.
 
         A purview is left out if its connections with the mechanism fall into separate
-        groups. Then α is zero, or a purview unit has no connection with the mechanism
-        and α is at least as large without it.
+        groups, because α is then zero. Without ``purviews``, one with a unit that has no
+        connection with the mechanism is left out too. Its α is no larger than without
+        this unit, and the smaller purview is then the cause or effect.
 
         Parameters
         ----------
@@ -1349,6 +1343,12 @@ class Transition(Serializable):
         -------
         list[tuple[int, ...]]
             The candidates, ordered by size and then by unit indices.
+
+        Raises
+        ------
+        ValueError
+            If the mechanism is not on its side of the transition (see
+            :class:`Transition`).
         """
         direction = validate._coerce_direction(direction)
         mechanism, purviews = self._link_inputs(mechanism, purviews)
@@ -1357,6 +1357,7 @@ class Transition(Serializable):
     def _potential_purviews(self, direction, mechanism, purviews):
         from .core import repertoire_algebra
 
+        self._check_mechanism(direction, mechanism)
         return repertoire_algebra.potential_purviews(
             self.system[direction]._underlying_system,
             direction,
@@ -1393,6 +1394,12 @@ class Transition(Serializable):
             all, and ``purview`` is the first by unit index, which gives it no
             causal priority. When the mechanism has no actual cause or effect, the
             link is false and its ``purview`` is ``None``.
+
+        Raises
+        ------
+        ValueError
+            If the mechanism is not on its side of the transition (see
+            :class:`Transition`).
         """
         direction = validate._coerce_direction(direction)
         mechanism, purviews = self._link_inputs(mechanism, purviews)
@@ -1590,23 +1597,16 @@ def account(
     EFFECT (1,) (1,) 0.415
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
+    seen: Seen = {}
     return _active_ac_formalism().evaluate_account(
         transition,
         direction,
-        mechanisms=mechanisms,
-        purviews=purviews,
+        mechanisms=unit_groups(transition._coerce_units, mechanisms, seen),
+        purviews=unit_groups(transition._coerce_units, purviews, seen),
         allow_neg=allow_neg,
-        **_run_options(parallel, progress),
+        parallel=parallel,
+        progress=progress,
     )
-
-
-def _run_options(parallel, progress):
-    """The ``parallel`` and ``progress`` options that were given."""
-    return {
-        name: value
-        for name, value in (("parallel", parallel), ("progress", progress))
-        if value is not None
-    }
 
 
 def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progress=None):
@@ -1642,7 +1642,7 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
     return _active_ac_formalism().evaluate_system(
-        transition, direction, **_run_options(parallel, progress)
+        transition, direction, parallel=parallel, progress=progress
     )
 
 
@@ -1875,33 +1875,26 @@ def true_ces(system, previous_state, next_state):
 
     Returns
     -------
-    tuple[CausalLink, ...] or None
+    tuple[CausalLink, ...]
         The actual cause of each event, followed by the actual effect of each
-        event. ``None`` if there are no events.
+        event.
 
     Raises
     ------
     pyphi.exceptions.TransitionUnreachableError
         If one of the states is impossible given the state before it.
     """
-    substrate = system.substrate
-    nodes = system.unit_indices
-    state = system.state
-
-    _events = events(substrate, previous_state, state, next_state, subset=nodes)
-
-    if not _events:
-        log.info("Finished calculating, no echo events.")
-        return None
-
-    result = tuple(
-        [event.actual_cause for event in _events]
-        + [event.actual_effect for event in _events]
+    found = events(
+        system.substrate,
+        previous_state,
+        system.state,
+        next_state,
+        subset=system.unit_indices,
     )
-    log.info("Finished calculating true events.")
-    log.debug("RESULT: \n%s", result)
-
-    return result
+    return tuple(
+        [event.actual_cause for event in found]
+        + [event.actual_effect for event in found]
+    )
 
 
 def _complex_units(substrate, current_state, subset, maximal_complex):

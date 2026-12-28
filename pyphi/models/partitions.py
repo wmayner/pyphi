@@ -211,7 +211,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
         indices = list(self.indices)
         n = (max(indices) + 1) if indices else 0
         matrix = self.cut_matrix(n)
-        labels = [str(fmt.fmt_units((i,), self.unit_labels)) for i in indices]
+        labels = [fmt.fmt_units((i,), self.unit_labels) for i in indices]
         sub = matrix[np.ix_(indices, indices)] if indices else matrix
         return pd.DataFrame(sub, index=pd.Index(labels), columns=pd.Index(labels))
 
@@ -547,7 +547,7 @@ class NullCut(Displayable, _PartitionBase):
         return 0
 
     def _concise(self) -> str:
-        return f"NullCut({self.indices})"
+        return f"NullCut({fmt.fmt_units(self.indices, self.unit_labels)})"
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         return _partition_description(self, self._concise())
@@ -670,7 +670,12 @@ class DirectedBipartition(Displayable, _PartitionBase):
         return 2
 
     def _concise(self) -> str:
-        return fmt.fmt_partition_arrow(self, direction=self.direction)
+        # The arrow points the way that the connections it cuts run.
+        return (
+            f"{type(self).__name__} ({self.direction.name.lower()}) "
+            f"{fmt.fmt_units(self.from_units, self.unit_labels)} ━━/ /━━▶ "
+            f"{fmt.fmt_units(self.to_units, self.unit_labels)}"
+        )
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         return _partition_description(self, self._concise())
@@ -1098,19 +1103,10 @@ class DirectedSetPartition(EdgeCut):
                 f"{self.num_parts} parts ({len(self.unit_indices)} units); "
                 f"cut {self._severed()}"
             )
-        if self.unit_labels is not None:
-            parts = map(self.unit_labels.coerce_to_labels, self.parts)
-        else:
-            parts = (str(list(part)) for part in self.parts)
         # The blocks alone do not identify a directed partition: the parts'
         # directions decide which connections between them are severed.
-        return (
-            f"{self.num_parts} parts: "
-            + "{"
-            + ",".join("".join(str(x) for x in part) for part in parts)
-            + "}; cut "
-            + self._severed()
-        )
+        parts = fmt.fmt_groups(self.parts, self.unit_labels)
+        return f"{self.num_parts} parts: {parts}; cut {self._severed()}"
 
     def relabel(
         self,
@@ -1173,8 +1169,8 @@ class Part:
         return (self.mechanism == other.mechanism) and (self.purview == other.purview)
 
     def __repr__(self) -> str:
-        m = fmt.fmt_units(self.mechanism, unit_labels=self.unit_labels)
-        p = fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
+        m = fmt.fmt_units(self.mechanism, self.unit_labels)
+        p = fmt.fmt_units(self.purview, self.unit_labels)
         return f"Part({m}/{p})"
 
 
@@ -1188,8 +1184,8 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     Indexing and iteration give the parts.
 
     In text, each part is shown as its mechanism units, a slash and its purview
-    units. For example, ``A,C/B × B/A,C`` leaves A and C connected only to B, and
-    B only to A and C.
+    units. For example, ``AC/B × B/AC`` leaves A and C connected only to B, and B
+    only to A and C.
 
     Parameters
     ----------

@@ -9,7 +9,6 @@ import pandas as pd
 import pytest
 
 from pyphi import examples
-from pyphi import serialize
 from pyphi.campaign import Campaign
 from pyphi.campaign import prepare_ces
 from pyphi.campaign import prepare_map
@@ -288,7 +287,7 @@ def test_bottleneck_first_reduces_evaluations_and_matches_sequential():
         ]
 
 
-# ---- Worker pre-execution setup error (task_digest=None) ----
+# ---- Errors before a task's computation starts ----
 
 
 def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_path):
@@ -306,9 +305,6 @@ def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_pa
         outputs_dir=camp.directory / "outputs",
     )
     assert rc == 1
-    out = serialize.load(camp.directory / "outputs" / "task-0000.json.gz")
-    assert out.metrics["task_digest"] is None
-
     # status() and sync() must NOT crash; they must classify task 0 as failed.
     st = camp.status()
     assert st.failed == (0,)

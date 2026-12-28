@@ -8,6 +8,7 @@ user registers after import can be selected.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import MISSING
 from dataclasses import fields
 
@@ -21,6 +22,8 @@ from pyphi.conf import InfrastructureConfig
 from pyphi.conf import config
 from pyphi.conf._field_routing import FIELD_TO_LAYER
 from pyphi.conf._field_routing import UnregisteredValueError
+from pyphi.conf.registered import REGISTRIES
+from pyphi.registry import _Registry
 
 # (option path as written to ``config[...]``, a value nothing is registered
 # under). Sequence-valued options are tried with the unregistered name in
@@ -332,3 +335,24 @@ class TestARegisteredEntryCanBeSelected:
         ``validate_config``."""
         with config.override(relation_computation="BOGUS", validate_config=False):
             assert config.formalism.iit.relation_computation == "BOGUS"
+
+
+@pytest.mark.parametrize("section", ["iit", "actual_causation"])
+def test_the_table_of_registries_lists_every_option_that_names_an_entry(section):
+    registries = [
+        value
+        for name, module in list(sys.modules.items())
+        if name.startswith("pyphi.")
+        for value in vars(module).values()
+        if isinstance(value, _Registry)
+    ]
+    options = getattr(config.formalism, section)
+    naming_an_entry = set()
+    for field in fields(options):
+        value = getattr(options, field.name)
+        names = (value,) if isinstance(value, str) else value
+        if isinstance(names, tuple) and any(
+            name in registry for name in names for registry in registries
+        ):
+            naming_an_entry.add(field.name)
+    assert naming_an_entry == set(REGISTRIES[section])

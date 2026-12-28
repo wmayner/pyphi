@@ -1,0 +1,1 @@
+`pyphi.JointTPM` accepts only an array of the shape that it describes, `(*alphabet_sizes, n_units, max(alphabet_sizes))`. A state-by-unit table of three units was taken for one of two units, and a two-dimensional table failed when it was displayed. `pyphi.Substrate(tpm).joint_tpm()` accepts every form.

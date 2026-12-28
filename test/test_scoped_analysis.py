@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 
 import pyphi
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
-from pyphi.campaign.scope import enumerate_scoped_mechanisms
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.relations import AnalyticalRelations
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
+from pyphi.scope import enumerate_scoped_mechanisms
 from test.example_substrates import noisy_copy_ring
 from test.example_substrates import noisy_copy_substrate
 
@@ -258,7 +258,8 @@ class TestScopedAnalyzeAPI:
     def test_explicit_purviews_skip_unrequested_subsets(self):
         sub, _ = noisy_copy_ring(5)
         # Only (0, 1, 4) is reachable from 0. Check repetitions, the empty
-        # set and a purview outside the neighborhood in both directions.
+        # set and a purview outside the neighborhood in both directions. The
+        # limits are far below the 31 subsets in each direction.
         nearby = (0, 1, 4)
         axis = AxisScope(explicit=(nearby, (1, 0, 4), (), (2,)))
         scope = CESScope(
@@ -268,11 +269,11 @@ class TestScopedAnalyzeAPI:
         )
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
             estimate = pyphi.estimate_analysis(
-                sub, scope=scope, compute="distinctions", limit=4
+                sub, scope=scope, compute="distinctions", limit=6
             )
             assert not estimate.walk_capped
             assert estimate.purview_evaluations == 2
-            plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=3)
+            plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=5)
             assert plan[(0,)].max_repertoire_cells == 8
             assert plan[(0,)].units == estimate.distinction_units
 

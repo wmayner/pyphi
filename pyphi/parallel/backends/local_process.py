@@ -39,7 +39,9 @@ from ._common import PreparedFoldStream
 from ._common import _make_worker_fn
 from ._common import _process_chunk
 from ._common import _process_chunk_fold
+from ._common import _result_with_warnings
 from ._common import _run_worker  # noqa: F401
+from ._common import _with_warnings
 from ._common import cancel_futures
 from ._common import collect_chunk_futures
 from ._common import prepare_fold_stream
@@ -54,7 +56,7 @@ def _process_with_budget(share: int | None, *args: Any) -> Any:
     """Evaluate a chunk, with ``share`` as the memory limit of the worker's caches."""
     token = cache_utils._worker_share.set(share)
     try:
-        return _process_chunk(*args)
+        return _with_warnings(_process_chunk, *args)
     finally:
         cache_utils._worker_share.reset(token)
 
@@ -63,7 +65,7 @@ def _process_fold_with_budget(share: int | None, *args: Any) -> Any:
     """Evaluate a chunk of a fold, with ``share`` as the memory limit of the caches."""
     token = cache_utils._worker_share.set(share)
     try:
-        return _process_chunk_fold(*args)
+        return _with_warnings(_process_chunk_fold, *args)
     finally:
         cache_utils._worker_share.reset(token)
 
@@ -293,6 +295,7 @@ class LocalMapReduce:
                 shortcircuit=self._shortcircuit,
                 total=self.total,
                 progress_bar=self.progress_bar,
+                result_fn=_result_with_warnings,
             )
             self.done = True
             return self.result
@@ -336,6 +339,7 @@ class LocalMapReduce:
             as_completed_fn=as_completed,
             cancel_fn=cancel_futures,
             progress_bar=self.progress_bar,
+            result_fn=_result_with_warnings,
         )
 
         # Final reduction - apply user's reduce function
@@ -349,7 +353,8 @@ class LocalProcessScheduler:
 
     ``pyphi.config.parallel_backend = "local"`` selects it. The processes are
     used again for later computations. They receive the current settings with
-    each chunk of items. Each has its own caches.
+    each chunk of items. Each has its own caches. Their warnings are given in
+    the calling process.
     """
 
     @property

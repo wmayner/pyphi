@@ -1,0 +1,1 @@
+`provenance.save_json`, `save_npz` and `save_dataframe` now also work on file systems without hard links, such as FAT drives and some network drives. They raised an error there, after the experiment had already run, and saved nothing.

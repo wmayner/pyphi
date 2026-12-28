@@ -63,7 +63,7 @@ def test_conceptual_info(s):
     # IIT 3.0 conceptual information (Oizumi et al. 2014, Eq. 10) under the
     # complete IIT 3.0 preset.
     with IIT_3_CONFIG:
-        assert iit3.conceptual_info(s) == pytest.approx(2.812499, abs=1e-6)
+        assert iit3.conceptual_info(s) == pytest.approx(2.8125)
 
 
 def test_sia_empty_system(s_empty):

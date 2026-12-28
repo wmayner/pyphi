@@ -7,6 +7,7 @@ from pyphi import examples
 from pyphi.campaign import prepare
 from pyphi.campaign.runner import run_task
 from pyphi.serialize import load
+from test.campaign.helpers import load_output
 
 AXES = {"states": "all", "subsets": "full", "formalisms": ["IIT_4_0_2026"]}
 
@@ -25,7 +26,7 @@ def test_run_task_writes_output(campaign_dir):
         outputs_dir=campaign_dir / "outputs",
     )
     assert rc == 0
-    out = load(campaign_dir / "outputs" / "task-0000.json.gz")
+    out = load_output(campaign_dir, 0)
     task = load(campaign_dir / "tasks" / "task-0000.json.gz")
     assert out.task_id == 0
     assert len(out.entries) == len(task.cells)
@@ -51,7 +52,7 @@ def test_runner_cli_via_subprocess(campaign_dir):
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
-    assert (campaign_dir / "outputs" / "task-0001.json.gz").exists()
+    assert load_output(campaign_dir, 1).task_id == 1
 
 
 def _exploding(system):
@@ -77,21 +78,9 @@ def test_error_cell_recorded_and_exit_nonzero(tmp_path):
         outputs_dir=directory / "outputs",
     )
     assert rc == 1
-    out = load(directory / "outputs" / "task-0000.json.gz")
+    out = load_output(directory, 0)
     assert [e.status for e in out.entries] == ["error", "error"]
     assert "deliberate test failure" in out.entries[0].traceback
-
-
-def test_rerun_renames_previous_attempt(campaign_dir):
-    task_path = campaign_dir / "tasks" / "task-0000.json.gz"
-    kwargs = {
-        "substrates_dir": campaign_dir / "substrates",
-        "outputs_dir": campaign_dir / "outputs",
-    }
-    run_task(task_path, **kwargs)
-    run_task(task_path, **kwargs)
-    assert (campaign_dir / "outputs" / "task-0000.json.gz").exists()
-    assert (campaign_dir / "outputs" / "task-0000.attempt-1.json.gz").exists()
 
 
 def test_config_overrides_recorded_in_task(tmp_path):

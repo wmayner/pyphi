@@ -11,6 +11,7 @@ from pyphi.campaign import status
 from pyphi.campaign import sync
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
+from test.campaign.helpers import output_path
 
 AXES = {
     "states": "all",
@@ -76,7 +77,7 @@ def test_missing_output_is_pending_and_resubmittable(tmp_path):
     directory = tmp_path / "camp"
     prepare(examples.basic_substrate(), **AXES, directory=directory, jobs=2)
     _run_all_tasks(directory)
-    (directory / "outputs" / "task-0001.json.gz").unlink()
+    output_path(directory, 1).unlink()
     st = sync(directory)
     assert st.pending == (1,)
     assert (directory / "remaining.txt").read_text() == (

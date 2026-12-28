@@ -835,11 +835,7 @@ class TestEvaluateSystems:
         assert [memo[s] for s in systems] == reference
 
     def test_thread_backend_matches_sequential_and_restores_config(self):
-        """On the thread backend, workers share the parent's live config, so
-        the sequential-inner-sia override must be a single parent-side scope
-        (concurrent per-worker override enter/exit pairs interleave on the
-        shared global and can leave it corrupted after the dispatch).
-        """
+        """Threads share the settings of the process, which must not change."""
         from pyphi.macro.search import _evaluate_systems
 
         systems = self._min_systems()

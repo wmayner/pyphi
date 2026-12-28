@@ -191,6 +191,7 @@ class SweepTask:
     """
 
     task_id: int
+    pyphi_version: str
     compute: str | None
     compute_ref: str | None
     config_overrides: dict[str, Any]
@@ -217,6 +218,7 @@ class MapTask:
     """A task that calls the function of a map campaign on some of the items."""
 
     task_id: int
+    pyphi_version: str
     fn_ref: str
     config_overrides: dict[str, Any]
     item_indices: tuple[int, ...]
@@ -230,6 +232,7 @@ class CESShardTask:
     """A task that does part of the distinction search for one cell."""
 
     task_id: int
+    pyphi_version: str
     substrate_label: str | int
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
@@ -246,6 +249,7 @@ class SIAShardTask:
     """A task that does all or part of the system search for one cell."""
 
     task_id: int
+    pyphi_version: str
     substrate_label: str | int
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
@@ -286,9 +290,26 @@ class CampaignTaskOutput:
     """
 
     task_id: int
-    pyphi_version: str
     entries: tuple[CellOutput, ...]
     metrics: dict[str, Any] | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        """Whether no part of the task had an error."""
+        return all(entry.status != "error" for entry in self.entries)
+
+    @classmethod
+    def from_error(cls, task_id: int, reason: str) -> CampaignTaskOutput:
+        """Return the output of a task that failed as a whole.
+
+        Parameters
+        ----------
+        task_id : int
+            The number of the task.
+        reason : str
+            What went wrong. It takes the place of a traceback.
+        """
+        return cls(task_id, (CellOutput("error", traceback=reason),))
 
 
 class MissingResult(Enum):
@@ -306,7 +327,7 @@ None."""
 
 # ---- versioned manifest structs (msgspec) ----
 
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 3
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
@@ -432,15 +453,13 @@ class CampaignStatus(Displayable, ToPandasMixin):
         The tasks that have been completed. A cell that was skipped because its
         state is unreachable counts as completed.
     failed : tuple of int
-        The tasks with an error in at least one cell or item, or an output file
-        that can't be read.
+        The tasks with an error in at least one cell or item. This includes
+        tasks whose output file is damaged or doesn't belong to the campaign,
+        for example because the task ran with other inputs.
     pending : tuple of int
-        The tasks without an output.
+        The tasks without a complete output.
     total_units : float
         The estimated cost of all the tasks together, in work units.
-    incoming : tuple of int
-        The tasks whose outputs HTCondor has returned but that
-        :meth:`.Campaign.sync` has not taken in yet.
     """
 
     directory: str
@@ -450,7 +469,6 @@ class CampaignStatus(Displayable, ToPandasMixin):
     failed: tuple[int, ...]
     pending: tuple[int, ...]
     total_units: float
-    incoming: tuple[int, ...] = ()
 
     @property
     def complete(self) -> bool:
@@ -465,7 +483,6 @@ class CampaignStatus(Displayable, ToPandasMixin):
             "done": len(self.done),
             "failed": len(self.failed),
             "pending": len(self.pending),
-            "incoming": len(self.incoming),
             "total_units": self.total_units,
         }
 
@@ -477,10 +494,8 @@ class CampaignStatus(Displayable, ToPandasMixin):
             Row("Done", str(len(self.done))),
             Row("Failed", str(len(self.failed))),
             Row("Pending", str(len(self.pending))),
+            Row("Total work units", f"{self.total_units:.3g}"),
         ]
-        if self.incoming:
-            rows.append(Row("Incoming (unsynced)", str(len(self.incoming))))
-        rows.append(Row("Total work units", f"{self.total_units:.3g}"))
         return Description(
             title="CampaignStatus",
             subtitle=f"{len(self.done)}/{self.n_tasks} tasks done",
@@ -511,8 +526,8 @@ class ScopeReport(Displayable, ToPandasMixin):
     mechanisms_possible : int
         All the mechanisms of the system, 2ⁿ − 1 for *n* units.
     missing_groups : tuple of str
-        The work that was not completed. Empty unless the collection was
-        partial.
+        What was not completed: ``"mechanism:(0, 1)"`` for the mechanism of units
+        0 and 1, and ``"sia"`` for φₛ. Empty unless the collection was partial.
     sum_phi_r_lower : float or None
         A lower bound on Σφ_r of the full structure in the same specified state.
         None if what was computed doesn't establish one.
@@ -604,7 +619,7 @@ class ScopeReport(Displayable, ToPandasMixin):
 
 @dataclass(frozen=True)
 class TaskError(Displayable, ToPandasMixin):
-    """The error that stopped one cell or item of a task.
+    """The error that stopped a task, or one cell or item of it.
 
     Returned by :meth:`.Campaign.errors`.
 
@@ -613,11 +628,13 @@ class TaskError(Displayable, ToPandasMixin):
     task_id : int
         The number of the task.
     entry_index : int
-        The position of the cell or item within the task.
+        The position of the cell or item within the task. It is 0 if the whole
+        task failed.
     kind : str
         The kind of task.
     traceback : str
-        The full traceback, as text.
+        The full traceback, as text. If an output file can't be used, a
+        sentence says why.
     """
 
     task_id: int

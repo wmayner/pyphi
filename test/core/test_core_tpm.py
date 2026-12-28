@@ -23,6 +23,5 @@ def test_joint_tpm_is_a_tpm() -> None:
     from pyphi.core.tpm import TPM
     from pyphi.core.tpm.joint import JointTPM
 
-    arr = np.array([[0.5, 0.5], [0.7, 0.3]])
-    tpm = JointTPM(arr)
+    tpm = JointTPM(np.array([[[0.5, 0.5]], [[0.7, 0.3]]]))
     assert isinstance(tpm, TPM)

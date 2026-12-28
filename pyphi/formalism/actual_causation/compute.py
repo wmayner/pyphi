@@ -164,8 +164,7 @@ def probability_distance(
     Returns
     -------
     float
-        The value, rounded to ``config.numerics.precision`` decimal places. It is
-        negative if ``p`` is the smaller one.
+        The value. It is negative if ``p`` is the smaller one.
 
     Raises
     ------
@@ -217,7 +216,7 @@ def probability_distance(
         )
     else:
         dist = measure_func(float(p), float(q))
-    return round(dist, config.numerics.precision)
+    return float(dist)
 
 
 def account_distance(A1, A2):
@@ -297,15 +296,20 @@ def _find_mip(
     AcRepertoireIrreducibilityAnalysis
         The analysis for the minimum information partition.
     """
-    if not purview:
+
+    def null(reason, partition=None):
         return _null_ac_ria(
             transition.mechanism_state(direction),
             direction,
             mechanism,
             purview,
-            reasons=[NullResultReason.EMPTY_PURVIEW],
+            partition,
+            reasons=[reason],
             unit_labels=transition.unit_labels,
         )
+
+    if not purview:
+        return null(NullResultReason.EMPTY_PURVIEW)
 
     probability = _probability.for_ratio(
         transition.probability, direction, mechanism, purview
@@ -328,15 +332,7 @@ def _find_mip(
                 signed=allow_neg,
             )
             if not allow_neg and (numerics.eq(alpha, 0) or alpha < 0):
-                yield _null_ac_ria(
-                    transition.mechanism_state(direction),
-                    direction,
-                    mechanism,
-                    purview,
-                    partition,
-                    reasons=[NullResultReason.REDUCIBLE_OVER_PARTITION],
-                    unit_labels=transition.unit_labels,
-                )
+                yield null(NullResultReason.REDUCIBLE_OVER_PARTITION, partition)
                 return
             yield AcRepertoireIrreducibilityAnalysis(
                 state=transition.mechanism_state(direction),
@@ -354,9 +350,10 @@ def _find_mip(
         candidates(), resolve_ties.resolve_ac_partition_tie
     )
     if outcome is None:
-        return None
+        return null(NullResultReason.NO_PARTITIONS)
     winner = outcome.resolved
-    if winner is not None and len(outcome.tied_set) > 1:
+    assert winner is not None, "AC partition cascade returned no winner"
+    if len(outcome.tied_set) > 1:
         winner.set_partition_ties(outcome.tied_set)
     return winner
 
@@ -435,9 +432,7 @@ def _find_causal_link(
         )
         for purview in purviews
     )
-    valid_ria = (
-        ria for ria in all_ria if ria is not None and _keep_alpha(ria.alpha, allow_neg)
-    )
+    valid_ria = (ria for ria in all_ria if _keep_alpha(ria.alpha, allow_neg))
     outcome = resolve_ties._resolve_ac_search(
         valid_ria, resolve_ties.resolve_ac_causal_link_tie
     )
@@ -554,7 +549,7 @@ def _evaluate_partition(
     alpha = account_distance(unpartitioned_account, partitioned_account)
 
     return AcSystemIrreducibilityAnalysis(
-        alpha=numerics.round_to_precision(alpha),
+        alpha=alpha,
         direction=direction,
         account=unpartitioned_account,
         partitioned_account=partitioned_account,

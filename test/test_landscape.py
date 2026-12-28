@@ -2,7 +2,6 @@
 
 import itertools
 import math
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -21,7 +20,6 @@ from pyphi.landscape import perturb
 from pyphi.landscape import weight_axis
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
-from pyphi.warnings import PyPhiWarning
 from test.conftest import skip_if_no_emd_backend
 
 # The IIT 4.0 (2023) Fig. 1A substrate, with the A→B weight as the parameter
@@ -275,47 +273,6 @@ def test_landscape_partition_column_matches_the_sia_frame():
         section = landscape_section(lambda _theta: substrate, (0, 1, 1), [0.0])
         sia = pyphi.analyze(substrate, (0, 1, 1), compute="sia")
     assert section.df["partition"].iloc[0] == sia.to_pandas()["partition"].iloc[0]
-
-
-def _rc_part_id(partition):
-    """The partition string release candidates 1-3 wrote."""
-    if partition is None or getattr(partition, "is_null", False):
-        return "NullCut"
-    set_partition = getattr(partition, "set_partition", None)
-    if set_partition is not None:
-        parts = str(sorted(sorted(part) for part in set_partition))
-    else:
-        parts = type(partition).__name__
-    return f"{parts}|{sorted(partition.removed_edges())}"
-
-
-@pytest.mark.parametrize(
-    ("formalism", "subset", "state"),
-    [
-        ("IIT_4_0_2026", None, (0, 1, 1)),
-        ("IIT_4_0_2026", (0, 2), (1, 0, 0)),
-        pytest.param("IIT_3_0", None, (1, 0, 0), marks=skip_if_no_emd_backend),
-    ],
-)
-@pytest.mark.usefixtures("parquet")
-def test_a_section_saved_by_a_release_candidate_loads_with_current_partitions(
-    tmp_path, formalism, subset, state
-):
-    """rc1-rc3 wrote '[[0, 1], [2]]|[(2, 0), (2, 1)]'; loading gives the string
-    SystemIrreducibilityAnalysis.to_pandas() writes."""
-    from dataclasses import replace
-
-    substrate = examples.iit4_2023_fig1a_substrate()
-    with pyphi.config.override(**pyphi.conf.presets.by_name[formalism]):
-        section = landscape_section(
-            lambda _theta: substrate, state, [0.0, 1.0], subset=subset
-        )
-    old = section.df.copy()
-    old["partition"] = [_rc_part_id(sia.partition) for sia in section.sias]
-    assert (old["partition"] != section.df["partition"]).all()
-    path = tmp_path / "section.json"
-    pyphi.save(replace(section, df=old), path)
-    pd.testing.assert_frame_equal(pyphi.load(path).df, section.df)
 
 
 @pytest.mark.parametrize(
@@ -632,41 +589,32 @@ def test_perturb_under_iit3_rejects_a_quantity_iit3_lacks(axis):
 
 
 @skip_if_no_emd_backend
-def test_perturb_under_iit3_warns_when_rounding_hides_the_derivative(axis):
-    """Φ is rounded to 6 decimals under IIT 3.0. At θ = 0.6 the derivative
-    is about −0.1147; a step of 1e-3 resolves it, the default step resolves
-    it only to 0.005, and a step of 1e-6 gives exactly 0."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        resolved = perturb(axis, STATE, 0.6, h=1e-3, quantity="phi", formalism="IIT_3_0")
-    assert resolved.derivative == pytest.approx(-0.1147, abs=1e-3)
-    with pytest.warns(PyPhiWarning, match="rounded to 6 decimal places"):
-        coarse = perturb(axis, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
-    assert coarse.derivative == pytest.approx(-0.115, abs=0.0051)
-    with pytest.warns(PyPhiWarning, match="use a larger h"):
-        flat = perturb(axis, STATE, 0.6, h=1e-6, quantity="phi", formalism="IIT_3_0")
-    assert flat.derivative == 0.0
+@pytest.mark.parametrize("h", [1e-3, 1e-4, 1e-6])
+def test_perturb_under_iit3_does_not_depend_on_the_step(axis, h):
+    """Φ is a smooth function of θ at 0.6, also at steps far below 10⁻⁶.
+
+    The comparison precision of the ``iit3`` preset, 6 decimal places, decides
+    which values tie. It does not limit the values themselves.
+    """
+    result = perturb(axis, STATE, 0.6, h=h, quantity="phi", formalism="IIT_3_0")
+    assert result.derivative == pytest.approx(-0.1145895, rel=1e-4)
 
 
 @skip_if_no_emd_backend
-def test_perturb_under_iit3_is_silent_where_phi_is_exactly_zero():
+def test_perturb_under_iit3_of_a_reducible_system_is_zero():
     """Unit C has no output to A or B, so the system is reducible at every
     θ: Φ is exactly 0, and so is its derivative."""
     weights = np.array([[0.2, 0.7, 0.3], [0.7, 0.2, 0.3], [0.0, 0.0, 0.2]])
     builder = weight_axis([ising.probability] * 3, weights, (0, 1), temperature=0.25)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        result = perturb(builder, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
+    result = perturb(builder, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
     assert result.value == 0.0
     assert result.derivative == 0.0
 
 
-def test_perturb_under_iit4_does_not_warn_at_a_small_step(axis):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        with pyphi.config.override(**pyphi.iit4_2026):
-            small = perturb(axis, STATE, 0.6, h=1e-7)
-            default = perturb(axis, STATE, 0.6)
+def test_perturb_under_iit4_does_not_depend_on_the_step(axis):
+    with pyphi.config.override(**pyphi.iit4_2026):
+        small = perturb(axis, STATE, 0.6, h=1e-7)
+        default = perturb(axis, STATE, 0.6)
     assert small.derivative == pytest.approx(default.derivative, rel=1e-5)
 
 

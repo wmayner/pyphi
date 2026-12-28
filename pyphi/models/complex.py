@@ -20,6 +20,7 @@ from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
 
 from . import cmp
+from . import fmt
 from .pandas import ToPandasMixin
 from .pandas import records_to_frame
 
@@ -194,6 +195,11 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
 
         return _sia_unit_indices(self.sia) or ()
 
+    def _units(self) -> str:
+        """The micro units that make up the complex, as text."""
+        labels = getattr(self.substrate, "unit_labels", None)
+        return fmt.fmt_units(self.unit_indices, labels)
+
     @property
     # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
     def phi(self) -> Any:  # pyright: ignore[reportIncompatibleVariableOverride]
@@ -309,7 +315,7 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         phi_label = system_phi_label(getattr(self.sia, "config", None), self.sia)
         rows = [
             Row(phi_label, self.phi),
-            Row("Units", str(self.unit_indices)),
+            Row("Units", self._units()),
             Row("Maximal complex", self.is_maximal),
             Row("Excluded candidates", len(self.excluded) - num_gated),
         ]
@@ -326,16 +332,10 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
             title=cls,
             sections=(Section(rows=tuple(rows)),),
             compact=(
-                f"{cls}({self.unit_indices}, {phi_label}={format_value(self.phi)},"
+                f"{cls}({self._units()}, {phi_label}={format_value(self.phi)},"
                 f" is_maximal={self.is_maximal})"
             ),
         )
-
-
-def _format_clique_units(clique: tuple[ExcludedCandidate, ...]) -> str:
-    return ", ".join(
-        "{" + ",".join(map(str, cand.unit_indices)) + "}" for cand in clique
-    )
 
 
 def _format_clique_phi(clique: tuple[ExcludedCandidate, ...]) -> str:
@@ -456,7 +456,7 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
                             self,
                             lambda c: (
                                 format_value(c.phi),
-                                str(c.unit_indices),
+                                c._units(),
                                 str(len(c.excluded)),
                             ),
                             total=len(self),
@@ -465,6 +465,8 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
                 )
             )
         if self.ties:
+            # The candidates of a clique record no labels.
+            labels = getattr(self[0].substrate, "unit_labels", None) if self else None
             sections.append(
                 Section(
                     label="Tied cliques (failed exclusion)",
@@ -474,7 +476,9 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
                             self.ties,
                             lambda clique: (
                                 _format_clique_phi(clique),
-                                _format_clique_units(clique),
+                                fmt.fmt_groups(
+                                    (cand.unit_indices for cand in clique), labels
+                                ),
                             ),
                             total=len(self.ties),
                         ),

@@ -1,8 +1,4 @@
-"""Dense-TPM convenience methods on FactoredTPM.
-
-``is_deterministic``, ``permute_units``, and ``subtpm`` — restored (on the
-canonical factored type) from the retired dense ``JointTPM`` container.
-"""
+"""Reordering and removing units of a FactoredTPM."""
 
 import numpy as np
 import pytest
@@ -18,14 +14,6 @@ def _random(n_units: int, alphabet: int, seed: int) -> FactoredTPM:
         f = rng.uniform(size=(alphabet,) * n_units + (alphabet,))
         factors.append(f / f.sum(axis=-1, keepdims=True))
     return FactoredTPM(factors=factors)
-
-
-def test_is_deterministic_true():
-    assert examples.xor_substrate().factored_tpm.is_deterministic()
-
-
-def test_is_deterministic_false():
-    assert not _random(2, 2, seed=0).is_deterministic()
 
 
 def test_permute_nodes_returns_factored_tpm():

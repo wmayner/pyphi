@@ -20,9 +20,7 @@ from typing import overload
 import numpy as np
 
 from pyphi import combinatorics
-from pyphi.conf import config
 from pyphi.labels import UnitLabels
-from pyphi.models.fmt import EMPTY_SET
 
 DEFAULT_MAX_ANALYTICAL_RELATIONS = 1000
 """How many relations :func:`~pyphi.visualize.project_ces` includes by default.
@@ -426,15 +424,6 @@ def _unit_indices(units) -> tuple[int, ...]:
     return tuple(sorted(getattr(u, "index", u) for u in units))
 
 
-def _plain_label(indices, unit_labels) -> str:
-    """Return the joined labels of the units, or the empty-set symbol for no units.
-
-    The case of the letters is not changed to show the states of the units.
-    """
-    separator = config.infrastructure.label_separator
-    return separator.join(map(str, unit_labels.indices2labels(indices))) or EMPTY_SET
-
-
 def _endpoints(distinctions, unit_labels) -> tuple[EndpointNode, ...]:
     endpoints = []
     for i, d in enumerate(distinctions):
@@ -452,15 +441,8 @@ def _endpoints(distinctions, unit_labels) -> tuple[EndpointNode, ...]:
                     purview=purview,
                     specified_state=state,
                     phi=float(mice.phi),
-                    # Cased by the specified state, as RIA.purview_label is,
-                    # but under the projection's own node labels. A purview
-                    # with no specified state (IIT 3.0) is labeled by its
-                    # units alone, joined as mechanism labels are.
-                    label=(
-                        _plain_label(purview, unit_labels)
-                        if state is None
-                        else unit_labels.label_string(purview, state)
-                    ),
+                    # Under IIT 3.0 there is no specified state to show.
+                    label=unit_labels.label_string(purview, state),
                 )
             )
     return tuple(endpoints)

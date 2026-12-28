@@ -19,6 +19,7 @@ Uppercase names are those of PyPhi 1.x. They work, with a ``FutureWarning``.
 from __future__ import annotations
 
 import contextlib
+import inspect
 import warnings
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -394,12 +395,21 @@ class _GlobalConfig:
         ValueError
             When the block starts, if a value has the wrong type or is out of
             range.
+        RuntimeError
+            When the block ends, if a block that started later is still open.
+        TypeError
+            If it is used to decorate a generator function or an ``async``
+            function, whose code runs after the call has returned.
 
         Notes
         -----
         The options also apply to the parallel workers that PyPhi starts in the
         block. They do not apply to a thread that you start yourself, which
         needs an override of its own.
+
+        In a generator, end the block before each ``yield``. If the generator
+        yields inside the block, the options also apply to the code that uses
+        the generator, until the generator is finished or closed.
 
         Examples
         --------
@@ -894,6 +904,21 @@ class _OverrideContext(contextlib.ContextDecorator):
         self._new_values = kwargs
         self._base = base
 
+    def __call__(self, func: Callable[..., Any]) -> Callable[..., Any]:
+        if (
+            inspect.isgeneratorfunction(func)
+            or inspect.iscoroutinefunction(func)
+            or inspect.isasyncgenfunction(func)
+        ):
+            name = getattr(func, "__name__", func)
+            raise TypeError(
+                "pyphi.config.override cannot decorate the generator or async "
+                f"function {name!r}, because a call returns before its code runs. "
+                "Use a `with` block inside the function, and end it before each "
+                "yield."
+            )
+        return super().__call__(func)
+
     def __enter__(self) -> _OverrideContext:
         saved = self._config.snapshot()
         tokens = _set_active(self._base if self._base is not None else saved)
@@ -921,10 +946,27 @@ class _OverrideContext(contextlib.ContextDecorator):
         _override_stack.set((*_override_stack.get(), (self, tokens)))
         return self
 
-    def __exit__(self, *exc: Any) -> Literal[False]:
-        del exc
+    def __exit__(self, exc_type: type[BaseException] | None, *_: Any) -> Literal[False]:
         stack = _override_stack.get()
-        if stack and stack[-1][0] is self:
-            _restore_active(stack[-1][1])
-            _override_stack.set(stack[:-1])
+        position = next(
+            (i for i in reversed(range(len(stack))) if stack[i][0] is self), None
+        )
+        if position is None:
+            return False
+        tokens = stack[position][1]
+        below, above = stack[:position], stack[position + 1 :]
+        if not above:
+            _restore_active(tokens)
+            _override_stack.set(below)
+            return False
+        # A block that is still open keeps its settings, and restores at its end
+        # what was active before this one.
+        _override_stack.set((*below, (above[0][0], tokens), *above[1:]))
+        if exc_type is None or exc_type is GeneratorExit:
+            raise RuntimeError(
+                "Two pyphi.config.override blocks ended in a different order than "
+                "they started, so code in them may have run with the settings of "
+                "the other block. A generator that yields inside such a block can "
+                "cause this. End the block before each yield."
+            )
         return False

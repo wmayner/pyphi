@@ -248,9 +248,8 @@ def facts(name, substrate):
     parts = [f"{n} unit{'s' if n > 1 else ''}"]
     if max(states) > 2:
         parts.append(f"up to {max(states)} states each")
-    parts.append(
-        "deterministic" if substrate.tpm.is_deterministic() else "probabilistic"
-    )
+    certain = all(np.isin(factor, (0, 1)).all() for factor in substrate.tpm.factors)
+    parts.append("deterministic" if certain else "probabilistic")
     if name in EXAMPLES["system"] and name in EXAMPLES["substrate"]:
         system = EXAMPLES["system"][name]()
         state = ", ".join(str(value) for value in system.state)

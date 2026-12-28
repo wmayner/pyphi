@@ -71,6 +71,7 @@ from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models import cmp
+from pyphi.models import fmt
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import ResultDiff
 from pyphi.models.diff import _diff_common
@@ -526,10 +527,7 @@ class SystemIrreducibilityAnalysis(
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name == "cut":
-            message += ". PyPhi 2.0 renamed it `partition`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, {"cut": "partition"})
 
     @property
     def ties(self):
@@ -749,9 +747,9 @@ class SystemIrreducibilityAnalysis(
         )
 
     def _system_label(self) -> str | None:
-        from pyphi.display.description import system_label
-
-        return system_label(self)
+        if self.unit_indices is None:
+            return None
+        return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _pandas_record(self):
         from pyphi.models.quality import system_quality
@@ -902,10 +900,12 @@ class SystemIrreducibilityAnalysis(
                 )
             )
         if self.runner_up is not None:
+            # Partitions that tie with the minimum partition are not runners-up.
+            after_tie = "partition" in self.tied_selections
             findings.append(
                 Finding(
                     kind="runner_up",
-                    label="Runner-up partition",
+                    label="Runner-up partition" + " (after the tie)" * after_tie,
                     value=concise_partition(self.runner_up.partition),
                 )
             )

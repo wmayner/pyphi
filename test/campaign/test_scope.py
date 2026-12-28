@@ -2,25 +2,29 @@ import numpy as np
 import pytest
 
 from pyphi import examples
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
-from pyphi.campaign.scope import resolve_scope
 from pyphi.direction import Direction
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
+from pyphi.scope import resolve_scope
 from pyphi.serialize import load
 from pyphi.serialize import save
 
 CANDIDATES = [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)]
 
 
+def admitted(scope):
+    return [units for units in CANDIDATES if scope.admits(units)]
+
+
 def test_unconstrained_admits_everything():
     scope = AxisScope()
     assert scope.unconstrained
-    assert list(scope.select(CANDIDATES)) == CANDIDATES
+    assert admitted(scope) == CANDIDATES
 
 
 def test_explicit_is_the_axis():
     scope = AxisScope(explicit=((0, 1), (2,)))
-    assert list(scope.select(CANDIDATES)) == [(2,), (0, 1)]
+    assert admitted(scope) == [(2,), (0, 1)]
 
 
 def test_explicit_excludes_other_fields():
@@ -30,9 +34,9 @@ def test_explicit_excludes_other_fields():
 
 def test_constraints_intersect():
     scope = AxisScope(max_order=2, containing=(0,))
-    assert list(scope.select(CANDIDATES)) == [(0,), (0, 1), (0, 2)]
+    assert admitted(scope) == [(0,), (0, 1), (0, 2)]
     scope = AxisScope(min_order=2, within=(0, 1))
-    assert list(scope.select(CANDIDATES)) == [(0, 1)]
+    assert admitted(scope) == [(0, 1)]
 
 
 def test_ces_scope_directions():
@@ -117,13 +121,3 @@ def test_order_cap_survives_resolution_and_serialization(tmp_path):
     path = tmp_path / "scope.json.gz"
     save(resolved, path)
     assert load(path).max_purview_order_by_mechanism_order == ((1, 2),)
-
-
-def test_order_bound_derivation():
-    assert AxisScope().order_bound() is None
-    assert AxisScope(max_order=2).order_bound() == 2
-    assert AxisScope(within=(1, 2, 3)).order_bound() == 3
-    assert AxisScope(max_order=4, within=(1, 2, 3)).order_bound() == 3
-    assert AxisScope(max_order=2, within=(1, 2, 3, 4)).order_bound() == 2
-    assert AxisScope(explicit=((0, 1), (2,))).order_bound() == 2
-    assert AxisScope(explicit=()).order_bound() == 0

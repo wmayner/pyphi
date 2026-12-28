@@ -1,0 +1,1 @@
+In a search for macro complexes with `parallel=True`, the partitions of a system are now evaluated in parallel if there are too few systems to divide them among the workers. They were evaluated one after another.

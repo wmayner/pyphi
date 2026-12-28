@@ -1178,7 +1178,7 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     """UPPER_BOUND factored SIA and scoped >63u runs are admitted when tractable
     and refused when elimination or exact bounds exceed soft limits."""
     import pyphi
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
     n = 70
     t = np.full((2, 2, 2, 2), 0.5)

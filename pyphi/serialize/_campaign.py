@@ -124,6 +124,7 @@ def _register_campaign() -> None:
     # Tasks & outputs.
     _ENCODERS[SweepTask] = lambda t: schema.CampaignTaskSchema(
         task_id=t.task_id,
+        pyphi_version=t.pyphi_version,
         kind=t.kind,
         compute=t.compute,
         compute_ref=t.compute_ref,
@@ -140,6 +141,7 @@ def _register_campaign() -> None:
     def _decode_campaign_task(s: schema.CampaignTaskSchema) -> Any:
         return SweepTask(
             task_id=s.task_id,
+            pyphi_version=s.pyphi_version,
             kind="sweep_cells",
             compute=s.compute,
             compute_ref=s.compute_ref,
@@ -154,6 +156,7 @@ def _register_campaign() -> None:
 
     _ENCODERS[MapTask] = lambda t: schema.MapTaskSchema(
         task_id=t.task_id,
+        pyphi_version=t.pyphi_version,
         kind=t.kind,
         fn_ref=t.fn_ref,
         config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
@@ -163,6 +166,7 @@ def _register_campaign() -> None:
     )
     _DECODERS[schema.MapTaskSchema] = lambda s: MapTask(
         task_id=s.task_id,
+        pyphi_version=s.pyphi_version,
         kind="map_items",
         fn_ref=s.fn_ref,
         config_overrides=dict(s.config_overrides),
@@ -180,7 +184,7 @@ def _register_campaign() -> None:
 
     def _decode_cell_output(s: schema.CellOutputSchema) -> Any:
         return CellOutput(
-            status=s.status,  # type: ignore[arg-type]
+            status=s.status,
             result=_dec_optional(s.result),
             traceback=s.traceback,
             summary=None if s.summary is None else from_schema(s.summary),
@@ -190,7 +194,6 @@ def _register_campaign() -> None:
 
     _ENCODERS[CampaignTaskOutput] = lambda o: schema.CampaignTaskOutputSchema(
         task_id=o.task_id,
-        pyphi_version=o.pyphi_version,
         entries=tuple(to_schema(e) for e in o.entries),
         metrics=_metadata(o.metrics, "metrics"),
     )
@@ -198,7 +201,6 @@ def _register_campaign() -> None:
     def _decode_campaign_task_output(s: schema.CampaignTaskOutputSchema) -> Any:
         return CampaignTaskOutput(
             task_id=s.task_id,
-            pyphi_version=s.pyphi_version,
             entries=tuple(from_schema(e) for e in s.entries),
             metrics=s.metrics,
         )
@@ -321,6 +323,7 @@ def _register_campaign() -> None:
     # Sharded tasks.
     _ENCODERS[CESShardTask] = lambda t: schema.CESShardTaskSchema(
         task_id=t.task_id,
+        pyphi_version=t.pyphi_version,
         kind=t.kind,
         substrate_label=t.substrate_label,
         state=tuple(t.state),
@@ -335,6 +338,7 @@ def _register_campaign() -> None:
     def _decode_ces_shard_task(s: schema.CESShardTaskSchema) -> Any:
         return CESShardTask(
             task_id=s.task_id,
+            pyphi_version=s.pyphi_version,
             kind="ces_shard",
             substrate_label=s.substrate_label,
             state=_StateIndices(s.state),
@@ -350,6 +354,7 @@ def _register_campaign() -> None:
 
     _ENCODERS[SIAShardTask] = lambda t: schema.SIAShardTaskSchema(
         task_id=t.task_id,
+        pyphi_version=t.pyphi_version,
         kind=t.kind,
         substrate_label=t.substrate_label,
         state=tuple(t.state),
@@ -363,6 +368,7 @@ def _register_campaign() -> None:
     def _decode_sia_shard_task(s: schema.SIAShardTaskSchema) -> Any:
         return SIAShardTask(
             task_id=s.task_id,
+            pyphi_version=s.pyphi_version,
             kind="sia_shard",
             substrate_label=s.substrate_label,
             state=_StateIndices(s.state),

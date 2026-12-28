@@ -305,8 +305,8 @@ class TestPresentation:
 
 class TestScopedEstimation:
     def test_scope_narrows_counts(self):
-        from pyphi.campaign.scope import AxisScope
-        from pyphi.campaign.scope import CESScope
+        from pyphi.scope import AxisScope
+        from pyphi.scope import CESScope
 
         substrate = examples.basic_substrate()
         full = estimate_analysis(substrate, compute="ces")
@@ -320,8 +320,8 @@ class TestScopedEstimation:
         assert scoped.mechanism_partition_sweeps < full.mechanism_partition_sweeps
 
     def test_purview_scope_narrows_purview_axis(self):
-        from pyphi.campaign.scope import AxisScope
-        from pyphi.campaign.scope import CESScope
+        from pyphi.scope import AxisScope
+        from pyphi.scope import CESScope
 
         substrate = examples.basic_substrate()
         scope = CESScope(
@@ -334,10 +334,10 @@ class TestScopedEstimation:
         assert scoped.purview_evaluations < full.purview_evaluations
 
     def test_mechanism_workloads_sum_matches_estimate(self):
-        from pyphi.campaign.scope import AxisScope
-        from pyphi.campaign.scope import CESScope
         from pyphi.cost import PURVIEW_EVALUATION_UNITS
         from pyphi.cost import mechanism_workloads
+        from pyphi.scope import AxisScope
+        from pyphi.scope import CESScope
 
         substrate = examples.basic_substrate()
         scope = CESScope(mechanisms=AxisScope(containing=(0,)))
@@ -359,8 +359,8 @@ class TestScopedEstimation:
 
 def test_estimate_analysis_respects_order_caps():
     from pyphi import examples
-    from pyphi.campaign.scope import CESScope
     from pyphi.cost import estimate_analysis
+    from pyphi.scope import CESScope
 
     substrate = examples.basic_substrate()
     base = estimate_analysis(substrate, compute="ces", scope=CESScope())
@@ -401,31 +401,23 @@ def test_shard_memory_bytes_and_rounding():
     assert round_memory_bytes(half_gb + 1) == 2 * half_gb
 
 
-def test_scoped_walks_bound_the_purview_enumeration(monkeypatch):
-    from pyphi import connectivity
-    from pyphi.campaign.scope import AxisScope
-    from pyphi.campaign.scope import CESScope
+def test_a_limit_on_purview_size_bounds_the_walk():
+    """The walk visits only the purviews that the scope allows: 78 + 12 here,
+    where each direction has 4,095."""
     from pyphi.cost import mechanism_workloads
+    from pyphi.scope import AxisScope
+    from pyphi.scope import CESScope
 
-    calls = []
-    original = connectivity.block_reducible
-
-    def spy(cm, source, target):
-        calls.append((source, target))
-        return original(cm, source, target)
-
-    monkeypatch.setattr(connectivity, "block_reducible", spy)
+    substrate = pyphi.Substrate(np.full((2**12, 12), 0.5))
     scope = CESScope(
         mechanisms=AxisScope(explicit=((0, 1, 2),)),
         cause_purviews=AxisScope(max_order=2),
         effect_purviews=AxisScope(max_order=1),
     )
-    substrate = _dense3()
-    for walk in (mechanism_workloads, estimate_analysis):
-        calls.clear()
-        walk(substrate, scope=scope)
-        assert len(calls) == 6 + 3
-        assert all(len(a) <= 2 if len(b) == 3 else len(b) == 1 for a, b in calls)
+    estimate = estimate_analysis(substrate, scope=scope, limit=200)
+    assert not estimate.capped
+    assert estimate.purview_evaluations == 78 + 12
+    assert set(mechanism_workloads(substrate, scope=scope, limit=200)) == {(0, 1, 2)}
 
 
 def test_sparse_ring_estimate_is_bounded():
@@ -573,10 +565,9 @@ def test_estimate_analysis_does_not_need_the_all_zeros_state_reachable():
     assert mechanism_workloads(substrate)
 
 
-def test_rejected_purviews_consume_the_budget(monkeypatch):
-    from pyphi import connectivity
-    from pyphi.campaign.scope import AxisScope
-    from pyphi.campaign.scope import CESScope
+def test_rejected_purviews_consume_the_budget():
+    from pyphi.scope import AxisScope
+    from pyphi.scope import CESScope
 
     # Mechanism (0, 1) connects to all 3 units via node 2 (so the full
     # neighbor set is irreducible), while singletons (0,) and (1,) and pair
@@ -584,21 +575,9 @@ def test_rejected_purviews_consume_the_budget(monkeypatch):
     # consumes the work budget.
     cm = np.array([[1, 0, 1], [0, 1, 1], [0, 0, 0]])
     substrate = pyphi.Substrate(np.zeros((8, 3)), cm=cm)
-    calls = []
-    original = connectivity.block_reducible
-
-    def count(*args):
-        calls.append(1)
-        return original(*args)
-
-    monkeypatch.setattr(connectivity, "block_reducible", count)
-    estimate = estimate_analysis(
-        substrate,
-        limit=4,
-        scope=CESScope(mechanisms=AxisScope(explicit=((0, 1),))),
-    )
+    scope = CESScope(mechanisms=AxisScope(explicit=((0, 1),)))
+    estimate = estimate_analysis(substrate, limit=4, scope=scope)
     assert estimate.capped and estimate.purview_evaluations == 0
-    assert len(calls) == 2
 
 
 def test_replacing_a_builtin_generator_disables_its_formula(monkeypatch):
@@ -658,7 +637,7 @@ def test_estimate_analysis_dp_solver_and_full_alias():
 
 def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     """Choose local or factored search and count the scoped walk exactly."""
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
     # 14u ring under UPPER_BOUND uses local search (state space <= 2**24).
     ring14 = majority_ring_substrate(14, beta=0.0)
@@ -692,7 +671,7 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
 
 def test_high_treewidth_grid_exceeds_the_factored_search_limit():
     """A 15×15 grid exceeds the elimination budget despite its small factors."""
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
     rows, cols = 15, 15
     grid_parents = []

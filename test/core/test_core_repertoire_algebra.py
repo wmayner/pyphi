@@ -260,13 +260,37 @@ def test_forward_cause_repertoire_purview_order_independent() -> None:
     assert np.allclose(a, b)
 
 
-def test_forward_cause_repertoire_empty_purview_is_identity() -> None:
-    """An empty purview yields the multiplicative-identity repertoire."""
-    from pyphi import examples
+def test_forward_cause_repertoire_of_an_empty_purview_averages_all_inputs() -> None:
+    """It is the probability of the mechanism's state, with every input averaged out.
 
-    r = examples.basic_system().forward_cause_repertoire((0,), (), ())
-    assert r.dtype == float
-    assert float(r.squeeze()) == 1.0
+    Unit A is an OR gate that is on, C an XOR gate that is off, and B copies C and is
+    off (Albantakis et al. 2023, Eqs. 30 and 32, with an empty purview).
+    """
+    from pyphi import examples
+    from pyphi.core import repertoire_algebra as ra
+
+    system = examples.basic_system()
+    assert system.state == (1, 0, 0)
+    for mechanism, expected in {
+        (): 1.0,
+        (0,): 3 / 4,
+        (1,): 1 / 2,
+        (0, 1): 3 / 8,
+        (0, 1, 2): 3 / 16,
+    }.items():
+        assert system.forward_cause_probability(mechanism, (), ()) == expected
+        forward, cause, unconstrained = ra.compact_cause_repertoire_bundle(
+            system, mechanism, ()
+        )
+        assert forward.item() == unconstrained.item() == expected
+        assert cause.item() == 1.0
+        for full in (
+            system.forward_cause_repertoire(mechanism, ()),
+            system.unconstrained_forward_cause_repertoire(mechanism, ()),
+        ):
+            assert full.shape == (1, 1, 1)
+            assert full.item() == expected
+        assert system.cause_repertoire(mechanism, ()).item() == 1.0
 
 
 def test_cause_repertoire_rejects_state_override_kwargs() -> None:

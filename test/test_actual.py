@@ -346,14 +346,14 @@ def test_potential_purviews(background_3_node):
     transition = actual.Transition(
         background_3_node, (1, 1, 1), (1, 1, 1), (0, 1), (0, 2)
     )
+    # C copies A. So B alone can't be the cause of A and C, nor C alone the effect of
+    # A and B.
     assert set(transition.potential_purviews(Direction.CAUSE, (0, 2))) == {
         (0,),
-        (1,),
         (0, 1),
     }
     assert set(transition.potential_purviews(Direction.EFFECT, (0, 1))) == {
         (0,),
-        (2,),
         (0, 2),
     }
 
@@ -1478,7 +1478,7 @@ def test_find_actual_cause_returns_null_link_when_no_positive_alpha():
 
     substrate = examples.actual_causation_substrate()
     transition = actual.Transition(substrate, (1, 0), (1, 0), (1,), (0,))
-    link = transition.find_actual_cause((1,), purviews=((),))
+    link = transition.find_actual_cause((0,), purviews=((),))
     other = transition.find_actual_effect((1,), purviews=((),))
     assert isinstance(link, models.CausalLink)
     assert link.alpha == 0.0
@@ -1839,7 +1839,7 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert cause.purview == (0,)
     assert set(cause.extended_purview) == {(0,), (1,)}
     assert cause.alpha == pytest.approx(np.log2(4 / 3))
-    alternatives = f"[{inputs[0]}] or [{inputs[1]}]"
+    alternatives = f"{inputs[0]} or {inputs[1]}"
     for result in (cause, account):
         assert alternatives in repr(result)
         assert alternatives in result._repr_html_()
@@ -1848,8 +1848,8 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert {
         f.label for f in cause.explain().findings if f.kind == "winning_partition"
     } == {
-        "Partition for [A]",
-        "Partition for [B]",
+        "Partition for A",
+        "Partition for B",
     }
     frame = account.to_pandas()
     assert len(frame) == len(account) == 3
@@ -1861,6 +1861,29 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     for effect in account.irreducible_effects:
         assert effect.to_pandas().iloc[0]["extended_purview"] == (("C",),)
     assert list(account[:0].to_pandas()) == list(frame)
+
+
+@pytest.mark.parametrize("off, on", [(0.31, 0.45), (0.62, 0.9)])
+def test_a_noisy_or_gate_has_an_indeterminate_cause(off, on):
+    """Each input alone has the same α as both, so the pair is not a cause.
+
+    A set is excluded if a part of it has the same α (Albantakis et al. 2019,
+    Definition 1). The three values are equal, but computed on different paths, so
+    they can differ in the last bit.
+    """
+    a, b = np.indices((2, 2))
+    gate = np.where(a | b, on, off)
+    substrate = Substrate(
+        np.stack([np.full((2, 2), 0.5)] * 2 + [gate], axis=-1)[:, :, None, :].repeat(
+            2, axis=2
+        )
+    )
+    with IIT_4_CONFIG:
+        transition = actual.Transition(substrate, (1, 1, 0), (0, 0, 1), (0, 1), (2,))
+        cause = transition.find_causal_link(Direction.CAUSE, (2,))
+    assert cause.extended_purview == ((0,), (1,))
+    mean = (off + 3 * on) / 4
+    assert cause.alpha == pytest.approx(np.log2(on / mean))
 
 
 def _or_gate_indeterminate_cause():
@@ -1915,9 +1938,9 @@ def test_indeterminate_link_explain_without_stored_ties():
     cause = _or_gate_indeterminate_cause()
     link = models.CausalLink(cause.ria, cause.extended_purview)
     findings = {f.label: f.value for f in link.explain().findings}
-    assert findings["Purviews"] == "[A] or [B]"
+    assert findings["Purviews"] == "A or B"
     assert [label for label in findings if label.startswith("Partition")] == [
-        "Partition for [A]"
+        "Partition for A"
     ]
 
 
@@ -1958,3 +1981,26 @@ def test_account_diff_keys_links_by_tied_purviews():
     unique = models.CausalLink(cause.ria, (cause.purview,))
     changes = models.Account([cause]).diff(models.Account([unique])).changes
     assert sorted(c.kind for c in changes) == ["link_gained", "link_lost"]
+
+
+@pytest.mark.parametrize("allow_neg", [False, True])
+def test_mip_of_an_empty_mechanism_is_null(allow_neg):
+    """An empty mechanism has no partition, so there is nothing to compare."""
+    transition = examples.prevention_transition()
+    ria = transition.find_mip(Direction.EFFECT, (), (2,), allow_neg=allow_neg)
+    assert ria.alpha == 0
+    assert ria.reasons == [models.NullResultReason.NO_PARTITIONS]
+
+
+def test_true_ces_without_events_is_empty():
+    noise = Substrate(np.full((4, 2), 0.5))
+    assert actual.true_ces(System(noise, (0, 0)), (0, 0), (0, 0)) == ()
+
+
+@pytest.mark.parametrize("method", ["find_causal_link", "potential_purviews"])
+@pytest.mark.parametrize("direction, unit", [("CAUSE", "A"), ("EFFECT", "F")])
+def test_mechanism_on_the_wrong_side_raises(method, direction, unit):
+    """A null result would say that the mechanism has no cause or effect."""
+    transition = examples.prevention_transition()
+    with pytest.raises(ValueError, match=rf"{unit} is not one of the {direction}"):
+        getattr(transition, method)(Direction[direction], (unit,))

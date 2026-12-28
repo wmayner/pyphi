@@ -1,5 +1,5 @@
 # pyright: strict
-"""The tables that display TPMs and connectivity matrices.
+"""The tables that display and export TPMs and connectivity matrices.
 
 :class:`~pyphi.substrate.Substrate` uses the same tables as the TPM classes.
 This module also imports the optional ``xarray`` package for the TPMs'
@@ -10,11 +10,19 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi.conf import config
 from pyphi.display import Table
 from pyphi.utils import all_states
+
+if TYPE_CHECKING:
+    import numpy as np
+    import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
+    from numpy.typing import NDArray
+
+    from pyphi.labels import UnitLabels
 
 MAX_GRID_COLUMNS = 16
 
@@ -42,26 +50,75 @@ def require_xarray() -> Any:
     return xr
 
 
-def format_items(
-    items: Sequence[str],
-    max_items: int = MAX_GRID_COLUMNS,
-    *,
-    head: int = 8,
-    tail: int = 2,
-) -> str:
-    """Join items with commas, leaving out the middle ones if there are too many."""
-    if len(items) <= max_items:
-        return ", ".join(items)
-    return f"{', '.join(items[:head])}, …, {', '.join(items[-tail:])}"
+def format_units(unit_labels: UnitLabels, indices: Sequence[int]) -> str:
+    """Return a set of units as text, leaving out the middle if there are too many."""
+    if len(indices) <= MAX_GRID_COLUMNS:
+        return unit_labels.label_string(indices)
+    head = unit_labels.label_string(indices[:8])
+    tail = unit_labels.label_string(indices[-2:])
+    return unit_labels.separator.join((head, "…", tail))
 
 
-def _state_label(state: tuple[int, ...]) -> str:
+def next_state_frame(
+    unit_labels: Sequence[str],
+    alphabet_sizes: Sequence[int],
+    state_axis_sizes: Sequence[int],
+    distribution: Callable[[int, tuple[int, ...]], NDArray[np.float64]],
+) -> pd.DataFrame:
+    """Return the probabilities of each unit's next state as a data frame.
+
+    For binary units it has one row per current state and one column per unit, which
+    holds the probability that the unit is in state 1 next. The index has a level per
+    unit, named after it. If a unit has more states, there is one row per current
+    state, unit and next state instead.
+
+    Parameters
+    ----------
+    unit_labels : sequence of str
+        The names of the units.
+    alphabet_sizes : sequence of int
+        The number of states of each unit.
+    state_axis_sizes : sequence of int
+        The number of current states of each unit, which is 1 for a unit that is held
+        in one state.
+    distribution : callable
+        A function that takes a unit's index and a current state, and returns the
+        probabilities of the unit's next states.
+    """
+    import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
+
+    states = list(all_states(state_axis_sizes))
+    units = range(len(unit_labels))
+    if all(size == 2 for size in alphabet_sizes):
+        return pd.DataFrame(
+            [[float(distribution(i, state)[1]) for i in units] for state in states],
+            index=pd.MultiIndex.from_tuples(states, names=unit_labels)
+            if len(units) > 1
+            else pd.Index([state[0] for state in states], name=unit_labels[0]),
+            columns=pd.Index(unit_labels),
+        )
+    return pd.DataFrame(
+        [
+            {
+                "state": state,
+                "unit": unit_labels[i],
+                "next_state": next_state,
+                "probability": float(distribution(i, state)[next_state]),
+            }
+            for state in states
+            for i in units
+            for next_state in range(alphabet_sizes[i])
+        ]
+    )
+
+
+def format_state(state: Sequence[int]) -> str:
     """Return a state as text, leaving out the middle if it has too many units."""
     if len(state) <= MAX_GRID_COLUMNS:
-        return "(" + ",".join(map(str, state)) + ")"
-    head = ",".join(map(str, state[:8]))
-    tail = ",".join(map(str, state[-2:]))
-    return f"({head},…,{tail})"
+        return str(tuple(map(int, state)))
+    head = ", ".join(map(str, state[:8]))
+    tail = ", ".join(map(str, state[-2:]))
+    return f"({head}, …, {tail})"
 
 
 def state_by_unit_grid(
@@ -98,9 +155,9 @@ def state_by_unit_grid(
             break
         probs = [float(p) for p in prob_on_for_state(state)[:shown_cols]]
         if hidden_cols:
-            rows.append((_state_label(state), *probs, "…"))
+            rows.append((format_state(state), *probs, "…"))
         else:
-            rows.append((_state_label(state), *probs))
+            rows.append((format_state(state), *probs))
     overflow = max(0, total - len(rows))
     return Table(headers=headers, rows=tuple(rows), grid=True, overflow=overflow)
 
@@ -158,9 +215,9 @@ def distribution_grid(
             if len(flat) >= shown_cols:
                 break
         if hidden_cols:
-            rows.append((_state_label(state), *flat, "…"))
+            rows.append((format_state(state), *flat, "…"))
         else:
-            rows.append((_state_label(state), *flat))
+            rows.append((format_state(state), *flat))
     overflow = max(0, total - len(rows))
     return Table(headers=headers, rows=tuple(rows), grid=True, overflow=overflow)
 

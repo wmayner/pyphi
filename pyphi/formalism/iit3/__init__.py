@@ -30,6 +30,7 @@ from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
+from pyphi.formalism.queries import distinction
 from pyphi.measures.ces import ces_distance
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -73,10 +74,9 @@ def _check_active_version(system: System) -> None:
     version = config.formalism.iit.version
     if version != "IIT_3_0":
         raise ConfigurationError(
-            f"pyphi.formalism.iit3 functions dispatch mechanism-level work "
-            f"through the active formalism, which is {version!r}; pin "
-            f"IIT 3.0 first, e.g. with "
-            f"pyphi.config.override(**pyphi.conf.presets.iit3)"
+            f"The functions of pyphi.formalism.iit3 need the settings of IIT 3.0, but "
+            f"the selected version is {version!r}. Call them inside "
+            f"`with pyphi.config.override(**pyphi.iit3):`."
         )
     check_background_conditioning_compatible(
         FORMALISM_REGISTRY[version],
@@ -100,9 +100,6 @@ def concept(
     specify a concept if this is 0. The object returned is then false in a condition
     such as ``if concept:``.
 
-    The result follows the version of IIT in the configuration, so select IIT 3.0
-    first.
-
     Parameters
     ----------
     system : System
@@ -125,9 +122,13 @@ def concept(
     -------
     Distinction
         The concept.
-    """
-    from pyphi.formalism.queries import distinction
 
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
+    """
+    _check_active_version(system)
     return distinction(
         system,
         mechanism,
@@ -246,10 +247,9 @@ def conceptual_info(system: System, **kwargs: Any) -> float:
         If IIT 3.0 is not the selected version.
     """
     _check_active_version(system)
-    ci = ces_distance(
+    return ces_distance(
         _compute_distinctions(system, **kwargs), ResolvedDistinctions(()), system=system
     )
-    return round(ci, config.numerics.precision)
 
 
 def _compute_partitioned_concept(
@@ -268,7 +268,7 @@ def _compute_partitioned_concept(
     if reused_effect is not None:
         cause = system.find_mice(Direction.CAUSE, mechanism, progress=False)
         return Distinction(mechanism=mechanism, cause=cause, effect=reused_effect)
-    return concept(system, mechanism, progress=False)
+    return distinction(system, mechanism, progress=False)
 
 
 def _compute_partitioned_distinctions(
@@ -328,9 +328,6 @@ def evaluate_partition(
     the partition, as measured by ``config.formalism.iit.ces_measure``. :func:`sia`
     finds the partition that makes the least difference.
 
-    The result follows the version of IIT in the configuration, so select IIT 3.0
-    first.
-
     Parameters
     ----------
     partition : DirectedBipartition
@@ -347,7 +344,13 @@ def evaluate_partition(
     -------
     IIT3SystemIrreducibilityAnalysis
         The analysis for this partition.
+
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
     """
+    _check_active_version(unpartitioned_system)
     log.debug("Evaluating %s...", partition)
 
     partitioned_system = unpartitioned_system.apply_partition(partition)
@@ -440,12 +443,6 @@ def sia_partitions(
     return list(scheme_fn(nodes, unit_labels=unit_labels))
 
 
-def _ces(system: System, **kwargs: Any) -> Distinctions:
-    """Return the concepts of a system, computed in parallel as set for partitions."""
-    kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
-    return _compute_distinctions(system, **kwargs)
-
-
 def _has_zero_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> bool:
     """Return whether Φ is 0 up to rounding error for a partition."""
     return numerics.eq(analysis.phi, 0)
@@ -472,7 +469,8 @@ def _sia_map_reduce(
     unpartitioned_ces : Distinctions
         Its concepts.
     **kwargs
-        Options of :func:`~pyphi.parallel.map_reduce`.
+        Options of :func:`~pyphi.parallel.map_reduce`, which take the place of
+        those in ``config.infrastructure.parallel_partition_evaluation``.
 
     Returns
     -------
@@ -486,8 +484,14 @@ def _sia_map_reduce(
     closer to 0. It does not stop at a negative Φ, which is possible with
     ``ces_measure="SUM_SMALL_PHI"``.
     """
-    kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
-    kwargs.pop("ordered", None)
+    options = conf.parallel_kwargs(
+        config.infrastructure.parallel_partition_evaluation, **kwargs
+    )
+    options.pop("ordered", None)
+    # The concepts are computed again for every partition, so one partition is
+    # enough work for a process, and a few of them are worth distributing.
+    options["chunksize"] = 1
+    options["sequential_threshold"] = min(options["sequential_threshold"], 8)
     null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
     total = len(cuts) if isinstance(cuts, Sequence) else None
     strategy = config.formalism.iit.sia_tie_resolution
@@ -509,12 +513,13 @@ def _sia_map_reduce(
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
+            "parallel": kwargs.get("parallel"),
         },
         ordered=True,
         total=total,
         shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",
-        **kwargs,
+        **options,
     )
     if selection.evaluated == 0 or not selection.ties:
         return null
@@ -621,7 +626,9 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
     # =========================================================================
 
     log.debug("Finding unpartitioned Distinctions...")
-    unpartitioned_ces = _ces(system, progress=kwargs.get("progress"))
+    unpartitioned_ces = _compute_distinctions(
+        system, parallel=kwargs.get("parallel"), progress=kwargs.get("progress")
+    )
 
     if not unpartitioned_ces:
         log.info("Empty unpartitioned Distinctions; returning null SIA immediately.")

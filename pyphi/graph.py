@@ -236,54 +236,16 @@ def to_adjacency(
     )
 
 
-def _tarjan_scc(matrix: np.ndarray) -> list[tuple[int, ...]]:
-    """Return the strongly connected components of a graph, by Tarjan's algorithm."""
-    n = int(matrix.shape[0])
-    adj = [tuple(int(j) for j in np.flatnonzero(matrix[i])) for i in range(n)]
-    index = [-1] * n
-    lowlink = [0] * n
-    on_stack = [False] * n
-    tarjan_stack: list[int] = []
-    components: list[tuple[int, ...]] = []
-    next_index = 0
+def _components(matrix: np.ndarray, connection: str) -> list[tuple[int, ...]]:
+    """Return the weakly or strongly connected components of a graph.
 
-    for start in range(n):
-        if index[start] != -1:
-            continue
-        index[start] = lowlink[start] = next_index
-        next_index += 1
-        tarjan_stack.append(start)
-        on_stack[start] = True
-        call_stack: list[tuple[int, int]] = [(start, 0)]
-        while call_stack:
-            v, nbr_pos = call_stack[-1]
-            nbrs = adj[v]
-            if nbr_pos < len(nbrs):
-                call_stack[-1] = (v, nbr_pos + 1)
-                w = nbrs[nbr_pos]
-                if index[w] == -1:
-                    index[w] = lowlink[w] = next_index
-                    next_index += 1
-                    tarjan_stack.append(w)
-                    on_stack[w] = True
-                    call_stack.append((w, 0))
-                elif on_stack[w]:
-                    lowlink[v] = min(lowlink[v], index[w])
-            else:
-                call_stack.pop()
-                if call_stack:
-                    parent = call_stack[-1][0]
-                    lowlink[parent] = min(lowlink[parent], lowlink[v])
-                if lowlink[v] == index[v]:
-                    comp: list[int] = []
-                    while True:
-                        w = tarjan_stack.pop()
-                        on_stack[w] = False
-                        comp.append(w)
-                        if w == v:
-                            break
-                    components.append(tuple(sorted(comp)))
-    return components
+    ``matrix`` has a nonzero entry for every edge, and ``connection`` is ``"weak"`` or
+    ``"strong"``. The nodes of each component are in ascending order.
+    """
+    from scipy.sparse.csgraph import connected_components
+
+    count, component = connected_components(matrix, connection=connection)
+    return [tuple(np.flatnonzero(component == i).tolist()) for i in range(count)]
 
 
 def is_strongly_connected(substrate: Substrate, connectivity: str = "inferred") -> bool:
@@ -330,7 +292,7 @@ def strongly_connected_components(
         The unit indices of each group. A group comes after all groups that it has
         connections to.
     """
-    return _tarjan_scc(_edge_matrix(substrate, connectivity))
+    return _components(_edge_matrix(substrate, connectivity), "strong")
 
 
 def is_dag(substrate: Substrate, connectivity: str = "inferred") -> bool:
@@ -350,19 +312,10 @@ def is_dag(substrate: Substrate, connectivity: str = "inferred") -> bool:
         connection from a unit to itself is such a path.
     """
     matrix = _edge_matrix(substrate, connectivity)
-    n = int(matrix.shape[0])
-    adj = [tuple(int(j) for j in np.flatnonzero(matrix[i])) for i in range(n)]
-    in_deg = [int(d) for d in matrix.sum(axis=0)]
-    queue = [i for i in range(n) if in_deg[i] == 0]
-    visited = 0
-    while queue:
-        u = queue.pop()
-        visited += 1
-        for v in adj[u]:
-            in_deg[v] -= 1
-            if in_deg[v] == 0:
-                queue.append(v)
-    return visited == n
+    # Any longer cycle joins its units in one strongly connected component.
+    return not matrix.diagonal().any() and (
+        len(_components(matrix, "strong")) == len(matrix)
+    )
 
 
 def simple_cycles(

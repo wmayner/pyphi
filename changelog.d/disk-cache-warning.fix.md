@@ -1,0 +1,1 @@
+With `disk_cache_results`, a warning now says why a result is not loaded from the disk or saved there. The message used to go to a log that is silent by default. When PyPhi runs from its repository, only changes to the package itself switch the cache off, and no longer other files, such as a notebook in the same folder. `provenance.git_dirty` follows the same rule.

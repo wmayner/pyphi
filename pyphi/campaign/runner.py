@@ -7,13 +7,15 @@ that is already loaded and returns its output. The Dask backend uses that one.
 
 from __future__ import annotations
 
-import importlib.metadata
 import math
 import os
 import threading
 import time
 import traceback as _traceback
+from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Mapping
+from functools import partial
 from numbers import Real
 from pathlib import Path
 from typing import Any
@@ -35,7 +37,6 @@ from pyphi.campaign.models import CESShardTask
 from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import MechanismsShardSpec
-from pyphi.campaign.models import PartitionStrideShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import RunnerCandidate
 from pyphi.campaign.models import SIAShardTask
@@ -44,10 +45,12 @@ from pyphi.campaign.models import SweepTask
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
+from pyphi.campaign.store import write_output
 from pyphi.conf import config
 from pyphi.cost import shard_cache_budget_bytes
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.models.explanation import sia_runner_up_key
+from pyphi.provenance import _pyphi_version
 from pyphi.sweeps import _run_cell
 from pyphi.sweeps import _Skipped
 
@@ -476,156 +479,126 @@ def sia_stride_entries(
     return entries
 
 
+def _outcomes(compute: Callable[[Any], Any], parts: Iterable[Any]) -> list[CellOutput]:
+    """Compute each part of a task. An error in one part doesn't stop the others."""
+    outcomes = []
+    for part in parts:
+        try:
+            result = compute(part)
+        except Exception:
+            outcomes.append(CellOutput("error", traceback=_traceback.format_exc()))
+        else:
+            skipped = isinstance(result, _Skipped)
+            outcomes.append(
+                CellOutput("skipped") if skipped else CellOutput("ok", result)
+            )
+    return outcomes
+
+
 def _run_sweep_task(
     task: SweepTask, substrates: Mapping[str | int, Any]
-) -> tuple[list[CellOutput], bool]:
+) -> list[CellOutput]:
     compute = (
         compute_arg(task.compute)
         if task.compute is not None
         else resolve_callable_ref(task.compute_ref or "")
     )
-    entries: list[CellOutput] = []
-    failed = False
-    for label, formalism, subset, state in task.cells:
-        overrides = execution_overrides(task.config_overrides, formalism)
-        try:
-            with config.override(**overrides):
-                result = _run_cell(
-                    (label, subset, state),
-                    substrates=dict(substrates),
-                    compute=compute,
-                    skip=task.skip_uncomputable,
-                    scope=task.scope,
-                    congruent=task.congruent,
-                )
-            if isinstance(result, _Skipped):
-                entries.append(CellOutput(status="skipped"))
-            else:
-                entries.append(CellOutput(status="ok", result=result))
-        except Exception:
-            entries.append(CellOutput(status="error", traceback=_traceback.format_exc()))
-            failed = True
-    return entries, failed
+
+    def run_cell(cell: tuple[Any, ...]) -> Any:
+        label, formalism, subset, state = cell
+        with config.override(**execution_overrides(task.config_overrides, formalism)):
+            return _run_cell(
+                (label, subset, state),
+                substrates=dict(substrates),
+                compute=compute,
+                skip=task.skip_uncomputable,
+                scope=task.scope,
+                congruent=task.congruent,
+            )
+
+    return _outcomes(run_cell, task.cells)
 
 
 def _run_map_task(
     task: MapTask, shared: Mapping[str, Any] | None = None
-) -> tuple[list[CellOutput], bool]:
-    fn = resolve_callable_ref(task.fn_ref)
-    shared_kwargs = dict(shared) if shared else {}
-    overrides = execution_overrides(task.config_overrides, None)
-    entries: list[CellOutput] = []
-    failed = False
-    with config.override(**overrides):
-        for item in task.items:
-            try:
-                result = fn(item, **shared_kwargs)
-                entries.append(CellOutput(status="ok", result=result))
-            except Exception:
-                entries.append(
-                    CellOutput(status="error", traceback=_traceback.format_exc())
-                )
-                failed = True
-    return entries, failed
+) -> list[CellOutput]:
+    fn = partial(resolve_callable_ref(task.fn_ref), **(shared or {}))
+    with config.override(**execution_overrides(task.config_overrides, None)):
+        return _outcomes(fn, task.items)
 
 
 def _run_ces_shard(
     task: CESShardTask, substrates: Mapping[str | int, Any]
-) -> tuple[list[CellOutput], bool]:
+) -> list[CellOutput]:
     from pyphi.campaign import shards as _shards
     from pyphi.direction import Direction
-    from pyphi.formalism.queries import distinction as _distinction
-    from pyphi.formalism.queries import find_mip
+    from pyphi.formalism import queries
     from pyphi.system import System
 
-    entries: list[CellOutput] = []
-    failed = False
     spec = task.spec
     with config.override(**_shard_config(task)):
-        try:
-            system = System.from_indices(
-                substrates[task.substrate_label], task.state, subset=task.subset
+        system = System.from_indices(
+            substrates[task.substrate_label], task.state, subset=task.subset
+        )
+        if isinstance(spec, MechanismsShardSpec):
+
+            def run_mechanism(mechanism: tuple[int, ...]) -> Any:
+                cause_purviews, effect_purviews = (
+                    task.scope.purview_axis(direction, mechanism).potential_purviews(
+                        system, direction, mechanism
+                    )
+                    for direction in Direction.both()
+                )
+                return queries.distinction(
+                    system,
+                    mechanism,
+                    cause_purviews=cause_purviews,
+                    effect_purviews=effect_purviews,
+                )
+
+            return _outcomes(run_mechanism, spec.mechanisms)
+        direction = Direction[spec.direction]
+        if isinstance(spec, PurviewRangeShardSpec):
+            return _outcomes(
+                partial(queries.find_mip, system, direction, spec.mechanism),
+                spec.purviews,
             )
-            scheme = config.formalism.iit.mechanism_partition_scheme
-            if isinstance(spec, MechanismsShardSpec):
-                for mechanism in spec.mechanisms:
-                    cause_axis = task.scope.purview_axis(Direction.CAUSE, mechanism)
-                    cause_purviews = cause_axis.potential_purviews(
-                        system, Direction.CAUSE, mechanism
-                    )
-                    effect_axis = task.scope.purview_axis(Direction.EFFECT, mechanism)
-                    effect_purviews = effect_axis.potential_purviews(
-                        system, Direction.EFFECT, mechanism
-                    )
-                    result = _distinction(
-                        system,
-                        mechanism,
-                        cause_purviews=cause_purviews,
-                        effect_purviews=effect_purviews,
-                    )
-                    entries.append(CellOutput(status="ok", result=result))
-            elif isinstance(spec, PurviewRangeShardSpec):
-                direction = Direction[spec.direction]
-                for purview in spec.purviews:
-                    ria = find_mip(system, direction, spec.mechanism, purview)
-                    entries.append(CellOutput(status="ok", result=ria))
-            elif isinstance(spec, PartitionStrideShardSpec):
-                direction = Direction[spec.direction]
-                i, k = spec.stride
-                parts, indices = _shards.enumerate_partition_stride(
-                    spec.mechanism, spec.purview, system.unit_labels, i, k
-                )
-                if task.ordering == "bottleneck_first":
-                    parts, indices = _shards.bottleneck_order(
-                        parts, indices, system.cm, direction
-                    )
-                entries.extend(
-                    partition_stride_entries(
-                        system,
-                        direction,
-                        spec.mechanism,
-                        spec.purview,
-                        parts,
-                        indices,
-                        scheme,
-                        stride=(i, k),
-                    )
-                )
-            else:
-                raise ValueError(f"unknown shard spec {type(spec).__name__!r}")
-        except Exception:
-            entries.append(CellOutput(status="error", traceback=_traceback.format_exc()))
-            failed = True
-    return entries, failed
+        i, k = spec.stride
+        parts, indices = _shards.enumerate_partition_stride(
+            spec.mechanism, spec.purview, system.unit_labels, i, k
+        )
+        if task.ordering == "bottleneck_first":
+            parts, indices = _shards.bottleneck_order(
+                parts, indices, system.cm, direction
+            )
+        return partition_stride_entries(
+            system,
+            direction,
+            spec.mechanism,
+            spec.purview,
+            parts,
+            indices,
+            config.formalism.iit.mechanism_partition_scheme,
+            stride=(i, k),
+        )
 
 
 def _run_sia_shard(
     task: SIAShardTask, substrates: Mapping[str | int, Any]
-) -> tuple[list[CellOutput], bool]:
+) -> list[CellOutput]:
     from pyphi.campaign import shards as _shards
     from pyphi.system import System
 
     with config.override(**_shard_config(task)):
-        try:
-            system = System.from_indices(
-                substrates[task.substrate_label], task.state, subset=task.subset
-            )
-            scheme = config.formalism.iit.system_partition_scheme
-            if task.mode == "whole" or task.stride is None:
-                entries = sia_stride_entries(
-                    system, [], [], scheme, stride=(0, 1), whole=True
-                )
-                return entries, False
-            i, k = task.stride
-            parts, indices = _shards.enumerate_system_partition_stride(
-                system, scheme, i, k
-            )
-            return (
-                sia_stride_entries(system, parts, indices, scheme, stride=(i, k)),
-                False,
-            )
-        except Exception:
-            return [CellOutput(status="error", traceback=_traceback.format_exc())], True
+        system = System.from_indices(
+            substrates[task.substrate_label], task.state, subset=task.subset
+        )
+        scheme = config.formalism.iit.system_partition_scheme
+        if task.mode == "whole" or task.stride is None:
+            return sia_stride_entries(system, [], [], scheme, stride=(0, 1), whole=True)
+        i, k = task.stride
+        parts, indices = _shards.enumerate_system_partition_stride(system, scheme, i, k)
+        return sia_stride_entries(system, parts, indices, scheme, stride=(i, k))
 
 
 def execute_task_in_memory(
@@ -634,7 +607,7 @@ def execute_task_in_memory(
     substrates: Mapping[str | int, Any] = (),  # type: ignore[assignment]
     shared: Mapping[str, Any] | None = None,
     task_digest: str | None = None,
-) -> tuple[CampaignTaskOutput, bool]:
+) -> CampaignTaskOutput:
     """Run a task that is already loaded and return its output.
 
     Parameters
@@ -650,9 +623,8 @@ def execute_task_in_memory(
 
     Returns
     -------
-    tuple of (CampaignTaskOutput, bool)
-        The output, and whether any part of it failed. Errors in the computation
-        are recorded in the output, not raised.
+    CampaignTaskOutput
+        The output. Errors in the computation are recorded in it, not raised.
     """
     # Cache counters are process-wide and cannot be attributed to overlapping
     # tasks in a thread pool. Report them only for the main execution thread.
@@ -671,6 +643,11 @@ def execute_task_in_memory(
 
     cfg_digests: dict[str, str] | None = None
     try:
+        if task.pyphi_version != _pyphi_version():
+            raise RuntimeError(
+                f"the campaign was prepared with PyPhi {task.pyphi_version}, but this "
+                f"is PyPhi {_pyphi_version()}. Run it with the version that prepared it"
+            )
         computed_digests: dict[str, str] = {}
         for formalism in formalisms:
             exec_cfg = execution_overrides(task.config_overrides, formalism)
@@ -679,31 +656,23 @@ def execute_task_in_memory(
         cfg_digests = computed_digests
 
         if isinstance(task, CESShardTask):
-            entries, failed = _run_ces_shard(task, substrates)
+            entries = _run_ces_shard(task, substrates)
         elif isinstance(task, SIAShardTask):
-            entries, failed = _run_sia_shard(task, substrates)
+            entries = _run_sia_shard(task, substrates)
         elif isinstance(task, MapTask):
-            entries, failed = _run_map_task(task, shared)
+            entries = _run_map_task(task, shared)
         elif isinstance(task, SweepTask):
-            entries, failed = _run_sweep_task(task, substrates)
+            entries = _run_sweep_task(task, substrates)
         else:
             raise TypeError(f"unsupported campaign task type {type(task).__name__}")
     except Exception:
-        failed = True
-        err = CellOutput(status="error", traceback=_traceback.format_exc())
-        if isinstance(task, SweepTask):
-            entries = [err] * len(task.cells)
-        elif isinstance(task, MapTask):
-            entries = [err] * len(task.items)
-        else:
-            entries = [err]
+        entries = [CellOutput(status="error", traceback=_traceback.format_exc())]
 
     cache_delta: tuple[int | None, ...] = (None, None, None)
     if before is not None:
         cache_delta = tuple(a - b for a, b in zip(_cache_totals(), before, strict=True))
-    output = CampaignTaskOutput(
+    return CampaignTaskOutput(
         task_id=task.task_id,
-        pyphi_version=importlib.metadata.version("pyphi"),
         entries=tuple(entries),
         metrics={
             "task_digest": task_digest,
@@ -716,7 +685,6 @@ def execute_task_in_memory(
             **_spec_metrics(task),
         },
     )
-    return output, failed
 
 
 def run_task(
@@ -737,7 +705,8 @@ def run_task(
     substrates_dir : str or os.PathLike, optional
         The directory with the campaign's substrates.
     outputs_dir : str or os.PathLike, optional
-        The directory to write the output to, as ``task-<number>.json.gz``.
+        The directory to write the output to. Every run writes a new file, named
+        ``task-<number>.<random characters>.json.gz``.
     shared_path : str or os.PathLike, optional
         For a map, the file with the keyword arguments that every call shares.
         By default, ``shared.msgpack.gz`` in the current directory if it exists,
@@ -756,9 +725,6 @@ def run_task(
     input_digests: dict[str, str] = {}
     substrates: dict[str | int, Any] = {}
     shared: dict[str, Any] | None = None
-    task_digest: str | None = None
-    setup_error: str | None = None
-
     try:
         if staged := os.environ.get("PYPHI_STAGED_INPUTS"):
             verify_staged_inputs(task_path.parent.parent, staged)
@@ -783,35 +749,11 @@ def run_task(
             )
         task_digest = combine_digests(task_hash, input_digests)
     except Exception:
-        setup_error = _traceback.format_exc()
-
-    if setup_error is not None:
-        err = CellOutput(status="error", traceback=setup_error)
-        if isinstance(task, SweepTask):
-            entries = (err,) * len(task.cells)
-        elif isinstance(task, MapTask):
-            entries = (err,) * len(task.items)
-        else:
-            entries = (err,)
-        output = CampaignTaskOutput(
-            task_id=task.task_id,
-            pyphi_version=importlib.metadata.version("pyphi"),
-            entries=entries,
-            metrics={
-                "task_digest": task_digest,
-                "config_digests": None,
-                "wall_s": 0.0,
-                "cpu_s": 0.0,
-                "cache_hits": 0,
-                "cache_misses": 0,
-                "cache_evictions": 0,
-                **_spec_metrics(task),
-            },
-        )
-        checkpoint_output(output, Path(outputs_dir))
+        error = CampaignTaskOutput.from_error(task.task_id, _traceback.format_exc())
+        write_output(error, outputs_dir)
         return 1
 
-    output, _failed = execute_task_in_memory(
+    output = execute_task_in_memory(
         task,
         substrates=substrates,
         shared=shared,

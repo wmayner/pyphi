@@ -1,4 +1,3 @@
-# metrics/ces.py
 """Measures of the difference between two cause-effect structures.
 
 In IIT 3.0, a system's Φ is the difference between its cause-effect structure
@@ -16,7 +15,6 @@ before and after its minimum information partition. The option
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -25,7 +23,7 @@ from numpy.typing import NDArray
 
 from pyphi import numerics
 from pyphi.conf import config
-from pyphi.registry import Registry
+from pyphi.measures.protocols import MeasureRegistry
 from pyphi.types import Repertoire
 
 from . import distribution
@@ -37,73 +35,16 @@ if TYPE_CHECKING:
     from pyphi.system import System
 
 
-class CESMeasureRegistry(Registry):
-    """The registry for measures that compare two cause-effect structures.
+measures = MeasureRegistry("distances between cause-effect structures")
+"""The registered measures that compare two cause-effect structures.
 
-    PyPhi's own registry is :data:`measures`. A registered measure can be given by
-    name to :func:`ces_distance`. It cannot be selected in the configuration, because
-    ``config.formalism.iit.ces_measure`` accepts only the measures that the selected
-    version of IIT defines.
-
-    Examples
-    --------
-    >>> registry = CESMeasureRegistry()
-    >>> @registry.register("COUNT_DIFFERENCE")
-    ... def count_difference(C1, C2, system=None):
-    ...     return abs(len(C1) - len(C2))
-    >>> registry["COUNT_DIFFERENCE"]([], [])
-    0
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "distance functions between cause-effect structures"
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._asymmetric: list[str] = []
-
-    def register(
-        self, name: str, asymmetric: bool = False
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Register the decorated function as a measure.
-
-        The function takes the distinctions of the two structures and a keyword argument
-        ``system``, the :class:`~pyphi.system.System` that they belong to, which it can
-        ignore. It returns a number.
-
-        Parameters
-        ----------
-        name : str
-            The name to register the measure under.
-        asymmetric : bool, optional
-            Whether swapping the two structures changes the value.
-            :meth:`asymmetric` lists the names of the measures for which it does.
-
-        Returns
-        -------
-        callable
-            The decorator, which returns the function itself.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if asymmetric:
-                if name not in self._asymmetric:
-                    self._asymmetric.append(name)
-            elif name in self._asymmetric:
-                self._asymmetric.remove(name)
-            self.store[name] = func
-            return func
-
-        return register_func
-
-    def asymmetric(self) -> list[str]:
-        """Return the names of the measures that were registered as asymmetric."""
-        return list(self._asymmetric)
-
-
-measures = CESMeasureRegistry()
-"""The registered measures that compare two cause-effect structures."""
+A measure takes the distinctions of the two structures and a keyword argument
+``system``, the :class:`~pyphi.system.System` that they belong to, which it can ignore.
+It returns a number. A registered measure can be given by name to :func:`ces_distance`.
+It cannot be selected in the configuration, because
+``config.formalism.iit.ces_measure`` accepts only the measures that the selected version
+of IIT defines.
+"""
 
 
 def emd_ground_distance(r1: Repertoire, r2: Repertoire) -> float:
@@ -119,7 +60,7 @@ def emd_ground_distance(r1: Repertoire, r2: Repertoire) -> float:
     Returns
     -------
     float
-        The distance, rounded to ``config.numerics.precision`` decimal places.
+        The distance.
 
     Raises
     ------
@@ -326,7 +267,7 @@ def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> flo
     Returns
     -------
     float
-        The distance, rounded to ``config.numerics.precision`` decimal places.
+        The distance.
 
     Raises
     ------
@@ -346,7 +287,7 @@ def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> flo
         dist = _emd_simple(C1, C2, system)
     else:
         dist = _emd(concepts_only_in_C1, concepts_only_in_C2, system)
-    return round(dist, config.numerics.precision)
+    return float(dist)
 
 
 @measures.register("SUM_SMALL_PHI", asymmetric=True)
@@ -422,10 +363,10 @@ def ces_distance(
     Returns
     -------
     float
-        The value of the measure, rounded to ``config.numerics.precision`` decimal
-        places. ``"EMD"`` is a distance: it is 0 for equal structures, positive
-        otherwise, and does not depend on their order. ``"SUM_SMALL_PHI"`` has a
-        sign: it is positive when the first structure has the larger summed φ.
+        The value of the measure. ``"EMD"`` is a distance: it is 0 for equal
+        structures, positive otherwise, and does not depend on their order.
+        ``"SUM_SMALL_PHI"`` has a sign: it is positive when the first structure has
+        the larger summed φ.
 
     Raises
     ------
@@ -438,4 +379,4 @@ def ces_distance(
     dist: float = measures[measure_name](
         _distinctions_of(C1), _distinctions_of(C2), system=system
     )
-    return round(dist, config.numerics.precision)
+    return float(dist)

@@ -46,13 +46,12 @@ from pyphi.models.explanation import RunnerUp
 from pyphi.models.explanation import runner_up_from_candidates
 from pyphi.models.explanation import sia_runner_up_key
 from pyphi.models.explanation import sia_runner_up_strategy
+from pyphi.numerics import GUARD as _GUARD
+from pyphi.numerics import REL_TIE_TOL as _REL_TIE_TOL
 from pyphi.parallel.fold import Fold
 
 if TYPE_CHECKING:
     from pyphi.formalism.iit4 import _partition_scores as scores
-
-_GUARD = 1e-13
-_REL_TIE_TOL = 1e-14
 
 
 def _float_ties_minimum(value: float, minimum: float) -> bool:
@@ -791,7 +790,7 @@ class _TolerantRunnerUpTracker:
 
     def __init__(self, precision: int) -> None:
         self._precision = precision
-        self._eps = 10.0 ** (-int(precision))
+        self._eps = numerics.tolerance(precision)
         self._best_min: float | None = None
         self._v_clear = math.inf
         self._pool: dict[float, _RunnerRecord] = {}

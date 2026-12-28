@@ -174,4 +174,4 @@ different structures have the same Φ, and the one you get is only a representat
 PyPhi 2.0 writes version 5 of the file format and reads versions 1 to 5. Older installations
 can't read version 5, so upgrade them before you share new files. Older files lack some
 information about ties. It stays unknown after loading, so compute the result again if
-you need it.
+you need it. Tables in older files keep the index and the columns that they were saved with.

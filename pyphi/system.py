@@ -87,7 +87,7 @@ def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
     reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *_PARALLEL_OPTIONS])
 
 
-def _mip_options(system: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+def _mip_options(kwargs: dict[str, Any]) -> dict[str, Any]:
     """Check the options of a search for a mechanism's minimum partition.
 
     The names of measures are replaced by the measures. A measure that the active
@@ -102,22 +102,13 @@ def _mip_options(system: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
     from pyphi.models.state_specification import StateSpecification
 
     formalism = FORMALISM_REGISTRY[_config.formalism.iit.version]
-    alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
-    for name, resolve, check in (
-        (
-            "mechanism_measure",
-            lambda m: resolve_mechanism_measure(m, alphabet_sizes),
-            check_measure_compatible,
-        ),
-        (
-            "specification_measure",
-            resolve_mechanism_measure,
-            check_specification_measure_compatible,
-        ),
+    for name, check in (
+        ("mechanism_measure", check_measure_compatible),
+        ("specification_measure", check_specification_measure_compatible),
     ):
         if kwargs.get(name) is None:
             continue
-        measure = _resolve_measure(name, kwargs[name], resolve)
+        measure = _resolve_measure(name, kwargs[name], resolve_mechanism_measure)
         measure_name = getattr(measure, "name", None)
         if measure_name is not None:
             check(formalism, measure_name)
@@ -556,17 +547,8 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _effective_cm(self) -> Any:
-        """Declared connectivity intersected with edges implied by the TPM.
-
-        Preserves any cuts or restricted connectivity in :attr:`cm` while
-        dropping unused edges absent from the substrate TPM.
-        """
-        effective = (
-            (np.asarray(self.cm) != 0)
-            & (self.substrate.factored_tpm._effective_cm_array() != 0)
-        ).astype(int)
-        effective.setflags(write=False)
-        return effective
+        """The connections of :attr:`cm` on which the probabilities depend."""
+        return utils.np_immutable(self.partition.apply_cut(self.substrate._effective_cm))
 
     @cached_property
     def _purview_fingerprint(self) -> bytes:
@@ -574,9 +556,10 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Connections that the transition probabilities don't need are left out.
         """
-        from pyphi.core import repertoire_algebra as ra
-
-        return ra._connections_fingerprint(self._effective_cm, self.unit_indices)
+        h = hashlib.blake2b(digest_size=24)
+        h.update(repr((self.substrate.size, self.unit_indices)).encode())
+        h.update(self._effective_cm.tobytes())
+        return h.digest()
 
     def __len__(self) -> int:
         return len(self.unit_indices)
@@ -602,37 +585,22 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.core.tpm import _display
         from pyphi.display import Inline
 
-        labels = list(self._unit_labels())
-        label_str = _display.format_items(labels)
-        compact = f"System({label_str})"
+        def state_of(indices):
+            return _display.format_state([self.state[i] for i in indices])
+
+        units = _display.format_units(self.unit_labels, self.unit_indices)
+        compact = f"System({units})"
         if verbosity == LOW:
             return Description(title="System", compact=compact)
-        state_str = _display.format_items(
-            [
-                f"{label}={self.state[idx]}"
-                for label, idx in zip(labels, self.unit_indices, strict=True)
-            ]
-        )
         rows = [
-            Row("Units", label_str),
-            Row("State", state_str),
+            Row("Units", units),
+            Row("State", state_of(self.unit_indices)),
             Row("Substrate", f"{self.substrate.size} units"),
         ]
         if self.external_indices:
-            ext_labels = self.unit_labels.coerce_to_labels(self.external_indices)
-            rows.append(
-                Row(
-                    "Background",
-                    _display.format_items(
-                        [
-                            f"{label}={self.state[idx]}"
-                            for label, idx in zip(
-                                ext_labels, self.external_indices, strict=True
-                            )
-                        ]
-                    ),
-                )
-            )
+            background = _display.format_units(self.unit_labels, self.external_indices)
+            rows.append(Row("Background units", background))
+            rows.append(Row("Background state", state_of(self.external_indices)))
         if not isinstance(self.partition, NullCut):
             rows.append(Row("Partition", concise_partition(self.partition)))
 
@@ -641,7 +609,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             Section(rows=tuple(rows)),
             Section(
                 label="Connectivity",
-                body=(_display.connectivity_grid(labels, subset_cm),),
+                body=(_display.connectivity_grid(self._unit_labels(), subset_cm),),
             ),
         ]
         # The conditioned cause/effect marginals are the heavy part — compute
@@ -661,17 +629,14 @@ class System(Displayable, ToPandasMixin, Serializable):
             sections.append(Section(label="Effect TPM", body=effect.body, tone="effect"))
         return Description(
             title="System",
-            subtitle=f"{len(self.unit_indices)} units · {label_str}",
+            subtitle=f"{len(self.unit_indices)} units · {units}",
             sections=tuple(sections),
             compact=compact,
         )
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if name in _RENAMED_ATTRIBUTES:
-            message += f". PyPhi 2.0 renamed it `{_RENAMED_ATTRIBUTES[name]}`"
-        raise AttributeError(message)
+        return utils.missing_attribute(self, name, _RENAMED_ATTRIBUTES)
 
     def apply_partition(self, partition: DirectedBipartition) -> System:
         """Return this system with a partition that cuts some of its connections.
@@ -1715,12 +1680,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         reject_unknown_kwargs(
             f"System.{caller}", kwargs, ["repertoire_distance", "state"]
         )
-        alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
         if kwargs.get("repertoire_distance") is not None:
             kwargs["repertoire_distance"] = _resolve_measure(
                 "repertoire_distance",
                 kwargs["repertoire_distance"],
-                lambda name: resolve_mechanism_measure(name, alphabet_sizes),
+                resolve_mechanism_measure,
             )
             return kwargs
         version = _config.formalism.iit.version
@@ -1737,7 +1701,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 "System.sia().intrinsic_specification."
             )
         kwargs["repertoire_distance"] = resolve_mechanism_measure(
-            _config.formalism.iit.mechanism_phi_measure, alphabet_sizes
+            _config.formalism.iit.mechanism_phi_measure
         )
         return kwargs
 
@@ -2248,14 +2212,11 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         _reject_unknown(caller, kwargs, *_MIP_OPTIONS)
         direction = validate._coerce_direction(direction)
-        kwargs = _mip_options(self, kwargs)
+        kwargs = _mip_options(kwargs)
         if _config.formalism.iit.version != "IIT_3_0":
-            alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
             kwargs.setdefault(
                 "mechanism_measure",
-                resolve_mechanism_measure(
-                    _config.formalism.iit.mechanism_phi_measure, alphabet_sizes
-                ),
+                resolve_mechanism_measure(_config.formalism.iit.mechanism_phi_measure),
             )
             kwargs.setdefault(
                 "specification_measure",
@@ -2635,9 +2596,10 @@ class System(Displayable, ToPandasMixin, Serializable):
     def potential_purviews(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
         """Return the candidates for the purview of a mechanism's cause or effect.
 
-        Purviews are left out if their connections with the mechanism fall into separate
-        groups. They can't be the best: φ is zero, or a purview unit has no connection
-        with the mechanism and φ is at least as large without it.
+        A purview is left out if its connections with the mechanism fall into separate
+        groups, because φ is then zero. Without ``purviews``, one with a unit that has no
+        connection with the mechanism is left out too, because φ is at least as large
+        without this unit.
 
         Parameters
         ----------

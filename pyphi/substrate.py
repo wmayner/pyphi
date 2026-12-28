@@ -31,7 +31,6 @@ from ._substrate_search import _evaluate_candidates  # noqa: F401
 from ._substrate_search import _resolved_sia  # noqa: F401
 from ._substrate_search import all_sias
 from ._substrate_search import complexes
-from ._substrate_search import irreducible_purviews
 from ._substrate_search import irreducible_sias
 from ._substrate_search import maximal_complex
 from ._substrate_search import possible_complexes
@@ -42,9 +41,7 @@ from .core.tpm import _display
 from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
-from .core.tpm.factored import _repair_roundoff
-from .core.tpm.factored import first_improbable_entry
-from .core.tpm.factored import format_nonunit_sum
+from .core.tpm.factored import checked_state_by_state
 from .core.tpm.factored import probability_tolerance
 from .core.tpm.joint import JointTPM
 from .direction import Direction
@@ -146,8 +143,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     cm : array_like, optional
         The connectivity matrix. ``cm[i][j]`` is 1 if unit ``i`` is an input to unit
         ``j``, and 0 if not. By default, every connection is considered possible, which
-        is slower but gives the same results, with
-        :ref:`one exception <substrate-connections>`.
+        is slower but gives the same results.
     unit_labels : Sequence of str, optional
         A name for each unit. By default, ``u0``, ``u1`` and so on.
     marginals : Sequence of array_like or FactoredTPM, optional
@@ -299,7 +295,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
             # State-by-state → state-by-unit silently drops any conditional
             # dependence between nodes; reject dependent TPMs unless opted out.
-            from pyphi import exceptions
             from pyphi.conf import config as _config
 
             n_states = int(arr.shape[0])
@@ -310,32 +305,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                     f"{MULTIVALUED_FORMS}"
                 )
             n_units = n_states.bit_length() - 1
-
-            def row_label(row: int) -> str:
-                state = convert.le_index2state(row, n_units)
-                return f"row {row} (input state {state})"
-
-            tol = probability_tolerance()
-            bad = first_improbable_entry(arr, tol)
-            if bad is not None:
-                row, column = bad
-                raise exceptions.InvalidTPM(
-                    f"state-by-state TPM {row_label(row)}: the entry for next "
-                    f"state {convert.le_index2state(column, n_units)} is "
-                    f"{float(arr[bad])}, which is not a probability in [0, 1]"
-                )
-            sums = arr.sum(axis=1)
-            off = np.flatnonzero(np.abs(sums - 1.0) > tol)
-            if off.size:
-                row = int(off[0])
-                raise exceptions.InvalidTPM(
-                    f"state-by-state TPM {row_label(row)} sums to "
-                    f"{format_nonunit_sum(float(sums[row]), tol)}, not 1; each row "
-                    "is the distribution of next states given that input state"
-                )
             check = _config.infrastructure.validate_conditional_independence
             factors = convert._binary_marginals(
-                _repair_roundoff(arr), tolerance=tol if check else None
+                checked_state_by_state(arr),
+                tolerance=probability_tolerance() if check else None,
             )
             if cm is not None and np.shape(cm) == (n_units, n_units):
                 # A supplied topology declares exact constancies. Recover
@@ -514,16 +487,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _effective_cm(self) -> ConnectivityMatrix:
-        """Connectivity matrix intersected with edges implied by the TPM.
-
-        Drops declared connections that carry no causal dependence in the TPM,
-        so purview eligibility does not depend on unused edges in ``cm``.
-        """
-        effective = (
-            (self._cm != 0) & (self._factored_tpm._effective_cm_array() != 0)
-        ).astype(int)
-        effective.setflags(write=False)
-        return effective
+        """The connections of :attr:`cm` on which the probabilities depend."""
+        return utils.np_immutable(self._cm * self._factored_tpm._effective_cm_array())
 
     @cached_property
     def _cm_fingerprint(self) -> bytes:
@@ -624,9 +589,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     ) -> tuple[Purview, ...]:
         """Return the candidates for the purview of a mechanism's cause or effect.
 
-        Purviews are left out if their connections with the mechanism fall into separate
-        groups. They can't be the best: φ is zero, or a purview unit has no connection
-        with the mechanism and φ is at least as large without it.
+        These are the sets of units that are connected with the mechanism, apart from
+        those whose connections with it fall into separate groups, which makes φ zero.
+        A purview with any other unit can't have a larger φ than without it.
 
         Parameters
         ----------
@@ -643,10 +608,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             The purviews, as unit indices, ordered by size.
         """
         mechanism = self.unit_labels.coerce_to_indices(mechanism)
-        purviews = utils.powerset(self._unit_indices, max_size=max_order)
-        return tuple(
-            irreducible_purviews(self._effective_cm, direction, mechanism, purviews)
-        )
+        cm = self._effective_cm
+        units = connectivity.reachable_units(cm, direction, mechanism, self.unit_indices)
+        irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
+        return tuple(filter(irreducible, utils.powerset(units, max_size=max_order)))
 
     # ---- substrate-level analysis ----
     #
@@ -904,8 +869,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             compact = f"Substrate({self.tpm._compact_repr()}, edges={edges})"
         if verbosity == LOW:
             return Description(title="Substrate", compact=compact)
-        labels = [str(label) for label in self.unit_labels]
-        label_summary = _display.format_items(labels)
+        units = _display.format_units(self.unit_labels, self.unit_indices)
         alphabet = self.tpm.alphabet_sizes
         if all(a == 2 for a in alphabet):
             state_space = "binary"
@@ -925,21 +889,21 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         sections = [
             Section(
                 rows=(
-                    Row("Units", label_summary),
+                    Row("Units", units),
                     Row("State space", state_space),
                 )
             ),
             Section(
                 label="Connectivity",
                 rows=conn_rows,
-                body=(_display.connectivity_grid(labels, self.cm),),
+                body=(_display.connectivity_grid(self.unit_labels, self.cm),),
             ),
         ]
         if verbosity >= HIGH:  # the embedded TPM grid is the heavy part
             sections.append(Section(label="TPM", body=self.tpm.grid_section().body))
         return Description(
             title="Substrate",
-            subtitle=f"{self.size} units · {label_summary}",
+            subtitle=f"{self.size} units · {units}",
             sections=tuple(sections),
             compact=compact,
         )
@@ -1339,7 +1303,6 @@ __all__ = [
     "Substrate",
     "all_sias",
     "complexes",
-    "irreducible_purviews",
     "irreducible_sias",
     "maximal_complex",
     "possible_complexes",
@@ -1356,7 +1319,6 @@ def _set_public_module() -> None:
     for fn in (
         all_sias,
         complexes,
-        irreducible_purviews,
         irreducible_sias,
         maximal_complex,
         possible_complexes,

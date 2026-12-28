@@ -1,5 +1,4 @@
 # pyright: strict
-# metrics/__init__.py
 """Measures of difference and information that φ values are computed with.
 
 :mod:`pyphi.measures.distribution` compares probability distributions, and

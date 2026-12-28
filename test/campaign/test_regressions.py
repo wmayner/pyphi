@@ -1,5 +1,6 @@
 """Preserve scientific parity, task identity and item positions across backends."""
 
+import math
 import os
 import shutil
 import subprocess
@@ -28,6 +29,7 @@ from pyphi.campaign.shards import plan_sia_shards
 from pyphi.conf import presets
 from pyphi.cost import MechanismWorkload
 from pyphi.warnings import PyPhiWarning
+from test.campaign.helpers import load_output
 from test.campaign.helpers import requires_slurm_shell
 
 
@@ -171,6 +173,35 @@ def test_partial_map_keeps_item_positions(tmp_path):
     with pytest.warns(PyPhiWarning):
         partial = camp.collect(partial=True)
     assert partial == [10, MISSING, 30]
+
+
+def test_partial_map_has_the_results_of_failed_tasks(tmp_path):
+    camp = Campaign.map(math.sqrt, [4, -1, 9], jobs=1).write(tmp_path / "partial")
+    assert camp.run(mode="sequential", progress=False).failed == (0,)
+    with pytest.raises(RuntimeError, match="incomplete"):
+        camp.collect()
+    with pytest.warns(PyPhiWarning, match="incomplete"):
+        assert camp.collect(partial=True) == [2.0, MISSING, 3.0]
+
+
+def phi_unless_all_off(system):
+    if not any(system.state):
+        raise ValueError("all units are off")
+    return system.sia()
+
+
+def test_partial_sweep_has_the_results_of_failed_tasks(tmp_path):
+    states = [(1, 0, 0), (0, 0, 0), (1, 1, 0)]
+    axes = {"formalisms": "IIT_4_0_2026", "compute": phi_unless_all_off}
+    camp = Campaign.sweep(examples.basic_substrate(), states=states, jobs=1, **axes)
+    camp = camp.write(tmp_path / "partial")
+    assert camp.run(mode="sequential", progress=False).failed == (0,)
+    with pytest.warns(PyPhiWarning, match="incomplete"):
+        partial = camp.collect(partial=True)
+    expected = sweep(
+        examples.basic_substrate(), states=[states[0], states[2]], progress=False, **axes
+    )
+    pd.testing.assert_frame_equal(partial.df, expected.df)
 
 
 def test_collect_one_checks_original_cardinality(tmp_path):
@@ -348,7 +379,7 @@ def test_unsupported_output_is_a_per_item_failure(tmp_path):
     (error,) = camp.errors()
     assert error.entry_index == 1
     assert "cannot serialize value of type set" in error.traceback
-    output = serialize.load(camp.directory / "outputs" / "task-0000.json.gz")
+    output = load_output(camp.directory, 0)
     assert [e.status for e in output.entries] == ["ok", "error", "ok"]
 
 
@@ -422,22 +453,11 @@ def test_worker_detects_staged_input_changed_after_submission(tmp_path):
     assert "staged input digest mismatch" in camp.errors()[0].traceback
 
 
-def test_threaded_metrics_and_worker_cap(tmp_path, monkeypatch):
+def test_threaded_metrics(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from pyphi.campaign import runner
-    from pyphi.campaign.backends import local
 
-    def unexpected_pool(*_args, **_kwargs):
-        pytest.fail("single-CPU budget should run sequentially")
-
-    monkeypatch.setattr(local, "cpu_budget", lambda: 1)
-    with monkeypatch.context() as limited:
-        limited.setattr(local, "ThreadPoolExecutor", unexpected_pool)
-        camp = Campaign.map(abs, [-1, -2]).write(tmp_path / "limited")
-        assert camp.run(mode="thread", workers=4, progress=False).complete
-
-    monkeypatch.setattr(local, "cpu_budget", lambda: 2)
     monkeypatch.setattr(
         runner,
         "time",

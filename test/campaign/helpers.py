@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 
+from pyphi import serialize
 from pyphi.campaign.runner import run_task
 
 # On Windows, bash.exe may be a WSL launcher without a Linux distribution.
@@ -19,6 +20,17 @@ BASIC_STATE = (1, 0, 0)
 # most expensive purviews into partition strides. Assert both paths in
 # test_shard_outputs_align_with_items so a change in the cost model is visible.
 SPLIT_BUDGET = 110.0
+
+
+def output_path(directory, task_id):
+    """Return the output file of a task that has run once."""
+    (path,) = (directory / "outputs").glob(f"task-{task_id:04d}.*json.gz")
+    return path
+
+
+def load_output(directory, task_id):
+    """Load the output of a task that has run once."""
+    return serialize.load(output_path(directory, task_id))
 
 
 def _run_all(directory):

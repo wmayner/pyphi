@@ -35,15 +35,14 @@ from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
 from pyphi import exceptions
+from pyphi import numerics
 from pyphi._units import as_integer
-from pyphi.conf import config
 from pyphi.display import LOW
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
-from pyphi.numerics import relatively_close
 
 from . import _display
 
@@ -85,7 +84,7 @@ def probability_tolerance() -> float:
     float
         ``10 ** -config.numerics.precision``, but at least 1e-15.
     """
-    return max(10 ** (-config.numerics.precision), 1e-15)
+    return max(numerics.tolerance(), 1e-15)
 
 
 def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -112,7 +111,7 @@ def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64
         :func:`probability_tolerance` times the latter.
     """
     off, on = factors[..., 0], factors[..., 1]
-    if not relatively_close(1.0 - on, off, probability_tolerance()).all():
+    if not numerics.relatively_close(1.0 - on, off, probability_tolerance()).all():
         raise ValueError(
             "The ON-only TPM would lose OFF probabilities. Keep both letters "
             "in the explicit factors or use the state-by-state TPM."
@@ -243,6 +242,52 @@ def first_improbable_entry(array: NDArray[Any], tol: float) -> tuple[int, ...] |
         return None
     valid = (array >= -tol) & (array <= 1 + tol)
     return tuple(int(k) for k in np.argwhere(~valid)[0])
+
+
+def checked_state_by_state(tpm: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return a state-by-state TPM of binary units after checking its probabilities.
+
+    Values slightly below 0 or above 1 are corrected (:func:`_repair_roundoff`).
+
+    Parameters
+    ----------
+    tpm : numpy.ndarray
+        The TPM, of shape ``(2**n, 2**n)``, with states in little-endian order.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``tpm`` itself, or a corrected copy.
+
+    Raises
+    ------
+    pyphi.exceptions.InvalidTPM
+        If an entry is not a probability or a row does not sum to 1. Differences up to
+        :func:`probability_tolerance` are allowed.
+    """
+
+    def state(index: int) -> tuple[int, ...]:
+        return tuple((index >> i) & 1 for i in range(len(tpm).bit_length() - 1))
+
+    tol = probability_tolerance()
+    bad = first_improbable_entry(tpm, tol)
+    if bad is not None:
+        row, column = bad
+        raise exceptions.InvalidTPM(
+            f"state-by-state TPM row {row} (input state {state(row)}): the entry for "
+            f"next state {state(column)} is {float(tpm[bad])}, which is not a "
+            "probability in [0, 1]"
+        )
+    sums = tpm.sum(axis=1)
+    off = np.flatnonzero(np.abs(sums - 1.0) > tol)
+    if off.size:
+        row = int(off[0])
+        raise exceptions.InvalidTPM(
+            f"state-by-state TPM row {row} (input state {state(row)}) sums to "
+            f"{format_nonunit_sum(float(sums[row]), tol)}, not 1; each row is the "
+            "distribution of next states given that input state"
+        )
+    return _repair_roundoff(tpm)
 
 
 def _repair_roundoff(factor: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -912,7 +957,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
         These are the input axes of :meth:`compact_factor`, and the axes of
         :meth:`factor` whose size is not 1. A unit's next state need not actually
-        vary with a declared parent; :meth:`infer_edge` tests whether it does.
+        vary with a declared parent; :meth:`infer_cm` tests whether it does.
 
         Parameters
         ----------
@@ -1276,10 +1321,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
             factors_list.append(factor_i)
         return cls(factors=tuple(factors_list), state_space=state_space)
 
-    def tpm_indices(self) -> tuple[int, ...]:
-        """Return the indices of the units, ``(0, ..., n_units - 1)``."""
-        return tuple(range(self.n_units))
-
     def _checked_unit(self, unit: Any) -> int:
         """Return the index of a unit that is given by its index or its label."""
         from ._unit_ops import resolve_unit_index
@@ -1331,33 +1372,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
             [table for table, _ in conditioned],
             [unit_parents for _, unit_parents in conditioned],
         )
-
-    def condition_factor(
-        self,
-        i: int,
-        fixed: Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int],
-    ) -> NDArray[np.float64]:
-        """Return unit ``i``'s factor with some units held in given current states.
-
-        Parameters
-        ----------
-        i : int
-            The index of the unit.
-        fixed : mapping of int or str to int
-            The units to hold and their states, as for :meth:`condition`.
-
-        Returns
-        -------
-        numpy.ndarray
-            The factor in the layout of :meth:`factor`, with an axis of size 1 for
-            each fixed unit. It equals ``condition(fixed).factor(i)``.
-        """
-        table, unit_parents = self._conditioned(i, self._checked_fixed(fixed))
-        shape = [1] * self.n_units
-        for parent in unit_parents:
-            shape[parent] = self._alphabet_sizes[parent]
-        self._full_shape(i)  # raises when the full-rank layout does not exist
-        return table.reshape((*shape, self._alphabet_sizes[i]))
 
     def marginalize_out(self, units: Iterable[int | str]) -> FactoredTPM:
         """Return the TPM averaged over the current states of some units.
@@ -1492,28 +1506,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
             np.all(factor == np.take(factor, [0], axis=axis))
         )
 
-    def infer_edge(self, a: int, b: int) -> bool:
-        """Return whether unit ``b``'s next state depends on unit ``a``'s current state.
-
-        Parameters
-        ----------
-        a : int
-            The index of the source unit. Labels are not accepted.
-        b : int
-            The index of the target unit.
-
-        Returns
-        -------
-        bool
-            True if two current states that differ only in unit ``a`` give unit
-            ``b`` different next-state distributions. The probabilities are
-            compared exactly, without a tolerance.
-        """
-        unit_parents = self._parents[b]
-        if a not in unit_parents:
-            return False
-        return self._varies_along_axis(self._compact[b], unit_parents.index(a))
-
     def infer_cm(self) -> NDArray[np.int_]:
         """Return the connectivity matrix implied by the transition probabilities.
 
@@ -1521,8 +1513,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
         -------
         numpy.ndarray
             An array of shape ``(n_units, n_units)``. Entry ``[a, b]`` is 1 if unit
-            ``b``'s next state depends on unit ``a``'s current state, as tested by
-            :meth:`infer_edge`, and 0 otherwise.
+            ``b``'s next state depends on unit ``a``'s current state: if two current
+            states that differ only in unit ``a`` give unit ``b`` different
+            next-state distributions. The probabilities are compared exactly,
+            without a tolerance.
         """
         return self._effective_cm_array().copy()
 
@@ -1559,13 +1553,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
             for a in unit_parents:
                 cm[a, b] = 1
         return cm
-
-    def is_deterministic(self) -> bool:
-        """Return whether every transition probability is exactly 0 or 1.
-
-        If so, the current state of the substrate determines its next state.
-        """
-        return bool(np.all((self._flat == 0.0) | (self._flat == 1.0)))
 
     def permute_units(self, permutation: Sequence[int]) -> FactoredTPM:
         """Return the same TPM with its units in a different order.
@@ -1766,35 +1753,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return Section(label=label, body=(grid,))
 
     def _to_pandas(self):
-        import pandas as pd
-
-        from pyphi import utils
-
-        n = self.n_units
-        a = self._alphabet_sizes
-        _require_dense((*a, n), "table of next-state probabilities")
-        labels = list(self.unit_labels_for_display())
-        states = list(utils.all_states(a))
-        if all(size == 2 for size in a):
-            data = [[float(self._factor_at(i, s)[1]) for i in range(n)] for s in states]
-            index = (
-                pd.MultiIndex.from_tuples(states, names=[f"in_{i}" for i in range(n)])
-                if n > 1
-                else pd.Index([s[0] for s in states], name="in_0")
-            )
-            return pd.DataFrame(data, index=index, columns=pd.Index(labels))
-        rows = [
-            {
-                "state": s,
-                "unit": labels[i],
-                "next_state": next_state,
-                "probability": float(p),
-            }
-            for s in states
-            for i in range(n)
-            for next_state, p in enumerate(self._factor_at(i, s))
-        ]
-        return pd.DataFrame(rows)
+        sizes = self._alphabet_sizes
+        _require_dense((*sizes, self.n_units), "table of next-state probabilities")
+        return _display.next_state_frame(
+            self.unit_labels_for_display(), sizes, sizes, self._factor_at
+        )
 
     def _describe(self, verbosity: int) -> Description:
         from pyphi.display.numbers import format_count
@@ -1888,18 +1851,3 @@ def _factored_tpm_from_compact(
     )
     out._backend_name = _resolve_backend(backend)
     return out
-
-
-def _factored_tpm_from_pickle(
-    factors: tuple,
-    state_space: tuple,
-    backend: Literal["ndarray", "xarray"],
-    unit_labels: tuple | None = None,
-) -> FactoredTPM:
-    """Rebuild a pickled :class:`FactoredTPM` from tables with an axis for every unit."""
-    return FactoredTPM(
-        factors=factors,
-        state_space=state_space,
-        backend=backend,
-        unit_labels=unit_labels,
-    )

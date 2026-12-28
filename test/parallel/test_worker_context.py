@@ -1,4 +1,5 @@
 import os
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import fields
@@ -9,8 +10,11 @@ import pytest
 
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.parallel import FilterFold
+from pyphi.parallel import map_fold
 from pyphi.parallel import map_reduce
 from pyphi.parallel._resources import BLAS_ENV
+from pyphi.warnings import PyPhiWarning
 
 caller_context = ContextVar("caller_context", default="unset")
 
@@ -61,8 +65,8 @@ def test_worker_configuration_prevents_nested_dispatch(backend, monkeypatch):
         distributed = pytest.importorskip("distributed")
 
         class Client:
-            def scheduler_info(self):
-                return {"workers": {"a": {}, "b": {}}}
+            def nthreads(self):
+                return {"a": 1, "b": 1}
 
             def submit(self, fn, *args, pure):
                 assert pure is False
@@ -175,3 +179,43 @@ def test_local_processes_share_percentage_budget_only(monkeypatch):
         monkeypatch.setattr(cache_utils._governor, "resident_bytes", lambda: 900)
         assert all(row[:2] == (0, None) for row in dispatch("process"))
         assert cache_utils._ceiling_bytes() == 800
+
+
+def _warn_twice(value):
+    for _ in range(2):
+        warnings.warn(f"look at {value}", PyPhiWarning, stacklevel=1)
+    return value
+
+
+def _warnings_with_filter(action, compute, **filter_options):
+    """Return the texts of the warnings that a computation gives the caller."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.resetwarnings()
+        warnings.filterwarnings(action, **filter_options)
+        for _ in range(2):
+            compute()
+    return sorted(str(warning.message) for warning in caught)
+
+
+@pytest.mark.parametrize("backend", ["thread", "process"])
+@pytest.mark.parametrize("combine", ["map_reduce", "map_fold"])
+def test_warnings_in_workers_reach_the_caller(backend, combine):
+    """A warning about a result must not get lost with ``parallel=True``."""
+    options = {"backend": backend, "parallel": True, "chunksize": 1}
+
+    def compute():
+        if combine == "map_reduce":
+            return map_reduce(_warn_twice, [1, 2, 3], progress=False, **options)
+        return map_fold(_warn_twice, [1, 2, 3], folder=FilterFold(), **options)
+
+    texts = ["look at 1", "look at 2", "look at 3"]
+    with config.override(parallel_workers=2, progress_bars=False):
+        # Python shows a warning once for each place in the code.
+        assert _warnings_with_filter("default", compute) == texts
+        assert _warnings_with_filter("ignore", compute) == []
+        assert (
+            _warnings_with_filter("ignore", compute, module=__name__.replace(".", r"\."))
+            == []
+        )
+        with pytest.raises(PyPhiWarning, match="look at"):
+            _warnings_with_filter("error", compute)

@@ -42,7 +42,6 @@ from ._workflow import scientific_config
 from ._workflow import selection_margins as _selection_margins
 from .conf import config
 from .conf import presets
-from .conf._helpers import ON_UNREACHABLE_MODES
 from .conf._helpers import check_on_unreachable
 from .conf._helpers import check_parallel_flag
 from .conf._helpers import check_progress_flag
@@ -53,6 +52,7 @@ from .display import Row
 from .display import Section
 from .display import system_phi_label
 from .display.numbers import format_value
+from .labels import UnitLabels
 from .models.pandas import ToPandasMixin
 from .provenance import HasProvenance
 from .provenance import Provenance
@@ -64,9 +64,6 @@ from .substrate import reachable_systems
 from .system import System
 
 REGIMES = ("perturbational", "observational")
-
-#: What :func:`phi_posterior` does with a draw in which the state is unreachable.
-ON_UNREACHABLE = ON_UNREACHABLE_MODES
 
 
 def _labels(labels: Sequence[str] | None) -> tuple[str, ...] | None:
@@ -539,7 +536,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             ),
         ]
         if self.unit_labels is not None:
-            rows.insert(1, Row("Labels", ", ".join(str(x) for x in self.unit_labels)))
+            labels = UnitLabels(self.unit_labels, range(self.n_units))
+            rows.insert(1, Row("Labels", labels.label_string(None)))
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="SubstratePosterior",
@@ -938,7 +936,7 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         configuration active when it is read.
         """
         source = config if self.config is None else self.config
-        return 10.0 ** -int(source.numerics.precision)
+        return numerics.tolerance(source.numerics.precision)
 
     def _to_pandas(self) -> pd.DataFrame:
         n = len(self.samples)

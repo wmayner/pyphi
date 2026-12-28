@@ -185,31 +185,18 @@ def _eval_one(
     builder: Callable[[NDArray[Any]], Any],
     state: tuple[int, ...],
     subset: Sequence[int] | None,
-    formalism: str | None,
     quantity: Any,
-    skip: bool = True,
-    apply_context: bool = True,
+    skip: bool,
 ) -> dict[str, Any]:
-    """Evaluate one candidate; unreachable states are penalized when ``skip`` is True.
+    """Evaluate one candidate with the active settings.
 
-    ``theta`` is first-positional and the rest keyword-only so a
+    With ``skip``, a candidate whose state is unreachable gets a row without
+    values. ``theta`` is first-positional and the rest keyword-only so a
     ``functools.partial`` over the fixed arguments is a picklable one-argument
     worker for ``map_reduce``.
-
-    The analysis evaluates every system partition unless ``quantity`` names a
-    clamped value (see :func:`_evaluates_every_partition`). When called through
-    :func:`_eval_batch`, the resolved configuration context is already active
-    and ``apply_context=False`` avoids redundant per-candidate overrides.
     """
     try:
-        row, sia = _analyze(
-            builder(np.asarray(theta)),
-            state,
-            subset,
-            formalism,
-            every_partition=_evaluates_every_partition(quantity),
-            apply_context=apply_context,
-        )
+        row, sia = _analyze(builder(np.asarray(theta)), state, subset)
     except _UNREACHABLE:
         if not skip:
             raise
@@ -418,10 +405,8 @@ def _eval_batch(
         builder=builder,
         state=state,
         subset=subset,
-        formalism=formalism,
         quantity=quantity,
         skip=skip,
-        apply_context=False,
     )
     return run_batch(
         cell_fn,
@@ -824,14 +809,7 @@ def optimize(
     ):
         best_substrate = builder(best_params.copy())
         if best_sia is not None:
-            _, verified = _analyze(
-                best_substrate,
-                state_arg,
-                subset_arg,
-                formalism,
-                every_partition=every_partition,
-                apply_context=False,
-            )
+            _, verified = _analyze(best_substrate, state_arg, subset_arg)
             if (
                 verified.system_fingerprint != best_sia.system_fingerprint
                 or verified != best_sia
