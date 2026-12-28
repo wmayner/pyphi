@@ -377,8 +377,9 @@ class SystemIrreducibilityAnalysis(
         The partition with the next larger normalized φ after the minimum
         partition, or the next larger φ if ``sia_tie_resolution`` compares φ
         first. Partitions with the same value as the minimum partition are passed
-        over. ``None`` when there is none, or when the search did not compare all
-        the partitions.
+        over. If several tie for the next place, the other rules in
+        ``sia_tie_resolution`` choose one. ``None`` when there is none, or when the
+        search did not compare all the partitions.
     partition_margin : float or None
         How much larger the normalized φ of the best other partition is, before
         the intrinsic-information requirement. Zero when another partition has

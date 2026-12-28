@@ -185,8 +185,11 @@ def _assert_ranks(phi, rows, exact, rules):
     if not len(above) or not scores["PHI"][winner]:
         assert found.runner_up is None
         return
+    # The other rules decide between those that tie, and then the order of partitions.
     tied = above[ties(values[above], values[above].min(), phi.storage_error)]
-    row = tied[-1]
+    of_tied = {name: score[tied] for name, score in scores.items()}
+    others = (*rules[1:], "PARTITION_LEX")
+    row = tied[_reference(of_tied, others, phi.storage_error)[0]]
     assert found.runner_up.partition.number == row
     assert found.runner_up.phi == pytest.approx(scores["PHI"][row], rel=1e-9)
     assert found.runner_up.gap == pytest.approx(values[row] - values[winner], rel=1e-9)

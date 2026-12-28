@@ -119,7 +119,9 @@ def _assert_ranks(found, analyses, criterion):
     if reducible or not others:
         assert found.runner_up is None
         return
-    expected = min(_least(first, others, tied), key=lambda a: a.key)
+    for rule in criterion.rules:
+        others = _least(rule, others, tied)
+    expected = min(others, key=lambda a: a.key)
     assert found.runner_up.partition == expected.partition
     assert found.runner_up.phi == expected.phi
     assert found.runner_up.gap == _value(first, expected) - _value(first, best[0])
