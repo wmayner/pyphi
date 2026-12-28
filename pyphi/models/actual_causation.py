@@ -11,7 +11,6 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections import namedtuple
-from collections.abc import Iterable
 from collections.abc import Sequence
 from typing import Any
 
@@ -38,6 +37,8 @@ from pyphi.utils import missing_attribute
 
 from . import cmp
 from . import fmt
+from ._lookup import coerce_mechanism_key
+from ._lookup import format_missing_mechanism
 from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
@@ -680,7 +681,8 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
     """
 
     causal_links: tuple[CausalLink, ...]
-    _by_key: FrozenMap[tuple[Direction, tuple[int, ...]], CausalLink]
+    _by_key: FrozenMap[tuple[Direction | None, tuple[int, ...]], CausalLink]
+    _name = "account"
 
     def __init__(self, causal_links):
         by_key = {}
@@ -700,26 +702,27 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             columns=["alpha", "direction", "mechanism", "purview", "extended_purview"],
         )
 
+    @property
     def _unit_labels(self) -> Any:
-        if self.causal_links:
-            return getattr(self.causal_links[0], "unit_labels", None)
-        return None
+        return self.causal_links[0].unit_labels if self.causal_links else None
 
-    def _mechanism_indices(
-        self, mechanism: Any, *, container_name: str
-    ) -> tuple[int, ...]:
-        from ._lookup import coerce_mechanism_key
+    def _split_key(self, key: Any) -> tuple[Direction | None, Any]:
+        """Return the direction and the mechanism of a link that is looked up."""
+        if isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], Direction):
+            return key
+        raise TypeError(
+            "the links of an account are looked up by direction and mechanism, such as "
+            f"(Direction.CAUSE, 'A'); got {key!r}"
+        )
 
+    def _indices(self, mechanism: Any) -> tuple[int, ...]:
         return coerce_mechanism_key(
             mechanism,
-            self._unit_labels(),
-            container_name=container_name,
+            self._unit_labels,
+            container_name=self._name,
             empty_reason="it has no causal links",
             has_items=bool(self.causal_links),
         )
-
-    def _is_directed_key(self, key: Any) -> bool:
-        return isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], Direction)
 
     def __len__(self):
         return len(self.causal_links)
@@ -732,36 +735,26 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             return self.__class__(self.causal_links[i])
         if isinstance(i, (int, np.integer)) and not isinstance(i, bool):
             return self.causal_links[i]
-        if isinstance(i, tuple) and self._is_directed_key(i):
-            direction, mech = i
-            from ._lookup import format_missing_mechanism
-
-            try:
-                indices = self._mechanism_indices(mech, container_name="account")
-            except ValueError as error:
-                raise KeyError(
-                    format_missing_mechanism(
-                        mech,
-                        self._unit_labels(),
-                        container_name="account",
-                        absent_reason=f"it has no {direction} causal link",
-                        error=error,
-                    )
-                ) from None
-            try:
-                return self._by_key[(direction, indices)]
-            except KeyError:
-                raise KeyError(
-                    format_missing_mechanism(
-                        indices,
-                        self._unit_labels(),
-                        container_name="account",
-                        absent_reason=f"it has no {direction} causal link",
-                    )
-                ) from None
-        raise TypeError(
-            "Account indices must be an int, slice, or (Direction, mechanism) "
-            f"pair; got {i!r}"
+        direction, mechanism = self._split_key(i)
+        error = None
+        try:
+            mechanism = self._indices(mechanism)
+            return self._by_key[direction, mechanism]
+        except ValueError as exc:
+            error = exc
+        except KeyError:
+            pass
+        reason = (
+            f"it has no {direction} causal link" if self else "it has no causal links"
+        )
+        raise KeyError(
+            format_missing_mechanism(
+                mechanism,
+                self._unit_labels,
+                container_name=self._name,
+                absent_reason=reason,
+                error=error,
+            )
         )
 
     def get(self, key: Any, default: Any = None) -> Any:
@@ -785,29 +778,19 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
         TypeError
             If ``key`` is not such a pair.
         """
-        if not self._is_directed_key(key):
-            raise TypeError(
-                "Account.get() expects a (Direction, mechanism) pair, such as "
-                f"(Direction.CAUSE, 'A'); got {key!r}"
-            )
-        direction, mech = key
+        direction, mechanism = self._split_key(key)
         try:
-            indices = self._mechanism_indices(mech, container_name="account")
+            return self._by_key.get((direction, self._indices(mechanism)), default)
         except ValueError:
             return default
-        return self._by_key.get((direction, indices), default)
 
     def __contains__(self, item: object) -> bool:
         if isinstance(item, CausalLink):
             return item in self.causal_links
-        if self._is_directed_key(item):
-            direction, mech = item  # type: ignore[misc]
-            try:
-                indices = self._mechanism_indices(mech, container_name="account")
-            except (TypeError, ValueError):
-                return False
-            return (direction, indices) in self._by_key
-        return item in self.causal_links
+        try:
+            return self.get(item) is not None
+        except TypeError:
+            return False
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Account):
@@ -939,8 +922,6 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
         TypeError
             If ``other`` is not an account.
         """
-        from pyphi import numerics
-
         if not isinstance(other, Account):
             raise TypeError(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
@@ -998,6 +979,7 @@ class DirectedAccount(Account):
     """
 
     _direction: Direction | None
+    _name = "directed account"
 
     def __init__(self, causal_links):
         super().__init__(causal_links)
@@ -1006,77 +988,12 @@ class DirectedAccount(Account):
             raise ValueError("Use Account for links in both directions")
         set_fields(self, _direction=direction)
 
-    def __getitem__(self, i: Any) -> Any:
-        if isinstance(i, slice):
-            return self.__class__(self.causal_links[i])
-        if isinstance(i, (int, np.integer)) and not isinstance(i, bool):
-            return self.causal_links[i]
-        if self._is_directed_key(i):
-            return super().__getitem__(i)
-        from ._lookup import format_missing_mechanism
-
+    def _split_key(self, key: Any) -> tuple[Direction | None, Any]:
+        """Return the direction and the mechanism; the direction can be left out."""
         try:
-            indices = self._mechanism_indices(i, container_name="directed account")
-        except ValueError as error:
-            raise KeyError(
-                format_missing_mechanism(
-                    i,
-                    self._unit_labels(),
-                    container_name="directed account",
-                    absent_reason="it has no causal link",
-                    error=error,
-                )
-            ) from None
-        try:
-            if self._direction is None:
-                raise KeyError(indices)
-            return self._by_key[self._direction, indices]
-        except KeyError:
-            raise KeyError(
-                format_missing_mechanism(
-                    indices,
-                    self._unit_labels(),
-                    container_name="directed account",
-                    absent_reason="it has no causal link",
-                )
-            ) from None
-
-    def get(self, key: Any, default: Any = None) -> Any:
-        """Return the link for a mechanism, or a default.
-
-        Parameters
-        ----------
-        key : tuple of int or str
-            The units of the mechanism, by index or label, such as ``"A"`` or
-            ``(0, 1)``. A pair of a direction and a mechanism works too.
-        default : Any, optional
-            What to return if there is no such link. ``None`` if not given.
-
-        Returns
-        -------
-        CausalLink or Any
-            The link, or ``default``.
-        """
-        if self._is_directed_key(key):
-            return super().get(key, default)
-        try:
-            indices = self._mechanism_indices(key, container_name="directed account")
-        except ValueError:
-            return default
-        if self._direction is None:
-            return default
-        return self._by_key.get((self._direction, indices), default)
-
-    def __contains__(self, item: object) -> bool:
-        if isinstance(item, CausalLink) or not isinstance(item, (str, Iterable)):
-            return item in self.causal_links
-        if self._is_directed_key(item):
-            return super().__contains__(item)
-        try:
-            indices = self._mechanism_indices(item, container_name="directed account")
-        except (TypeError, ValueError):
-            return False
-        return (self._direction, indices) in self._by_key
+            return super()._split_key(key)
+        except TypeError:
+            return self._direction, key
 
 
 class AcSystemIrreducibilityAnalysis(
