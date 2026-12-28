@@ -8,6 +8,7 @@ into chunks and combines the results.
 from __future__ import annotations
 
 import inspect
+import os
 import pickle
 import sys
 import threading
@@ -18,6 +19,7 @@ from collections.abc import Sequence
 from contextvars import ContextVar
 from contextvars import copy_context
 from functools import lru_cache
+from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
@@ -136,8 +138,15 @@ def _run_in_process(data: bytes, chunk: Sequence[Item]) -> tuple[Any, int, bool]
         _resources.worker_share.reset(token)
 
 
-def _run_with_warnings(data: bytes, chunk: Sequence[Item]) -> tuple[Any, list[Any]]:
-    """Evaluate a chunk in another process, and also return the warnings."""
+def _run_with_warnings(
+    folder: Path, data: bytes, chunk: Sequence[Item]
+) -> tuple[Any, list[Any]]:
+    """Evaluate a chunk in another process, and also return the warnings.
+
+    The process works in the folder of the caller, which may have changed since the
+    process started.
+    """
+    os.chdir(folder)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("default")
         result = _run_in_process(data, chunk)
@@ -160,11 +169,12 @@ class ProcessWorkers:
         self.count = count
 
     def start(self, job: Job) -> None:
+        self._folder = Path.cwd()
         self._data = _dumps(job, _resources.share_memory(self.count))
         self._pool = process_pool(self.count)
 
     def submit(self, chunk: Sequence[Item]) -> Any:
-        return self._pool.submit(_run_with_warnings, self._data, chunk)
+        return self._pool.submit(_run_with_warnings, self._folder, self._data, chunk)
 
     def result(self, future: Any) -> tuple[Any, int, bool]:
         result, caught = future.result()
