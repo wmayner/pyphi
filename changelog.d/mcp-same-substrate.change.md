@@ -1,0 +1,1 @@
+The MCP server gives a substrate that it already has the same handle, whichever tool built it, so an analysis of it isn't repeated. `load_example` returns the state of an example without the note `state_note`.

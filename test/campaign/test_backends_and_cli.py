@@ -371,8 +371,8 @@ def test_mcp_campaign_errors_metrics_and_multicell_scope_reports(tmp_path):
     pytest.importorskip("mcp")
     from pyphi.mcp import server as srv
 
-    srv._substrates.reset()
-    srv._results.reset()
+    srv.substrates.reset()
+    srv.results.reset()
 
     handle = srv.load_example("basic")["handle"]
     d = tmp_path / "mcp-camp"

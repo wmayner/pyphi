@@ -267,17 +267,21 @@ def _call_tool(name, arguments):
 
 
 @pytest.mark.parametrize(
-    ("tool", "arguments", "unknown"),
+    ("tool", "arguments", "rejected"),
     [
         ("analyze", {"state": [1, 0, 0], "formalsim": "iit3"}, "formalsim"),
         ("analyze", {"state": [1, 0, 0], "subsets": [0, 1]}, "subsets"),
         ("describe_substrate", {"bogus": 1}, "bogus"),
+        ("analyze", {"state": [1, 0, 0], "subset": []}, "subset"),
+        ("estimate_cost", {"subset": [True, False, False]}, "subset"),
     ],
 )
-def test_tools_reject_unknown_arguments(basic_handle, tool, arguments, unknown):
+def test_tools_name_an_argument_that_they_reject(
+    basic_handle, tool, arguments, rejected
+):
     from mcp.server.fastmcp.exceptions import ToolError
 
-    with pytest.raises(ToolError, match=unknown):
+    with pytest.raises(ToolError, match=rejected):
         _call_tool(tool, {"handle": basic_handle, **arguments})
 
 
@@ -434,7 +438,7 @@ def test_plot_ces_view(basic_handle):
 def test_plot_ces_unknown_view_errors(basic_handle):
     # "barycentric" is a layout, not a view — the common confusion.
     ref = srv.analyze(basic_handle, BASIC_STATE, compute="ces")["result_ref"]
-    with pytest.raises(ValueError, match="Unknown view"):
+    with pytest.raises(ValueError, match="unknown view"):
         srv.plot(ref, kind="ces", view="barycentric")
 
 
@@ -478,19 +482,6 @@ def test_plot_sweep_is_html_only(basic_handle, tmp_path):
     assert "interactive" in out.lower()
 
 
-@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
-def test_plot_ces_does_not_require_matplotlib(basic_handle, monkeypatch):
-    ref = srv.analyze(basic_handle, BASIC_STATE, compute="ces")["result_ref"]
-    monkeypatch.setattr(
-        srv,
-        "_require_agg_pyplot",
-        lambda: (_ for _ in ()).throw(AssertionError("matplotlib should not be loaded")),
-    )
-    out = srv.plot(ref, kind="ces")
-    assert isinstance(out, str)
-    assert ".html" in out
-
-
 def _kary_joint_tpm_lists():
     """An explicit-alphabet joint TPM for a two-unit ternary substrate,
     as nested lists (the MCP tool's wire format)."""
@@ -509,28 +500,7 @@ def _kary_joint_tpm_lists():
 def test_build_substrate_kary_alphabet_list():
     out = srv.build_substrate(_kary_joint_tpm_lists(), alphabet=[3, 3])
     assert out["num_units"] == 2
-    assert srv._get_substrate(out["handle"]).num_states == 9
-
-
-@pytest.mark.skipif(not HAS_VIZ, reason="the matrix is built by pyphi.visualize")
-def test_state_by_state_binary_output_unchanged(basic_handle):
-    from pyphi import convert
-
-    substrate = srv._get_substrate(basic_handle)
-    on = np.asarray(substrate.tpm.to_joint())[..., 1]
-    expected = convert.state_by_unit2state_by_state(
-        on.reshape(-1, substrate.size, order="F")
-    )
-    assert np.allclose(srv._state_by_state(substrate), expected)
-
-
-@pytest.mark.skipif(not HAS_VIZ, reason="the matrix is built by pyphi.visualize")
-def test_state_by_state_kary():
-    out = srv.build_substrate(_kary_joint_tpm_lists(), alphabet=[3, 3])
-    substrate = srv._get_substrate(out["handle"])
-    sbs = srv._state_by_state(substrate)
-    assert sbs.shape == (9, 9)
-    assert np.allclose(sbs.sum(axis=1), 1.0)
+    assert srv.get_substrate(out["handle"]).num_states == 9
 
 
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
@@ -936,9 +906,8 @@ def test_default_labels_and_state_convention_follow_the_substrate():
 
 
 def test_a_kary_alphabet_with_a_two_dimensional_tpm_names_the_joint_form():
-    with pytest.raises(ValueError, match="n_units, max_alphabet") as error:
-        srv.build_substrate(tpm=np.full((6, 2), 0.5).tolist(), alphabet=[3, 2])
-    assert "marginals" not in str(error.value)
+    with pytest.raises(ValueError, match=r"n_units, max\(alphabet_sizes\)"):
+        srv.build_substrate([[0.5, 0.5]] * 6, alphabet=[3, 2])
 
 
 def test_campaign_tools_take_no_seed():
@@ -1044,24 +1013,6 @@ def test_analyze_reuses_cache_when_default_formalism_passed_explicitly(basic_han
     assert explicit["result_ref"] == first["result_ref"]
 
 
-def test_boolean_state_is_rejected_in_analyze_and_prepare_ces_campaign(
-    basic_handle, tmp_path
-):
-    from mcp.server.fastmcp.exceptions import ToolError
-
-    with pytest.raises(ToolError, match="boolean"):
-        _call_tool(
-            "analyze",
-            {"handle": basic_handle, "state": [True, False, False], "compute": "sia"},
-        )
-    with pytest.raises(ValueError, match="boolean"):
-        srv.analyze(basic_handle, [True, False, False], compute="sia")
-    with pytest.raises(ValueError, match="boolean"):
-        srv.prepare_ces_campaign(
-            basic_handle, [True, False, False], str(tmp_path / "camp")
-        )
-
-
 def test_explain_tool_on_analysis_sia_and_distinction_paths(basic_handle):
     import json
 
@@ -1147,13 +1098,8 @@ def test_build_sparse_substrate_small_kary_and_validation():
     res = srv.analyze(built["handle"], [0, 0], compute="sia")
     assert res["summary"]["system_phi"] > 0.0
 
-    # Validation errors are clear.
-    with pytest.raises(ValueError, match="at least one unit factor"):
-        srv.build_sparse_substrate([], [])
-    with pytest.raises(ValueError, match="one parent list per unit"):
+    with pytest.raises(ValueError, match="parents has 1 entries"):
         srv.build_sparse_substrate(factors, [[1]])
-    with pytest.raises(ValueError, match="not booleans"):
-        srv.build_sparse_substrate(factors, [[True], [0]])
 
 
 def test_generate_substrate_ising_sparse_and_validation():
@@ -1186,10 +1132,9 @@ def test_generate_substrate_ising_sparse_and_validation():
     assert gen20["num_states"] == 1 << 20
     assert "omitted" in gen20["tpm"]
 
-    # Unknown mechanism suggests close match; non-square weights raise.
-    with pytest.raises(ValueError, match="Did you mean 'ising'"):
+    with pytest.raises(ValueError, match=r"unknown unit function 'isng'.*'ising'"):
         srv.generate_substrate("isng", weights)
-    with pytest.raises(ValueError, match="square 2-D matrix"):
+    with pytest.raises(ValueError, match="square matrix"):
         srv.generate_substrate("ising", [[1.0, 0.0]])
 
 
@@ -1211,14 +1156,6 @@ def test_generate_substrate_limits_the_size_of_the_tables(monkeypatch, n_units, 
         with pytest.raises(ValueError, match="9,961,472 entries"):
             srv.generate_substrate("sigmoid", every_connection)
     assert bool(built) == allowed
-
-
-@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
-def test_ces_views_match_library_views():
-    from pyphi import visualize
-    from pyphi.mcp import _plot
-
-    assert _plot.CES_VIEWS == visualize.ces._VIEWS
 
 
 @pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")

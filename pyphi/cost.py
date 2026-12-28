@@ -1052,7 +1052,6 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         state_space_size *= int(alphabet[i])
     compute = request.compute
     assert not callable(compute)
-    unit_scope = _normalize_scope(request.scope, substrate.unit_labels)
     version = config.formalism.iit.version
 
     finds_system_phi = request.needs_system_search
@@ -1121,16 +1120,16 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     if counts_distinctions and not walk_capped:
         mechanisms = (
             (1 << m) - 1
-            if unit_scope is None
-            else scoped_mechanism_count(indices, unit_scope.mechanisms)
+            if request.scope is None
+            else scoped_mechanism_count(indices, request.scope.mechanisms)
         )
         purview_evaluations, sweeps, distinction_units, walk_capped = (
-            _count_distinctions(substrate, indices, unit_scope, counter)
+            _count_distinctions(substrate, indices, request.scope, counter)
         )
     if system_solver == "iit3":
         # Every cut evaluates unrestricted concepts even if only a
         # scoped structure (or just the SIA) was requested.
-        if counts_distinctions and unit_scope is None:
+        if counts_distinctions and request.scope is None:
             iit3_per_cut_units = distinction_units
         elif not walk_capped:
             _, _, iit3_per_cut_units, walk_capped = _count_distinctions(

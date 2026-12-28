@@ -430,8 +430,8 @@ class TestScopedAnalyzeAPI:
         pytest.importorskip("mcp")
         from pyphi.mcp import server
 
-        server._substrates.reset()
-        server._results.reset()
+        server.substrates.reset()
+        server.results.reset()
         handle = server.load_example("basic")["handle"]
         full = server.analyze(handle, [1, 0, 0], compute="ces")
         scoped = server.analyze(

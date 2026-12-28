@@ -51,6 +51,7 @@ from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_formalism
 from pyphi.relations import NullRelations
 from pyphi.scope import CESScope
+from pyphi.scope import _normalize_scope
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 from pyphi.system import System
@@ -416,7 +417,8 @@ class AnalysisRequest:
     compute : str, callable or None
         What to compute. None stands for everything.
     scope : CESScope or None
-        The mechanisms and purviews to evaluate. None stands for all of them.
+        The mechanisms and purviews to evaluate, with units as indices. None stands for
+        all of them.
     grains : SearchBounds or None
         The limits of a search over grains. None stands for the analysis of one system.
     mip_search : {"EXACT", "UPPER_BOUND"} or None
@@ -467,6 +469,7 @@ class AnalysisRequest:
             "subset": subset,
             "formalism": presets.canonical(self.formalism),
             "compute": None if self.compute == "full" else self.compute,
+            "scope": _normalize_scope(self.scope, self.substrate.unit_labels),
             "grains": grains,
         }.items():
             object.__setattr__(self, name, value)

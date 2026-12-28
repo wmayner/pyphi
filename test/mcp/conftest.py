@@ -51,12 +51,13 @@ def fresh_server_state(tmp_path_factory, monkeypatch):
 
     pytest.importorskip("mcp")
     from pyphi import config
+    from pyphi.mcp import _plot
     from pyphi.mcp import server
     from test.conftest import IIT_4_CONFIG
 
-    server._substrates.reset()
-    server._results.reset()
-    monkeypatch.setattr(server, "_plot_directories", {})
+    server.substrates.reset()
+    server.results.reset()
+    monkeypatch.setattr(_plot, "_folder", None)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path_factory.mktemp("plots")))
     with IIT_4_CONFIG, config.override(progress_bars=False):
         yield server

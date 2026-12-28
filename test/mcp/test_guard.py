@@ -39,7 +39,7 @@ def formalism(fresh_server_state):
 
 def analyze(substrate, **arguments):
     """Analyze a substrate with the server in the state in which all units are off."""
-    handle = srv._register_substrate(substrate, "a test")
+    handle = srv.substrates.add(substrate, "a test")
     return srv.analyze(handle, [0] * len(substrate.unit_labels), **arguments)
 
 

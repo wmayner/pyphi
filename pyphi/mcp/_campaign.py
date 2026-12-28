@@ -6,30 +6,24 @@ from __future__ import annotations
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
-from typing import cast
 
-from ._guard import scope_from_json
-from ._state import StateValue
-from ._state import UnitIndex
+from ._state import Units
 from ._state import call_text
-from ._state import coerce_state
 from ._state import get_result
 from ._state import get_substrate
-from ._state import register_result
-from ._state import subset_indices
+from ._state import results
+from ._state import scope_from_json
 from ._summaries import result_summary
 
 
-def campaign_directory(directory: str, existing: bool = False) -> str:
-    """Check a tool's ``directory`` argument and return it with ``~`` expanded.
+def _absolute(directory: str) -> str:
+    """Return the path of a campaign's directory, with ``~`` expanded.
 
     Raises
     ------
     ValueError
         If the path is relative. The working directory of the server depends on the
         client that started it, so the user would not know where the campaign is.
-    FileNotFoundError
-        If ``existing`` is true and there is no campaign in the directory.
     """
     path = Path(directory).expanduser()
     if not path.is_absolute():
@@ -38,50 +32,90 @@ def campaign_directory(directory: str, existing: bool = False) -> str:
             "relative path would be resolved against the server's working "
             f"directory ({Path.cwd()}), which is rarely the one meant."
         )
-    if existing and not (path / "manifest.json").is_file():
-        raise FileNotFoundError(
-            f"no campaign found in {path}; create one with prepare_campaign "
-            "or prepare_ces_campaign"
-        )
     return str(path)
 
 
-def run_prepare_ces_campaign(
+def _open(directory: str) -> Any:
+    """Return the campaign in a directory."""
+    from pyphi.campaign import Campaign
+
+    return Campaign.open(_absolute(directory))
+
+
+def _write(plan: Any, directory: str) -> dict[str, Any]:
+    """Write the tasks of a planned campaign, and return its status."""
+    return _status(plan.write(directory, backend="htcondor").status())
+
+
+def _status(status: Any) -> dict[str, Any]:
+    return {"card": str(status), "status": asdict(status)}
+
+
+def prepare_ces_campaign(
     handle: str,
-    state: list[StateValue],
+    state: list[int],
     directory: str,
     units_per_job: float | None = None,
-    subset: list[UnitIndex | str] | None = None,
+    subset: Units | None = None,
     scope: dict[str, Any] | None = None,
     formalism: str | None = None,
     sia_ref: str | None = None,
-    limit: int | None = None,
+    limit: int = 100_000_000,
 ) -> dict[str, Any]:
-    """Implementation of the ``prepare_ces_campaign`` tool."""
+    """Divide the analysis of one large system into tasks for an HTCondor cluster.
+
+    Use this if the cause-effect structure of one system in one state is too much work
+    for one job. For many smaller analyses, use ``prepare_campaign``. Read
+    ``get_iit_reference("campaigns")`` first.
+
+    This only writes the tasks to a new directory. The user then submits them from there
+    with ``condor_submit pyphi.sub``, or runs them on one machine with
+    ``pyphi-campaign run-remaining <directory>``. ``campaign_status`` reports their
+    progress, and ``collect_campaign`` combines their outputs.
+
+    Parameters
+    ----------
+    handle, state, subset, formalism
+        As for ``analyze``.
+    directory : str
+        The directory to create, as an absolute path. It must not exist.
+    units_per_job : float, optional
+        The most work that one task should do, in work units. ``campaign_metrics`` tells
+        how many seconds a unit takes on the machines that ran an earlier campaign. By
+        default, the distinctions are one task and the search for φₛ another.
+    scope : dict, optional
+        The mechanisms and purviews to evaluate, in the form that ``estimate_cost``
+        describes. By default, all of them.
+    sia_ref : str, optional
+        The handle of a result of ``analyze`` with ``compute="sia"`` for the same system.
+        The campaign then leaves out the search for φₛ.
+    limit : int, optional
+        The most steps to spend on counting the work. Raise it if the call fails because
+        the limit was exceeded. By default, 10⁸.
+
+    Returns
+    -------
+    dict
+        As for ``campaign_status``.
+    """
     from pyphi.campaign import Campaign
 
     substrate = get_substrate(handle)
-    coerced_state = coerce_state(state)
-    kwargs: dict[str, Any] = {}
-    if limit is not None:
-        kwargs["limit"] = limit
-    indices = subset_indices(substrate, subset)
-    path = campaign_directory(directory)
+    directory = _absolute(directory)
     plan = Campaign.ces(
         substrate,
-        states=tuple(coerced_state),
-        subsets="full" if indices is None else [indices],
-        scope=scope_from_json(scope, substrate),
+        states=tuple(state),
+        subsets="full" if subset is None else [tuple(subset)],
+        scope=scope_from_json(scope),
         units_per_job=units_per_job,
         formalisms=formalism,
         sia=None if sia_ref is None else get_result(sia_ref),
-        **kwargs,
+        limit=limit,
     )
-    st = plan.write(path, backend="htcondor").status()
-    return {"card": str(st), "status": asdict(st)}
+    return _write(plan, directory)
 
 
-def run_prepare_campaign(
+def prepare_campaign(
     handles: list[str],
     directory: str,
     states: Any = "all",
@@ -91,13 +125,50 @@ def run_prepare_campaign(
     jobs: int | None = None,
     units_per_job: float | None = None,
 ) -> dict[str, Any]:
-    """Implementation of the ``prepare_campaign`` tool."""
+    """Divide a sweep into tasks for an HTCondor cluster.
+
+    A sweep analyzes each combination of a substrate, a version of IIT, a system and a
+    state. To divide the analysis of a single large system, use ``prepare_ces_campaign``.
+    Read ``get_iit_reference("campaigns")`` first.
+
+    This only writes the tasks to a new directory. The user then submits them from there
+    with ``condor_submit pyphi.sub``, or runs them on one machine with
+    ``pyphi-campaign run-remaining <directory>``. ``campaign_status`` reports their
+    progress, and ``collect_campaign`` combines their outputs.
+
+    Parameters
+    ----------
+    handles : list of str
+        The handles of the substrates. They label the substrates in the results.
+    directory : str
+        The directory to create, as an absolute path. It must not exist.
+    states : str or list
+        ``"all"``, the default, for every state of each substrate, or one state, or a
+        list of states.
+    subsets : str or list
+        The systems, as unit indices or labels: ``"full"``, the default, for the whole
+        substrate, ``"all"`` for every nonempty subset of its units, one subset, or a
+        list of subsets.
+    formalisms : list of str, optional
+        The versions of IIT, as for ``analyze``.
+    compute : str
+        What to compute, as for ``analyze``. The default is ``"sia"``, only φₛ.
+    jobs : int, optional
+        The largest number of tasks. Their estimated work is similar.
+    units_per_job : float, optional
+        About how much work each task should do, in work units. Pass this or ``jobs``,
+        not both. By default, each analysis is one task.
+
+    Returns
+    -------
+    dict
+        As for ``campaign_status``.
+    """
     from pyphi.campaign import Campaign
 
-    substrates = {handle: get_substrate(handle) for handle in handles}
-    path = campaign_directory(directory)
+    directory = _absolute(directory)
     plan = Campaign.sweep(
-        substrates,
+        {handle: get_substrate(handle) for handle in handles},
         states=states,
         subsets=subsets,
         formalisms=formalisms,
@@ -105,89 +176,137 @@ def run_prepare_campaign(
         jobs=jobs,
         units_per_job=units_per_job,
     )
-    st = plan.write(path, backend="htcondor").status()
-    return {"card": str(st), "status": asdict(st)}
+    return _write(plan, directory)
 
 
-def run_campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
-    """Implementation of the ``campaign_status`` tool."""
-    from pyphi.campaign import Campaign
+def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
+    """Report which tasks of a campaign are done, failed or pending.
 
-    camp = Campaign.open(campaign_directory(directory, existing=True))
-    result = camp.sync() if sync else camp.status()
-    return {"card": str(result), "status": asdict(result)}
+    Parameters
+    ----------
+    directory : str
+        The directory of the campaign, as an absolute path.
+    sync : bool
+        Whether to also update the list of tasks that the next submission runs. Do this
+        before the user submits the campaign again. By default, nothing in the directory
+        is changed.
+
+    Returns
+    -------
+    dict
+        ``card``, the report as text, and ``status``, with the numbers of the tasks that
+        are ``done``, ``failed`` and ``pending``. ``total_units`` is the estimated work
+        of all the tasks.
+    """
+    campaign = _open(directory)
+    return _status(campaign.sync() if sync else campaign.status())
 
 
-def run_campaign_errors(directory: str) -> dict[str, Any]:
-    """Implementation of the ``campaign_errors`` tool."""
-    from pyphi.campaign import Campaign
+def campaign_errors(directory: str) -> dict[str, Any]:
+    """Return the traceback of each failed analysis in a campaign.
 
-    errs = Campaign.open(campaign_directory(directory, existing=True)).errors()
+    Parameters
+    ----------
+    directory : str
+        The directory of the campaign, as an absolute path.
+
+    Returns
+    -------
+    dict
+        ``n_errors``, and ``errors``, a list with the number of the task (``task_id``),
+        the position of the analysis in the task (``entry_index``), the ``kind`` of task,
+        the last line of the error (``summary``) and its full ``traceback``.
+    """
+    errors = _open(directory).errors()
     return {
-        "n_errors": len(errs),
-        "errors": [{**asdict(err), "summary": err.summary_line} for err in errs],
+        "n_errors": len(errors),
+        "errors": [{**asdict(error), "summary": error.summary_line} for error in errors],
     }
 
 
-def run_campaign_metrics(directory: str) -> dict[str, Any]:
-    """Implementation of the ``campaign_metrics`` tool."""
-    from pyphi.campaign import Campaign
+def campaign_metrics(directory: str) -> dict[str, Any]:
+    """Return the running time, estimated work and cache use of a campaign's tasks.
 
-    camp = Campaign.open(campaign_directory(directory, existing=True))
-    df: Any = camp.metrics()
+    Use ``calibration`` to choose ``units_per_job`` for the next campaign on the same
+    machines: divide the seconds that a task should take by ``seconds_per_unit``.
+
+    Parameters
+    ----------
+    directory : str
+        The directory of the campaign, as an absolute path.
+
+    Returns
+    -------
+    dict
+        ``n_outputs``, the number of tasks that have run; ``tasks``, a record for each of
+        them, with the elapsed time (``wall_s``) and the CPU time (``cpu_s``) in seconds
+        and the estimated work (``units``); and ``calibration``, the CPU time for each
+        work unit over all the completed tasks, or null if there are none.
+    """
+    campaign = _open(directory)
+    tasks = campaign.metrics()
     try:
-        cal: dict[str, Any] | None = asdict(camp.calibrate())
+        calibration = asdict(campaign.calibrate())
     except ValueError:
-        cal = None
+        calibration = None
     return {
-        "n_outputs": len(df),
-        "tasks": df.to_dict(orient="records"),
-        "calibration": cal,
+        "n_outputs": len(tasks),
+        "tasks": tasks.to_dict(orient="records"),
+        "calibration": calibration,
     }
 
 
-def run_collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
-    """Implementation of the ``collect_campaign`` tool."""
-    from pyphi.campaign import Campaign
-    from pyphi.sweeps import SweepResult
+def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
+    """Combine the outputs of a campaign's tasks into one result.
 
-    directory = campaign_directory(directory, existing=True)
-    camp = Campaign.open(directory)
-    if camp.kind == "ces" and camp.n_cells == 1:
-        result: Any = camp.collect_one(partial=partial)
-    else:
-        result = camp.collect(partial=partial)
-    # A campaign's outputs change as its tasks finish, so a repeated call
-    # collects again and is given a new ref.
-    summary = None if isinstance(result, (SweepResult, list)) else result_summary(result)
-    ref = register_result(
+    The result is the same as if PyPhi had computed it without a campaign. The server
+    stores it, as it does the results of ``analyze``.
+
+    Parameters
+    ----------
+    directory : str
+        The directory of the campaign, as an absolute path.
+    partial : bool
+        Whether to combine what has been completed if some tasks failed or are pending.
+        By default, that is an error, which says what is missing.
+
+    Returns
+    -------
+    dict
+        ``result_ref``, the handle of the result. For a sweep, also the number of
+        ``rows`` in its table and the number of analyses that were ``skipped`` because
+        the substrate cannot reach the state. For one cause-effect structure, also its
+        ``summary`` and the ``scope_report``, which says how much of the structure was
+        computed and which bounds on it follow. For several structures, ``scope_reports``
+        has one for each. For a campaign that applied a function to a list, the number of
+        ``items``.
+    """
+    campaign = _open(directory)
+    single = campaign.kind == "ces" and campaign.n_cells == 1
+    combine = campaign.collect_one if single else campaign.collect
+    result = combine(partial=partial)
+    summary = result_summary(result) if single else None
+    # The outputs change while tasks finish, so a repeated call combines them again.
+    ref = results.add(
         result,
         call_text("collect_campaign", directory=directory, partial=partial or None),
         summary=summary,
     )
-    if isinstance(result, SweepResult):
-        skipped: Any = cast(Any, result).skipped
-        payload: dict[str, Any] = {
-            "result_ref": ref,
-            "rows": len(result.df),
-            "skipped": len(skipped),
-        }
-        if camp.kind == "ces":
-            payload["scope_reports"] = {
-                str(cell): asdict(report)
-                for cell, report in camp.scope_reports().items()
-            }
-        return payload
-    if isinstance(result, list):
-        items_list = cast(list[Any], result)
+    if single:
         return {
             "result_ref": ref,
-            "type": "list",
-            "items": len(items_list),
+            "type": type(result).__name__,
+            "summary": summary,
+            "scope_report": asdict(campaign.scope_report()),
         }
-    return {
+    if campaign.kind == "map":
+        return {"result_ref": ref, "type": "list", "items": len(result)}
+    reply: dict[str, Any] = {
         "result_ref": ref,
-        "type": type(result).__name__,
-        "summary": summary,
-        "scope_report": asdict(camp.scope_report()),
+        "rows": len(result.df),
+        "skipped": len(result.skipped),
     }
+    if campaign.kind == "ces":
+        reports = campaign.scope_reports()
+        reply["scope_reports"] = {str(cell): asdict(reports[cell]) for cell in reports}
+    return reply
