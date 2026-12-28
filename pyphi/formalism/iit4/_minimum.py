@@ -36,10 +36,15 @@ PARTITION_RULES = frozenset(
 """The rules for ties that :class:`MinimumPartition` applies."""
 
 
-def prefers_largest_phi(rules: Sequence[Rule]) -> bool:
-    """Whether the largest φ decides among partitions that tie in normalized φ."""
-    further = [rule for rule in rules if "NORMALIZED" not in str(rule)]
-    return further[:1] == ["NEGATIVE_PHI"] and "NEGATIVE_NORMALIZED_PHI" not in rules
+def deciding_rule(rules: Sequence[Rule]) -> Rule | None:
+    """Return the first rule that can choose among partitions with equal normalized φ.
+
+    With ``"NEGATIVE_PHI"``, it is one with the largest φ, and with ``"PHI"`` one with
+    the smallest.
+    """
+    # If normalized φ is positive, partitions that tie in one of these tie in all three.
+    normalized = {"NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_NORMALIZED_PHI"}
+    return next((rule for rule in rules if rule not in normalized), None)
 
 
 class Partitioned(Protocol):
@@ -212,5 +217,5 @@ __all__ = [
     "PARTITION_RULES",
     "MinimumPartition",
     "Partitioned",
-    "prefers_largest_phi",
+    "deciding_rule",
 ]

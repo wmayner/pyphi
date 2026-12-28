@@ -133,9 +133,14 @@ This leaves the minimum partition, all partitions that tie with it, and the runn
 $\varphi$ of a partition is the smaller of its values for the cause and for the effect, so
 PyPhi does these steps for each of the two.
 
-If all connections are equally strong, millions of partitions can tie. PyPhi then lists only
-those with the largest $\varphi$, because the minimum partition is chosen among these
-({doc}`ties`). In this case it doesn't report a runner-up.
+(too-many-ties)=
+If all connections are equally strong, millions of partitions can tie. If more than 65,536
+do, PyPhi lists only those with the largest $\varphi$, because the minimum partition is chosen
+among these ({doc}`ties`), and doesn't report a runner-up. If more than 65,536 have this
+$\varphi$ too, the list ends there. $\varphi$ is correct all the same, but not every partition
+that ties is listed, and which one is reported can depend on how the units are numbered.
+{ref}`Rules of your own <list-tied-partitions>` that don't compare $\varphi$ choose among the
+listed partitions.
 
 The [docstring of the module](https://github.com/wmayner/pyphi/blob/main/pyphi/formalism/iit4/_search.py)
 has the details.

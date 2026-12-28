@@ -17,8 +17,6 @@ from pyphi.conf import presets
 from pyphi.core import _mean_product
 from pyphi.exceptions import WorkLimitExceeded
 from pyphi.formalism import _distinctions
-from pyphi.formalism import iit4
-from pyphi.formalism.iit4 import _system_mip
 from pyphi.mcp import _guard
 from pyphi.mcp import server as srv
 from pyphi.scope import CESScope
@@ -128,28 +126,6 @@ def test_the_average_over_all_states_stays_within_its_own_limit(monkeypatch):
     monkeypatch.setattr(cost, "multiplications", lambda *_: most)
     with pytest.raises(ValueError, match="confirm_large=true"):
         analyze(pyphi.examples.basic_substrate(), compute="sia")
-
-
-def test_partitions_are_limited_if_the_search_gives_no_answer(monkeypatch):
-    """They are then evaluated one by one, which the estimate doesn't include."""
-    monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
-    monkeypatch.setattr(_system_mip, "minimum_partition", lambda *_: None)
-    limit = 21
-    each = _guard.LIMIT_SECONDS / (limit + 0.5)
-    monkeypatch.setattr(_guard, "SECONDS_PER_SYSTEM_PARTITION", each)
-    substrate = pyphi.examples.basic_substrate()
-
-    def no_partitions(*args, **kwargs):
-        pytest.fail("evaluated partitions before a confirmation")
-        yield
-
-    with monkeypatch.context() as check:
-        check.setattr(iit4, "system_partitions", no_partitions)
-        with pytest.raises(WorkLimitExceeded, match="system partitions") as failure:
-            analyze(substrate, compute="sia")
-    assert (failure.value.required, failure.value.limit) == (22, limit)
-    assert not srv.list_results()["results"]
-    analyze(substrate, compute="sia", confirm_large=True)
 
 
 @pytest.mark.parametrize(

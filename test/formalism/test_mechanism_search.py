@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import itertools
 import math
-import warnings
 from types import SimpleNamespace
 
 import numpy as np
@@ -23,13 +22,11 @@ from pyphi import examples
 from pyphi.direction import Direction
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _tables
-from pyphi.formalism.iit4 import formalism as iit4_formalism
 from pyphi.formalism.iit4._mechanism_mip import BelowCutoff
 from pyphi.formalism.iit4._phi_terms import severed_weight
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models.state_specification import StateSpecification
 from pyphi.partition import all_joint_partitions
-from pyphi.warnings import MechanismFallbackWarning
 from test.conftest import IIT_4_CONFIG
 from test.formalism.search_results import assert_same_mip
 from test.formalism.search_systems import FAST
@@ -58,14 +55,6 @@ def tabulate_everything(patch):
 def search_everything(patch):
     """Use the search for every pair."""
     patch.setattr(_mechanism_mip, "MAX_TABULATED_ENTRIES", 0)
-
-
-@pytest.fixture
-def no_fallback():
-    """Fail if a large pair falls back to the general search."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", MechanismFallbackWarning)
-        yield
 
 
 # ---- against the general search ----
@@ -233,38 +222,8 @@ def test_general_search_runs_for_other_measures_and_schemes():
             assert build("binary").find_mip(EFFECT, (0, 1), (1, 2)).partition is not None
 
 
-def test_general_search_warns_before_the_first_partition(monkeypatch):
-    """The warning counts the partitions, and can stop a run before the first."""
-
-    class Reached(Exception):
-        pass
-
-    def general(*_args, **_kwargs):
-        raise Reached
-
-    monkeypatch.setattr(_mechanism_mip, "find_mip", lambda *_a, **_kw: None)
-    monkeypatch.setattr(iit4_formalism, "find_mip_by_enumeration", general)
-    n = 11
-    large, small = tuple(range(n)), tuple(range(4))
-    with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(Substrate(np.full((1 << n, n), 0.3)), (0,) * n)
-        for pair, count in [
-            ((CAUSE, small, large), "74,150,619"),
-            ((EFFECT, large, small), "74,152,651"),
-        ]:
-            with (
-                pytest.warns(MechanismFallbackWarning, match=count),
-                pytest.raises(Reached),
-            ):
-                system.find_mip(*pair)
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", MechanismFallbackWarning)
-                with pytest.raises(MechanismFallbackWarning, match=count):
-                    system.find_mip(*pair)
-
-
 @pytest.mark.parametrize("direction", Direction.both())
-def test_minimum_among_too_many_ties(direction, no_fallback):
+def test_minimum_among_too_many_ties(direction):
     """φ is a sum of equal terms for all severed connections but the stronger one.
 
     So all partitions that spare this connection have the same normalized φ, and φ is
@@ -349,7 +308,6 @@ def test_every_partition_ties(direction, keep_ties, monkeypatch):
         assert found.partition.num_connections_cut() == 9
 
 
-@pytest.mark.usefixtures("no_fallback")
 def test_every_one_of_many_partitions_ties():
     """The complete cut has the largest φ of 245,523 partitions that tie."""
     on = np.ones((64, 6))
@@ -365,7 +323,6 @@ def test_every_one_of_many_partitions_ties():
 
 @pytest.mark.parametrize("direction", Direction.both())
 @pytest.mark.parametrize("n", [10, 11])
-@pytest.mark.usefixtures("no_fallback")
 def test_noisy_parity_with_a_strong_self_connection(direction, n):
     """Each unit keeps only its own connection in the minimum partition."""
     units = tuple(range(n))
@@ -400,7 +357,6 @@ def test_noisy_parity_with_a_strong_self_connection(direction, n):
     ]
     + [(EFFECT, 16, 1)],
 )
-@pytest.mark.usefixtures("no_fallback")
 def test_weak_connections_are_severed(direction, n_sources, n_targets):
     """In the all-OFF state, a weak connection makes a factor of 7/8, a strong one 5/8.
 
@@ -446,7 +402,6 @@ def test_weak_connections_are_severed(direction, n_sources, n_targets):
 
 
 @pytest.mark.parametrize("direction", Direction.both())
-@pytest.mark.usefixtures("no_fallback")
 def test_four_targets_keep_their_own_sources(direction):
     """The minimum partition keeps four pairs, and the next adds an unused source."""
     n = 11
@@ -484,7 +439,6 @@ def test_four_targets_keep_their_own_sources(direction):
 @pytest.mark.parametrize("stop", [True, False])
 @pytest.mark.parametrize("direction", Direction.both())
 @pytest.mark.parametrize("nearly", [False, True], ids=["equal", "nearly-equal"])
-@pytest.mark.usefixtures("no_fallback")
 def test_connections_with_equal_and_nearly_equal_strength(nearly, direction, stop):
     """The complete cut wins only if every connection loses the same.
 
@@ -521,7 +475,6 @@ def test_connections_with_equal_and_nearly_equal_strength(nearly, direction, sto
     assert found.normalized_phi == direct.normalized_phi
 
 
-@pytest.mark.usefixtures("no_fallback")
 def test_next_partition_may_not_keep_the_whole_mechanism():
     """A partition that keeps every source of a target isn't disintegrating."""
     n = 11
@@ -578,7 +531,6 @@ def test_a_mechanism_in_one_piece_is_not_partitioned(
 
 
 @pytest.mark.parametrize(("n_targets", "n_sources"), [(14, 1), (9, 2)])
-@pytest.mark.usefixtures("no_fallback")
 def test_one_target_loses_its_inputs(n_targets, n_sources):
     """Only the last mechanism unit depends weakly on the purview.
 
@@ -612,7 +564,6 @@ def _parity_ring(n, noise=0.1):
 
 @pytest.mark.parametrize("stop", [True, False])
 @pytest.mark.parametrize("direction", Direction.both())
-@pytest.mark.usefixtures("no_fallback")
 def test_all_ties_on_a_ring_of_twelve_units(direction, stop):
     """Rotations and reflections turn a minimum partition into every other one."""
     n = 12
@@ -674,7 +625,6 @@ def _specify(direction, purview, state):
     ],
     ids=["drivers", "independent-cause", "independent-effect"],
 )
-@pytest.mark.usefixtures("no_fallback")
 def test_one_partition_shows_that_a_large_pair_is_reducible(
     on, direction, n_sources, stop
 ):

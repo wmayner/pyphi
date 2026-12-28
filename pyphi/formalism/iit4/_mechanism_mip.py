@@ -55,12 +55,11 @@ from . import _dependence
 from . import _tables
 from ._minimum import PARTITION_RULES
 from ._minimum import MinimumPartition
-from ._minimum import prefers_largest_phi
+from ._minimum import deciding_rule
 from ._phi_terms import PartitionPhi
 from ._phi_terms import phi_terms
 from ._phi_terms import severed_weight
 from ._search import MechanismPartitions
-from ._search import TooManyPartitions
 from ._search import minimum_partitions
 
 MAX_TABULATED_ENTRIES = 100_000
@@ -307,7 +306,7 @@ def minimum_partition(
     selectivity: float,
     *,
     phi_cutoff: float = 0.0,
-) -> MinimumPartition | None:
+) -> MinimumPartition:
     """Find the minimum partition of a pair for one specified state.
 
     Parameters
@@ -325,11 +324,6 @@ def minimum_partition(
         The probability of that state in the cause or effect repertoire.
     phi_cutoff : float, optional
         The φ below which the result is of no interest.
-
-    Returns
-    -------
-    MinimumPartition or None
-        ``None`` if too many partitions tie. The caller then runs the general search.
 
     Raises
     ------
@@ -358,7 +352,7 @@ def minimum_partition(
             stop=config.formalism.iit.shortcircuit_sia,
         )
     rows = _searched(values, direction, len(targets), criterion.rules, phi_cutoff)
-    return None if rows is None else MinimumPartition(pair, values, rows, criterion)
+    return MinimumPartition(pair, values, rows, criterion)
 
 
 def _searched(
@@ -367,7 +361,7 @@ def _searched(
     n_targets: int,
     rules: tuple[Rule, ...],
     phi_cutoff: float,
-) -> NDArray[np.intp] | None:
+) -> NDArray[np.intp]:
     """List the partitions up to the runner-up, or those that settle the result."""
     n_sources = len(values.weight).bit_length() - 1
     partitions = MechanismPartitions(
@@ -379,16 +373,15 @@ def _searched(
     floor: float | None = most - tie_width(most, values.storage_error)
     if not floor and not config.formalism.iit.shortcircuit_sia:
         floor = None
-    try:
-        rows, complete = minimum_partitions(
-            partitions,
-            values,
-            floor=floor,
-            lowest="SIGNED_NORMALIZED_PHI" in rules,
-            largest=prefers_largest_phi(rules),
-        )
-    except TooManyPartitions:
-        return None
+    decides = deciding_rule(rules)
+    rows, complete = minimum_partitions(
+        partitions,
+        values,
+        floor=floor,
+        lowest="SIGNED_NORMALIZED_PHI" in rules,
+        finest=decides == "NEGATIVE_PHI",
+        smallest=decides == "PHI",
+    )
     if floor and not complete and len(rows) == 1:
         raise BelowCutoff
     return rows
@@ -452,8 +445,8 @@ def find_mip(
     repertoire: Any,
     mechanism_measure: Any,
     *,
-    known: dict[Hashable, MinimumPartition | None] | None = None,
-) -> Any | None:
+    known: dict[Hashable, MinimumPartition] | None = None,
+) -> Any:
     """Find the minimum partition for one specified state, and evaluate it.
 
     This gives the result of :func:`pyphi.formalism._queries.find_mip_by_enumeration`
@@ -480,9 +473,8 @@ def find_mip(
 
     Returns
     -------
-    RepertoireIrreducibilityAnalysis or None
-        The analysis of the minimum partition, or ``None`` if the caller has to run the
-        general search (see :func:`minimum_partition`).
+    RepertoireIrreducibilityAnalysis
+        The analysis of the minimum partition.
     """
     state = tuple(specified_state.state)
     selectivity = float(np.asarray(repertoire).squeeze()[state])
@@ -496,7 +488,4 @@ def find_mip(
         known[key] = minimum_partition(
             system, direction, mechanism, purview, state, selectivity
         )
-    minimum = known[key]
-    if minimum is None:
-        return None
-    return analysis(minimum, specified_state, repertoire, mechanism_measure)
+    return analysis(known[key], specified_state, repertoire, mechanism_measure)

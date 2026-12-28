@@ -8,7 +8,6 @@ from typing import Any
 
 from pyphi import _work
 from pyphi.analysis import AnalysisRequest
-from pyphi.cost import SECONDS_PER_SYSTEM_PARTITION
 from pyphi.cost import AnalysisEstimate
 from pyphi.display.numbers import format_duration
 from pyphi.formalism.iit4 import _escalation
@@ -125,15 +124,13 @@ def _time(capped: bool, seconds: float) -> str:
 def _budget(estimate: AnalysisEstimate) -> _work.Budget:
     """Return the limits on work that only becomes necessary while an analysis runs.
 
-    They apply to the comparison of tied specified states, to the partitions that are
-    evaluated one at a time if a faster search gives no answer, and to the number of
-    relations that are listed one by one.
+    They apply to the comparison of tied specified states and to the number of relations
+    that are listed one by one.
     """
     per_pair = max(estimate.system_partition_seconds or 0, 1e-3)
     return _work.Budget(
         {
             "specified-state pairs": int(LIMIT_SECONDS / per_pair),
-            "system partitions": int(LIMIT_SECONDS / SECONDS_PER_SYSTEM_PARTITION),
             "concrete relations": min(
                 RELATION_LIMIT, memory_limit() // (4 * RELATION_BYTES)
             ),

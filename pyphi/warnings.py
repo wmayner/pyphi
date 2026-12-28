@@ -25,14 +25,6 @@ class PyPhiWarning(UserWarning):
     """
 
 
-class MechanismFallbackWarning(PyPhiWarning):
-    """The minimum partition of a mechanism is found by evaluating every partition.
-
-    This happens if a faster search cannot prove its answer. The result is still
-    exact, but it can take much longer. Nothing needs to be done.
-    """
-
-
 class StateTieFallbackWarning(PyPhiWarning):
     """A choice between tied states of a system depends on the order of its units.
 

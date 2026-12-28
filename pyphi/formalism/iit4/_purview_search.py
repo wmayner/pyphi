@@ -518,17 +518,12 @@ class _Search:
             return self._unreachable(purview)
         scored = self._scored_states(candidate, cutoff)
         if not scored:
-            return None if scored is not None else self._general(purview)
+            return None
         best = resolve_ties.states(scored)
         return _ScoredPurview(purview, states.repertoire, best, best[0].minimum)
 
-    def _scored_states(
-        self, candidate: _Candidate, cutoff: float
-    ) -> list[_ScoredState] | None:
-        """Find φ over a purview for each specified state, if it exceeds the cutoff.
-
-        Returns ``None`` if the search doesn't apply to one of them.
-        """
+    def _scored_states(self, candidate: _Candidate, cutoff: float) -> list[_ScoredState]:
+        """Find φ over a purview for each specified state, if it exceeds the cutoff."""
         purview, linked, states = candidate.purview, candidate.linked, candidate.states
         assert states is not None
         if cutoff > 0:
@@ -552,7 +547,7 @@ class _Search:
             key = selectivity, tuple([state[i] for i in linked])
             if key not in known:
                 try:
-                    known[key] = found = _mechanism_mip.minimum_partition(
+                    known[key] = _mechanism_mip.minimum_partition(
                         self.system,
                         self.direction,
                         self.mechanism,
@@ -563,9 +558,6 @@ class _Search:
                     )
                 except BelowCutoff:
                     known[key] = None
-                else:
-                    if found is None:
-                        return None
             minimum = known[key]
             if minimum is not None:
                 scored.append(_ScoredState(purview, specified, minimum))

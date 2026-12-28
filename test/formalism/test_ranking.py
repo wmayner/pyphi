@@ -15,7 +15,7 @@ from pyphi.formalism._ranking import Criterion
 from pyphi.formalism._ranking import storage_error
 from pyphi.formalism._ranking import ties
 from pyphi.formalism.iit4._minimum import MinimumPartition
-from pyphi.formalism.iit4._minimum import prefers_largest_phi
+from pyphi.formalism.iit4._minimum import deciding_rule
 from pyphi.formalism.iit4._phi_terms import PartitionPhi
 from pyphi.formalism.iit4._phi_terms import PhiTerms
 from pyphi.formalism.iit4._search import minimum_partitions
@@ -81,16 +81,19 @@ class TestTies:
 @pytest.mark.parametrize(
     ("rules", "decides"),
     [
-        (("NORMALIZED_PHI", "NEGATIVE_PHI"), True),
-        (("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PHI"), True),
-        (("NORMALIZED_PHI",), False),
-        (("NORMALIZED_PHI", "PHI", "NEGATIVE_PHI"), False),
-        (("NORMALIZED_PHI", "PARTITION_LEX", "NEGATIVE_PHI"), False),
-        (("NEGATIVE_NORMALIZED_PHI", "NEGATIVE_PHI"), False),
+        (("NORMALIZED_PHI", "NEGATIVE_PHI"), "NEGATIVE_PHI"),
+        (
+            ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PHI"),
+            "NEGATIVE_PHI",
+        ),
+        (("NORMALIZED_PHI",), None),
+        (("NORMALIZED_PHI", "PHI", "NEGATIVE_PHI"), "PHI"),
+        (("NORMALIZED_PHI", "PARTITION_LEX", "NEGATIVE_PHI"), "PARTITION_LEX"),
+        (("NORMALIZED_PHI", "NEGATIVE_NORMALIZED_PHI", "PHI"), "PHI"),
     ],
 )
-def test_when_the_largest_phi_decides(rules, decides):
-    assert prefers_largest_phi(rules) is decides
+def test_which_rule_decides_if_normalized_phi_ties(rules, decides):
+    assert deciding_rule(rules) == decides
 
 
 @dataclass(frozen=True)

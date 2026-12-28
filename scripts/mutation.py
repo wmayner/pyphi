@@ -16,7 +16,7 @@ from scripts.mutation_survey import evaluate
 FUNCTIONS = {
     "pyphi.core.tpm._unit_ops": ("subset_table",),
     "pyphi.formalism._ranking": ("tie_width", "ties"),
-    "pyphi.formalism.iit4._minimum": ("prefers_largest_phi",),
+    "pyphi.formalism.iit4._minimum": ("deciding_rule",),
     "pyphi.formalism.iit4._phi_terms": ("_distinct_rows",),
     "pyphi.formalism.iit4._search": (
         "_subset_minima",
