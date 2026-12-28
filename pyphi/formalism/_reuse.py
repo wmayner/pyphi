@@ -205,8 +205,7 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
             f"system's units {system.unit_indices}"
         )
     state = sia.current_state
-    # Older IIT 3.0 analyses stored the whole substrate's state.
-    if state is not None and tuple(state) not in (system.proper_state, system.state):
+    if state is not None and tuple(state) != system.proper_state:
         raise ValueError(
             f"sia was computed in state {tuple(state)}, not this "
             f"system's state {system.proper_state}"

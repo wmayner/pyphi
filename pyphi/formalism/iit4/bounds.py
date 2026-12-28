@@ -73,20 +73,13 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 from typing import Any
 
-import numpy as np
-
 from pyphi import combinatorics
 from pyphi import numerics
-from pyphi import utils
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.exceptions import BoundViolationError
-from pyphi.models.partitions import JointPartition
-from pyphi.models.partitions import Part
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
     from pyphi.substrate import Substrate
 
 CITATION = (
@@ -1685,58 +1678,6 @@ def big_phi_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
 
 
 ##############################################################################
-# High-selectivity construction (S3 Appendix, Sec 3)
-##############################################################################
-
-
-def _construction_tpm(n: int, k: int) -> NDArray[np.float64]:
-    """Return the state-by-unit TPM of the high-selectivity construction.
-
-    It is defined for ``n`` units and mechanisms of ``k`` units (Zaeemzadeh &
-    Tononi 2024, S3 Appendix, Eqs. 18 and 20). A unit turns OFF with
-    probability 1 when it and at least k − 1 other units are OFF, and turns ON
-    with probability 1 otherwise. Every mechanism of k units then specifies
-    itself, all OFF, with probability 1. Rows are in little-endian state order.
-    """
-    n = _positive_size(n)
-    k = operator.index(k)
-    if not 1 <= k <= n:
-        raise ValueError(f"order must satisfy 1 <= k <= {n}; got {k}")
-    rows = []
-    for state in utils.all_states(n):
-        row = []
-        for unit in range(n):
-            zeros_elsewhere = sum(
-                1 for other in range(n) if other != unit and state[other] == 0
-            )
-            specifies_off = state[unit] == 0 and zeros_elsewhere >= k - 1
-            row.append(0.0 if specifies_off else 1.0)
-        rows.append(row)
-    return np.array(rows)
-
-
-def _candidate_partitions(n: int, k: int):
-    """Yield the partitions that can be the minimum partition of a mechanism of
-    ``k`` units over itself in the high-selectivity construction.
-
-    See Zaeemzadeh & Tononi (2024), S3 Appendix, Sec. 3. For k < n these are the
-    bipartitions into parts of j and k − j units that keep self-connections
-    intact, then the cut that severs mechanism unit 0 from every purview unit.
-    For k = n every partition has the same normalized φ, and only the partition
-    that severs every connection, which has the largest φ, is needed.
-    """
-    mechanism = tuple(range(k))
-    if k == n:
-        yield JointPartition(Part(mechanism, ()), Part((), mechanism))
-        return
-    for j in range(1, k // 2 + 1):
-        first = tuple(range(j))
-        rest = tuple(range(j, k))
-        yield JointPartition(Part(first, first), Part(rest, rest))
-    yield JointPartition(Part(tuple(range(1, k)), mechanism), Part((0,), ()))
-
-
-##############################################################################
 # Report
 ##############################################################################
 
@@ -1833,18 +1774,11 @@ def _bounds_apply_to(system: Any) -> bool:
       while its number of macro units gives ``n(n − 1) = 0``. The bounds of
       Zaeemzadeh & Tononi (2024) are stated for micro units.
     """
-    try:
-        from pyphi.macro import MacroSystem
+    from pyphi.macro import MacroSystem
 
-        if isinstance(system, MacroSystem):
-            return False
-    except ImportError:
-        pass
-    try:
-        sizes = system.substrate.tpm.alphabet_sizes
-    except AttributeError:
+    if isinstance(system, MacroSystem):
         return False
-    return all(int(size) == 2 for size in sizes)
+    return all(size == 2 for size in system.substrate.tpm.alphabet_sizes)
 
 
 def check_phi_bound(
@@ -1867,8 +1801,8 @@ def check_phi_bound(
         The computed value.
     bound : Callable[[], UpperBound]
         A function of no arguments that returns the bound. It is called only
-        if the check runs. A ``ValueError``, ``AttributeError`` or
-        ``OverflowError`` from it means that no bound applies.
+        if the check runs. A ``ValueError`` or ``OverflowError`` from it means
+        that no bound applies.
     system : System
         The system the value was computed for.
     label : str
@@ -1886,10 +1820,8 @@ def check_phi_bound(
         return
     try:
         certificate = bound()
-    except (ValueError, AttributeError):
-        # Out of the certified domain, or the bound's structural inputs (e.g.
-        # a partition's severed-connection count) are unavailable — no
-        # certified ceiling applies, so skip.
+    except ValueError:
+        # The configuration is outside the domain in which the bound is proved.
         return
     except OverflowError:
         # The ceiling exceeds the float64 range; it cannot be violated.

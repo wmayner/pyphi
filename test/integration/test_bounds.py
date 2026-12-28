@@ -609,37 +609,6 @@ class TestBigPhi:
             assert not bounds.big_phi_upper_bound(3, bound=bound_id).certified
 
 
-class TestConstructionHelpers:
-    def test_construction_tpm_n3_k2(self):
-        # Hand-checked rows (little-endian state order): a unit turns OFF
-        # with probability 1 iff it is OFF and at least one other is OFF.
-        tpm = bounds._construction_tpm(3, 2)
-        expected = np.array(
-            [
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 1.0, 1.0],
-                [0.0, 0.0, 1.0],
-                [1.0, 1.0, 1.0],
-                [1.0, 1.0, 1.0],
-                [1.0, 1.0, 1.0],
-            ]
-        )
-        np.testing.assert_array_equal(tpm, expected)
-
-    def test_candidate_partition_count(self):
-        for n in range(2, 8):
-            for k in range(1, n):
-                assert len(list(bounds._candidate_partitions(n, k))) == k // 2 + 1
-            assert len(list(bounds._candidate_partitions(n, n))) == 1
-
-    def test_candidate_partitions_sever_expected_connections(self):
-        partitions = list(bounds._candidate_partitions(5, 4))
-        # Bipartitions (1, 3), (2, 2): sever 2 j (k - j); special cut: k.
-        assert sorted(p.num_connections_cut() for p in partitions) == [4, 6, 8]
-
-
 class TestReport:
     def test_report_by_size(self):
         result = bounds.report(n=3)
@@ -1011,6 +980,38 @@ class TestConjectureProbes:
                 )
 
 
+def _construction_tpm(n, k):
+    """Return the TPM in which every mechanism of ``k`` of the ``n`` units specifies
+    itself, all OFF, with probability 1 (Zaeemzadeh & Tononi 2024, S3 Appendix, Eqs. 18
+    and 20). A unit turns OFF if it and at least k − 1 other units are OFF, and ON
+    otherwise."""
+    return [
+        [0.0 if not state[unit] and state.count(0) >= k else 1.0 for unit in range(n)]
+        for state in all_states(n)
+    ]
+
+
+def _candidate_partitions(n, k):
+    """Return the partitions of ``k`` units over themselves that can be the minimum one
+    in this construction (S3 Appendix, Sec. 3).
+
+    For k < n these are the bipartitions that keep the connection of every unit with
+    itself, and the partition that cuts unit 0 of the mechanism from the whole purview.
+    For k = n every partition has the same normalized φ, and the one that cuts every
+    connection has the largest φ.
+    """
+    units = tuple(range(k))
+    if k == n:
+        return [JointPartition(Part(units, ()), Part((), units))]
+    return [
+        *(
+            JointPartition(Part(units[:j], units[:j]), Part(units[j:], units[j:]))
+            for j in range(1, k // 2 + 1)
+        ),
+        JointPartition(Part(units[1:], units), Part(units[:1], ())),
+    ]
+
+
 class TestConstructionParity:
     """Battery (d): the closed-form Bound III machinery against the real
     pipeline on the construction TPM. This is the strongest check that
@@ -1019,8 +1020,7 @@ class TestConstructionParity:
 
     @staticmethod
     def _construction_system(n, k):
-        tpm = bounds._construction_tpm(n, k)
-        substrate = Substrate(tpm, cm=np.ones((n, n)))
+        substrate = Substrate(_construction_tpm(n, k), cm=np.ones((n, n)))
         return System(substrate, state=(0,) * n, subset=tuple(range(n)))
 
     @pytest.mark.parametrize("n,k", [(n, k) for n in (2, 3, 4) for k in range(1, n + 1)])
@@ -1031,7 +1031,7 @@ class TestConstructionParity:
             Direction.EFFECT,
             mechanism,
             mechanism,
-            partitions=list(bounds._candidate_partitions(n, k)),
+            partitions=_candidate_partitions(n, k),
         )
         assert float(mip.phi) == pytest.approx(bounds._phi_e_star(n, k), abs=1e-10)
 

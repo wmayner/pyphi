@@ -75,12 +75,10 @@ from pyphi.formalism._zero_phi import reason_for_zero_phi
 from pyphi.formalism.base import FORMALISM_REGISTRY
 from pyphi.formalism.iit4 import bounds
 from pyphi.labels import UnitLabels
-from pyphi.measures.distribution import DistanceResult
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models import cmp
 from pyphi.models import fmt
 from pyphi.models.ces import CauseEffectStructure
@@ -482,7 +480,7 @@ class SystemIrreducibilityAnalysis(
 
     _formalism_family = "IIT_4_0"
 
-    phi: float | DistanceResult
+    phi: float
     partition: SystemPartition
     normalized_phi: float = 0
     cause: RepertoireIrreducibilityAnalysis | None = None
@@ -495,8 +493,8 @@ class SystemIrreducibilityAnalysis(
     reasons: list | None = None
     runner_up: Any = None
     partition_margin: float | None = None
-    signed_phi: float | DistanceResult | None = None
-    signed_normalized_phi: float | DistanceResult | None = None
+    signed_phi: float | None = None
+    signed_normalized_phi: float | None = None
     config: ConfigSnapshot | None = field(
         default_factory=lambda: None if _DEFER_PROVENANCE.get() else config.snapshot()
     )
@@ -536,42 +534,17 @@ class SystemIrreducibilityAnalysis(
     """
 
     def __post_init__(self):
-        # Snapshot the raw signed values *before* clamping.
         signed_phi = self.phi if self.signed_phi is None else self.signed_phi
         signed_normalized_phi = (
             self.normalized_phi
             if self.signed_normalized_phi is None
             else self.signed_normalized_phi
         )
-        # Eqs 19-20: clamp negative integration to zero via ``|·|+``.
-        clamped_phi = utils.positive_part(signed_phi)
-        clamped_normalized = utils.positive_part(signed_normalized_phi)
-        if not isinstance(self.phi, DistanceResult):
-            _set(self, "phi", float(clamped_phi))
-        else:
-            # Clamp the numeric component while preserving the
-            # DistanceResult's metadata.
-            _set(
-                self,
-                "phi",
-                type(self.phi)(clamped_phi, **self.phi._public_aux_data()),
-            )
-        if not isinstance(self.normalized_phi, DistanceResult):
-            _set(self, "normalized_phi", float(clamped_normalized))
-        else:
-            _set(
-                self,
-                "normalized_phi",
-                type(self.normalized_phi)(
-                    clamped_normalized, **self.normalized_phi._public_aux_data()
-                ),
-            )
-        if not isinstance(signed_phi, DistanceResult):
-            signed_phi = float(signed_phi)
-        if not isinstance(signed_normalized_phi, DistanceResult):
-            signed_normalized_phi = float(signed_normalized_phi)
-        _set(self, "signed_phi", signed_phi)
-        _set(self, "signed_normalized_phi", signed_normalized_phi)
+        _set(self, "signed_phi", float(signed_phi))
+        _set(self, "signed_normalized_phi", float(signed_normalized_phi))
+        # A negative value counts as zero (Albantakis et al. 2023, Eqs. 19 and 20).
+        _set(self, "phi", float(utils.positive_part(signed_phi)))
+        _set(self, "normalized_phi", float(utils.positive_part(signed_normalized_phi)))
         # ``intrinsic_differentiation`` stays None when not computed (e.g. on
         # null SIAs), so ``intrinsic_information`` reports None rather than a
         # fabricated zero.
@@ -1224,12 +1197,9 @@ def integration_value(
         cut_system = system.apply_partition(partition)
     units = system.unit_indices
     specified = system_state.require(direction)
-    if satisfies_composite_measure(system_measure):
-        partitioned_repertoire = ra.forward_probability(
-            cut_system, direction, units, units, specified.state
-        )
-    else:
-        partitioned_repertoire = cut_system.repertoire(direction, units, units)
+    partitioned_repertoire = ra.forward_probability(
+        cut_system, direction, units, units, specified.state
+    )
     return evaluate_partition(
         system,
         direction,
