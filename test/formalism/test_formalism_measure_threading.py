@@ -11,13 +11,18 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
+from pyphi import examples
+from pyphi.conf import ConfigurationError
 from pyphi.conf import presets
+from pyphi.formalism import iit3
 from pyphi.formalism.iit4.formalism import IIT4_2023Formalism
 from pyphi.formalism.iit4.formalism import IIT4_2026Formalism
 from pyphi.measures.distribution import composite_measures
+from pyphi.models import DirectedBipartition
 
 
 @pytest.fixture
@@ -122,7 +127,6 @@ def test_intrinsic_information_rejected_as_mechanism_measure_at_dispatch(
     name when it is set; this is the check at the point of use, for a caller
     that passes the measure object directly.
     """
-    from pyphi.conf import ConfigurationError
     from pyphi.direction import Direction
 
     formalism = formalism_class()
@@ -146,7 +150,6 @@ def test_configured_intrinsic_information_mechanism_measure_rejected_at_dispatch
     resolved."""
     from dataclasses import replace
 
-    from pyphi.conf import ConfigurationError
     from pyphi.formalism.iit4.formalism import _resolve_mechanism_measure
 
     formalism = formalism_class()
@@ -178,18 +181,26 @@ def test_gid_mechanism_measure_still_resolves():
         assert measure.name == "GENERALIZED_INTRINSIC_DIFFERENCE"
 
 
-def test_iit3_module_functions_require_iit3_pin():
-    import pytest
+@pytest.mark.parametrize("name", ["sia", "phi", "ces", "conceptual_info", "concept"])
+def test_iit3_functions_require_iit3(name):
+    """Another selected version would compute the mechanisms by its own rules."""
+    system = examples.basic_system()
+    mechanism = [(1,)] if name == "concept" else []
+    with (
+        config.override(**presets.iit4_2026),
+        pytest.raises(ConfigurationError, match="IIT_4_0_2026"),
+    ):
+        getattr(iit3, name)(system, *mechanism)
 
-    import pyphi
-    from pyphi import examples
-    from pyphi.conf._field_routing import ConfigurationError
-    from pyphi.formalism import iit3
 
-    with pyphi.config.override(**presets.iit4_2026):
-        with pytest.raises(ConfigurationError, match="active formalism"):
-            iit3.sia(examples.basic_system())
-        with pytest.raises(ConfigurationError, match="active formalism"):
-            iit3.conceptual_info(examples.basic_system())
-        with pytest.raises(ConfigurationError, match="active formalism"):
-            iit3.ces(examples.basic_system())
+def test_iit3_evaluate_partition_requires_iit3():
+    system = examples.basic_system()
+    partition = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))
+    with config.override(**presets.iit3):
+        concepts = system.distinctions()
+        assert iit3.evaluate_partition(partition, system, concepts).phi > 0
+    with (
+        config.override(**presets.iit4_2026),
+        pytest.raises(ConfigurationError, match="IIT_4_0_2026"),
+    ):
+        iit3.evaluate_partition(partition, system, concepts)

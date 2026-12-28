@@ -1,0 +1,1 @@
+`pyphi.formalism.iit3.concept` and `pyphi.formalism.iit3.evaluate_partition` raise a `ConfigurationError` if IIT 3.0 is not the selected version, like the other functions of the module. They used to compute mechanisms by the rules of the selected version: with the default settings, φ of the concept of B in the `basic` example came out as 0.5 instead of 0.25.
