@@ -40,6 +40,17 @@ def random_substrate(seed, alphabets, density=1.0):
     return Substrate(marginals=factors, state_space=space, cm=cm)
 
 
+def rarely_off(n_units):
+    """Return units that are nearly always ON, more so with every input that is ON.
+
+    If they are OFF, many partitions tie. But P(OFF) is calculated as 1 - P(ON), so that
+    only about ten of its digits are correct.
+    """
+    on = np.arange(1 << n_units)[:, None] >> np.arange(n_units) & 1
+    off = 1e-6 * np.arange(1, n_units + 1) * 0.9 ** on.sum(axis=1, keepdims=True)
+    return Substrate(1 - off)
+
+
 def first_state(substrate):
     """Return the state in which every unit is in its first state."""
     return (0,) * len(substrate.factored_tpm.alphabet_sizes)
@@ -52,6 +63,7 @@ SYSTEMS = {
     "binary": (random_substrate(1, (2, 2, 2), 0.7), None, None),
     "binary4": (random_substrate(2, (2, 2, 2, 2), 0.6), None, None),
     "near_tied_rivals": (random_substrate(0, (2, 2, 2, 2), 0.6), (1, 1, 1, 1), None),
+    "rarely_off": (rarely_off(3), None, None),
     "uniform_k3": (random_substrate(300, (3, 3, 3), 0.8), None, None),
     "mixed_233": (random_substrate(400, (2, 3, 3), 1.0), None, None),
     "binary_with_background": (random_substrate(600, (2,) * 5, 0.7), None, (0, 1, 3)),

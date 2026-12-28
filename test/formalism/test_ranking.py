@@ -12,6 +12,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from pyphi.formalism._ranking import Criterion
+from pyphi.formalism._ranking import storage_error
 from pyphi.formalism._ranking import ties
 from pyphi.formalism.iit4._minimum import MinimumPartition
 from pyphi.formalism.iit4._minimum import prefers_largest_phi
@@ -38,14 +39,14 @@ class TestTies:
     """The rule by which two values count as equal."""
 
     @pytest.mark.parametrize(
-        ("value", "least", "selectivity", "tied"),
+        ("value", "least", "error", "tied"),
         [
-            (0.0, 0.0, 1.0, True),
-            (-0.0, 0.0, 1.0, True),
+            (0.0, 0.0, 1e-15, True),
+            (-0.0, 0.0, 1e-15, True),
             # Zero ties only with zero.
-            (1e-300, 0.0, 1.0, False),
-            (0.0, -1e-300, 1.0, False),
-            (1e-16, -1e-16, 1.0, False),
+            (1e-300, 0.0, 1e-15, False),
+            (0.0, -1e-300, 1e-15, False),
+            (1e-16, -1e-16, 1e-15, False),
             # A relative difference of 1e-14.
             (1.0 + 9e-15, 1.0, 0.0, True),
             (1.0 + 2e-14, 1.0, 0.0, False),
@@ -53,18 +54,28 @@ class TestTies:
             (-1.0 + 2e-14, -1.0, 0.0, False),
             (1e14 + 1, 1e14, 0.0, True),  # exactly as far as is allowed
             # What the storage of the probabilities can explain.
-            (1e-6 + 2e-16, 1e-6, 0.5, True),
-            (1e-6 + 3e-16, 1e-6, 0.5, False),
+            (1e-6 + 2e-16, 1e-6, 2.5e-16, True),
+            (1e-6 + 3e-16, 1e-6, 2.5e-16, False),
             # For a very small least value, at most a millionth of it.
-            (1e-13 + 9e-20, 1e-13, 0.5, True),
-            (1e-13 + 1e-18, 1e-13, 0.5, False),
-            (math.inf, math.inf, 1.0, True),
-            (1.0, -math.inf, 1.0, False),
+            (1e-13 + 9e-20, 1e-13, 2.5e-16, True),
+            (1e-13 + 1e-18, 1e-13, 2.5e-16, False),
+            (math.inf, math.inf, 1e-15, True),
+            (1.0, -math.inf, 1e-15, False),
         ],
     )
-    def test_rule(self, value, least, selectivity, tied):
-        assert bool(ties(value, least, selectivity)) is tied
-        assert ties(np.array([value]), least, selectivity).tolist() == [tied]
+    def test_rule(self, value, least, error, tied):
+        assert bool(ties(value, least, error)) is tied
+        assert ties(np.array([value]), least, error).tolist() == [tied]
+
+    @given(st.floats(1e-12, 0.5))
+    def test_storage_as_the_opposite_state(self, probability):
+        """Two partitions tie if each unit's probabilities are stored as those of the other state.
+
+        φ over a partition has two of them for each unit, so that a difference has four.
+        """
+        stored = 1 - (1 - probability)
+        change = abs(float(Fraction(stored) / Fraction(probability) - 1)) / math.log(2)
+        assert 4 * change <= storage_error(1.0, probability)
 
 
 @pytest.mark.parametrize(
@@ -111,12 +122,12 @@ def _minimum_partition(phi, rows, rules, table=None, *, stop=False):
         _Partitioned(rows if table is None else table),
         phi,
         rows,
-        Criterion(rules, functools.partial(ties, selectivity=phi.selectivity)),
+        Criterion(rules, functools.partial(ties, error=phi.storage_error)),
         stop=stop,
     )
 
 
-def _reference(scores, rules, selectivity):
+def _reference(scores, rules, error):
     """The minimum partitions, with every value exact."""
     rows = np.arange(len(scores["PHI"]))
     for rule in rules:
@@ -124,7 +135,7 @@ def _reference(scores, rules, selectivity):
             rows = rows[-1:]
             continue
         values = scores[rule][rows]
-        rows = rows[ties(values, values.min(), selectivity)]
+        rows = rows[ties(values, values.min(), error)]
     # Any one of them shows that φ is zero.
     return rows if scores["PHI"][rows[0]] else rows[:1]
 
@@ -142,7 +153,7 @@ def _scores(phi, maximum):
 def _assert_ranks(phi, rows, exact, rules):
     """The result agrees with the reference, and with a search for what it needs."""
     scores = _scores(exact, phi.maximum(rows))
-    expected = _reference(scores, rules, phi.selectivity)
+    expected = _reference(scores, rules, phi.storage_error)
     found = _minimum_partition(phi, rows, rules)
     np.testing.assert_array_equal(found.minimum, expected)
     assert [partition.number for partition, _ in found.ties] == expected.tolist()
@@ -161,7 +172,7 @@ def _assert_ranks(phi, rows, exact, rules):
     if not len(others):
         assert found.margin is None
     elif others.min() <= values[winner] or ties(
-        others.min(), values[winner], phi.selectivity
+        others.min(), values[winner], phi.storage_error
     ):
         assert found.margin == 0
     else:
@@ -169,12 +180,12 @@ def _assert_ranks(phi, rows, exact, rules):
 
     values = scores[rules[0]]
     above = np.flatnonzero(
-        (values > values.min()) & ~ties(values, values.min(), phi.selectivity)
+        (values > values.min()) & ~ties(values, values.min(), phi.storage_error)
     )
     if not len(above) or not scores["PHI"][winner]:
         assert found.runner_up is None
         return
-    tied = above[ties(values[above], values[above].min(), phi.selectivity)]
+    tied = above[ties(values[above], values[above].min(), phi.storage_error)]
     row = tied[-1]
     assert found.runner_up.partition.number == row
     assert found.runner_up.phi == pytest.approx(scores["PHI"][row], rel=1e-9)

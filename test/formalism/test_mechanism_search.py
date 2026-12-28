@@ -865,7 +865,7 @@ def test_partitioned_probability_below_the_smallest_normal_float(
 # ---- the cutoff ----
 
 
-@pytest.mark.parametrize("name", ["binary4", "mixed_233"])
+@pytest.mark.parametrize("name", ["binary4", "mixed_233", "rarely_off"])
 def test_cutoff_rules_out_only_what_it_should(name, monkeypatch):
     """The search may stop only if φ is at most the cutoff, and then has to."""
     search_everything(monkeypatch)
@@ -887,18 +887,19 @@ def test_cutoff_rules_out_only_what_it_should(name, monkeypatch):
                 )
 
             pair = direction, mechanism, purview
-            for factor in (0.5, 0.99):
+            for factor in (0.5, 1 - 1e-12):
                 same = minimum(factor * found.phi, *pair)
                 assert same is not None
                 assert same.phi == pytest.approx(found.phi, rel=1e-12)
                 assert same.partition == found.partition
                 assert same.margin == pytest.approx(found.partition_margin, abs=1e-14)
             # φ over the minimum partition is at most the least normalized φ times the
-            # largest maximum possible φ, which is that of the complete cut.
+            # largest maximum possible φ, which is that of the complete cut. It is higher
+            # by less than a millionth if the partition ties with a lower one.
             sources, targets = direction.order(mechanism, purview)
             sizes = [system.substrate.factored_tpm.alphabet_sizes[u] for u in sources]
             largest = len(targets) * sum(map(math.log2, sizes))
             with pytest.raises(BelowCutoff):
-                minimum(found.normalized_phi * largest * (1 + 1e-9), *pair)
+                minimum(found.normalized_phi * largest * (1 + 2e-6), *pair)
             stopped += 1
     assert stopped > 10

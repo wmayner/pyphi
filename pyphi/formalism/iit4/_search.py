@@ -753,7 +753,7 @@ class _Evaluator:
 
     def tie_width(self, value: float) -> float:
         """Return how much larger a value that ties with this one can be."""
-        return tie_width(value, self.values.selectivity)
+        return tie_width(value, self.values.storage_error)
 
     @property
     def least_row(self) -> NDArray[np.intp]:
@@ -901,9 +901,12 @@ def _up_to_runner_up(
             crowded = following
         else:
             before = evaluate.least
-            if largest and _is_least(partitions, evaluate):
-                tied = normalized <= before + evaluate.tie_width(before)
-                known = np.concatenate([evaluate.least_row, rows[tied]])
+            if largest:
+                # Every search that fails lowers the least value.
+                while not _none_below(partitions, evaluate, evaluate.least):
+                    pass
+                most = evaluate.least + evaluate.tie_width(evaluate.least)
+                known = np.concatenate([evaluate.least_row, rows[normalized <= most]])
                 _end_with_largest(partitions, evaluate, known, limit)
             if evaluate.least >= before:
                 raise TooManyPartitions
@@ -927,13 +930,14 @@ def _below(
                 yield rows
 
 
-def _is_least(partitions: Partitions, evaluate: _Evaluator) -> bool:
-    """Whether no normalized φ is below the least one by more than rounding can explain.
+def _none_below(partitions: Partitions, evaluate: _Evaluator, value: float) -> bool:
+    """Whether no normalized φ is below a value by more than rounding can explain.
 
-    If one is, ``evaluate`` has it as the least value afterwards.
+    The value is at most the least one so far. The search ends if it finds a lower one
+    than that, which ``evaluate`` then has as the least.
     """
     values, least = evaluate.values, evaluate.least
-    threshold = Threshold(least, values.weight, strict=True)
+    threshold = Threshold(value, values.weight, strict=True)
     for rows in _below(partitions, values, threshold):
         evaluate(rows)
         if evaluate.least < least:
@@ -949,15 +953,17 @@ def _end_with_finest(
 ) -> None:
     """End the search if the partition that severs the most connections wins a tie.
 
-    It has the largest φ of all that tie. This looks for one of ``rows`` that has the
-    same normalized φ, and makes sure that it is the least.
+    It has the largest φ of all that tie. This looks for one of ``rows`` that ties too,
+    and makes sure that no normalized φ is too low to tie with that of the finest.
     """
     finest = partitions.finest[None]
-    most = evaluate.least + 8 * math.ulp(evaluate.least)
+    width = evaluate.tie_width(evaluate.least)
+    most = evaluate.least + width
     others = (normalized <= most) & (rows != finest).any(axis=1)
-    if evaluate.least <= 0 or not others.any() or evaluate(finest)[0] > most:
+    if evaluate.least <= 0 or not others.any():
         return
-    if _is_least(partitions, evaluate):
+    (value,) = evaluate(finest)
+    if value <= most and _none_below(partitions, evaluate, value - width):
         raise _StopError(np.concatenate([finest, rows[others][:1]]))
 
 

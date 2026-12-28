@@ -47,14 +47,13 @@ RELATIVE_TOLERANCE = 1e-14
 """Relative difference up to which two values tie."""
 
 STORAGE_TOLERANCE = 5e-16
-"""Difference up to which two values tie, as a multiple of the selectivity.
+"""Difference up to which two values tie, for a selectivity and probabilities near one.
 
-Storing a probability changes its logarithm by about this much. The effect on a small
-φ is much larger in relative terms, so the limit is :data:`WEAK_TOLERANCE` there.
+:func:`storage_error` gives it for others.
 """
 
 WEAK_TOLERANCE = 1e-6
-"""Largest relative difference that :data:`STORAGE_TOLERANCE` may allow."""
+"""Largest relative difference that is put down to the storage of the probabilities."""
 
 type Rule = str | Callable[[Any], float]
 """The name of a strategy in :mod:`pyphi.resolve_ties`, or a function of an analysis. A
@@ -64,16 +63,34 @@ function returns a kind of φ that has no name there."""
 # ---- how partitions are compared ----
 
 
-def tie_width(least: float, selectivity: float) -> float:
-    """Return the difference up to which a value ties with the least one."""
+def storage_error(selectivity: float, smallest: float) -> float:
+    """Return how much storing the probabilities can change normalized φ.
+
+    A probability near one is stored with an error of about 1e-16. The probability p of
+    the opposite state is the difference from one, so its error is as large, and that of
+    its logarithm is about 1e-16 / p.
+
+    Parameters
+    ----------
+    selectivity : float
+        The selectivity, by which φ is scaled.
+    smallest : float
+        The smallest probability of a unit's state from which φ is computed.
+    """
+    return STORAGE_TOLERANCE * selectivity / max(smallest, numerics.SMALLEST_NORMAL)
+
+
+def tie_width(least: float, error: float) -> float:
+    """Return the difference up to which a value ties with the least one.
+
+    ``error`` is the :func:`storage_error`. Relative to a small φ it is large, so there
+    the limit is :data:`WEAK_TOLERANCE`.
+    """
     size = abs(least)
-    storage = min(STORAGE_TOLERANCE * selectivity, WEAK_TOLERANCE * size)
-    return max(RELATIVE_TOLERANCE * size, storage)
+    return max(RELATIVE_TOLERANCE * size, min(error, WEAK_TOLERANCE * size))
 
 
-def ties(
-    values: NDArray[np.float64], least: float, selectivity: float
-) -> NDArray[np.bool_]:
+def ties(values: NDArray[np.float64], least: float, error: float) -> NDArray[np.bool_]:
     """Return which values tie with the least one in IIT 4.0.
 
     Parameters
@@ -82,8 +99,8 @@ def ties(
         The values of φ or normalized φ to compare.
     least : float
         The least value.
-    selectivity : float
-        The selectivity, by which φ is scaled.
+    error : float
+        How much storing the probabilities can change them (:func:`storage_error`).
 
     Returns
     -------
@@ -94,7 +111,7 @@ def ties(
     """
     if math.isinf(least):
         return values == least
-    return values - least <= tie_width(least, selectivity)
+    return values - least <= tie_width(least, error)
 
 
 @dataclass(frozen=True)
@@ -124,7 +141,7 @@ class Criterion:
 
 
 def _criterion(
-    strategy: str | Sequence[str], selectivity: float | None, **partitioned: Any
+    strategy: str | Sequence[str], error: float | None, **partitioned: Any
 ) -> Criterion:
     """Return a criterion with configured rules.
 
@@ -134,9 +151,7 @@ def _criterion(
     rules = resolve_ties.rules(strategy)
     return Criterion(
         rules,
-        numerics.eq_mask
-        if selectivity is None
-        else functools.partial(ties, selectivity=selectivity),
+        numerics.eq_mask if error is None else functools.partial(ties, error=error),
         # Its order doesn't depend on how the units are numbered.
         canonical_partition_key_fn(**partitioned)
         if "PARTITION_LEX" in rules
@@ -149,7 +164,7 @@ def mechanism_criterion(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     state: Any = None,
-    selectivity: float | None = None,
+    error: float | None = None,
 ) -> Criterion:
     """Return how the partitions of a mechanism and a purview are compared.
 
@@ -161,12 +176,12 @@ def mechanism_criterion(
         The mechanism and the purview.
     state : tuple[int, ...], optional
         The specified state of the purview, in IIT 4.0.
-    selectivity : float, optional
-        Its probability in the cause or effect repertoire.
+    error : float, optional
+        How much storing the probabilities can change normalized φ, in IIT 4.0.
     """
     return _criterion(
         config.formalism.iit.mip_tie_resolution,
-        selectivity,
+        error,
         system=system,
         mechanism=mechanism,
         purview=purview,
@@ -177,7 +192,7 @@ def mechanism_criterion(
 def system_criterion(
     system: Any,
     states: Mapping[Direction, tuple[int, ...]] | None = None,
-    selectivity: float | None = None,
+    error: float | None = None,
 ) -> Criterion:
     """Return how the partitions of a system are compared.
 
@@ -187,13 +202,13 @@ def system_criterion(
         The system.
     states : Mapping[Direction, tuple[int, ...]], optional
         The specified cause state, effect state or both, in IIT 4.0.
-    selectivity : float, optional
-        The larger one of their probabilities in the repertoires.
+    error : float, optional
+        How much storing the probabilities can change normalized φ, in IIT 4.0.
     """
     states = states or {}
     return _criterion(
         config.formalism.iit.sia_tie_resolution,
-        selectivity,
+        error,
         system=system,
         state_pair=(states.get(Direction.CAUSE), states.get(Direction.EFFECT)),
     )
@@ -423,6 +438,7 @@ __all__ = [
     "Ranking",
     "Rule",
     "mechanism_criterion",
+    "storage_error",
     "system_criterion",
     "tie_width",
     "ties",

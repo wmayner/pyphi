@@ -61,7 +61,9 @@ from pyphi.display import tone_of
 from pyphi.display.numbers import format_value
 from pyphi.formalism import _distinctions
 from pyphi.formalism._partition_search import search_partitions
+from pyphi.formalism._ranking import WEAK_TOLERANCE
 from pyphi.formalism._ranking import Ranking
+from pyphi.formalism._ranking import storage_error
 from pyphi.formalism._ranking import system_criterion
 from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
@@ -1427,13 +1429,13 @@ def evaluate_partition(
         _DEFER_PROVENANCE.reset(token)
 
 
-def _exceeds_chance(state: StateSpecification) -> bool:
+def _exceeds_chance(system: Any, state: StateSpecification) -> bool:
     """Return whether a system makes a specified state more probable than by chance.
 
     The probability is a product with one factor for each unit, and the one by chance is
     an average of such products. Most factors, such as 0.1, are rounded when they are
-    stored, so equal probabilities can come out slightly different. A relative difference
-    of up to 10⁻¹⁵ for each unit therefore doesn't count.
+    stored, so equal probabilities can come out slightly different, and more so if one of
+    the factors is small. A difference that this can explain doesn't count.
     """
     if not numerics.strictly_positive(state.intrinsic_specification):
         return False
@@ -1441,19 +1443,29 @@ def _exceeds_chance(state: StateSpecification) -> bool:
         float(values[state.state] if values.ndim else values)
         for values in map(np.squeeze, (state.repertoire, state.unconstrained_repertoire))
     )
+    tables = system._unit_tables(state.direction)
+    factors = (
+        zip(system.unit_indices, system.proper_state, strict=True)
+        if state.direction == Direction.CAUSE
+        else zip(state.purview, state.state, strict=True)
+    )
+    smallest = min(tables.smallest(unit, value) for unit, value in factors)
+    error = len(state.purview) * storage_error(1.0, smallest)
     # Smaller numbers have too few digits to be compared.
     return by_chance < numerics.SMALLEST_NORMAL or not math.isclose(
-        probability, by_chance, rel_tol=1e-15 * len(state.purview)
+        probability, by_chance, rel_tol=min(error, WEAK_TOLERANCE)
     )
 
 
 def _has_no_cause_or_effect(
-    system_state: SystemStateSpecification,
+    system: Any, system_state: SystemStateSpecification
 ) -> list[NullResultReason]:
     """Return the reasons, if any, that a system specifies no cause or effect.
 
     Parameters
     ----------
+    system : pyphi.system.System
+        The system.
     system_state : SystemStateSpecification
         The specified cause and effect states, each with its ties.
 
@@ -1480,7 +1492,7 @@ def _has_no_cause_or_effect(
         strict=True,
     ):
         candidates = _spec_candidates(system_state[direction])
-        if candidates and not any(map(_exceeds_chance, candidates)):
+        if candidates and not any(_exceeds_chance(system, x) for x in candidates):
             reasons.append(reason)
     return reasons
 
@@ -1773,7 +1785,7 @@ def _search_sia(
             directions=directions,
             accept_uncertain=upper_bound,
         )
-    no_power = _has_no_cause_or_effect(system_state)
+    no_power = _has_no_cause_or_effect(system, system_state)
     if no_power:
         system_state = _canonical_system_state(system, system_state)
         return null_sia(no_power)
@@ -2202,17 +2214,14 @@ def _find_mip(
                 "partition"
             )
         _work.charge("system partitions", total)
-    selectivity = None
+    error = None
     if _tables.compares_by_gid(system_measure):
-        selectivity = max(
-            _large_systems.selectivity(system, direction, state)
-            for direction, state in states.items()
-        )
+        error = _system_mip.storage_error(system, states)
     evaluated = search_partitions(
         "system",
         evaluate,
         partitions,
-        criterion=system_criterion(system, states, selectivity),
+        criterion=system_criterion(system, states, error),
         keep=keep,
         total=total,
         shortcircuit_func=(

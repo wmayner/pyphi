@@ -241,7 +241,8 @@ relations between them, can differ.
 
 Computed numbers have rounding errors. PyPhi therefore treats two values as equal if they
 agree to `config.numerics.precision` decimal places, 13 by default. This holds for states,
-purviews, $\Phi$ and overlapping systems. There are two exceptions:
+purviews, $\Phi$ and overlapping systems. Fewer places are correct for a unit that is in a
+{ref}`very improbable state <extreme-probabilities>`. There are two exceptions:
 
 - **Zero never ties with a positive value,** however small, because this is the boundary
   between reducible and irreducible.
@@ -253,8 +254,9 @@ purviews, $\Phi$ and overlapping systems. There are two exceptions:
 
 A system has no cause if its current state is equally probable after every past state, and
 no effect if it leaves the probability of every next state as it is by chance. Here too,
-equal probabilities can be rounded differently, so PyPhi counts them as equal up to a relative
-difference of $10^{-15}$ for each unit.
+equal probabilities can be rounded differently. PyPhi counts them as equal up to a relative
+difference of $5 \times 10^{-16}/q$ for each unit, and of $10^{-6}$ at most, where $q$ is the
+smallest probability that a unit has of being in the state in question.
 
 A difference that is just large enough to count can matter as much as a tie, if the
 probabilities of the network are uncertain. {doc}`../howto/tie-breaking` shows how to find out

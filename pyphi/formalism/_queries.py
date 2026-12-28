@@ -49,6 +49,7 @@ from ._partition_search import search_partitions
 from ._ranking import mechanism_criterion
 from .base import FORMALISM_REGISTRY
 from .base import MeasureNotCompatibleError
+from .iit4._phi_terms import TargetFactors
 
 if TYPE_CHECKING:
     from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
@@ -162,16 +163,17 @@ def find_mip_by_enumeration(
         total = partition_sweep_count(len(mechanism), len(purview))
     elif isinstance(partitions, Sequence):
         total = len(partitions)
-    state = selectivity = None
+    state = error = None
     if specified_state is not None:
         state = specified_state.state
         if mechanism_measure is generalized_intrinsic_difference:
-            selectivity = float(repertoire.squeeze()[state])
+            factors = TargetFactors(system, direction, mechanism, purview, state)
+            error = factors.storage_error(float(repertoire.squeeze()[state]))
     found = search_partitions(
         "mechanism",
         partial(evaluate_partition, system, direction, mechanism, purview),
         partitions,
-        criterion=mechanism_criterion(system, mechanism, purview, state, selectivity),
+        criterion=mechanism_criterion(system, mechanism, purview, state, error),
         map_kwargs={
             "repertoire": repertoire,
             "state": specified_state,

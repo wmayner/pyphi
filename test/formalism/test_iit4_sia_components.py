@@ -16,6 +16,7 @@ tests, ensuring consistency.
 """
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -98,21 +99,31 @@ def _specification(direction, repertoire, by_chance):
 
 
 @pytest.mark.parametrize(
-    ("repertoire", "by_chance", "specified"),
+    ("repertoire", "by_chance", "smallest", "specified"),
     [
-        ([0.3, 0.7], [0.5, 0.5], True),
-        ([0.5, 0.5], [0.5, 0.5], False),
-        # The relative difference is 2⁻⁴⁹. Rounding can't explain it for one unit, but for two.
-        ([0.5 - 2**-50, 0.5 + 2**-50], [0.5, 0.5], True),
-        ([[0.25, 0.25], [0.25 - 2**-51, 0.25 + 2**-51]], [[0.25] * 2] * 2, False),
+        ([0.3, 0.7], [0.5, 0.5], 0.3, True),
+        ([0.5, 0.5], [0.5, 0.5], 0.5, False),
+        # The relative difference is 2⁻⁴⁹. Rounding can't explain it for one unit, but for two,
+        ([0.5 - 2**-50, 0.5 + 2**-50], [0.5, 0.5], 0.5, True),
+        ([[0.25, 0.25], [0.25 - 2**-51, 0.25 + 2**-51]], [[0.25] * 2] * 2, 0.5, False),
+        # or if a probability from which they are calculated is smaller.
+        ([0.5 - 2**-50, 0.5 + 2**-50], [0.5, 0.5], 0.2, False),
+        # It never explains more than a millionth.
+        ([0.5 - 2**-20, 0.5 + 2**-20], [0.5, 0.5], 1e-15, True),
         # The intrinsic specification of the second state is about 5e-17 in both of these.
         # In the last one it is only rounding: 0.1 * 3 is not the float closest to 0.3.
-        ([1.0, 3e-17], [1.0, 1e-17], True),
-        ([0.7, 0.1 * 3], [0.7, 0.3], False),
+        ([1.0, 3e-17], [1.0, 1e-17], 0.5, True),
+        ([0.7, 0.1 * 3], [0.7, 0.3], 0.3, False),
     ],
 )
-def test_no_cause_or_effect(repertoire, by_chance, specified):
+def test_no_cause_or_effect(repertoire, by_chance, smallest, specified):
     """One state that is more probable than by chance is enough for a cause or an effect."""
+    units = range(np.ndim(repertoire))
+    system = SimpleNamespace(
+        unit_indices=units,
+        proper_state=units,
+        _unit_tables=lambda _: SimpleNamespace(smallest=lambda *_: smallest),
+    )
     for direction, reason in (
         (Direction.CAUSE, NullResultReason.NO_CAUSE),
         (Direction.EFFECT, NullResultReason.NO_EFFECT),
@@ -123,9 +134,9 @@ def test_no_cause_or_effect(repertoire, by_chance, specified):
             other: _specification(other, [0.3, 0.7], [0.5, 0.5]),
         }
         expected = [] if specified else [reason]
-        assert _has_no_cause_or_effect(states) == expected
+        assert _has_no_cause_or_effect(system, states) == expected
         # A direction that isn't analyzed gives no reason.
-        assert _has_no_cause_or_effect({**states, other: None}) == expected
+        assert _has_no_cause_or_effect(system, {**states, other: None}) == expected
 
 
 def test_sia_single_direction_with_shortcircuit():

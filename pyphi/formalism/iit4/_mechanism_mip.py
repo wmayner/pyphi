@@ -42,6 +42,7 @@ from pyphi.direction import Direction
 from pyphi.formalism._queries import evaluate_partition
 from pyphi.formalism._ranking import Rule
 from pyphi.formalism._ranking import mechanism_criterion
+from pyphi.formalism._ranking import tie_width
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models.partitions import JointPartition
@@ -334,13 +335,15 @@ def minimum_partition(
         If the search finds that φ doesn't exceed a positive ``phi_cutoff``.
     """
     pair = Pair(system, direction, mechanism, purview, state)
-    criterion = mechanism_criterion(system, mechanism, purview, state, selectivity)
     sizes = [int(size) for size in system.substrate.factored_tpm.alphabet_sizes]
     sources, targets = direction.order(mechanism, purview)
     sizes = tuple(sizes[unit] for unit in sources)
     values = PartitionPhi(
         [phi_terms(system, direction, mechanism, purview, state, selectivity)],
         severed_weight(sizes),
+    )
+    criterion = mechanism_criterion(
+        system, mechanism, purview, state, values.storage_error
     )
     if _solver(len(mechanism), len(purview), direction) == "tabulated":
         table = joint_partition_table(len(mechanism), len(purview))
@@ -368,8 +371,10 @@ def _searched(
     partitions = MechanismPartitions(
         n_targets, n_sources, cause=direction == Direction.CAUSE
     )
-    # φ over the minimum partition is at most its normalized φ times the largest maximum.
-    floor: float | None = phi_cutoff / (n_targets * float(values.weight[0]))
+    # φ is at most its normalized value times the largest maximum. The chosen partition
+    # can tie with one whose normalized φ is lower.
+    most = phi_cutoff / (n_targets * float(values.weight[0]))
+    floor: float | None = most - tie_width(most, values.storage_error)
     if not floor and not config.formalism.iit.shortcircuit_sia:
         floor = None
     try:
