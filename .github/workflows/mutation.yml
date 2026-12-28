@@ -11,8 +11,6 @@ on:
         default: 0
   pull_request:
     branches: [main]
-  merge_group:
-    branches: [main]
 
 permissions:
   contents: read
@@ -37,7 +35,6 @@ jobs:
         run: uv run --locked --python 3.13 --group mutation python -m scripts.mutation
 
   survey:
-    if: github.event_name != 'merge_group'
     permissions:
       actions: read
       contents: read

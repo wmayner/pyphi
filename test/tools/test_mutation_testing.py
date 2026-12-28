@@ -172,8 +172,7 @@ def test_focused_gate_has_all_its_modules_and_runs_on_docs_only_prs():
     assert modules == {"pyphi.numerics", *mutation.FUNCTIONS}
     workflow = Path(".github/workflows/mutation.yml").read_text(encoding="utf-8")
     jobs = yaml.load(workflow, Loader=yaml.BaseLoader)
-    for event in ("pull_request", "merge_group"):
-        assert jobs["on"][event] == {"branches": ["main"]}
+    assert jobs["on"]["pull_request"] == {"branches": ["main"]}
     gate = jobs["jobs"]["mutation"]
     assert "if" not in gate
     assert "continue-on-error" not in gate
