@@ -266,13 +266,14 @@ def test_too_many_ties(case):
     np.testing.assert_array_equal(rows[0], expected[severed.argmax()])
 
 
-def test_complete_cut_can_tie_with_others_above_the_minimum():
+@pytest.mark.parametrize("difference", [0.5, 2.0**-42])
+def test_complete_cut_can_tie_with_others_above_the_minimum(difference):
     """Among many ties with the complete cut, one lower partition isn't missed."""
     n = 5
     weight = _weight(n)
     # Normalized φ is 1 over every partition except those with a changed entry.
     cells = np.repeat(weight[None], n, axis=0)
-    cells[[2, 3], 0b01111] -= 0.5
+    cells[[2, 3], 0b01111] -= difference
     cells[[0, 1], 0b01111] += 10
     cells[4, [0b11011, 0b10111]] += 10
     partitions, expected = search.SystemPartitions(n), _system_rows(n, False)
@@ -286,6 +287,9 @@ def test_complete_cut_can_tie_with_others_above_the_minimum():
         rows, complete = search.minimum_partitions(partitions, phi, largest=largest)
         assert complete
         assert (phi.phi(rows) / phi.maximum(rows)).min() == values.min()
+    # Nor if there are too many ties to list.
+    rows, _ = search.minimum_partitions(partitions, phi, largest=True, limit=30)
+    assert (phi.phi(rows) / phi.maximum(rows)).min() == values.min()
 
 
 @pytest.mark.parametrize("case", CASES[6:], ids=_name)
@@ -301,17 +305,21 @@ def test_largest_of_too_many_ties(case):
         directions = []
         values = np.full(len(expected), np.inf)
         for _ in range(1 + (case in SYSTEMS)):
-            # Every severed connection adds 1 to φ, but a few add 2.
+            # Every severed connection adds 1 to φ, but a few add 2. In every second
+            # table, one adds slightly more than the others, so that some nearly tie.
             cost = np.ones((partitions.n_targets, n_sources))
             cost.flat[rng.choice(cost.size, rng.integers(1, 4), replace=False)] = 2
+            cost.flat[rng.integers(cost.size)] += 2.0**-42 * (seed % 2)
             table = cost @ severed.T
             directions.append(_terms(2.0**-table))
             phi = table[np.arange(len(table)), expected].sum(axis=1)
             values = np.minimum(values, phi / size)
-        # There may be as many as have the same φ.
-        limit = np.unique(size[values == values.min()], return_counts=True)[1].max()
         phi = PartitionPhi(directions, weight)
-        _assert_agrees(partitions, expected, phi, values, 0.0, True, int(limit))
+        tied = ties(values, values.min(), phi.selectivity)
+        if tied.sum() > 1:
+            # There may be as many as have the same φ.
+            limit = np.unique(size[tied], return_counts=True)[1].max()
+            _assert_agrees(partitions, expected, phi, values, 0.0, True, int(limit))
 
 
 def test_reports_too_many_ties():
