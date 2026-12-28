@@ -7,7 +7,6 @@ into chunks and combines the results.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import pickle
 import sys
@@ -234,6 +233,9 @@ class DaskWorkers:
             [self._data] = self._client.scatter([self._data], broadcast=True, hash=False)
 
     def submit(self, chunk: Sequence[Item]) -> Any:
+        # It takes long to import, and only Dask needs it, which has imported it already.
+        import asyncio
+
         client = self._client
         task = client.submit(_run_in_process, self._data, chunk, pure=False)
         # Results are fetched in the background. It takes a while, because the worker is

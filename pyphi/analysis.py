@@ -445,7 +445,7 @@ class AnalysisRequest:
         """Return the limits of a search over grains, or None if there is none."""
         if self.grains is None or self.grains is False:
             return None
-        from pyphi.macro.search import SearchBounds
+        from pyphi.macro import SearchBounds
 
         for name in ("subset", "compute", "scope"):
             if getattr(self, name) is not None:
@@ -505,7 +505,7 @@ class AnalysisRequest:
             As for :func:`analyze`.
         """
         if self.grains is not None:
-            from pyphi.macro.search import complexes
+            from pyphi.macro import complexes
 
             # The search over grains divides its work in its own way.
             with self.settings(progress=progress):
@@ -544,7 +544,7 @@ class AnalysisRequest:
             )
         with self.settings():
             if self.grains is not None:
-                from pyphi.macro.estimate import estimate_search
+                from pyphi.macro import estimate_search
 
                 return estimate_search(self.substrate, bounds=self.grains)
             from pyphi.cost import _estimate_analysis
