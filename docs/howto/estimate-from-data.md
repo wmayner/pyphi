@@ -64,8 +64,9 @@ posterior = pyphi.estimate_substrate(
 posterior
 ```
 
-The data is a pair of arrays with one row per trial and one column per unit. A
-recording of consecutive states can be given as a single array instead.
+The data is a tuple of two arrays, the states before and after, with one row per
+trial and one column per unit. {ref}`Recordings <passive-recording>` are given in
+another form.
 
 The result is a *distribution* over transition matrices. Each probability has a
 Beta posterior, starting from a weak (Jeffreys) prior. `posterior.sample(seed=0)`
@@ -176,6 +177,7 @@ pd.DataFrame(edges, index=truth.unit_labels, columns=truth.unit_labels).round(2)
 Rows are inputs and columns are outputs. The two connections that the network
 doesn't have, B to C and C to A, come out near zero.
 
+(passive-recording)=
 ## Use a passive recording
 
 Give the recording as one array of consecutive states:
@@ -185,6 +187,10 @@ recording = truth.simulate(state, timesteps=200, seed=3)
 observed = pyphi.estimate_substrate(recording, regime="observational")
 observed.coverage.to_pandas()
 ```
+
+If there are several recordings, or one with gaps, give a list with an array for each
+uninterrupted part, such as `pyphi.estimate_substrate([first, second], ...)`. The parts
+can have different lengths.
 
 `observed.coverage.uncovered_states` lists the states that never occurred. Their
 transition probabilities come entirely from the prior, and $\varphi_s$ depends on

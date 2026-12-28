@@ -1647,7 +1647,7 @@ def _phi_posterior(
 
 def _transitions(data: Any) -> tuple[NDArray[Any], NDArray[Any]]:
     """Return the current and the next states, with a row for each transition."""
-    if isinstance(data, (tuple, list)) and len(data) == 2:
+    if isinstance(data, tuple) and len(data) == 2:
         current, following = np.asarray(data[0]), np.asarray(data[1])
         if (
             current.ndim == 2
@@ -1661,17 +1661,25 @@ def _transitions(data: Any) -> tuple[NDArray[Any], NDArray[Any]]:
                     f"unit; got shapes {current.shape} and {following.shape}"
                 )
             return current, following
-    recording = np.asarray(data)
-    if recording.ndim != 2:
+    several = isinstance(data, list) and bool(data) and np.ndim(data[0]) == 2
+    recordings = [np.asarray(part) for part in (data if several else [data])]
+    shapes = [recording.shape for recording in recordings]
+    if len(shapes[0]) != 2 or any(shape[1:] != shapes[0][1:] for shape in shapes):
         raise ValueError(
             "a recording must have a row for each time step and a column for each "
-            f"unit; got an array of shape {recording.shape}"
+            "unit, and several recordings must be a list of such arrays; got "
+            f"arrays of shape {', '.join(map(str, dict.fromkeys(shapes)))}"
         )
-    return recording[:-1], recording[1:]
+    return (
+        np.concatenate([recording[:-1] for recording in recordings]),
+        np.concatenate([recording[1:] for recording in recordings]),
+    )
 
 
 def estimate_substrate(
-    data: (ArrayLike | tuple[NDArray[np.integer], NDArray[np.integer]]),
+    data: (
+        ArrayLike | list[ArrayLike] | tuple[NDArray[np.integer], NDArray[np.integer]]
+    ),
     *,
     regime: str,
     prior: float = 0.5,
@@ -1688,14 +1696,17 @@ def estimate_substrate(
 
     Parameters
     ----------
-    data : array_like or tuple of two arrays
-        The observed states, in one of two forms:
+    data : array_like, list of array_like, or tuple of two arrays
+        The observed states, in one of three forms:
 
         - A recording: one array with a row for each time step and a column for each
           unit. Each row is taken as the state that follows the row above it.
+        - Several recordings of the same units: a list of such arrays. Their lengths
+          can differ. The first state of a recording is not taken to follow the last
+          state of another. Use this too for the parts of a recording with gaps.
         - Separate transitions: a tuple ``(current, next)`` of two such arrays. Row
           ``t`` of ``next`` is the state that followed row ``t`` of ``current``. Use
-          this for trials, and for a recording with gaps or several parts.
+          this for trials.
 
         The values are state numbers: 0 (OFF) or 1 (ON) for a binary unit. Convert a
         continuous signal to states first. Missing values are not allowed.
