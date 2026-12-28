@@ -179,7 +179,6 @@ class TestInfrastructureConfig:
         assert cfg.parallel is False
         assert cfg.parallel_workers == -1
         assert cfg.parallel_backend == "local"
-        assert cfg.cache_repertoires is True
         assert cfg.clear_system_caches_after_computing_sia is False
         assert cfg.memory_ceiling_percentage == 50
         assert cfg.progress_bars is True

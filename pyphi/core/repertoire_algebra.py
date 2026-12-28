@@ -50,7 +50,7 @@ which the inputs that don't count have been averaged over
 (:class:`~pyphi.core._unit_tables.UnitTables`).
 
 Results are kept for as long as the system exists, unless memory is short. These arrays
-are read-only. The option ``config.infrastructure.cache_repertoires`` turns this off.
+are read-only.
 
 Examples
 --------
@@ -89,7 +89,6 @@ from pyphi import numerics
 from pyphi import utils as _utils
 from pyphi import validate as _validate
 from pyphi.cache import ObjectCache
-from pyphi.conf import config
 from pyphi.core._mean_product import mean_product
 from pyphi.core._unit_tables import Scaled
 from pyphi.direction import Direction
@@ -122,8 +121,7 @@ def _freeze(result: Any) -> Any:
 def _memoize(fn: Callable) -> Callable:
     """Keep the results of a function of a system for as long as the system exists.
 
-    Nothing is stored if ``config.infrastructure.cache_repertoires`` is false or memory
-    is short. Returned arrays are read-only.
+    Nothing is stored if memory is short. Returned arrays are read-only.
 
     The way that background units are treated is part of the key, so results for one
     setting are never used for another.
@@ -131,8 +129,6 @@ def _memoize(fn: Callable) -> Callable:
 
     @wraps(fn)
     def wrapper(cs: Any, *args: Any) -> Any:
-        if not config.infrastructure.cache_repertoires:
-            return _freeze(fn(cs, *args))
         key = (fn.__name__, cs._resolved_background_conditioning(), *args)
         return _REPERTOIRES.get(cs, key, lambda: _freeze(fn(cs, *args)))
 

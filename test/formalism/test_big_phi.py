@@ -49,7 +49,6 @@ def test_clear_system_caches_after_computing_sia_config_option(s, preset):
         **preset,
         clear_system_caches_after_computing_sia=False,
         parallel=False,
-        cache_repertoires=True,
     ):
         s.sia()
         assert pyphi_cache.info()["repertoires"].currsize > 0
@@ -58,7 +57,6 @@ def test_clear_system_caches_after_computing_sia_config_option(s, preset):
         **preset,
         clear_system_caches_after_computing_sia=True,
         parallel=False,
-        cache_repertoires=True,
     ):
         s.sia()
         assert pyphi_cache.info()["repertoires"].currsize == 0

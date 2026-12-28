@@ -43,7 +43,6 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._units import is_sequence
 from pyphi.cache import ObjectCache
-from pyphi.conf import config
 from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm import marginalization
 from pyphi.core.tpm._support import require_predecessor
@@ -56,12 +55,7 @@ _CONSTRUCTION_CACHE = ObjectCache("macro.construction")
 
 
 def _cached(function, substrate, *args):
-    """Return ``function(substrate, *args)``, from the cache if it is there.
-
-    ``config.infrastructure.cache_macro_construction`` turns the cache off.
-    """
-    if not config.infrastructure.cache_macro_construction:
-        return function(substrate, *args)
+    """Return ``function(substrate, *args)``, from the cache if it is there."""
     return _CONSTRUCTION_CACHE.get(
         substrate, (function.__name__, *args), partial(function, substrate, *args)
     )

@@ -821,8 +821,8 @@ def work_macro_sequences(params: dict[str, Any]) -> dict[str, Any]:
     history = ((0,) * n,) * tau
 
     def run() -> Any:
-        with pyphi.config.override(cache_macro_construction=False):
-            return macro_tpms(substrate, (unit,), history)
+        pyphi.cache.clear_all()
+        return macro_tpms(substrate, (unit,), history)
 
     timings = _repeat(run, params["repeats"])
     tracemalloc.start()

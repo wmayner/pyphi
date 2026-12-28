@@ -105,8 +105,6 @@ options(
     InfrastructureConfig,
     "memory_ceiling_percentage",
     "memory_ceiling_bytes",
-    "cache_repertoires",
-    "cache_macro_construction",
     "clear_system_caches_after_computing_sia",
     "disk_cache_results",
 )

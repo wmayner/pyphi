@@ -8,10 +8,8 @@ from itertools import product
 import numpy as np
 import pytest
 
-import pyphi
 from pyphi import config
 from pyphi.conf import presets
-from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.macro import tpm as macro_tpm_module
 from pyphi.macro.search import complexes
 from pyphi.macro.tpm import macro_tpms
@@ -39,21 +37,6 @@ def _fresh_cache():
     macro_tpm_module._CONSTRUCTION_CACHE.cache_clear()
     yield
     macro_tpm_module._CONSTRUCTION_CACHE.cache_clear()
-
-
-class TestConfigOption:
-    def test_default_on(self):
-        assert InfrastructureConfig().cache_macro_construction is True
-        assert pyphi.config.infrastructure.cache_macro_construction is True
-
-    def test_validation_rejects_non_bool(self):
-        with pytest.raises(ValueError):
-            InfrastructureConfig(cache_macro_construction="yes")
-
-    def test_top_level_override_routes(self):
-        with pyphi.config.override(cache_macro_construction=False):
-            assert pyphi.config.infrastructure.cache_macro_construction is False
-        assert pyphi.config.infrastructure.cache_macro_construction is True
 
 
 @pytest.fixture
@@ -87,7 +70,7 @@ class TestReuse:
             assert len(computed) == len(set(computed))
             units = len(computed)
             computed.clear()
-            with config.override(cache_macro_construction=False):
+            with config.override(memory_ceiling_percentage=0):
                 fresh = complexes(Substrate(CG_TPM), CG_STATE)
             assert len(computed) > 10 * units
         assert [(r.system, r.phi) for r in shared.records] == [
@@ -95,14 +78,6 @@ class TestReuse:
         ]
         assert shared.complexes == fresh.complexes
         assert shared.ties == fresh.ties
-
-    def test_flag_off_bypasses_cache_entirely(self):
-        cache = macro_tpm_module._CONSTRUCTION_CACHE
-        substrate = Substrate(CG_TPM)
-        with config.override(**presets.iit4_2023, cache_macro_construction=False):
-            macro_tpms(substrate, CG_UNITS, (CG_STATE,))
-            macro_tpms(substrate, CG_VARIANT_UNITS, (CG_STATE,))
-        assert cache.cache_info() == (0, 0, None, 0)
 
 
 def _factor_bytes(factored_pair):
@@ -142,8 +117,9 @@ class TestByteIdentity:
         make_substrate, units, history = CONSTRUCTION_CASES[name]
         cache = macro_tpm_module._CONSTRUCTION_CACHE
         with config.override(**presets.iit4_2023):
-            with config.override(cache_macro_construction=False):
+            with config.override(memory_ceiling_percentage=0):
                 off = _factor_bytes(macro_tpms(make_substrate(), units, history))
+            assert cache.cache_info().currsize == 0
             substrate = make_substrate()
             cold = _factor_bytes(macro_tpms(substrate, units, history))
             hits_before = cache.cache_info().hits
@@ -162,7 +138,8 @@ def _perturbed_cg_tpm(value):
 class TestIsolation:
     def test_shared_units_in_different_systems_and_states(self):
         """The background and the other units also bear on a unit's probabilities."""
-        substrate = Substrate(np.random.default_rng(5).random((32, 5)))
+        tpm = np.random.default_rng(5).random((32, 5))
+        substrate = Substrate(tpm)
         pair, single = (
             MacroUnit(sites, 2, blackbox(len(sites), 2, (0,)))
             for sites in ((0, 1), (2,))
@@ -178,8 +155,7 @@ class TestIsolation:
         cases = list(product(systems, histories))
         with config.override(**presets.iit4_2023):
             shared = [_factor_bytes(macro_tpms(substrate, *case)) for case in cases]
-            with config.override(cache_macro_construction=False):
-                fresh = [_factor_bytes(macro_tpms(substrate, *case)) for case in cases]
+            fresh = [_factor_bytes(macro_tpms(Substrate(tpm), *case)) for case in cases]
         assert shared == fresh
         assert len(set(fresh)) == len(cases)
 
@@ -192,15 +168,10 @@ class TestIsolation:
         with config.override(**presets.iit4_2023):
             macro_tpms(a, CG_UNITS, (CG_STATE,))
             b_cached = _factor_bytes(macro_tpms(b, CG_UNITS, (CG_STATE,)))
-            with config.override(cache_macro_construction=False):
-                b_fresh = _factor_bytes(
-                    macro_tpms(
-                        Substrate(_perturbed_cg_tpm(0.123)), CG_UNITS, (CG_STATE,)
-                    )
-                )
-                a_fresh = _factor_bytes(
-                    macro_tpms(Substrate(CG_TPM), CG_UNITS, (CG_STATE,))
-                )
+            b_fresh = _factor_bytes(
+                macro_tpms(Substrate(_perturbed_cg_tpm(0.123)), CG_UNITS, (CG_STATE,))
+            )
+            a_fresh = _factor_bytes(macro_tpms(Substrate(CG_TPM), CG_UNITS, (CG_STATE,)))
         assert b_cached == b_fresh  # b never picked up a's entries
         assert b_cached != a_fresh  # the perturbation is visible through it
 
@@ -208,8 +179,8 @@ class TestIsolation:
 class TestConcurrency:
     def test_concurrent_variant_construction_is_consistent(self):
         """Concurrent constructions sharing cache keys produce the same
-        bytes as a cache-off build (exercised under the free-threaded CI
-        lane; a benign double-compute is allowed, corruption is not)."""
+        bytes as those of another substrate (exercised under the free-threaded
+        CI lane; a benign double-compute is allowed, corruption is not)."""
         substrate = Substrate(CG_TPM)
         variant_sets = [CG_UNITS, CG_VARIANT_UNITS] * 4
         with config.override(**presets.iit4_2023):
@@ -222,10 +193,11 @@ class TestConcurrency:
                         variant_sets,
                     )
                 )
-            with config.override(cache_macro_construction=False):
-                expected = {
-                    id(units): _factor_bytes(macro_tpms(substrate, units, (CG_STATE,)))
-                    for units in (CG_UNITS, CG_VARIANT_UNITS)
-                }
+            expected = {
+                id(units): _factor_bytes(
+                    macro_tpms(Substrate(CG_TPM), units, (CG_STATE,))
+                )
+                for units in (CG_UNITS, CG_VARIANT_UNITS)
+            }
         for units, result in zip(variant_sets, results, strict=True):
             assert result == expected[id(units)]

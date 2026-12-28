@@ -92,6 +92,12 @@ REMOVED_FIELDS: dict[str, str] = {
     "validate_json_version": "",
     "alpha_aggregation": "it had a single value and did not affect results",
     "background_scheme": "it had a single value and did not affect results",
+    "cache_repertoires": (
+        "to keep no repertoires, set infrastructure.memory_ceiling_percentage=0"
+    ),
+    "cache_macro_construction": (
+        "to keep no intermediate results, set infrastructure.memory_ceiling_percentage=0"
+    ),
     "cache_potential_purviews": "looking the purviews up took longer than finding them",
     "parallel_relation_evaluation": "listing relations in parallel took longer",
 }

@@ -94,7 +94,7 @@ def test_forward_arrays_respect_state_overrides_and_unit_order(letter):
     a = np.array([[0.75, 0.25], [0.125, 0.875]])
     c = np.array([[0.5, 0.5], [0.625, 0.375]])
     substrate = Substrate.from_factors([a, a, c], parents=[(0,), (1,), (2,)])
-    with config.override(**presets.iit4_2026, cache_repertoires=True):
+    with config.override(**presets.iit4_2026):
         system = System(substrate, (0, 0, 0))
         units = (2, 0)
         state = (letter(0), letter(1))
