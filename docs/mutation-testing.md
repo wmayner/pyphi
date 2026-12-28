@@ -107,7 +107,7 @@ has regressed.
 CI restores the latest history from a full survey on main. Only scheduled
 and manual runs on main publish the next history artifact. With no local
 history or after the artifact expires in 90 days, the survey starts from
-`test/data/mutation-survey.csv`. This records the 31 original survivors,
-the edits and the review of each replay. Tests caught 17 on replay. These
-observations guide sampling and never exempt an edit from testing. The
+`test/data/mutation-survey.csv`. This has edits that survived once, whether
+the tests caught them when they were tried again, and a review of each.
+These observations guide sampling and never exempt an edit from testing. The
 sample cannot establish a package-wide mutation score.
