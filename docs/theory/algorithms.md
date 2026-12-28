@@ -103,8 +103,9 @@ calculates them once and then reads the probability under any partition from the
 
 The search uses the fact that the logarithm turns the product into a sum. The $\varphi$ of a
 partition is therefore a sum with one term for each unit, $a_i$. So is its largest possible
-value, by which it is normalized. If $b_i$ are the terms of that sum, the normalized
-$\varphi$ is at most $r$ exactly if
+value, by which it is normalized. For binary units, this is the number of connections that
+the partition cuts. If $b_i$ are the terms of that sum, the normalized $\varphi$ is at most
+$r$ exactly if
 
 $$
 \sum_i \left( a_i - r\, b_i \right) \le 0
@@ -125,6 +126,10 @@ $$
 This leaves the minimum partition, all partitions that tie with it, and the runner-up. The
 $\varphi$ of a partition is the smaller of its values for the cause and for the effect, so
 PyPhi does these steps for each of the two.
+
+If all connections are equally strong, millions of partitions can tie. PyPhi then lists only
+those with the largest $\varphi$, because the minimum partition is chosen among these
+({doc}`ties`). In this case it doesn't report a runner-up.
 
 The [docstring of the module](https://github.com/wmayner/pyphi/blob/main/pyphi/formalism/iit4/_search.py)
 has the details.
