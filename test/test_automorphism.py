@@ -14,6 +14,7 @@ from pyphi import automorphism as auto
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.partition import system_partitions
+from pyphi.relations import NullRelations
 from test import example_substrates as es
 from test.hypothesis_utils import example_budget
 
@@ -235,10 +236,9 @@ def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
     distinctions = [
         distinction(node, phi) for node, phi in zip(nodes, distinction_phis, strict=True)
     ]
-    relation = SimpleNamespace(mechanisms=[(node,) for node in nodes], phi=relation_phi)
     return SimpleNamespace(
         distinctions=distinctions,
-        relations=[relation],
+        relations=SimpleNamespace(num_relations=lambda: 1, sum_phi=lambda: relation_phi),
         sia=SimpleNamespace(unit_indices=tuple(nodes)),
     )
 
@@ -375,6 +375,21 @@ def test_substrate_automorphisms_respects_config_precision():
         assert auto.substrate_automorphisms(sub) == ((0, 1),)
 
 
+def test_structures_whose_relations_are_listed_or_not_are_compared():
+    """A structure is the same whether its relations are listed or only summed."""
+    from pyphi import examples
+
+    with config.override(**presets.iit4_2023):
+        system = examples.basic_system()
+        summed = system.ces()
+        with config.override(relation_computation="CONCRETE"):
+            listed = system.ces()
+    assert summed == listed
+    for one, other in permutations((summed, listed)):
+        assert auto.are_structures_isomorphic(one, other)
+        assert auto.structure_signature(one) == auto.structure_signature(other)
+
+
 def test_are_structures_isomorphic_handles_mixed_none_and_concrete_specified_states():
     from types import SimpleNamespace
 
@@ -398,7 +413,7 @@ def test_are_structures_isomorphic_handles_mixed_none_and_concrete_specified_sta
         )
         return SimpleNamespace(
             distinctions=[d1, d2],
-            relations=[],
+            relations=NullRelations(),
             sia=SimpleNamespace(unit_indices=tuple(sorted(order))),
         )
 
@@ -428,7 +443,7 @@ def test_are_structures_isomorphic_allows_consistent_per_unit_state_relabelings(
 
         return SimpleNamespace(
             distinctions=[dist(u) for u in nodes],
-            relations=[],
+            relations=NullRelations(),
             sia=SimpleNamespace(unit_indices=nodes, current_state=current),
         )
 
