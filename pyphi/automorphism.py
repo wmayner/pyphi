@@ -766,12 +766,20 @@ def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StateP
     return chosen
 
 
-def _map_aligned(indices, aligned, mapping):
+
+def _map_aligned(indices, aligned, mapping, state_mapping=None):
     """Map an index tuple through ``mapping`` and re-sort it ascending,
-    reordering the position-aligned tuple ``aligned`` identically."""
+    reordering the position-aligned tuple ``aligned`` identically and applying
+    optional per-source-unit state bijections ``state_mapping``."""
     if aligned is None:
         return tuple(sorted(mapping[i] for i in indices)), None
-    pairs = sorted(zip((mapping[i] for i in indices), aligned, strict=True))
+    if state_mapping is None:
+        pairs = sorted(zip((mapping[i] for i in indices), aligned, strict=True))
+    else:
+        pairs = sorted(
+            (mapping[i], state_mapping[i][s])
+            for i, s in zip(indices, aligned, strict=True)
+        )
     return tuple(i for i, _ in pairs), tuple(s for _, s in pairs)
 
 
@@ -838,8 +846,9 @@ def _all_close(values1, values2) -> bool:
     return all(numerics.eq(a, b) for a, b in zip(values1, values2, strict=True))
 
 
-def _distinction_record(distinction, mapping):
-    """Return ``(record, phis)`` for one distinction under ``mapping``.
+def _distinction_record(distinction, mapping, state_mapping=None):
+    """Return ``(record, phis)`` for one distinction under ``mapping`` and
+    optional per-unit ``state_mapping``.
 
     ``record`` is the discrete content (mapped mechanism, mechanism state,
     and each direction's purview with its specified state); ``phis`` is the
@@ -849,7 +858,7 @@ def _distinction_record(distinction, mapping):
     from pyphi.direction import Direction
 
     mechanism, mechanism_state = _map_aligned(
-        distinction.mechanism, distinction.mechanism_state, mapping
+        distinction.mechanism, distinction.mechanism_state, mapping, state_mapping
     )
     record = [mechanism, mechanism_state]
     phis = [float(distinction.phi)]
@@ -859,7 +868,9 @@ def _distinction_record(distinction, mapping):
         if spec is None:
             record.append((tuple(sorted(mapping[i] for i in mice.purview)),))
         else:
-            purview, state = _map_aligned(spec.purview, spec.state, mapping)
+            purview, state = _map_aligned(
+                spec.purview, spec.state, mapping, state_mapping
+            )
             record.append((purview, state))
             phis.append(float(mice.phi))
     return tuple(record), tuple(phis)
@@ -874,9 +885,19 @@ def _structure_unit_indices(ces):
     return indices
 
 
-def structure_signature(ces, mapping=None) -> StructureSignature:
+def _structure_current_states(
+    ces: Any, indices: tuple[int, ...]
+) -> dict[int, Any] | None:
+    """Per-unit current state recorded on ``ces.sia``, when available."""
+    current = getattr(getattr(ces, "sia", None), "current_state", None)
+    if current is None or len(current) != len(indices):
+        return None
+    return dict(zip(indices, current, strict=True))
+
+
+def structure_signature(ces, mapping=None, *, state_mapping=None) -> StructureSignature:
     """Return the order-independent value of a cause-effect structure under
-    a node-index mapping.
+    a node-index mapping and optional per-unit state relabelings.
 
     Parameters
     ----------
@@ -885,6 +906,9 @@ def structure_signature(ces, mapping=None) -> StructureSignature:
     mapping : dict[int, int], optional
         Maps each node index of the structure to the index it is compared
         under. Defaults to the identity.
+    state_mapping : dict[int, dict[Any, Any]], optional
+        Optional per-source-unit state bijection applied consistently across
+        each unit's mechanism state and specified cause/effect states.
 
     Returns
     -------
@@ -907,7 +931,7 @@ def structure_signature(ces, mapping=None) -> StructureSignature:
     if mapping is None:
         mapping = {i: i for i in _structure_unit_indices(ces)}
     distinction_entries = sorted(
-        _distinction_record(d, mapping) for d in ces.distinctions
+        _distinction_record(d, mapping, state_mapping) for d in ces.distinctions
     )
     try:
         # Canonicalizes relation records for the structure signature; φ only
@@ -992,19 +1016,162 @@ def _unit_structure_profiles(
     }
 
 
-def are_structures_isomorphic(ces1, ces2) -> bool:
+def _unit_state_roles(
+    ces: Any,
+    indices: tuple[int, ...],
+    current_states: dict[int, Any] | None,
+) -> tuple[dict[int, tuple[Any, ...]], dict[int, dict[Any, tuple[Any, ...]]]]:
+    """Per-unit discrete state-relabeling-invariant profiles and state roles.
+
+    Events on unit ``u`` are grouped by the concrete state ``u`` takes at
+    each occurrence (current state, mechanism state, specified cause state,
+    specified effect state). Any bijection of ``u``'s state alphabet preserves
+    the multiset of per-state event tuples and can only map states with
+    identical roles onto one another.
+    """
+    from pyphi.direction import Direction
+
+    untagged: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
+    by_state_lists: dict[int, dict[Any, list[tuple[Any, ...]]]] = {
+        u: {} for u in indices
+    }
+    if current_states is not None:
+        for u in indices:
+            by_state_lists[u].setdefault(current_states[u], []).append(("C",))
+
+    directions = Direction.both()
+    for d in ces.distinctions:
+        mech = d.mechanism
+        m_state = d.mechanism_state
+        m_len = len(mech)
+        dir_lens = []
+        for direction in directions:
+            mice = d.mice(direction)
+            spec = mice.specified_state
+            purv = mice.purview if spec is None else spec.purview
+            dir_lens.append(len(purv))
+            p_state = None if spec is None else spec.state
+            event = ("P", direction.name, m_len, len(purv))
+            for pos, u in enumerate(purv):
+                if u not in untagged:
+                    continue
+                if p_state is None:
+                    untagged[u].append(event)
+                else:
+                    by_state_lists[u].setdefault(p_state[pos], []).append(event)
+        dir_lens_t = tuple(dir_lens)
+        m_event = ("M", m_len, dir_lens_t)
+        for pos, u in enumerate(mech):
+            if u not in untagged:
+                continue
+            if m_state is None:
+                untagged[u].append(m_event)
+            else:
+                by_state_lists[u].setdefault(m_state[pos], []).append(m_event)
+
+    profiles: dict[int, tuple[Any, ...]] = {}
+    roles: dict[int, dict[Any, tuple[Any, ...]]] = {}
+    for u in indices:
+        unit_roles = {s: tuple(sorted(evs)) for s, evs in by_state_lists[u].items()}
+        roles[u] = unit_roles
+        profiles[u] = (tuple(sorted(untagged[u])), tuple(sorted(unit_roles.values())))
+    return profiles, roles
+
+
+def _per_unit_state_bijections(
+    src_roles: dict[Any, tuple[Any, ...]],
+    dst_roles: dict[Any, tuple[Any, ...]],
+) -> list[dict[Any, Any]]:
+    """All bijections between one unit's observed states preserving event roles."""
+    if not src_roles:
+        return [{}]
+    src_buckets: dict[tuple[Any, ...], list[Any]] = {}
+    dst_buckets: dict[tuple[Any, ...], list[Any]] = {}
+    for state, role in src_roles.items():
+        src_buckets.setdefault(role, []).append(state)
+    for state, role in dst_roles.items():
+        dst_buckets.setdefault(role, []).append(state)
+    ordered_roles = sorted(src_buckets)
+    src_groups = [src_buckets[r] for r in ordered_roles]
+    dst_perms = [list(permutations(dst_buckets[r])) for r in ordered_roles]
+    return [
+        {
+            s: t
+            for srcs, dsts in zip(src_groups, combo, strict=True)
+            for s, t in zip(srcs, dsts, strict=True)
+        }
+        for combo in product(*dst_perms)
+    ]
+
+
+def _matches_without_state_relabeling(
+    ces1: Any,
+    src_groups: list[list[int]],
+    dst_perms: list[list[tuple[int, ...]]],
+    target: StructureSignature,
+) -> bool:
+    for combo in product(*dst_perms):
+        mapping = {
+            s: d
+            for srcs, dsts in zip(src_groups, combo, strict=True)
+            for s, d in zip(srcs, dsts, strict=True)
+        }
+        if structure_signature(ces1, mapping) == target:
+            return True
+    return False
+
+
+def _matches_with_state_relabeling(
+    ces1: Any,
+    indices1: tuple[int, ...],
+    src_groups: list[list[int]],
+    dst_perms: list[list[tuple[int, ...]]],
+    roles1: dict[int, dict[Any, tuple[Any, ...]]],
+    roles2: dict[int, dict[Any, tuple[Any, ...]]],
+    target: StructureSignature,
+) -> bool:
+    pair_bijections: dict[tuple[int, int], list[dict[Any, Any]]] = {}
+    for combo in product(*dst_perms):
+        mapping = {
+            s: d
+            for srcs, dsts in zip(src_groups, combo, strict=True)
+            for s, d in zip(srcs, dsts, strict=True)
+        }
+        per_unit = []
+        for u in indices1:
+            v = mapping[u]
+            pair = (u, v)
+            bijs = pair_bijections.get(pair)
+            if bijs is None:
+                bijs = _per_unit_state_bijections(roles1[u], roles2[v])
+                pair_bijections[pair] = bijs
+            per_unit.append(bijs)
+        for state_combo in product(*per_unit):
+            state_mapping = dict(zip(indices1, state_combo, strict=True))
+            if structure_signature(ces1, mapping, state_mapping=state_mapping) == target:
+                return True
+    return False
+
+
+def are_structures_isomorphic(ces1, ces2, *, state_relabeling: bool = True) -> bool:
     """Whether two cause-effect structures are equal up to a bijection of
-    their node indices.
+    their node indices and (by default) consistent per-unit state relabelings.
 
     Parameters
     ----------
     ces1, ces2 : CauseEffectStructure
         The structures to compare.
+    state_relabeling : bool, default True
+        When ``True``, allow a per-unit bijection of each unit's state labels
+        applied consistently across its current state (when recorded on both
+        SIAs), mechanism states, and specified cause and effect states. When
+        ``False``, only node-index permutations are permitted.
 
     Returns
     -------
     bool
-        Whether some bijection of node indices makes the
+        Whether some node-index bijection (and, when ``state_relabeling`` is
+        true, consistent per-unit state bijections) makes the
         :func:`structure_signature` of ``ces1`` equal to that of ``ces2``:
         identical discrete content, and φ values equal up to
         ``config.numerics.precision``.
@@ -1014,7 +1181,11 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     Exact search over index bijections constrained by exact per-node discrete
     invariant buckets, after inexpensive necessary conditions: equal numbers
     of units and of distinctions, matching discrete node-profile multisets,
-    and sorted distinction φ values agreeing within tolerance.
+    and sorted distinction φ values agreeing within tolerance. Because each
+    unit's state bijection is shared across current, cause, and effect states,
+    temporal state equality (such as whether a unit's specified cause state
+    equals its current or effect state) and all relation overlaps are strictly
+    preserved.
     """
     indices1 = tuple(_structure_unit_indices(ces1))
     indices2 = tuple(_structure_unit_indices(ces2))
@@ -1031,8 +1202,18 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     if not _all_close(phis1, phis2):
         return False
 
-    prof1 = _unit_structure_profiles(ces1, indices1)
-    prof2 = _unit_structure_profiles(ces2, indices2)
+    if state_relabeling:
+        current1 = _structure_current_states(ces1, indices1)
+        current2 = _structure_current_states(ces2, indices2)
+        if current1 is None or current2 is None:
+            current1 = current2 = None
+        prof1, roles1 = _unit_state_roles(ces1, indices1, current1)
+        prof2, roles2 = _unit_state_roles(ces2, indices2, current2)
+    else:
+        prof1 = _unit_structure_profiles(ces1, indices1)
+        prof2 = _unit_structure_profiles(ces2, indices2)
+        roles1 = roles2 = None
+
     buckets1: dict[tuple[Any, ...], list[int]] = {}
     buckets2: dict[tuple[Any, ...], list[int]] = {}
     for u in indices1:
@@ -1049,12 +1230,9 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     dst_perms = [list(permutations(buckets2[k])) for k in ordered_keys]
 
     target = structure_signature(ces2)
-    for combo in product(*dst_perms):
-        mapping = {
-            s: d
-            for srcs, dsts in zip(src_groups, combo, strict=True)
-            for s, d in zip(srcs, dsts, strict=True)
-        }
-        if structure_signature(ces1, mapping) == target:
-            return True
-    return False
+    if not state_relabeling:
+        return _matches_without_state_relabeling(ces1, src_groups, dst_perms, target)
+    assert roles1 is not None and roles2 is not None
+    return _matches_with_state_relabeling(
+        ces1, indices1, src_groups, dst_perms, roles1, roles2, target
+    )

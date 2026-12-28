@@ -274,3 +274,74 @@ def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
         pstate = tuple(state[u] for u in perm)
         psia = System(Substrate(ptpm), pstate).sia()
         assert psia.pre_specificity_phi == pytest.approx(expected, abs=1e-13)
+
+
+def _rename_binary_network(tpm: np.ndarray, state: tuple[int, ...], order, flips):
+    """Apply unit permutation ``order`` and per-unit bit flips ``flips``."""
+    n = len(state)
+    states = list(all_states((2,) * n))
+    renamed = np.empty_like(tpm)
+    for idx, new in enumerate(states):
+        old = [0] * n
+        for j in range(n):
+            old[order[j]] = new[j] ^ flips[j]
+        row = tpm[states.index(tuple(old))]
+        renamed[idx] = [
+            1.0 - row[order[j]] if flips[j] else row[order[j]] for j in range(n)
+        ]
+    return renamed, tuple(state[order[j]] ^ flips[j] for j in range(n))
+
+
+@pytest.mark.parametrize(
+    ("eps", "preset"),
+    [
+        (0.0, "iit4_2023"),
+        (0.05, "iit4_2023"),
+        (1 / 16, "iit4_2026"),
+        (0.05, "iit4_2026"),
+    ],
+)
+def test_state_relabeling_preserves_extrinsic_tie_issue_162(eps: float, preset: str):
+    """GitHub #162: swapping a unit's state labels (0 <-> 1) must not turn an
+    extrinsic system-state tie (φₛ > 0) into NONUNIQUE_SYSTEM_STATE."""
+    import itertools
+
+    states = list(all_states((2, 2)))
+    xor = np.array([[a ^ b, a ^ b] for a, b in states], dtype=float)
+    xor = xor * (1.0 - eps) + (1.0 - xor) * eps
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        ref = System(Substrate(xor), (1, 1)).sia()
+        assert float(ref.phi) > 0
+        assert ref.state_tie is not None
+        assert ref.state_tie.status == "extrinsic"
+        for order in itertools.permutations(range(2)):
+            for flips in itertools.product((0, 1), repeat=2):
+                rtpm, rstate = _rename_binary_network(xor, (1, 1), order, flips)
+                sia = System(Substrate(rtpm), rstate).sia()
+                assert float(sia.phi) == pytest.approx(float(ref.phi), abs=1e-13)
+                assert not sia.reasons
+                assert sia.pre_specificity_phi is None
+                assert sia.state_tie is not None
+                assert sia.state_tie.status == "extrinsic"
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_genuinely_nonisomorphic_3u_tie_stays_nonunique_under_all_namings(preset: str):
+    """A 3-unit network with genuinely non-isomorphic tied Φ-structures stays
+    NONUNIQUE_SYSTEM_STATE across all 48 unit/state relabelings."""
+    import itertools
+
+    def prob_on(a: int, b: int, c: int) -> list[float]:
+        return [0.75 if on else 0.25 for on in (b == c, c or not a, a or not b)]
+
+    tpm = np.array([prob_on(*s) for s in all_states((2, 2, 2))], dtype=float)
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        for order in itertools.permutations(range(3)):
+            for flips in itertools.product((0, 1), repeat=3):
+                rtpm, rstate = _rename_binary_network(tpm, (1, 1, 1), order, flips)
+                sia = System(Substrate(rtpm), rstate).sia()
+                assert float(sia.phi) == 0.0
+                assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
+                assert sia.pre_specificity_phi == pytest.approx(0.147957, abs=1e-5)
+                assert sia.state_tie is not None
+                assert sia.state_tie.status == "nonunique"
