@@ -418,6 +418,7 @@ def test_dynamics_show_the_state_of_each_unit_over_time():
     np.testing.assert_array_equal(image.get_array(), data.T)
     assert names(axes.yaxis) == ["A", "B", "C"]
     assert (axes.get_xlabel(), axes.get_ylabel()) == ("time step", "unit")
+    assert all(step == int(step) for step in axes.get_xticks())
     assert axes.get_title() == "run 1"
     # Each state has a color of its own.
     assert image.get_clim() == (-0.5, 2.5)

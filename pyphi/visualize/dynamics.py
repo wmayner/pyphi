@@ -91,6 +91,7 @@ def plot_dynamics(
     )
     ax.grid(False)
     ax.set_xlabel("time step")
+    ax.xaxis.set_major_locator(plt.MaxNLocator("auto", integer=True))
     ax.set_ylabel("unit")
     names = range(len(states)) if unit_labels is None else unit_labels
     name_positions(ax.yaxis, [str(name) for name in names])
