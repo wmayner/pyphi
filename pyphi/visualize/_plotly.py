@@ -1,0 +1,142 @@
+"""What the interactive figures have in common: panels, layout, colors and lines."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from pyphi.visualize._deps import require_plotly
+from pyphi.visualize._deps import require_plotly_colors
+from pyphi.visualize._deps import require_plotly_subplots
+from pyphi.visualize.theme import Theme
+
+_FAINT = "rgba(128, 128, 128, 0.25)"
+
+# The options of an axis whose positions are names, such as states. Without the type,
+# some templates of Plotly read names like ``"010"`` as numbers.
+NAMES = {"type": "category", "showgrid": False}
+
+
+def panels(
+    fig: Any, *, rows: int = 1, cols: int = 1, **options: Any
+) -> tuple[Any, list[dict[str, int]]]:
+    """Return the figure to draw in, and where each of its panels is.
+
+    Parameters
+    ----------
+    fig : plotly.graph_objects.Figure or None
+        The figure given by the caller. None makes a new one.
+    rows, cols : int, optional
+        The numbers of panels. Default 1.
+    **options : Any
+        Passed to ``plotly.subplots.make_subplots`` if there are several.
+
+    Returns
+    -------
+    tuple of plotly.graph_objects.Figure and list of dict
+        The figure, and for each panel the arguments that make a method of the figure,
+        such as ``add_trace`` or ``update_xaxes``, apply to that panel.
+
+    Raises
+    ------
+    ValueError
+        If ``fig`` is given and there are several panels.
+    """
+    if rows * cols == 1:
+        return (require_plotly().Figure() if fig is None else fig), [{}]
+    if fig is not None:
+        raise ValueError(
+            f"this plot has {rows * cols} panels, so it can't be added to fig; "
+            "leave fig out, or choose the options that give one panel"
+        )
+    figure = require_plotly_subplots().make_subplots(rows=rows, cols=cols, **options)
+    return figure, [
+        {"row": row, "col": col}
+        for row in range(1, rows + 1)
+        for col in range(1, cols + 1)
+    ]
+
+
+def finish(figure: Any, theme: Theme, title: str, *, empty: str | None = None) -> Any:
+    """Apply the theme and the title to a figure, and return it.
+
+    ``empty`` is the text to show in the middle of a figure that has nothing to draw.
+    """
+    font = {"family": theme.font_family, "size": theme.text_size}
+    figure.update_layout(
+        plot_bgcolor=theme.background,
+        paper_bgcolor=theme.background,
+        font=font,
+        title={"text": title, "font": {"size": theme.text_size + 2}},
+        margin={"t": 70, "b": 60, "l": 60, "r": 40},
+    )
+    # Faint lines for reading off values, on a light or a dark background.
+    figure.update_xaxes(automargin=True, gridcolor=_FAINT, zerolinecolor=_FAINT)
+    figure.update_yaxes(automargin=True, gridcolor=_FAINT, zerolinecolor=_FAINT)
+    if empty is not None:
+        figure.add_annotation(
+            text=empty, xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False
+        )
+        figure.update_xaxes(visible=False)
+        figure.update_yaxes(visible=False)
+    return figure
+
+
+def show_zero(figure: Any, **panel: int) -> None:
+    """Let the vertical axis of a panel include 0, the value of a reducible system.
+
+    By default the axis ends near the lowest value. If all values are equal, it reaches
+    below 0, where no φ can be.
+    """
+    traces = figure.select_traces(**panel)
+    heights = np.concatenate([np.asarray(trace.y, dtype=float) for trace in traces])
+    heights = heights[np.isfinite(heights)]
+    if len(heights) and heights.min() > 0:
+        figure.update_yaxes(rangemode="tozero", **panel)
+    elif not heights.any():
+        figure.update_yaxes(range=[-0.05, 1], **panel)
+
+
+def series_colors(theme: Theme, n: int) -> list[str]:
+    """Return a different color for each of ``n`` lines or groups of bars.
+
+    More than four get theirs from the color scale.
+    """
+    named = [
+        theme.effect_color,
+        theme.cause_color,
+        theme.accent_color,
+        theme.highlight_color,
+    ]
+    if n <= len(named):
+        return named[:n]
+    # The end of most color scales is too light to see on a white background.
+    positions = [0.9 * k / (n - 1) for k in range(n)]
+    return require_plotly_colors().sample_colorscale(theme.colorscale, positions)
+
+
+def line(x: Any, y: Any, name: str, color: str, theme: Theme, **options: Any) -> Any:
+    """Return a line through points, as a trace to add to a figure."""
+    style = {
+        "mode": "lines+markers",
+        "line": {"color": color, "width": theme.edge_width},
+        "marker": {"size": 6, "color": color},
+    }
+    return require_plotly().Scatter(x=x, y=y, name=name, **(style | options))
+
+
+def marks(x: Any, y: Any, name: str, theme: Theme) -> Any:
+    """Return crosses for points that need attention, as a trace to add to a figure.
+
+    ``y`` is one height for all of them, or one for each.
+    """
+    color = theme.warning_color
+    return require_plotly().Scatter(
+        x=x,
+        y=np.broadcast_to(y, np.shape(x)),
+        mode="markers",
+        name=name,
+        marker={"symbol": "x", "size": 9, "color": color, "line": {"color": color}},
+        hovertemplate=f"%{{x:.4g}}<br>{name}<extra></extra>",
+    )

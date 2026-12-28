@@ -36,6 +36,11 @@ def require_plotly() -> Any:
     return _require_module("plotly.graph_objects", package="plotly")
 
 
+def require_plotly_colors() -> Any:
+    """Import and return ``plotly.colors``."""
+    return _require_module("plotly.colors", package="plotly")
+
+
 def require_plotly_subplots() -> Any:
     """Import and return ``plotly.subplots``."""
     return _require_module("plotly.subplots", package="plotly")

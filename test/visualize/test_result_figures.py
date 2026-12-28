@@ -1,0 +1,630 @@
+"""The figures of results show the values of the results.
+
+Each test reads a figure as its viewer does and compares it with the result: which value
+is at which place, under which name.
+"""
+
+import dataclasses
+from collections import defaultdict
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import pyphi
+from pyphi import examples
+from pyphi import visualize
+from pyphi.estimate import CoverageReport
+from pyphi.macro import MacroSystem
+from pyphi.macro import MacroUnit
+from pyphi.macro.search import EvaluationRecord
+from pyphi.substrate_generator import ising
+from pyphi.sweeps import SweepResult
+from test.conftest import IIT_3_CONFIG
+from test.conftest import IIT_4_CONFIG
+
+pytest.importorskip("plotly")
+
+
+def marks(fig):
+    """The value of each mark of a figure, by the names of its series and position.
+
+    Bars of one series at the same position are drawn end to end, so what the figure
+    shows there is their sum.
+    """
+    shown = defaultdict(float)
+    for trace in fig.data:
+        if trace.type == "heatmap":
+            for name, row in zip(trace.y, np.asarray(trace.z), strict=True):
+                for position, value in zip(trace.x, row, strict=True):
+                    if not np.isnan(value):
+                        shown[name, position] = value
+        else:
+            for position, value in zip(trace.x, trace.y, strict=True):
+                if trace.type == "bar":
+                    shown[trace.name, position] += value
+                else:
+                    shown[trace.name, position] = value
+    return dict(shown)
+
+
+# ---- sweeps ----
+
+
+def sweep_table(
+    substrates=("a", "b"), subsets=((0, 1), (0, 1, 2)), states=((1, 0), (0, 1))
+):
+    """A sweep whose rows all have different values of φₛ."""
+    df = pd.DataFrame(
+        [
+            {"substrate": a, "formalism": "IIT_4_0_2023", "subset": b, "state": c}
+            for a in substrates
+            for b in subsets
+            for c in states
+        ]
+    )
+    df["phi"] = 1.5 ** np.arange(len(df))
+    df["system_phi_symbol"] = "φₛ"
+    return SweepResult(df=df, results=[None] * len(df), skipped=[])
+
+
+@pytest.mark.parametrize("x", [None, "substrate", "formalism", "subset", "state"])
+@pytest.mark.parametrize("color", [None, "substrate", "subset", "state"])
+def test_every_row_of_a_sweep_is_one_mark(x, color):
+    sweep = sweep_table()
+    expected = {
+        frozenset({a, ",".join(map(str, b)), "".join(map(str, c))}): phi
+        for a, b, c, phi in zip(
+            *(sweep.df[column] for column in ("substrate", "subset", "state", "phi")),
+            strict=True,
+        )
+    }
+    shown = {
+        frozenset(" | ".join(names).split(" | ")) - {"IIT_4_0_2023"}: value
+        for names, value in marks(sweep.plot(x=x, color=color)).items()
+    }
+    assert shown == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("x", [None, "substrate", "state"])
+def test_heatmap_of_a_sweep(x):
+    sweep = sweep_table(subsets=[(0, 1)], substrates=("b", "a", "c"))
+    fig = sweep.plot(x=x)
+    assert [trace.type for trace in fig.data] == ["heatmap"]
+    names = [
+        (row.substrate, "".join(map(str, row.state))) for row in sweep.df.itertuples()
+    ]
+    if x == "substrate":
+        names = [pair[::-1] for pair in names]
+    assert marks(fig) == pytest.approx(dict(zip(names, sweep.df["phi"], strict=True)))
+
+
+def test_a_state_given_several_times_is_drawn_once():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    states = [(1, 0, 0), (1, 0, 0), (0, 1, 0), (1, 0, 0)]
+    with IIT_4_CONFIG:
+        sweep = pyphi.sweep(substrate, states=states, subsets=("A", "B"))
+    phi = dict(zip(["100", "100", "010", "100"], sweep.df["phi"], strict=True))
+    assert {x: y for (_, x), y in marks(sweep.plot()).items()} == pytest.approx(phi)
+
+
+def test_sweep_over_a_parameter_has_a_numeric_axis():
+    values = (0.5, 0.1, 2.0)
+    sweep = sweep_table(substrates=values, subsets=[(0, 1)])
+    fig = sweep.plot(color="state")
+    assert fig.layout.xaxis.type != "category"
+    for trace, state in zip(fig.data, [(1, 0), (0, 1)], strict=True):
+        rows = sweep.df[sweep.df["state"] == state].sort_values("substrate")
+        assert trace.mode == "lines+markers"
+        assert list(trace.x) == sorted(values) == list(rows["substrate"])
+        assert list(trace.y) == list(rows["phi"])
+    # The parameter is the horizontal axis of the heatmap too.
+    (heatmap,) = sweep.plot().data
+    assert list(heatmap.x) == sorted(values)
+    # Substrates given as a list are numbered. The numbers are names, not values.
+    fig = sweep_table(substrates=(0, 1, 2), subsets=[(0, 1)], states=[(1, 0)]).plot()
+    assert fig.layout.xaxis.type == "category"
+    assert [trace.type for trace in fig.data] == ["bar"]
+
+
+def test_sweep_with_a_result_on_the_horizontal_axis_has_a_point_for_each_row():
+    sweep = sweep_table()
+    sweep.df["big_phi"] = [3.0] * len(sweep.df)
+    fig = sweep.plot(x="big_phi", color="substrate")
+    assert {trace.mode for trace in fig.data} == {"markers"}
+    points = [y for trace in fig.data for y in trace.y]
+    assert sorted(points) == list(sweep.df["phi"])
+    assert "a | 0,1 | 10" in fig.data[0].hovertext
+
+
+def test_sweep_names_units_and_the_quantity_as_the_cards_do():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    states = [(1, 0, 0), (0, 1, 0)]
+    subsets = [("A", "B"), ("A", "B", "C")]
+    with IIT_4_CONFIG:
+        sweep = pyphi.sweep(substrate, states=states, subsets=subsets)
+        both = pyphi.sweep(
+            substrate, states=states, formalisms=["IIT_3_0", "IIT_4_0_2023"]
+        )
+    with IIT_3_CONFIG:
+        three = pyphi.sweep(substrate, states=states)
+    fig = sweep.plot(color="subset")
+    assert [trace.name for trace in fig.data] == ["AB", "ABC"]
+    assert fig.layout.yaxis.title.text == "φ<sub>s</sub>"
+    assert three.plot().layout.yaxis.title.text == "Φ"
+    assert both.plot().data[0].colorbar.title.text == "φ<sub>s</sub> or Φ"
+
+
+def test_sweep_says_how_many_combinations_are_unreachable():
+    states = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    with IIT_4_CONFIG:
+        sweep = pyphi.sweep(
+            examples.basic_substrate(), states=states, on_unreachable="skip"
+        )
+    fig = sweep.plot()
+    assert len(sweep.df) == len(fig.data[0].x) == 2
+    assert fig.layout.title.text == "Sweep: φ<sub>s</sub> (1 unreachable, not shown)"
+
+
+def test_sweep_without_results_or_with_a_wrong_column():
+    sweep = sweep_table()
+    empty = SweepResult(df=sweep.df.iloc[:0], results=[], skipped=[])
+    (note,) = empty.plot().layout.annotations
+    assert note.text == "The sweep has no results"
+    for option in ("x", "y", "color"):
+        with pytest.raises(ValueError, match="unknown column 'bogus'"):
+            sweep.plot(**{option: "bogus"})
+    with pytest.raises(ValueError, match="state are numbers"):
+        sweep.plot(y="state")
+
+
+# ---- trajectories ----
+
+STATES = [(0, 0, 0), (0, 1, 0), (0, 0, 1), (0, 1, 1), (1, 0, 0), (1, 0, 0)]
+
+
+@pytest.fixture(scope="module")
+def trajectory():
+    """Six time steps of a named substrate. Two of the five states are unreachable."""
+    basic = examples.basic_substrate()
+    substrate = pyphi.Substrate(basic.tpm, basic.cm, unit_labels=("Ret", "V1", "MT"))
+    with IIT_4_CONFIG:
+        return pyphi.analyze_trajectory(substrate, STATES, on_unreachable="skip")
+
+
+def test_trajectory_shows_values_and_unreachable_steps(trajectory):
+    fig = trajectory.plot(y=["phi", "normalized_phi"])
+    values, normalized, unreachable = fig.data[:3]
+    for trace, column in ((values, "phi"), (normalized, "normalized_phi")):
+        assert list(trace.x) == list(range(6))
+        np.testing.assert_array_equal(trace.y, trajectory.df[column].astype(float))
+    assert values.name == "φ<sub>s</sub>"
+    assert unreachable.name == "unreachable"
+    assert [STATES[t] for t in unreachable.x] == list(trajectory.skipped)
+    assert (
+        fig.layout.title.text
+        == "Trajectory: 6 time steps, 5 distinct states (2 unreachable)"
+    )
+
+
+def test_trajectory_shows_the_state_of_each_unit(trajectory):
+    raster = trajectory.plot().data[-1]
+    np.testing.assert_array_equal(np.asarray(raster.z).T, STATES)
+    assert raster.y == ("Ret", "V1", "MT")
+    assert trajectory.plot().layout.yaxis2.autorange == "reversed"
+    assert trajectory.plot(unit_labels="ABC").data[-1].y == ("A", "B", "C")
+    assert "heatmap" not in {t.type for t in trajectory.plot(show_states=False).data}
+
+
+def drawn_color(heatmap, value):
+    """The color of a value. A heatmap without limits takes them from its data."""
+    z = np.asarray(heatmap.z)
+    low = z.min() if heatmap.zmin is None else heatmap.zmin
+    high = z.max() if heatmap.zmax is None else heatmap.zmax
+    position = (value - low) / (high - low) if high > low else 0.5
+    return [color for start, color in heatmap.colorscale if start <= position][-1]
+
+
+def test_a_state_has_the_same_color_in_every_trajectory():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    with IIT_4_CONFIG:
+        off, on, both = (
+            pyphi.analyze_trajectory(substrate, states).plot().data[-1]
+            for states in ([(0, 0, 0)] * 2, [(1, 1, 1)] * 2, [(0, 0, 0), (1, 1, 1)])
+        )
+    assert drawn_color(off, 0) == drawn_color(both, 0)
+    assert drawn_color(on, 1) == drawn_color(both, 1)
+    assert drawn_color(both, 0) != drawn_color(both, 1)
+
+
+def test_the_system_value_of_iit_3_is_called_big_phi_in_a_trajectory():
+    with IIT_3_CONFIG:
+        analysis = pyphi.analyze_trajectory(
+            examples.iit4_2023_fig1a_substrate(), [(1, 0, 0), (0, 1, 1)]
+        )
+    assert analysis.plot().layout.yaxis.title.text == "Φ"
+
+
+def test_a_plot_with_two_panels_refuses_an_existing_figure(trajectory):
+    go = pytest.importorskip("plotly.graph_objects")
+    with pytest.raises(ValueError, match="2 panels"):
+        trajectory.plot(fig=go.Figure())
+    fig = go.Figure()
+    assert trajectory.plot(fig=fig, show_states=False) is fig
+
+
+# ---- a parameter of the substrate ----
+
+WEIGHTS = np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]])
+UNITS = [ising.probability] * 3
+
+
+@pytest.fixture(scope="module")
+def section():
+    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    with IIT_4_CONFIG:
+        return pyphi.landscape_section(axis, (1, 0, 0), np.linspace(0.2, 1.0, 7))
+
+
+def test_landscape_shows_the_table(section):
+    # Two points tie, and the state is unreachable at a third.
+    df = section.df.assign(effectively_tied=section.df["theta"].isin([0.2, 1.0]))
+    section = dataclasses.replace(section, df=df, skipped=[1.1])
+    fig = section.plot(y=["phi", "signed_phi"], show_margins=True)
+    shown = {trace.name: trace for trace in fig.data}
+    names = {
+        "φ<sub>s</sub>": "phi",
+        "signed φ<sub>s</sub>": "signed_phi",
+        "partition margin": "partition_margin",
+        "cause-state margin": "cause_state_margin",
+        "effect-state margin": "effect_state_margin",
+    }
+    assert set(shown) == {*names, "effectively tied", "unreachable"}
+    for name, column in names.items():
+        np.testing.assert_array_equal(shown[name].x, df["theta"])
+        np.testing.assert_array_equal(shown[name].y, df[column].astype(float))
+        assert shown[name].yaxis == ("y2" if "margin" in name else "y")
+    ties = df[df["effectively_tied"]]
+    assert list(shown["effectively tied"].x) == list(ties["theta"])
+    assert list(shown["effectively tied"].y) == list(ties["phi"])
+    assert list(shown["unreachable"].x) == [1.1]
+    # A line where the regime changes, in both panels.
+    middles = [sum(pair) / 2 for pair in section.boundaries]
+    assert len(middles) > 0
+    assert {shape.x0 for shape in fig.layout.shapes} == set(middles)
+    assert not section.plot(show_boundaries=False).layout.shapes
+
+
+def test_landscape_of_iit_3_shows_big_phi():
+    axis = pyphi.weight_axis(UNITS, WEIGHTS, (0, 1), temperature=0.25)
+    with IIT_3_CONFIG:
+        fig = pyphi.landscape_section(axis, (1, 0, 0), [0.2, 0.6]).plot()
+    assert fig.layout.yaxis.title.text == fig.data[0].name == "Φ"
+
+
+def test_landscape_without_points_or_with_a_wrong_column(section):
+    empty = dataclasses.replace(section, df=section.df.iloc[:0], sias=[], skipped=[0.5])
+    (note,) = empty.plot().layout.annotations
+    assert note.text == "The state is unreachable at every θ"
+    with pytest.raises(ValueError, match="unknown column 'bogus'"):
+        section.plot(y="bogus")
+    with pytest.raises(ValueError, match="at least one column"):
+        section.plot(y=[])
+
+
+@pytest.mark.parametrize("goal", ["maximize", "minimize"])
+def test_optimization_shows_every_candidate_and_the_best(goal):
+    axes = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
+    with IIT_4_CONFIG:
+        result = pyphi.optimize(
+            axes, (1, 0, 0), [(0.1, 1.2)], seed=7, popsize=3, maxiter=2, goal=goal
+        )
+    df = result.trajectory.copy()
+    # As if one candidate had made the state unreachable.
+    df.loc[2, ["objective", "reachable"]] = [np.nan, False]
+    fig = dataclasses.replace(result, trajectory=df).plot()
+    shown = {trace.name: trace for trace in fig.data}
+    known = df[df["reachable"].astype(bool)]
+    assert list(shown["candidates"].x) == list(known["eval"])
+    assert list(shown["candidates"].y) == list(known["objective"])
+    best = (
+        known["objective"].cummax()
+        if goal == "maximize"
+        else known["objective"].cummin()
+    )
+    assert list(shown["best so far"].y) == list(best)
+    assert list(shown["best"].y) == [best.iloc[-1]]
+    assert known.set_index("eval")["objective"][shown["best"].x[0]] == best.iloc[-1]
+    assert list(shown["unreachable"].x) == [2]
+    assert set(shown) - {t.name for t in result.plot(show_population=False).data} == {
+        "candidates",
+        "unreachable",
+    }
+
+
+def test_optimization_names_the_quantity():
+    axes = pyphi.weight_axes(UNITS, WEIGHTS, [(0, 1)], temperature=0.25)
+
+    def optimize(quantity):
+        with IIT_4_CONFIG:
+            return pyphi.optimize(
+                axes,
+                (1, 0, 0),
+                [(0.1, 1.2)],
+                quantity=quantity,
+                seed=7,
+                popsize=3,
+                maxiter=1,
+            )
+
+    result = optimize("normalized_phi")
+    assert result.plot().layout.yaxis.title.text == "normalized φ<sub>s</sub>"
+    # Plotly would take "<callable>" for an HTML tag and drop it.
+    function = optimize(lambda sia: float(sia.phi))
+    assert function.plot().layout.yaxis.title.text == "objective"
+    empty = dataclasses.replace(result, trajectory=result.trajectory.iloc[:0])
+    assert empty.plot().layout.annotations
+
+
+# ---- estimates from data ----
+
+
+@pytest.fixture(scope="module")
+def estimate():
+    """A substrate with named units, estimated from a recording."""
+    substrate = examples.iit4_2023_fig1a_substrate()
+    recording = substrate.simulate((1, 0, 0), timesteps=60, seed=11)
+    return pyphi.estimate_substrate(
+        recording, regime="observational", unit_labels=("Ret", "V1", "MT")
+    )
+
+
+@pytest.fixture(scope="module")
+def posterior(estimate):
+    with IIT_4_CONFIG:
+        return pyphi.phi_posterior(estimate, (1, 0, 0), n_samples=40, seed=5)
+
+
+def lines_at(fig):
+    """The positions of the vertical lines in a figure, by their names."""
+    return {
+        trace.name: [x for x in dict.fromkeys(trace.x) if x is not None]
+        for trace in fig.data
+        if trace.type == "scatter"
+    }
+
+
+def test_posterior_shows_the_distribution_of_phi(posterior):
+    # φₛ is 0 in some draws, and undefined in three.
+    samples = posterior.samples.copy()
+    samples[:3] = np.nan
+    posterior = dataclasses.replace(posterior, samples=samples)
+    fig = posterior.plot(threshold=0.05)
+    reachable = samples[3:]
+    positive = reachable[reachable > 1e-9]
+    assert 0 < len(positive) < len(reachable)
+
+    zero, histogram, complexes = (t for t in fig.data if t.type == "bar")
+    assert list(zero.x) == [0]
+    assert zero.y[0] == pytest.approx(np.mean(reachable == 0))
+    assert zero.y[0] + sum(histogram.y) == pytest.approx(1)
+    for center, height in zip(histogram.x, histogram.y, strict=True):
+        half = histogram.width / 0.92 / 2
+        inside = (center - half <= reachable) & (reachable < center + half)
+        assert height == pytest.approx(np.mean(inside & (reachable > 0)))
+
+    low, median, high = np.quantile(positive, [0.05, 0.5, 0.95])
+    above = np.mean(reachable > 0.05)
+    assert lines_at(fig) == {
+        f"median of φ<sub>s</sub> > 0: {median:.3g}": [median],
+        f"5% and 95%: {low:.3g}, {high:.3g}": [low, high],
+        f"threshold 0.05 ({above:.1%} above)": [0.05],
+    }
+    assert fig.layout.title.text == (
+        "φ<sub>s</sub> in 40 draws (3 unreachable, not shown)"
+    )
+    # The complexes are named, the most frequent first.
+    expected = posterior.complex_identity_above(0.05)
+    labels = np.array(["Ret", "V1", "MT"])
+    assert dict(zip(complexes.y, complexes.x, strict=True)) == {
+        ",".join(labels[list(units)]) or "none": fraction
+        for units, fraction in expected.items()
+    }
+    assert list(complexes.x) == sorted(complexes.x, reverse=True)
+    assert complexes.text == complexes.y
+
+
+def test_posterior_combines_the_rarest_complexes(posterior):
+    sets = [(i, j) for i in range(7) for j in range(i)]
+    many = dataclasses.replace(
+        posterior,
+        samples=np.ones(42),
+        complex_samples=tuple(sets + sets[:10] + sets[:11]),
+        complex_phi_samples=np.ones(42),
+        state=(0,) * 7,
+        unit_labels=tuple("ABCDEFG"),
+    )
+    complexes = many.plot().data[-1]
+    assert len(complexes.x) == 16
+    assert complexes.y[0] == "BA"
+    assert complexes.y[-1] == "6 others"
+    assert sum(complexes.x) == pytest.approx(1)
+
+
+def test_posterior_without_reachable_draws_still_shows_the_complexes(posterior):
+    unreachable = dataclasses.replace(posterior, samples=np.full(40, np.nan))
+    fig = unreachable.plot(threshold=0.05)
+    assert [trace.orientation for trace in fig.data] == ["h"]
+    (note,) = unreachable.plot(show_complexes=False).layout.annotations
+    assert note.text == "The state is unreachable in every draw"
+
+
+@pytest.mark.parametrize("phi", [0.0, 0.03])
+def test_posterior_of_one_draw_fits_the_axis(posterior, phi):
+    one = dataclasses.replace(posterior, samples=np.array([phi]))
+    fig = one.plot(show_complexes=False)
+    (bar,) = (trace for trace in fig.data if trace.type == "bar")
+    left, right = fig.layout.xaxis.range
+    assert left < bar.x[0] - bar.width / 2 <= bar.x[0] + bar.width / 2 < right
+    assert bar.width > 0.01 * (right - left)
+
+
+def test_posterior_of_iit_3_shows_big_phi(estimate):
+    with IIT_3_CONFIG:
+        fig = pyphi.phi_posterior(estimate, (1, 0, 0), n_samples=3, seed=5).plot()
+    assert fig.layout.xaxis.title.text == "Φ"
+    assert fig.layout.title.text == "Φ in 3 draws"
+
+
+@pytest.mark.parametrize(
+    ("threshold", "error"), [(-0.1, ValueError), (np.nan, ValueError), ([1], TypeError)]
+)
+def test_posterior_refuses_a_threshold_without_meaning(posterior, threshold, error):
+    with pytest.raises(error, match="threshold"):
+        posterior.plot(threshold=threshold)
+
+
+@pytest.mark.parametrize("n_units", [3, 7])
+def test_coverage_marks_the_states_that_were_never_observed(n_units):
+    counts = np.arange(2**n_units) % 5
+    fig = CoverageReport(counts=counts, n_units=n_units).plot()
+    transitions, never = fig.data
+    assert transitions.type == ("bar" if n_units == 3 else "scatter")
+    assert list(transitions.y) == list(counts)
+    # The first unit is the first digit, and changes fastest.
+    assert list(transitions.x[:3]) == [
+        "0" * n_units,
+        "1".ljust(n_units, "0"),
+        ("01".ljust(n_units, "0")),
+    ]
+    assert never.name == "never observed"
+    assert list(never.x) == [
+        state for state, n in zip(transitions.x, counts, strict=True) if n == 0
+    ]
+    assert fig.layout.xaxis.type == "category"
+
+
+def test_coverage_of_all_states_has_no_marks():
+    fig = CoverageReport(counts=np.ones(4, dtype=int), n_units=2).plot()
+    assert len(fig.data) == 1
+    title = "Coverage: 4 of 4 states observed, 4 transitions"
+    assert fig.layout.title.text == title
+
+
+def test_edge_probability_goes_from_row_to_column(estimate):
+    options = {"n_samples": 10, "seed": 1, "threshold": 0.2}
+    fig = estimate.plot(kind="edge_probability", **options)
+    (heatmap,) = fig.data
+    np.testing.assert_array_equal(heatmap.z, estimate.edge_probability(**options))
+    assert heatmap.x == heatmap.y == ("Ret", "V1", "MT")
+    assert (heatmap.zmin, heatmap.zmax) == (0, 1)
+    assert fig.layout.yaxis.title.text == "source unit"
+    assert fig.layout.xaxis.title.text == "target unit"
+    with pytest.raises(ValueError, match="unknown kind"):
+        estimate.plot(kind="bogus")
+    # A matrix of truth values is one of probabilities too.
+    (heatmap,) = visualize.plot_edge_probability([[False, True], [True, False]]).data
+    assert np.asarray(heatmap.z).dtype.kind == "f"
+    with pytest.raises(ValueError, match="square"):
+        visualize.plot_edge_probability([[0.5, 0.5]])
+    with pytest.raises(ValueError, match="must match matrix size"):
+        visualize.plot_edge_probability(np.eye(2), unit_labels="ABC")
+
+
+# ---- complexes across grains ----
+
+NAMED = pyphi.Substrate(
+    examples.iit4_2023_fig1a_substrate().tpm, unit_labels=("Ret", "V1", "MT")
+)
+
+
+@pytest.fixture(scope="module")
+def grains():
+    with IIT_4_CONFIG:
+        return pyphi.analyze(NAMED, (1, 0, 0), grains=True)
+
+
+def systems_in(fig):
+    """The rows of a figure of complexes: the label, the kind and the value of each."""
+    names = fig.layout.yaxis.ticktext
+    return [
+        (names[y], trace.name, x)
+        for trace in fig.data
+        for x, y in zip(trace.x, trace.y, strict=True)
+    ]
+
+
+def test_complexes_show_every_candidate(grains):
+    fig = grains.plot()
+    rows = systems_in(fig)
+    assert fig.layout.title.text == "2 complexes among 17 candidate systems"
+    bound = "upper bound (φ<sub>s</sub> not computed)"
+    values = {
+        kind: sorted(x for _, name, x in rows if name == kind)
+        for kind in ("complex", "not a complex", bound)
+    }
+    found = [complex_.phi for complex_ in grains.complexes]
+    computed = [record.phi for record in grains.records if not record.gated]
+    assert values["complex"] == sorted(found)
+    assert values["complex"] + values["not a complex"] == pytest.approx(
+        sorted(found) + sorted(phi for phi in computed if phi not in found)
+    )
+    assert values[bound] == sorted(r.ii_ceiling for r in grains.records if r.gated)
+    # Systems of the same units with another mapping are other systems.
+    assert len({name for name, *_ in rows}) == len(rows) == len(grains.records)
+    assert [name for name, kind, _ in rows if kind == "complex"] == [
+        "Ret,V1 (0110)",
+        "MT",
+    ]
+    best_rival = max((r for r in rows if r[1] == "not a complex"), key=lambda r: r[2])
+    assert best_rival[0] == "Ret,V1 (0001)"
+    assert "Ret | V1 | MT" in {name for name, *_ in rows}
+
+
+def test_complexes_say_how_many_candidates_are_left_out(grains):
+    fig = grains.plot(max_candidates=5)
+    assert len(systems_in(fig)) == 5
+    title = "2 complexes among 17 candidate systems (12 not shown)"
+    assert fig.layout.title.text == title
+    # The highest values are shown, and all complexes, however many there are.
+    (rest,) = (trace.x for trace in fig.data if trace.name == "not a complex")
+    phis = sorted((r.phi for r in grains.records if not r.gated), reverse=True)
+    assert list(rest) == [phi for phi in phis if phi not in set(fig.data[0].x)][:3]
+    for options in ({"max_candidates": 1}, {"show_candidates": False}):
+        kinds = [kind for _, kind, _ in systems_in(grains.plot(**options))]
+        assert kinds == ["complex", "complex"]
+
+
+def test_complexes_mark_ties_and_an_empty_search(grains):
+    best, *others = grains.complexes
+    tied = tuple(
+        record.system
+        for record in grains.records
+        if record.system.macro_units == best.macro_units
+    )
+    result = dataclasses.replace(grains, complexes=tuple(others), ties=(tied,))
+    rows = systems_in(result.plot())
+    assert [row for row in rows if row[1] == "tied"] == [
+        ("Ret,V1 (0110)", "tied", best.phi)
+    ]
+    empty = dataclasses.replace(grains, complexes=(), records=())
+    assert empty.plot().layout.annotations[0].text == "No complexes were found"
+
+
+def test_complexes_describe_units_of_several_levels_and_steps(grains):
+    inner = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+    outer = MacroUnit((inner, 2), 1, (0, 1, 1, 1))
+    slow = MacroUnit((0,), 2, (0, 0, 1, 1), background_apportionment=(1,))
+    records = tuple(
+        EvaluationRecord(MacroSystem.from_micro(NAMED, units, [(1, 0, 0)] * 2), 0.5)
+        for units in ((outer,), (slow, MacroUnit((2,), 2, (0, 1, 0, 1))))
+    )
+    result = dataclasses.replace(grains, complexes=(), records=records)
+    fig = result.plot()
+    full = (
+        "[Ret,V1 (0001) + MT] (0111)",
+        "Ret (0011, 2 steps, background V1) | MT (0101, 2 steps)",
+    )
+    assert fig.data[0].hovertext == full
+    # A long label is shortened on the axis.
+    assert fig.layout.yaxis.ticktext == (full[0], full[1][:39] + "…")

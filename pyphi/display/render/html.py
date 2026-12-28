@@ -140,12 +140,24 @@ def _subscript(match: re.Match[str]) -> str:
     return f"{symbol}<sub>{subscript}</sub>"
 
 
-def _sub(text: str) -> str:
-    """Render a symbol subscript as HTML ``<sub>`` (e.g. ``φ_s`` -> ``φ<sub>s</sub>``).
+def subscripts(text: str) -> str:
+    """Return text with the subscripts of its symbols as HTML.
 
-    Applied to already-escaped label/header text, not to values or grid cells.
-    Only the symbols matched by ``_SUBSCRIPT_RE`` are subscripted; underscores
-    elsewhere in the text are left in place.
+    Parameters
+    ----------
+    text : str
+        Text that is valid HTML, such as a label with ``<`` already escaped.
+
+    Returns
+    -------
+    str
+        The text. Only the symbols of IIT change. An underscore in the label of a unit,
+        such as ``n_1``, stays as it is.
+
+    Examples
+    --------
+    >>> subscripts("Σφ_r of n_1")
+    'Σφ<sub>r</sub> of n_1'
     """
     return _SUBSCRIPT_RE.sub(_subscript, text)
 
@@ -174,7 +186,7 @@ def _kv_html(rows: tuple[Row, ...]) -> str:
     for row in rows:
         label = (
             f'<th scope="row" class="pyphi-k" style="width:var(--pc-kcol)"'
-            f"{_sub_title(row.label)}>{_sub(escape(row.label))}</th>"
+            f"{_sub_title(row.label)}>{subscripts(escape(row.label))}</th>"
         )
         val = _value_html(row.value, row.extra)
         trs.append(
@@ -229,7 +241,7 @@ def _table_html(table: Table) -> str:
     head_cells = []
     for i, h in enumerate(table.headers):
         tone = tones[i] if i < len(tones) else None
-        head_cells.append(f"<th{_tone_style(tone)}>{_sub(escape(h))}</th>")
+        head_cells.append(f"<th{_tone_style(tone)}>{subscripts(escape(h))}</th>")
     head = "".join(head_cells)
     row_tones = table.row_tones
     body_rows = []
@@ -254,7 +266,7 @@ def _section_html(section: Section) -> str:
     parts = []
     if section.label:
         cls = f"pyphi-label{_tone_cls(section.tone)}"
-        parts.append(f'<div class="{cls}">{_sub(escape(section.label))}</div>')
+        parts.append(f'<div class="{cls}">{subscripts(escape(section.label))}</div>')
     if section.rows:
         parts.append(_kv_html(section.rows))
     for comp in section.body:
@@ -292,11 +304,10 @@ def render(description: Description, verbosity: int) -> str:  # noqa: ARG001
         return _STYLE + f'<span class="pyphi-leaf">{escape(text)}</span>'
 
     title_cls = f"pyphi-title{_tone_cls(description.tone)}"
-    head = [f'<span class="{title_cls}">{_sub(escape(description.title))}</span>']
+    head = [f'<span class="{title_cls}">{subscripts(escape(description.title))}</span>']
     if description.subtitle:
-        head.append(
-            f'<span class="pyphi-badge">{_sub(escape(description.subtitle))}</span>'
-        )
+        subtitle = subscripts(escape(description.subtitle))
+        head.append(f'<span class="pyphi-badge">{subtitle}</span>')
     sections = "".join(_section_html(section) for section in description.sections)
     return (
         _STYLE

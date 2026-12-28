@@ -3,15 +3,35 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from collections.abc import Sequence
+from numbers import Real
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from pyphi import utils
+from pyphi.display import system_phi_label
+from pyphi.labels import UnitLabels
+from pyphi.models.fmt import fmt_units
 from pyphi.visualize._deps import require_plotly
+from pyphi.visualize._deps import require_plotly_colors
 from pyphi.visualize._deps import require_plotly_subplots
+from pyphi.visualize._labels import count
+from pyphi.visualize._labels import hover_text
+from pyphi.visualize._labels import quantity_label
+from pyphi.visualize._labels import state_labels
+from pyphi.visualize._labels import system_phi_of
+from pyphi.visualize._labels import unit_labels_of
+from pyphi.visualize._plotly import NAMES
+from pyphi.visualize._plotly import finish
+from pyphi.visualize._plotly import line
+from pyphi.visualize._plotly import marks
+from pyphi.visualize._plotly import panels
+from pyphi.visualize._plotly import series_colors
+from pyphi.visualize._plotly import show_zero
 from pyphi.visualize.theme import DEFAULT_THEME
 from pyphi.visualize.theme import Theme
 
@@ -30,16 +50,6 @@ _PREFERRED_NUMERIC_COLS = (
     "value",
 )
 _SWEEP_AXES = ("substrate", "formalism", "subset", "state")
-_LANDSCAPE_Y_LABELS = {
-    "phi": "φₛ",
-    "signed_phi": "signed φₛ",
-    "normalized_phi": "normalized φₛ",
-    "signed_normalized_phi": "signed normalized φₛ",
-    "cause_phi": "cause φ",
-    "effect_phi": "effect φ",
-    "intrinsic_information": "ii(s)",
-    "big_phi": "Φ",
-}
 
 
 def _apply_base_layout(
@@ -78,37 +88,45 @@ def _format_cell(value: Any) -> str:
     return str(value)
 
 
-def _select_numeric_column(
-    df: Any,
-    y: str | None,
-    *,
-    exclude: frozenset[str],
-    caller: str,
-) -> str:
-    """Return the column to plot: ``y`` if it is a column, or else a numeric one."""
-    if y is not None:
-        if y not in df.columns:
+def _check_columns(df: Any, columns: Iterable[str], caller: str) -> None:
+    """Raise an error unless ``columns`` are columns of the table."""
+    for column in columns:
+        if column not in df.columns:
             available = ", ".join(map(str, df.columns))
             raise ValueError(
-                f"{caller}: unknown column {y!r}; available columns: {available}"
+                f"{caller}: unknown column {column!r}; available columns: {available}"
             )
-        return y
-    for candidate in _PREFERRED_NUMERIC_COLS:
-        if candidate in df.columns and candidate not in exclude:
-            return candidate
-    numeric = [
-        col for col in df.select_dtypes(include="number").columns if col not in exclude
-    ]
-    if numeric:
-        return str(numeric[0])
-    raise ValueError(
-        f"{caller}: no numeric column found to plot; pass y=<column> explicitly"
-    )
 
 
-def _state_labels_for_alphabet(alphabet: tuple[int, ...]) -> list[str]:
-    sep = "" if max(alphabet) <= 10 else ","
-    return [sep.join(map(str, s)) for s in utils.all_states(alphabet)]
+def _columns_to_plot(
+    df: Any, y: str | Sequence[str] | None, caller: str, exclude: Iterable[str] = ()
+) -> dict[str, np.ndarray]:
+    """Return the values of the columns to plot, by the name of the column.
+
+    ``y`` is a column or several. Without it, the first of ``_PREFERRED_NUMERIC_COLS``
+    that the table has is used, or else its first column of numbers that isn't in
+    ``exclude``.
+    """
+    if y is None:
+        numeric = df.select_dtypes(include="number").columns.difference(
+            list(exclude), sort=False
+        )
+        candidates = [*_PREFERRED_NUMERIC_COLS, *numeric]
+        y = next((column for column in candidates if column in df.columns), None)
+        if y is None:
+            raise ValueError(
+                f"{caller}: no numeric column found to plot; pass y=<column> explicitly"
+            )
+    columns = [y] if isinstance(y, str) else list(y)
+    if not columns:
+        raise ValueError(f"{caller} requires at least one column name in y")
+    _check_columns(df, columns, caller)
+    try:
+        return {column: df[column].to_numpy(dtype=float) for column in columns}
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"{caller}: not all values of {', '.join(columns)} are numbers"
+        ) from None
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +140,7 @@ def plot_landscape(
     y: str | Sequence[str] = "phi",
     show_boundaries: bool = True,
     show_margins: bool = False,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot φₛ against a parameter of the substrate.
@@ -131,8 +149,8 @@ def plot_landscape(
     vertical lines mark where the regime changes: another partition becomes the minimum
     partition, another state is specified, or another term becomes the smallest and so
     determines φₛ. The curve can bend or jump there. Open diamonds mark values at which
-    two partitions or two states are effectively tied, and gray crosses at 0 mark values
-    at which the state cannot be reached.
+    two partitions or two states are effectively tied, and crosses at 0 mark values at
+    which the state cannot be reached.
 
     Parameters
     ----------
@@ -151,8 +169,8 @@ def plot_landscape(
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        A figure to add the plot to. By default, or with ``show_margins``, a new one is
-        made.
+        A figure to add the plot to. By default, a new one is made. This is not possible
+        with ``show_margins``.
 
     Returns
     -------
@@ -162,167 +180,79 @@ def plot_landscape(
     Raises
     ------
     ValueError
-        If ``y`` is empty or contains something that is not a column.
+        If ``y`` is empty or contains something that is not a column, or if ``fig`` is
+        given together with ``show_margins``.
     """
-    go = require_plotly()
+    theme = theme or DEFAULT_THEME
     df = section.df
-    columns = [y] if isinstance(y, str) else list(y)
-    if not columns:
-        raise ValueError("plot_landscape requires at least one column name in y")
-    for col in columns:
-        if col not in df.columns:
-            available = ", ".join(map(str, df.columns))
-            raise ValueError(
-                f"plot_landscape: unknown column {col!r}; available columns: {available}"
-            )
-
-    figure: Any
-    if show_margins:
-        subplots = require_plotly_subplots()
-        figure = subplots.make_subplots(
-            rows=2,
-            cols=1,
-            shared_xaxes=True,
-            vertical_spacing=0.08,
-            row_heights=[0.68, 0.32],
-        )
-    else:
-        figure = go.Figure() if fig is None else fig
-
+    figure, places = panels(
+        fig,
+        rows=2 if show_margins else 1,
+        shared_xaxes=True,
+        vertical_spacing=0.08,
+        row_heights=[0.68, 0.32],
+    )
     if not len(df):
-        _empty_annotation(figure, "No reachable grid points", theme)
-        _apply_base_layout(figure, theme, title="Landscape section")
-        figure.update_xaxes(title_text="θ")
-        return figure
+        empty = "The state is unreachable at every θ"
+        return finish(figure, theme, "Landscape", empty=empty)
+    columns = _columns_to_plot(df, y, "plot_landscape")
+    system_phi = system_phi_label(section.config, section.sias[0])
+    names = [quantity_label(column, system_phi) for column in columns]
 
     thetas = df["theta"].to_numpy(dtype=float)
-    regimes = df["regime"].to_numpy() if "regime" in df.columns else np.zeros(len(df))
-    palette = [theme.effect_color, theme.cause_color, "#2f6fdb", "#e6b422", "#d85a46"]
-
-    def _hover_rows(col: str) -> list[str]:
-        rows: list[str] = []
-        for idx in range(len(df)):
-            val = df[col].iloc[idx]
-            val_str = f"{float(val):.4g}" if np.isfinite(val) else str(val)
-            parts = [f"<b>θ = {thetas[idx]:.4g}</b>", f"{col} = {val_str}"]
-            if "regime" in df.columns:
-                parts.append(f"regime {int(regimes[idx])}")
-            if "binding" in df.columns and df["binding"].iloc[idx] is not None:
-                parts.append(f"binding: {df['binding'].iloc[idx]}")
-            if "partition" in df.columns and df["partition"].iloc[idx] is not None:
-                parts.append(f"MIP: {df['partition'].iloc[idx]}")
-            if "partition_margin" in df.columns:
-                pm = df["partition_margin"].iloc[idx]
-                if pm is not None and np.isfinite(pm):
-                    parts.append(f"partition margin = {float(pm):.4g}")
-            rows.append("<br>".join(parts))
-        return rows
-
-    row_kw: dict[str, Any] = {"row": 1, "col": 1} if show_margins else {}
-    for k, col in enumerate(columns):
-        vals = df[col].to_numpy(dtype=float)
-        color = palette[k % len(palette)]
-        figure.add_trace(
-            go.Scatter(
-                x=thetas,
-                y=vals,
-                mode="lines+markers",
-                name=_LANDSCAPE_Y_LABELS.get(col, col),
-                line={"color": color, "width": theme.edge_width},
-                marker={"size": 6, "color": color},
-                hovertext=_hover_rows(col),
-                hoverinfo="text",
-            ),
-            **row_kw,
+    hover = [
+        hover_text(
+            f"θ = {row['theta']:.4g}",
+            {name: row[column] for name, column in zip(names, columns, strict=True)}
+            | {
+                "regime": row.get("regime"),
+                "determined by": row.get("binding"),
+                "minimum partition": row.get("partition"),
+                "partition margin": row.get("partition_margin"),
+            },
         )
+        for row in df.to_dict("records")
+    ]
+    colors = series_colors(theme, len(columns))
+    for values, name, color in zip(columns.values(), names, colors, strict=True):
+        trace = line(
+            thetas, values, name, color, theme, hovertext=hover, hoverinfo="text"
+        )
+        figure.add_trace(trace, **places[0])
 
+    first = next(iter(columns.values()))
     if "effectively_tied" in df.columns:
-        tied_mask = df["effectively_tied"].fillna(False).to_numpy(dtype=bool)
-        if tied_mask.any():
-            primary = df[columns[0]].to_numpy(dtype=float)
-            figure.add_trace(
-                go.Scatter(
-                    x=thetas[tied_mask],
-                    y=primary[tied_mask],
-                    mode="markers",
-                    name="effectively tied",
-                    marker={
-                        "symbol": "diamond-open",
-                        "size": 11,
-                        "color": "#d85a46",
-                        "line": {"width": 2, "color": "#d85a46"},
-                    },
-                    hovertemplate="θ = %{x:.4g}<br>effectively tied<extra></extra>",
-                ),
-                **row_kw,
-            )
-
+        # Without a value where no margin was computed, as in IIT 3.0.
+        tied = df["effectively_tied"].eq(True).to_numpy()
+        if tied.any():
+            trace = marks(thetas[tied], first[tied], "effectively tied", theme)
+            figure.add_trace(trace.update(marker_symbol="diamond-open"), **places[0])
     if section.skipped:
-        skipped = np.asarray(section.skipped, dtype=float)
-        figure.add_trace(
-            go.Scatter(
-                x=skipped,
-                y=np.zeros(len(skipped)),
-                mode="markers",
-                name="unreachable",
-                marker={"symbol": "x", "size": 9, "color": "#888888"},
-                hovertemplate="θ = %{x:.4g}<br>unreachable<extra></extra>",
-            ),
-            **row_kw,
+        figure.add_trace(marks(section.skipped, 0, "unreachable", theme), **places[0])
+    for left, right in section.boundaries if show_boundaries else ():
+        figure.add_vline(
+            x=(left + right) / 2,
+            line={"dash": "dash", "width": 1, "color": theme.neutral_color},
         )
-
-    if show_boundaries:
-        for left, right in section.boundaries:
-            mid = 0.5 * (float(left) + float(right))
-            figure.add_vline(
-                x=mid,
-                line_dash="dash",
-                line_color="rgba(120, 120, 120, 0.55)",
-                line_width=1,
-            )
-
     if show_margins:
-        margin_specs = (
-            ("partition_margin", "partition margin", "#2f6fdb"),
-            ("cause_state_margin", "cause-state margin", theme.cause_color),
-            ("effect_state_margin", "effect-state margin", theme.effect_color),
-        )
-        for col, label, color in margin_specs:
-            if col in df.columns:
-                vals = df[col].to_numpy(dtype=float)
-                if np.isfinite(vals).any():
-                    figure.add_trace(
-                        go.Scatter(
-                            x=thetas,
-                            y=vals,
-                            mode="lines+markers",
-                            name=label,
-                            line={"color": color, "width": 1.5},
-                            marker={"size": 4, "color": color},
-                        ),
-                        row=2,
-                        col=1,
-                    )
-        figure.update_yaxes(title_text="selection margin", row=2, col=1)
-        figure.update_xaxes(title_text="θ", row=2, col=1)
-    else:
-        figure.update_xaxes(title_text="θ")
+        margins = ("partition_margin", "cause_state_margin", "effect_state_margin")
+        colors = (theme.accent_color, theme.cause_color, theme.effect_color)
+        for column, color in zip(margins, colors, strict=True):
+            if column in df.columns and df[column].notna().any():
+                values = df[column].to_numpy(dtype=float)
+                trace = line(thetas, values, quantity_label(column), color, theme)
+                figure.add_trace(trace, **places[1])
+        figure.update_yaxes(title_text="margin", **places[1])
+        show_zero(figure, **places[1])
 
-    y_title = (
-        _LANDSCAPE_Y_LABELS.get(columns[0], columns[0]) if len(columns) == 1 else "value"
-    )
-    if show_margins:
-        figure.update_yaxes(title_text=y_title, row=1, col=1)
-    else:
-        figure.update_yaxes(title_text=y_title)
-
-    n_regimes = int(df["regime"].nunique()) if "regime" in df.columns else 0
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"Landscape section ({len(df)} points, {n_regimes} regimes)",
-    )
-    return figure
+    figure.update_xaxes(title_text="θ", **places[-1])
+    y_title = names[0] if len(names) == 1 else "value"
+    figure.update_yaxes(title_text=y_title, **places[0])
+    show_zero(figure, **places[0])
+    title = f"Landscape: {count(len(df), 'point')}"
+    if "regime" in df.columns:
+        title += f", {count(df['regime'].nunique(), 'regime')}"
+    return finish(figure, theme, title)
 
 
 # ---------------------------------------------------------------------------
@@ -334,7 +264,7 @@ def plot_optimization(
     result: Any,
     *,
     show_population: bool = True,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the candidates that a search tried, and the best value so far.
@@ -361,139 +291,72 @@ def plot_optimization(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-    df = result.trajectory
-    if not len(df):
-        _empty_annotation(figure, "No evaluations recorded", theme)
-        _apply_base_layout(figure, theme, title="Optimization trajectory")
-        return figure
-
-    evals = df["eval"].to_numpy(dtype=int)
-    objectives = df["objective"].to_numpy(dtype=float)
-    reachable = (
-        df["reachable"].to_numpy(dtype=bool)
-        if "reachable" in df.columns
-        else np.isfinite(objectives)
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    name = (
+        "objective"
+        if result.quantity_name == "<callable>"
+        else quantity_label(result.quantity_name, system_phi_label(result.config))
     )
-    finite_mask = reachable & np.isfinite(objectives)
-    param_cols = [c for c in df.columns if c.startswith("p") and c[1:].isdigit()]
+    title = f"Optimization: {result.goal} {name}"
+    df = result.trajectory
+    values = df["objective"].to_numpy(dtype=float)
+    known = np.isfinite(values)
+    if not known.any():
+        empty = "The state is unreachable with every candidate"
+        return finish(figure, theme, title, empty=empty)
 
-    def _param_summary(idx: int) -> str:
-        if not param_cols:
-            return ""
-        return (
-            "<br>params: ("
-            + ", ".join(f"{float(df[c].iloc[idx]):.4g}" for c in param_cols)
-            + ")"
-        )
-
-    if show_population and finite_mask.any():
-        r_idx = np.flatnonzero(finite_mask)
+    candidates = df["eval"].to_numpy(dtype=int)
+    parameters = [c for c in df.columns if c.startswith("p") and c[1:].isdigit()]
+    if show_population:
         hover = [
-            (
-                f"eval {int(evals[i])}"
-                + (
-                    f" (gen {int(df['generation'].iloc[i])})"
-                    if "generation" in df.columns
-                    else ""
-                )
-                + f"<br>{result.quantity_name} = {objectives[i]:.4g}"
-                + _param_summary(int(i))
+            hover_text(
+                f"candidate {row['eval']}",
+                {
+                    "generation": row.get("generation"),
+                    name: row["objective"],
+                    "parameters": ", ".join(f"{row[p]:.4g}" for p in parameters),
+                },
             )
-            for i in r_idx
+            for row in df[known].to_dict("records")
         ]
         figure.add_trace(
             go.Scatter(
-                x=evals[r_idx],
-                y=objectives[r_idx],
+                x=candidates[known],
+                y=values[known],
                 mode="markers",
-                name="evaluations",
-                marker={
-                    "size": 6,
-                    "color": "rgba(100, 100, 100, 0.35)",
-                },
+                name="candidates",
+                marker={"size": 6, "color": theme.neutral_color, "opacity": 0.7},
                 hovertext=hover,
                 hoverinfo="text",
             )
         )
-
-    if finite_mask.any():
-        r_idx = np.flatnonzero(finite_mask)
-        r_evals = evals[r_idx]
-        r_obj = objectives[r_idx]
-        best_so_far = (
-            np.maximum.accumulate(r_obj)
-            if result.goal == "maximize"
-            else np.minimum.accumulate(r_obj)
-        )
-        figure.add_trace(
-            go.Scatter(
-                x=r_evals,
-                y=best_so_far,
-                mode="lines",
-                name="best so far",
-                line={"color": theme.effect_color, "width": theme.edge_width + 0.5},
-                hovertemplate=(
-                    "eval %{x}<br>best "
-                    f"{result.quantity_name} = "
-                    "%{y:.4g}<extra></extra>"
-                ),
-            )
-        )
-        win_pos = (
-            int(np.argmax(r_obj)) if result.goal == "maximize" else int(np.argmin(r_obj))
-        )
-        win_eval = int(r_evals[win_pos])
-        win_val = float(r_obj[win_pos])
-        figure.add_trace(
-            go.Scatter(
-                x=[win_eval],
-                y=[win_val],
-                mode="markers",
-                name="best",
-                marker={
-                    "symbol": "star",
-                    "size": 14,
-                    "color": theme.cause_color,
-                    "line": {"width": 1, "color": "black"},
-                },
-                hovertemplate=(
-                    f"best at eval {win_eval}<br>"
-                    f"{result.quantity_name} = {win_val:.4g}<extra></extra>"
-                ),
-            )
-        )
-    else:
-        _empty_annotation(figure, "No reachable candidate found", theme)
-
-    unreach_mask = ~reachable
-    if unreach_mask.any():
-        u_evals = evals[unreach_mask]
-        y_base = float(np.nanmin(objectives[finite_mask])) if finite_mask.any() else 0.0
-        figure.add_trace(
-            go.Scatter(
-                x=u_evals,
-                y=np.full(len(u_evals), y_base),
-                mode="markers",
-                name="unreachable",
-                marker={"symbol": "x", "size": 8, "color": "#d85a46"},
-                hovertemplate="eval %{x}<br>unreachable<extra></extra>",
-            )
-        )
-
-    best_str = (
-        f"{float(result.best_objective):.4g}"
-        if np.isfinite(result.best_objective)
-        else "none"
+    maximize = result.goal == "maximize"
+    so_far = (np.maximum if maximize else np.minimum).accumulate(values[known])
+    trace = line(
+        candidates[known], so_far, "best so far", theme.effect_color, theme, mode="lines"
     )
-    figure.update_xaxes(title_text="evaluation")
-    figure.update_yaxes(title_text=result.quantity_name)
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"Optimization ({result.goal} {result.quantity_name}; best = {best_str})",
+    # The best value stays the same until a better candidate is tried.
+    figure.add_trace(trace.update(line_shape="hv"))
+    best = np.nanargmax(values) if maximize else np.nanargmin(values)
+    figure.add_trace(
+        go.Scatter(
+            x=[candidates[best]],
+            y=[values[best]],
+            mode="markers",
+            name="best",
+            marker={"symbol": "star", "size": 14, "color": theme.cause_color},
+            hovertemplate=f"candidate %{{x}}<br>{name} = %{{y:.4g}}<extra></extra>",
+        )
     )
-    return figure
+    unreachable = ~df["reachable"].to_numpy(dtype=bool)
+    if unreachable.any():
+        lowest = values[known].min()
+        trace = marks(candidates[unreachable], lowest, "unreachable", theme)
+        figure.add_trace(trace)
+    figure.update_xaxes(title_text="candidate")
+    figure.update_yaxes(title_text=name)
+    return finish(figure, theme, f"{title} (best {values[best]:.4g})")
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +370,7 @@ def plot_phi_posterior(
     threshold: float | None = None,
     show_complexes: bool = True,
     bins: int = 30,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the distribution of φₛ over the substrates that are compatible with the data.
@@ -519,15 +382,17 @@ def plot_phi_posterior(
     and the title says how many there are.
 
     A second panel shows how often each set of units is the maximal complex, as a
-    fraction of all substrates drawn.
+    fraction of all substrates drawn. If there are more than 15 sets, the least frequent
+    are combined.
 
     Parameters
     ----------
     posterior : PhiPosterior
         The result of :func:`pyphi.phi_posterior`.
     threshold : float, optional
-        A value of φₛ to mark with a dashed line. In the second panel, only complexes
-        whose φₛ exceeds it are then counted, if their φₛ was recorded.
+        A value of φₛ to mark with a dashed line. The legend says in how many of the
+        substrates φₛ exceeds it. In the second panel, only complexes whose φₛ exceeds
+        it are then counted, if their φₛ was recorded.
     show_complexes : bool, optional
         Whether to add the second panel. Default True. It is left out if the search for
         the maximal complex was skipped (``posterior.screened``).
@@ -536,8 +401,8 @@ def plot_phi_posterior(
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        A figure to add the plot to. By default, or if there is a second panel, a new one
-        is made.
+        A figure to add the plot to. By default, a new one is made. This is not possible
+        if there is a second panel.
 
     Returns
     -------
@@ -546,175 +411,132 @@ def plot_phi_posterior(
 
     Raises
     ------
+    TypeError
+        If ``threshold`` is not a number.
     ValueError
-        If ``threshold`` is negative or not a number.
+        If ``threshold`` is negative or ``NaN``, or if ``fig`` is given although there
+        are two panels.
     """
     go = require_plotly()
-    if threshold is not None and (
-        isinstance(threshold, bool)
-        or not isinstance(threshold, (int, float, np.number))
-        or math.isnan(float(threshold))
-        or float(threshold) < 0.0
+    theme = theme or DEFAULT_THEME
+    phi = quantity_label("phi", system_phi_label(posterior.config))
+    if threshold is not None:
+        posterior.p_above(threshold)  # Refuses what isn't a number, or negative.
+        threshold = float(threshold)
+    has_complexes = show_complexes and bool(posterior.complex_identity)
+    figure, places = panels(
+        fig,
+        cols=2 if has_complexes else 1,
+        column_widths=[0.62, 0.38],
+        horizontal_spacing=0.08,
+    )
+    values = posterior._reachable()
+    n = len(values)
+    positive = values[values > posterior._tolerance()]
+    n_zero = n - len(positive)
+
+    top = max(values.max(initial=0), threshold or 0) or 1  # The end of the axis of φ.
+    # Slightly more than the range, so that equal values give a narrow bar.
+    limits = (0.99 * positive.min(), 1.01 * positive.max()) if len(positive) else (0, 1)
+    n_bins = len(np.histogram_bin_edges(positive, "auto", limits)) - 1
+    counts, edges = np.histogram(positive, max(1, min(bins, n_bins)), limits)
+    centers = (edges[:-1] + edges[1:]) / 2
+    for x, numbers, width, sign, color in (
+        ([0], np.array([n_zero]), 0.04 * top, "= 0", theme.neutral_color),
+        (centers, counts, 0.92 * (edges[1] - edges[0]), "> 0", theme.effect_color),
     ):
-        raise ValueError(f"threshold must be a nonnegative number, got {threshold!r}")
-
-    if show_complexes and posterior.complex_identity is not None:
-        if threshold is not None and posterior.complex_phi_samples is not None:
-            identities = posterior.complex_identity_above(float(threshold))
-        else:
-            identities = posterior.complex_identity
-    else:
-        identities = None
-
-    has_complex_panel = bool(identities)
-    figure: Any
-    if has_complex_panel:
-        subplots = require_plotly_subplots()
-        figure = subplots.make_subplots(
-            rows=1,
-            cols=2,
-            column_widths=[0.62, 0.38],
-            subplot_titles=("Posterior distribution of φₛ", "Maximal complex identity"),
-            horizontal_spacing=0.12,
+        if numbers.sum() == 0:
+            continue
+        trace = go.Bar(
+            x=x,
+            y=numbers / n,
+            width=width,
+            name=f"{phi} {sign} ({numbers.sum() / n:.1%})",
+            marker={"color": color},
+            hovertemplate=f"{phi} ≈ %{{x:.4g}}<br>fraction = %{{y:.3g}}<extra></extra>",
         )
-    else:
-        figure = go.Figure() if fig is None else fig
+        figure.add_trace(trace, **places[0])
 
-    reachable = posterior._reachable()
-    tol = posterior._tolerance()
-    n_total = len(posterior.samples)
-    n_reach = int(reachable.size)
-    col_kw: dict[str, Any] = {"row": 1, "col": 1} if has_complex_panel else {}
-
-    if n_reach == 0:
-        _empty_annotation(figure, "No reachable posterior draws", theme)
-    else:
-        positive = reachable[reachable > tol]
-        zero_frac = float(n_reach - positive.size) / n_reach
-        if zero_frac > 0.0:
-            figure.add_trace(
-                go.Bar(
-                    x=[0.0],
-                    y=[zero_frac],
-                    name=f"φₛ = 0 ({zero_frac:.1%})",
-                    marker={"color": "#b0b0b0"},
-                    hovertemplate=(
-                        f"φₛ = 0<br>fraction = {zero_frac:.3f}<extra></extra>"
-                    ),
-                ),
-                **col_kw,
-            )
-        if positive.size > 0:
-            # Normalize positive histogram weights by total reachable draws so
-            # bar heights + the zero-mass bar sum to 1 (a proper probability mixture).
-            counts, edges = np.histogram(positive, bins=max(1, min(bins, positive.size)))
-            centers = 0.5 * (edges[:-1] + edges[1:])
-            widths = edges[1:] - edges[:-1]
-            probs = counts / n_reach
-            figure.add_trace(
-                go.Bar(
-                    x=centers,
-                    y=probs,
-                    width=widths * 0.92,
-                    name=f"φₛ > 0 ({positive.size / n_reach:.1%})",
-                    marker={"color": theme.effect_color},
-                    hovertemplate="φₛ ≈ %{x:.4g}<br>fraction = %{y:.3f}<extra></extra>",
-                ),
-                **col_kw,
-            )
-            q05, q50, q95 = posterior.conditional_quantiles([0.05, 0.5, 0.95])
-            for qval, qname, dash in (
-                (float(q50), "cond. median", "solid"),
-                (float(q05), "cond. 5% / 95%", "dot"),
-                (float(q95), None, "dot"),
-            ):
-                figure.add_vline(
-                    x=qval,
-                    line_dash=dash,
-                    line_color=theme.cause_color,
-                    line_width=1.5,
-                    **col_kw,
-                )
-                if qname is not None:
-                    figure.add_annotation(
-                        x=qval,
-                        y=1.0,
-                        yref="y domain",
-                        text=f"{qname}: {qval:.3g}",
-                        showarrow=False,
-                        yanchor="bottom",
-                        font={
-                            "size": max(9, theme.text_size - 2),
-                            "color": theme.cause_color,
-                        },
-                        **col_kw,
-                    )
-        if threshold is not None:
-            t_val = float(threshold)
-            figure.add_vline(
-                x=t_val,
-                line_dash="dash",
-                line_color="#d85a46",
-                line_width=1.5,
-                **col_kw,
-            )
-
-    if has_complex_panel and identities is not None:
-        ordered = sorted(identities.items(), key=lambda kv: (kv[1], kv[0]))
-        labels = [
-            "∅ (none)" if not units else _format_cell(units) for units, _ in ordered
+    lines = []
+    if len(positive):
+        low, median, high = np.quantile(positive, [0.05, 0.5, 0.95])
+        color = theme.cause_color
+        lines += [
+            ([median], f"median of {phi} > 0: {median:.3g}", "solid", color),
+            ([low, high], f"5% and 95%: {low:.3g}, {high:.3g}", "dot", color),
         ]
-        fracs = [frac for _, frac in ordered]
-        colors = ["#b0b0b0" if not units else "#2f6fdb" for units, _ in ordered]
-        figure.add_trace(
-            go.Bar(
-                y=labels,
-                x=fracs,
-                orientation="h",
-                name="complex identity",
-                marker={"color": colors},
-                hovertemplate="%{y}<br>fraction = %{x:.3f}<extra></extra>",
-                showlegend=False,
-            ),
-            row=1,
-            col=2,
-        )
-        figure.update_xaxes(title_text="fraction of draws", range=[0, 1], row=1, col=2)
+    if n and threshold is not None:
+        name = f"threshold {threshold:.3g} ({posterior.p_above(threshold):.1%} above)"
+        lines.append(([threshold], name, "dash", theme.warning_color))
+    for positions, name, dash, color in lines:
+        # None ends a line.
+        x = [x for position in positions for x in (position, position, None)]
+        y = [0, 1.05 * max(n_zero, *counts) / n, None] * len(positions)
+        trace = line(x, y, name, color, theme, mode="lines", hoverinfo="skip")
+        figure.add_trace(trace.update(line_dash=dash), **places[0])
+    n_unreachable = len(posterior.samples) - n
+    y_title = f"fraction of {'reachable ' if n_unreachable else ''}draws"
+    figure.update_xaxes(title_text=phi, rangemode="tozero", **places[0])
+    if fig is None:  # Plotly would show much more than a single bar.
+        figure.update_xaxes(range=[-0.03 * top, 1.03 * top], **places[0])
+    figure.update_yaxes(title_text=y_title, **places[0])
 
-    p_pos_str = (
-        f"{posterior.p_positive:.1%}" if np.isfinite(posterior.p_positive) else "nan"
-    )
-    unreach_note = (
-        f", {posterior.p_unreachable:.1%} unreachable"
-        if posterior.p_unreachable > 0
-        else ""
-    )
-    if has_complex_panel:
-        figure.update_xaxes(title_text="φₛ", row=1, col=1)
-        figure.update_yaxes(title_text="fraction of reachable draws", row=1, col=1)
-    else:
-        figure.update_xaxes(title_text="φₛ")
-        figure.update_yaxes(title_text="fraction of reachable draws")
-    _apply_base_layout(
-        figure,
-        theme,
-        title=f"φₛ posterior ({n_total} draws, P(φₛ > 0) = {p_pos_str}{unreach_note})",
-    )
-    return figure
+    if has_complexes:
+        y_title = "maximal complex"
+        complexes = posterior.complex_identity
+        if threshold is not None and posterior.complex_phi_samples is not None:
+            y_title += f" with {phi} > {threshold:.3g}"
+            complexes = posterior.complex_identity_above(threshold)
+        labels = posterior.unit_labels
+        if labels is not None:
+            labels = UnitLabels(labels, range(len(labels)))
+        ranked = sorted(complexes.items(), key=lambda item: (-item[1], item[0]))
+        shown = [
+            (fmt_units(units, labels), fraction, theme.accent_color)
+            if units
+            else ("none", fraction, theme.neutral_color)
+            for units, fraction in ranked[:15]
+        ]
+        if len(ranked) > 15:
+            rest = sum(fraction for _, fraction in ranked[15:])
+            shown.append((f"{len(ranked) - 15} others", rest, theme.neutral_color))
+        names, fractions, colors = zip(*shown, strict=True)
+        trace = go.Bar(
+            x=fractions,
+            y=names,
+            orientation="h",
+            # The names are at the bars, where long ones have room.
+            text=names,
+            textposition=["inside" if x > 0.5 else "outside" for x in fractions],
+            textangle=0,
+            constraintext="none",
+            marker={"color": colors},
+            hovertemplate="%{y}<br>fraction = %{x:.3g}<extra></extra>",
+            showlegend=False,
+        )
+        figure.add_trace(trace, **places[1])
+        figure.update_xaxes(title_text="fraction of draws", range=[0, 1], **places[1])
+        figure.update_yaxes(title_text=y_title, showticklabels=False, **places[1])
+        figure.update_yaxes(autorange="reversed", **NAMES, **places[1])
+
+    title = f"{phi} in {count(len(posterior.samples), 'draw')}"
+    if n_unreachable:
+        title += f" ({n_unreachable} unreachable, not shown)"
+    empty = "The state is unreachable in every draw"
+    return finish(figure, theme, title, empty=None if n or has_complexes else empty)
 
 
 def plot_coverage(
     coverage: Any,
     *,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot how many transitions were observed from each state.
 
     Each bar is a current state, written as the states of the units, first unit first. A
-    state without a bar was never observed, so the data say nothing about the transitions
-    from it. For more than 64 states, the counts are drawn as a line, with a red dot for
-    each state that was never observed.
+    red cross marks a state that was never observed, so the data say nothing about the
+    transitions from it. For more than 64 states, a line is drawn instead of bars.
 
     Parameters
     ----------
@@ -732,67 +554,39 @@ def plot_coverage(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
     counts = np.asarray(coverage.counts, dtype=int)
-    n_states = int(counts.size)
-    if n_states <= 64:
-        x_labels: Any = _state_labels_for_alphabet(coverage.alphabet)
-        colors = ["#d85a46" if c == 0 else theme.effect_color for c in counts.tolist()]
-        figure.add_trace(
-            go.Bar(
-                x=x_labels,
-                y=counts,
-                marker={"color": colors},
-                hovertemplate="state %{x}<br>count = %{y}<extra></extra>",
-                showlegend=False,
-            )
-        )
-        figure.update_xaxes(title_text="current state (little-endian)")
+    states = np.array(state_labels(utils.all_states(coverage.alphabet)))
+    options = {
+        "x": states,
+        "y": counts,
+        "name": "transitions",
+        "hovertemplate": "%{x}<br>%{y} transitions<extra></extra>",
+    }
+    if len(counts) <= 64:
+        trace = go.Bar(marker={"color": theme.effect_color}, **options)
     else:
-        idx = np.arange(n_states)
-        figure.add_trace(
-            go.Scatter(
-                x=idx,
-                y=counts,
-                mode="lines",
-                line={"color": theme.effect_color, "width": 1.5},
-                name="observations",
-                hovertemplate="state #%{x}<br>count = %{y}<extra></extra>",
-            )
-        )
-        zero_idx = np.flatnonzero(counts == 0)
-        if zero_idx.size:
-            figure.add_trace(
-                go.Scatter(
-                    x=zero_idx,
-                    y=np.zeros(zero_idx.size),
-                    mode="markers",
-                    name="uncovered",
-                    marker={"color": "#d85a46", "size": 5},
-                    hovertemplate="state #%{x}<br>uncovered (0)<extra></extra>",
-                )
-            )
-        figure.update_xaxes(title_text="current state index")
-
+        trace = line(color=theme.effect_color, theme=theme, mode="lines", **options)
+    figure.add_trace(trace)
+    if not coverage.is_complete:
+        figure.add_trace(marks(states[counts == 0], 0, "never observed", theme))
+    figure.update_xaxes(title_text="current state", **NAMES)
+    if len(counts) > 64:
+        figure.update_xaxes(nticks=8)
     figure.update_yaxes(title_text="observed transitions")
-    pct = 100.0 * coverage.fraction_covered
-    total = int(counts.sum())
-    _apply_base_layout(
-        figure,
-        theme,
-        title=(
-            f"State coverage ({int(np.count_nonzero(counts))}/{n_states} states, "
-            f"{pct:.1f}%, {total:,} transitions)"
-        ),
+    title = (
+        f"Coverage: {np.count_nonzero(counts):,} of {count(len(counts), 'state')} "
+        f"observed, {count(counts.sum(), 'transition')}"
     )
-    return figure
+    return finish(figure, theme, title)
 
 
 def plot_edge_probability(
     matrix: Any,
     *,
     unit_labels: Sequence[str] | None = None,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot how probable it is that each unit affects each other unit.
@@ -824,43 +618,67 @@ def plot_edge_probability(
         If ``matrix`` is not square, or ``unit_labels`` has another length.
     """
     go = require_plotly()
-    arr = np.asarray(matrix, dtype=float)
-    if arr.ndim != 2 or arr.shape[0] != arr.shape[1]:
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    values = np.asarray(matrix, dtype=float)
+    if values.ndim != 2 or values.shape[0] != values.shape[1]:
         raise ValueError(
-            f"edge probability matrix must be a square 2-D array; got shape {arr.shape}"
+            f"edge probability matrix must be a square 2-D array; got shape "
+            f"{values.shape}"
         )
-    n = arr.shape[0]
-    labels = (
-        [str(lbl) for lbl in unit_labels]
-        if unit_labels is not None
-        else [str(i) for i in range(n)]
-    )
-    if len(labels) != n:
+    labels = [str(x) for x in unit_labels or range(len(values))]
+    if len(labels) != len(values):
         raise ValueError(
-            f"unit_labels length ({len(labels)}) must match matrix size ({n})"
+            f"unit_labels length ({len(labels)}) must match matrix size ({len(values)})"
         )
-    figure = go.Figure() if fig is None else fig
     figure.add_trace(
         go.Heatmap(
-            z=arr,
+            z=values,
             x=labels,
             y=labels,
-            zmin=0.0,
-            zmax=1.0,
+            zmin=0,
+            zmax=1,
             colorscale=theme.colorscale,
-            colorbar={"title": "Pr(edge)"},
-            hovertemplate="%{y} → %{x}<br>Pr(edge) = %{z:.3f}<extra></extra>",
+            colorbar={"title": "probability"},
+            hovertemplate="%{y} → %{x}<br>probability = %{z:.3g}<extra></extra>",
         )
     )
-    figure.update_xaxes(title_text="target unit")
-    figure.update_yaxes(title_text="source unit", autorange="reversed")
-    _apply_base_layout(figure, theme, title="Posterior edge probability")
-    return figure
+    figure.update_xaxes(title_text="target unit", **NAMES)
+    figure.update_yaxes(title_text="source unit", autorange="reversed", **NAMES)
+    return finish(figure, theme, "Probability of each connection")
 
 
 # ---------------------------------------------------------------------------
 # SweepResult
 # ---------------------------------------------------------------------------
+
+
+def _substrates_are_values(result: Any) -> bool:
+    """Whether a sweep labels its substrates with the values of a parameter.
+
+    The labels of substrates that were given as a sequence are numbers too, but these
+    are only positions: 0, 1, 2 and so on.
+    """
+    labels = {*result.df["substrate"], *(cell[0] for cell in result.skipped)}
+    return all(isinstance(label, Real) for label in labels) and labels != set(
+        range(len(labels))
+    )
+
+
+def _row_names(result: Any, columns: Iterable[str]) -> list[str]:
+    """Return, for each row of a sweep, its values in ``columns`` as one text."""
+    names = []
+    for column in columns:
+        values = result.df[column]
+        if column == "state":
+            names.append(state_labels(values))
+        elif column == "subset":
+            labels = {unit_labels_of(item) for item in result.results}
+            unit_labels = labels.pop() if len(labels) == 1 else None
+            names.append([fmt_units(units, unit_labels) for units in values])
+        else:
+            names.append([str(value) for value in values])
+    return [" | ".join(row) for row in zip(*names, strict=True)] or [""] * len(result.df)
 
 
 def plot_sweep(
@@ -869,7 +687,7 @@ def plot_sweep(
     y: str | None = None,
     x: str | None = None,
     color: str | None = None,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot one column of a sweep's table against what differs between its rows.
@@ -882,7 +700,14 @@ def plot_sweep(
     - Three or four: bars, in a different color for each value of the first. The others
       are combined in the labels of the horizontal axis.
 
-    Where there would be more than 32 bars of one color, a line is drawn instead.
+    Everything that differs is shown in one of these ways, so a bar never stands for
+    several combinations. A combination that was given more than once is drawn once. If
+    its values differ, because a function with a random result was used, their mean is
+    drawn.
+
+    If the substrates are labeled with the values of a parameter, these are the
+    horizontal axis, and lines are drawn instead of bars. Lines are also drawn where
+    there would be more than 32 bars of one color.
 
     Parameters
     ----------
@@ -896,11 +721,12 @@ def plot_sweep(
         none of them, the first column of numbers is used.
     x : str, optional
         The column on the horizontal axis. For a heatmap, choose one of the two columns
-        that vary; the default is the second. For bars, rows with the same value are
-        drawn at the same place, one over the other, unless ``color`` separates them.
+        that vary; the default is the second. For bars, the other columns that vary then
+        determine the color. If ``x`` is one of the results, such as ``"big_phi"``,
+        there is a point for each row.
     color : str, optional
-        The column that determines the color of the bars. If it is given, bars are drawn
-        instead of a heatmap.
+        The column that determines the color of the bars, lines or points. If it is
+        given, no heatmap is drawn.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -918,137 +744,100 @@ def plot_sweep(
         table has no column of numbers.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
     df = result.df
     if not len(df):
-        _empty_annotation(figure, "Sweep result is empty", theme)
-        _apply_base_layout(figure, theme, title="Sweep result")
-        return figure
+        return finish(figure, theme, "Sweep", empty="The sweep has no results")
+    ((quantity, values),) = _columns_to_plot(df, y, "plot_sweep", _SWEEP_AXES).items()
+    _check_columns(df, [c for c in (x, color) if c is not None], "plot_sweep")
 
-    y_col = _select_numeric_column(
-        df, y, exclude=frozenset(_SWEEP_AXES), caller="plot_sweep"
+    axes = [axis for axis in _SWEEP_AXES if axis in df.columns]
+    varying = [axis for axis in axes if df[axis].nunique(dropna=False) > 1]
+    has_parameter = "substrate" in varying and _substrates_are_values(result)
+    if x is None and has_parameter and color != "substrate":
+        x = "substrate"
+    points = x is not None and x not in _SWEEP_AXES
+    # Every column that varies goes to the horizontal axis or to the color.
+    rest = [axis for axis in varying if axis not in (x, color)]
+    split = [] if color is None else [color]
+    if x is not None:
+        across, split = [x], split if points else split + rest
+    elif split or len(rest) < 2:
+        across = rest or axes[-1:]
+    else:
+        across, split = rest[1:], rest[:1]
+    numeric = points or (has_parameter and across == ["substrate"])
+
+    table = pd.DataFrame(
+        {
+            "color": _row_names(result, split),
+            "x": df[across[0]].to_numpy(dtype=float)
+            if numeric
+            else _row_names(result, across),
+            "row": _row_names(result, varying or axes[-1:]),
+            "y": values,
+        }
     )
-    present_axes = [a for a in _SWEEP_AXES if a in df.columns]
-    varying = [a for a in present_axes if df[a].nunique(dropna=False) > 1]
-    for opt_name, opt_val in (("x", x), ("color", color)):
-        if opt_val is not None and opt_val not in df.columns:
-            available = ", ".join(map(str, df.columns))
-            raise ValueError(
-                f"plot_sweep: unknown {opt_name} column {opt_val!r}; "
-                f"available columns: {available}"
-            )
+    groups = list(dict.fromkeys(table["color"]))
+    if not points:
+        # Rows with the same names repeat one combination.
+        table = (
+            table.groupby(["color", "x", "row"], sort=False)["y"].mean().reset_index()
+        )
+    if numeric:
+        table = table.sort_values("x", kind="stable")
 
-    y_label = _LANDSCAPE_Y_LABELS.get(y_col, y_col)
-
-    # 2-axis heatmap when two axes vary and the caller did not force a color split.
-    if len(varying) == 2 and color is None:
-        x_axis = x if x is not None else varying[1]
-        y_axis = varying[0] if x_axis == varying[1] else varying[1]
-        x_vals = list(dict.fromkeys(df[x_axis]))
-        y_vals = list(dict.fromkeys(df[y_axis]))
-        x_idx = {v: i for i, v in enumerate(x_vals)}
-        y_idx = {v: i for i, v in enumerate(y_vals)}
-        grid = np.full((len(y_vals), len(x_vals)), np.nan, dtype=float)
-        for row_x, row_y, val in zip(df[x_axis], df[y_axis], df[y_col], strict=True):
-            grid[y_idx[row_y], x_idx[row_x]] = float(val) if val is not None else np.nan
-        x_labels = [_format_cell(v) for v in x_vals]
-        y_labels = [_format_cell(v) for v in y_vals]
+    system_phi = system_phi_of(df)
+    label = quantity_label(quantity, system_phi)
+    title = f"Sweep: {label}"
+    if result.skipped:
+        title += f" ({len(result.skipped)} unreachable, not shown)"
+    x_title = quantity_label(across[0], system_phi) if points else " × ".join(across)
+    figure.update_xaxes(title_text=x_title, **({} if numeric else NAMES))
+    if color is None and len(varying) == 2 and {*across, *split} == {*varying}:
+        # Not ``unstack(sort=False)``, which puts values into the wrong cells.
+        grid = table.pivot(index="color", columns="x", values="y")
+        grid = grid.loc[groups, list(dict.fromkeys(table["x"]))]
         figure.add_trace(
             go.Heatmap(
                 z=grid,
-                x=x_labels,
-                y=y_labels,
+                x=grid.columns,
+                y=grid.index,
                 colorscale=theme.colorscale,
-                colorbar={"title": y_label},
+                colorbar={"title": label},
                 hovertemplate=(
-                    f"{y_axis}: %{{y}}<br>{x_axis}: %{{x}}<br>"
-                    f"{y_label} = %{{z:.4g}}<extra></extra>"
+                    f"%{{y}} | %{{x}}<br>{label} = %{{z:.4g}}<extra></extra>"
                 ),
             )
         )
-        figure.update_xaxes(title_text=x_axis)
-        figure.update_yaxes(title_text=y_axis, autorange="reversed")
-        _apply_base_layout(
-            figure, theme, title=f"Sweep: {y_label} by {y_axis} × {x_axis}"
-        )
-        return figure
+        figure.update_yaxes(title_text=split[0], autorange="reversed", **NAMES)
+        return finish(figure, theme, title)
 
-    # 1-D or grouped bar/line plot.
-    if x is not None:
-        x_cols = [x]
-    elif len(varying) <= 1:
-        x_cols = varying or (present_axes[-1:] if present_axes else [])
-    else:
-        group_col = color if color is not None else varying[0]
-        x_cols = [a for a in varying if a != group_col]
-        if color is None:
-            color = group_col
-
-    def _x_label_row(sub_df: Any) -> list[str]:
-        if not x_cols:
-            return [str(i) for i in range(len(sub_df))]
-        if len(x_cols) == 1:
-            return [_format_cell(v) for v in sub_df[x_cols[0]]]
-        return [
-            " | ".join(_format_cell(v) for v in tup)
-            for tup in zip(*(sub_df[c] for c in x_cols), strict=True)
-        ]
-
-    palette = [theme.effect_color, theme.cause_color, "#2f6fdb", "#e6b422", "#d85a46"]
-    if color is not None:
-        groups = list(dict.fromkeys(df[color]))
-        for k, grp in enumerate(groups):
-            sub = df[df[color] == grp]
-            xs = _x_label_row(sub)
-            ys = sub[y_col].to_numpy(dtype=float)
-            c = palette[k % len(palette)]
-            if len(xs) > 32:
-                figure.add_trace(
-                    go.Scatter(
-                        x=xs,
-                        y=ys,
-                        mode="lines+markers",
-                        name=_format_cell(grp),
-                        line={"color": c},
-                    )
-                )
-            else:
-                figure.add_trace(
-                    go.Bar(
-                        x=xs,
-                        y=ys,
-                        name=_format_cell(grp),
-                        marker={"color": c},
-                    )
-                )
-        figure.update_layout(barmode="group")
-    else:
-        xs = _x_label_row(df)
-        ys = df[y_col].to_numpy(dtype=float)
-        if len(xs) > 32:
-            figure.add_trace(
-                go.Scatter(
-                    x=xs,
-                    y=ys,
-                    mode="lines+markers",
-                    line={"color": theme.effect_color, "width": theme.edge_width},
-                    showlegend=False,
-                )
-            )
+    for name, tint in zip(groups, series_colors(theme, len(groups)), strict=True):
+        rows = table[table["color"] == name]
+        x_line = f"{x_title} = %{{x:.4g}}<br>" if points else ""
+        options = {
+            "x": rows["x"],
+            "y": rows["y"],
+            "name": name,
+            "showlegend": bool(split),
+            "hovertext": rows["row"],
+            "hovertemplate": (
+                f"%{{hovertext}}<br>{x_line}{label} = %{{y:.4g}}<extra></extra>"
+            ),
+        }
+        if points:
+            trace = line(color=tint, theme=theme, mode="markers", **options)
+        elif numeric or len(rows) > 32:
+            trace = line(color=tint, theme=theme, **options)
         else:
-            figure.add_trace(
-                go.Bar(
-                    x=xs,
-                    y=ys,
-                    marker={"color": theme.effect_color},
-                    showlegend=False,
-                )
-            )
-
-    figure.update_xaxes(title_text=" × ".join(x_cols) if x_cols else "cell")
-    figure.update_yaxes(title_text=y_label)
-    _apply_base_layout(figure, theme, title=f"Sweep: {y_label} ({len(df)} cells)")
-    return figure
+            trace = go.Bar(marker={"color": tint}, **options)
+        figure.add_trace(trace)
+    figure.update_layout(legend_title_text=" × ".join(split))
+    figure.update_yaxes(title_text=label)
+    show_zero(figure)
+    return finish(figure, theme, title)
 
 
 # ---------------------------------------------------------------------------
@@ -1056,20 +845,28 @@ def plot_sweep(
 # ---------------------------------------------------------------------------
 
 
+def _stepped_colorscale(theme: Theme, n: int) -> list[tuple[float, str]]:
+    """Return a color scale with ``n`` equal steps instead of a gradient."""
+    positions = [k / (n - 1) for k in range(n)]
+    colors = require_plotly_colors().sample_colorscale(theme.colorscale, positions)
+    return [(end / n, color) for k, color in enumerate(colors) for end in (k, k + 1)]
+
+
 def plot_trajectory(
     trajectory: Any,
     *,
     y: str | Sequence[str] | None = None,
     show_states: bool = True,
-    theme: Theme = DEFAULT_THEME,
+    unit_labels: Sequence[str] | None = None,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the results for a sequence of states against time.
 
     Each line shows one column of the table, by default φₛ if it was computed. Red
     crosses at 0 mark the time steps that were not analyzed because their state cannot be
-    reached. A second panel shows the state of each unit at each time step, by color.
-    There the units are called ``u0``, ``u1`` and so on.
+    reached. A second panel shows the state of each unit at each time step, by color,
+    with the first unit at the top.
 
     Parameters
     ----------
@@ -1080,11 +877,14 @@ def plot_trajectory(
         :func:`plot_sweep`.
     show_states : bool, optional
         Whether to add the second panel. Default True.
+    unit_labels : Sequence[str], optional
+        Labels of all units of the substrate, for the second panel. By default they are
+        taken from the results. If these have none, the units are numbered.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        A figure to add the plot to. By default, or with ``show_states``, a new one is
-        made.
+        A figure to add the plot to. By default, a new one is made. This needs
+        ``show_states=False``.
 
     Returns
     -------
@@ -1094,146 +894,80 @@ def plot_trajectory(
     Raises
     ------
     ValueError
-        If ``y`` is empty or contains something that is not a column, or if it is omitted
-        and the table has no column of numbers.
+        If ``y`` is empty or contains something that is not a column, if it is omitted
+        and the table has no column of numbers, or if ``fig`` is given although there are
+        two panels.
     """
     go = require_plotly()
+    theme = theme or DEFAULT_THEME
     df = trajectory.df
-    has_states = show_states and bool(trajectory.states)
-
-    figure: Any
-    if has_states:
-        subplots = require_plotly_subplots()
-        figure = subplots.make_subplots(
-            rows=2,
-            cols=1,
-            shared_xaxes=True,
-            vertical_spacing=0.08,
-            row_heights=[0.68, 0.32],
-        )
-    else:
-        figure = go.Figure() if fig is None else fig
-
+    states = np.asarray(trajectory.states, dtype=int)
+    has_states = show_states and len(states) > 0
+    figure, places = panels(
+        fig,
+        rows=2 if has_states else 1,
+        shared_xaxes=True,
+        vertical_spacing=0.08,
+        row_heights=[0.68, 0.32],
+    )
     if not len(df):
-        _empty_annotation(figure, "Trajectory is empty", theme)
-        _apply_base_layout(figure, theme, title="Trajectory analysis")
-        return figure
-
-    exclude = frozenset({"time", "formalism", "subset", "state", "reachable"})
-    if y is None:
-        columns = [
-            _select_numeric_column(df, None, exclude=exclude, caller="plot_trajectory")
-        ]
-    elif isinstance(y, str):
-        columns = [
-            _select_numeric_column(df, y, exclude=exclude, caller="plot_trajectory")
-        ]
-    else:
-        columns = [
-            _select_numeric_column(df, col, exclude=exclude, caller="plot_trajectory")
-            for col in y
-        ]
-        if not columns:
-            raise ValueError("plot_trajectory requires at least one column name in y")
+        return finish(figure, theme, "Trajectory", empty="There are no time steps")
+    columns = _columns_to_plot(
+        df, y, "plot_trajectory", ("time", "formalism", "subset", "state", "reachable")
+    )
 
     times = df["time"].to_numpy(dtype=int)
-    reachable = (
-        df["reachable"].to_numpy(dtype=bool)
-        if "reachable" in df.columns
-        else np.ones(len(df), dtype=bool)
-    )
-    row_kw: dict[str, Any] = {"row": 1, "col": 1} if has_states else {}
-    palette = [theme.effect_color, theme.cause_color, "#2f6fdb", "#e6b422"]
-
-    for k, col in enumerate(columns):
-        vals = df[col].to_numpy(dtype=float)
-        color = palette[k % len(palette)]
-        figure.add_trace(
-            go.Scatter(
-                x=times,
-                y=vals,
-                mode="lines+markers" if len(times) <= 100 else "lines",
-                name=_LANDSCAPE_Y_LABELS.get(col, col),
-                line={"color": color, "width": theme.edge_width},
-                marker={"size": 5, "color": color},
-            ),
-            **row_kw,
-        )
-
-    if (~reachable).any():
-        u_times = times[~reachable]
-        figure.add_trace(
-            go.Scatter(
-                x=u_times,
-                y=np.zeros(len(u_times)),
-                mode="markers",
-                name="unreachable",
-                marker={"symbol": "x", "size": 8, "color": "#d85a46"},
-                hovertemplate="t = %{x}<br>unreachable<extra></extra>",
-            ),
-            **row_kw,
-        )
+    names = [quantity_label(column, system_phi_of(df)) for column in columns]
+    colors = series_colors(theme, len(columns))
+    mode = "lines+markers" if len(times) <= 100 else "lines"
+    for values, name, color in zip(columns.values(), names, colors, strict=True):
+        figure.add_trace(line(times, values, name, color, theme, mode=mode), **places[0])
+    if "reachable" in df.columns:
+        skipped = times[~df["reachable"].to_numpy(dtype=bool)]
+        if len(skipped):
+            figure.add_trace(marks(skipped, 0, "unreachable", theme), **places[0])
 
     if has_states:
-        state_arr = np.asarray(trajectory.states, dtype=int).T  # (units, timesteps)
-        n_units = state_arr.shape[0]
-        unit_labels = [f"u{i}" for i in range(n_units)]
+        labels = unit_labels
+        if labels is None:
+            found = map(unit_labels_of, trajectory.unique_results.values())
+            labels = next((names for names in found if names is not None), None)
+        labels = range(states.shape[1]) if labels is None else labels
+        n_states = max(int(states.max()) + 1, 2)
         figure.add_trace(
             go.Heatmap(
-                z=state_arr,
+                z=states.T,
                 x=times,
-                y=unit_labels,
-                colorscale=theme.colorscale,
-                showscale=False,
+                y=[str(label) for label in labels],
+                # The same state has the same color in every trajectory.
+                zmin=-0.5,
+                zmax=n_states - 0.5,
+                colorscale=_stepped_colorscale(theme, n_states),
+                colorbar={
+                    "title": "state",
+                    "tickvals": list(range(n_states)),
+                    "len": 0.32,
+                    "y": 0.16,
+                },
                 hovertemplate="t = %{x}<br>%{y} = %{z}<extra></extra>",
             ),
-            row=2,
-            col=1,
+            **places[1],
         )
-        figure.update_yaxes(title_text="unit", row=2, col=1)
-        figure.update_xaxes(title_text="time", row=2, col=1)
-        figure.update_yaxes(
-            title_text=(
-                _LANDSCAPE_Y_LABELS.get(columns[0], columns[0])
-                if len(columns) == 1
-                else "value"
-            ),
-            row=1,
-            col=1,
-        )
-    else:
-        figure.update_xaxes(title_text="time")
-        figure.update_yaxes(
-            title_text=(
-                _LANDSCAPE_Y_LABELS.get(columns[0], columns[0])
-                if len(columns) == 1
-                else "value"
-            )
-        )
-
-    _apply_base_layout(
-        figure,
-        theme,
-        title=(
-            f"Trajectory analysis ({len(times)} steps, "
-            f"{len(trajectory.unique_results)} distinct states)"
-        ),
+        figure.update_yaxes(title_text="unit", autorange="reversed", **places[1])
+        figure.update_yaxes(**NAMES, **places[1])
+    figure.update_xaxes(title_text="time", **places[-1])
+    if len(times) <= 20:
+        figure.update_xaxes(dtick=1)
+    y_title = names[0] if len(names) == 1 else "value"
+    figure.update_yaxes(title_text=y_title, **places[0])
+    show_zero(figure, **places[0])
+    title = (
+        f"Trajectory: {count(len(times), 'time step')}, "
+        f"{count(len(set(trajectory.states)), 'distinct state')}"
     )
-    return figure
-
-
-def _unit_decomposition_label(units: Any, unit_indices: tuple[int, ...]) -> str:
-    """Label a system with the micro units and the update grain of each of its units."""
-    if not units:
-        return str(unit_indices)
-    parts = [
-        "{"
-        + ",".join(map(str, u.micro_constituents))
-        + "}"
-        + (f"@τ={u.micro_grain}" if getattr(u, "micro_grain", 1) > 1 else "")
-        for u in units
-    ]
-    return " ".join(parts)
+    if trajectory.skipped:
+        title += f" ({len(trajectory.skipped)} unreachable)"
+    return finish(figure, theme, title)
 
 
 # ---------------------------------------------------------------------------
@@ -1241,25 +975,56 @@ def _unit_decomposition_label(units: Any, unit_indices: tuple[int, ...]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _macro_unit_label(unit: Any, unit_labels: Any) -> str:
+    """Write a unit of a macro system, such as ``"AB (0001, 2 steps)"``.
+
+    What sets it apart from other units with the same constituents is in the
+    parentheses: the mapping, the update grain if it isn't 1, and the background units
+    apportioned to it. A micro unit is its label alone.
+    """
+    if all(isinstance(part, int) for part in unit.constituents):
+        text = fmt_units(unit.constituents, unit_labels)
+    else:
+        parts = [
+            str(unit_labels.index2label(part))
+            if isinstance(part, int)
+            else _macro_unit_label(part, unit_labels)
+            for part in unit.constituents
+        ]
+        text = f"[{' + '.join(parts)}]"
+    details = []
+    if unit.mapping != (0, 1):
+        details.append("".join(map(str, unit.mapping)))
+    if unit.update_grain > 1:
+        details.append(f"{unit.update_grain} steps")
+    if unit.background_apportionment:
+        background = fmt_units(unit.background_apportionment, unit_labels)
+        details.append(f"background {background}")
+    return f"{text} ({', '.join(details)})" if details else text
+
+
 def plot_complexes(
     result: Any,
     *,
     show_candidates: bool = True,
     max_candidates: int = 25,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the complexes that a search found, and the candidates that are not complexes.
 
     Each row is a candidate system. A green bar shows the φₛ of a complex, and a gray bar
-    the φₛ of a candidate that is not a complex. An open diamond shows an upper bound on
-    φₛ, for a candidate whose φₛ was not computed because the bound is below the φₛ of an
-    overlapping complex.
+    the φₛ of a candidate that is not a complex. A yellow bar is a candidate that would
+    be a complex if it didn't tie with another in both φₛ and Φ. An open diamond shows an
+    upper bound on φₛ, for a candidate whose φₛ was not computed because the bound is
+    below the φₛ of an overlapping complex.
 
-    A row is labeled with the micro units that each unit of the system consists of, by
-    index: ``{0,1} {2}`` is a system of two units, one that consists of the micro units
-    0 and 1 and one that is the micro unit 2. ``@τ=2`` after a unit means that its update
-    grain is two micro updates.
+    A row is labeled with the units of the system. ``AB (0001) | C`` is a system of two
+    units, one that consists of the micro units A and B, and one that is the micro unit
+    C. The digits are the mapping of the first unit: its state for each state of A and B
+    (see :class:`~pyphi.macro.MacroUnit`). ``2 steps`` means that the update grain of a
+    unit is two updates of its constituents. Long labels are shortened. Hovering over the
+    row shows them in full.
 
     Parameters
     ----------
@@ -1267,12 +1032,11 @@ def plot_complexes(
         The result of :func:`pyphi.macro.complexes`, or of :func:`pyphi.analyze` with
         ``grains``.
     show_candidates : bool, optional
-        Whether to show the candidates that are not complexes. Default True. Those whose
-        units consist of the same micro units as the units of a complex are left out,
-        even if their update grain is different.
+        Whether to show the candidates that are not complexes. Default True.
     max_candidates : int, optional
         The largest number of rows. Default 25. All complexes are shown, even if there
-        are more, and then the candidates with the highest values.
+        are more, and then the candidates with the highest values. The title says how
+        many are not shown.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -1284,135 +1048,84 @@ def plot_complexes(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-
-    accepted_keys = {
-        (c.unit_indices, tuple(u.micro_constituents for u in (c.macro_units or ())))
-        for c in result.complexes
-    }
-
-    rows: list[dict[str, Any]] = []
-    for c in result.complexes:
-        label = _unit_decomposition_label(c.macro_units, c.unit_indices)
-        rows.append(
-            {
-                "label": label,
-                "value": float(c.phi),
-                "kind": "complex",
-                "hover": (
-                    f"<b>Complex {label}</b><br>units: {c.unit_indices}"
-                    f"<br>φₛ = {float(c.phi):.4g}"
-                    f"<br>excluded rivals: {len(c.excluded)}"
-                ),
-            }
-        )
-
-    if show_candidates and result.records:
-        candidates: list[dict[str, Any]] = []
-        for rec in result.records:
-            sys_units = getattr(rec.system, "macro_units", ())
-            indices = tuple(sorted({i for u in sys_units for i in u.micro_constituents}))
-            key = (indices, tuple(u.micro_constituents for u in sys_units))
-            if key in accepted_keys:
-                continue
-            label = _unit_decomposition_label(sys_units, indices)
-            if rec.gated:
-                ceil = rec.ii_ceiling
-                if ceil is None or not math.isfinite(ceil):
-                    continue
-                candidates.append(
-                    {
-                        "label": f"{label} [gated]",
-                        "value": float(ceil),
-                        "kind": "gated",
-                        "hover": (
-                            f"<b>{label}</b> (gated)<br>"
-                            f"certified ceiling ≤ {float(ceil):.4g}"
-                        ),
-                    }
-                )
-            elif rec.phi is not None:
-                val = float(rec.phi)
-                candidates.append(
-                    {
-                        "label": label,
-                        "value": val,
-                        "kind": "candidate",
-                        "hover": (
-                            f"<b>{label}</b> (excluded candidate)<br>"
-                            f"nodes: {indices}<br>φₛ = {val:.4g}"
-                        ),
-                    }
-                )
-        # Keep the highest-value candidates within the display cap.
-        candidates.sort(key=lambda r: r["value"], reverse=True)
-        budget = max(0, max_candidates - len(rows))
-        rows.extend(candidates[:budget])
-
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    complexes = {frozenset(complex_.macro_units) for complex_ in result.complexes}
+    tied = {frozenset(system.macro_units) for ties in result.ties for system in ties}
+    rows = []
+    for record in result.records:
+        units = frozenset(record.system.macro_units)
+        value = record.ii_ceiling if record.gated else record.phi
+        if units in complexes:
+            kind = "complex"
+        elif record.gated:
+            kind = "upper bound"
+        else:
+            kind = "tied" if units in tied else "not a complex"
+        if value is not None and (show_candidates or kind == "complex"):
+            rows.append((kind == "complex", value, kind, record.system))
+    rows.sort(key=lambda row: row[:2], reverse=True)
+    rows = rows[: max(max_candidates, len(complexes))]
+    title = f"{count(len(complexes), 'complex', 'complexes')} among "
+    title += count(len(result.records), "candidate system")
+    if len(rows) < len(result.records):
+        title += f" ({len(result.records) - len(rows):,} not shown)"
     if not rows:
-        _empty_annotation(figure, "No complexes or positive candidates found", theme)
-        _apply_base_layout(figure, theme, title="Complexes search (0 complexes)")
-        return figure
+        return finish(figure, theme, title, empty="No complexes were found")
 
-    # Order bottom-to-top for horizontal bars (largest at top).
-    rows.sort(key=lambda r: (r["kind"] == "complex", r["value"]))
-    # Ensure unique y labels if two grains share identical text.
-    seen_counts: dict[str, int] = {}
-    for row in rows:
-        base = row["label"]
-        cnt = seen_counts.get(base, 0)
-        seen_counts[base] = cnt + 1
-        if cnt:
-            row["label"] = f"{base} (#{cnt + 1})"
-
-    for kind, name, color in (
-        ("complex", "accepted complex", theme.effect_color),
-        ("candidate", "excluded candidate", "#b0b0b0"),
-    ):
-        subset = [r for r in rows if r["kind"] == kind]
-        if subset:
-            figure.add_trace(
-                go.Bar(
-                    y=[r["label"] for r in subset],
-                    x=[r["value"] for r in subset],
-                    orientation="h",
-                    name=name,
-                    marker={"color": color},
-                    hovertext=[r["hover"] for r in subset],
-                    hoverinfo="text",
-                )
-            )
-
-    gated_rows = [r for r in rows if r["kind"] == "gated"]
-    if gated_rows:
-        figure.add_trace(
-            go.Scatter(
-                y=[r["label"] for r in gated_rows],
-                x=[r["value"] for r in gated_rows],
-                mode="markers",
-                name="gated (certified ceiling)",
-                marker={
-                    "symbol": "diamond-open",
-                    "size": 10,
-                    "color": theme.cause_color,
-                    "line": {"width": 2, "color": theme.cause_color},
-                },
-                hovertext=[r["hover"] for r in gated_rows],
-                hoverinfo="text",
-            )
+    labels = [
+        " | ".join(
+            _macro_unit_label(unit, system.micro_substrate.unit_labels)
+            for unit in system.macro_units
         )
-
-    figure.update_xaxes(title_text="φₛ (or certified ceiling)")
-    figure.update_yaxes(categoryorder="array", categoryarray=[r["label"] for r in rows])
-    _apply_base_layout(
-        figure,
-        theme,
-        title=(
-            f"Complexes ({len(result.complexes)} accepted, "
-            f"{len(result.records)} candidates)"
-        ),
+        for *_, system in rows
+    ]
+    for name, color in (
+        ("complex", theme.effect_color),
+        ("tied", theme.highlight_color),
+        ("not a complex", theme.neutral_color),
+        ("upper bound", theme.cause_color),
+    ):
+        # Two rows can have the same shortened label, so their positions are numbers.
+        positions = [i for i, row in enumerate(rows) if row[2] == name]
+        if not positions:
+            continue
+        options = {
+            "x": [rows[i][1] for i in positions],
+            "y": positions,
+            "hovertext": [labels[i] for i in positions],
+        }
+        if name == "upper bound":
+            trace = go.Scatter(
+                name="upper bound (φ<sub>s</sub> not computed)",
+                mode="markers",
+                marker={"symbol": "diamond-open", "size": 9, "color": color},
+                hovertemplate="%{hovertext}<br>φ<sub>s</sub> ≤ %{x:.4g}<extra></extra>",
+                **options,
+            )
+        else:
+            trace = go.Bar(
+                name=name,
+                orientation="h",
+                marker={"color": color},
+                texttemplate="%{x:.3~g}",
+                textposition="outside",
+                textangle=0,
+                cliponaxis=False,
+                hovertemplate="%{hovertext}<br>φ<sub>s</sub> = %{x:.4g}<extra></extra>",
+                **options,
+            )
+        figure.add_trace(trace)
+    figure.update_xaxes(title_text="φ<sub>s</sub>")
+    figure.update_yaxes(
+        tickvals=list(range(len(rows))),
+        ticktext=[x if len(x) <= 40 else f"{x[:39]}…" for x in labels],
+        autorange="reversed",
+        showgrid=False,
+        zeroline=False,
     )
-    return figure
+    figure.update_layout(height=max(300, 130 + 20 * len(rows)))
+    return finish(figure, theme, title)
 
 
 # ---------------------------------------------------------------------------

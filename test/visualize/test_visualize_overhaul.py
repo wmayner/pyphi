@@ -403,208 +403,21 @@ def test_substrate_plot_vectorized_matches_state_by_state():
 @pytest.fixture(scope="module")
 def workflow_results():
     """Shared lightweight 2.0 workflow results on a 3-unit substrate."""
-    from pyphi.substrate_generator import ising
-
-    weights = np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]])
-    state = (1, 0, 0)
     with IIT_4_CONFIG, pyphi.config.override(parallel=False, progress_bars=False):
         sub = examples.iit4_2023_fig1a_substrate()
-        axis_1d = pyphi.weight_axis(
-            [ising.probability] * 3, weights, (0, 1), temperature=0.25
-        )
-        section = pyphi.landscape_section(axis_1d, state, np.linspace(0.2, 1.0, 7))
-        opt = pyphi.optimize(
-            pyphi.weight_axes(
-                [ising.probability] * 3, weights, [(0, 1)], temperature=0.25
-            ),
-            state,
-            [(0.1, 1.2)],
-            seed=7,
-            popsize=3,
-            maxiter=2,
-        )
-        traj = sub.simulate(state, timesteps=80, seed=11)
-        sub_post = pyphi.estimate_substrate(traj, regime="observational")
-        phi_post = pyphi.phi_posterior(sub_post, state, n_samples=10, seed=5)
-        sweep_1d = pyphi.sweep(sub, states=[(1, 0, 0), (0, 1, 0), (0, 0, 1)])
-        sweep_2d = pyphi.sweep(
-            sub, states=[(1, 0, 0), (0, 1, 0)], subsets=[(0, 1), (0, 1, 2)]
-        )
-        sweep_3d = pyphi.sweep(
-            {"a": sub, "b": examples.basic_substrate()},
-            states=[(1, 0, 0), (0, 0, 1)],
-            subsets=[(0, 1), (0, 1, 2)],
-        )
-        traj_analysis = pyphi.analyze_trajectory(sub, traj[:15], compute="sia")
-        complexes_res = pyphi.analyze(sub, state, grains=True)
         a = pyphi.analyze(sub, (1, 0, 0))
         b = pyphi.analyze(sub, (0, 1, 1))
         diff = a.diff(b)
         same_diff = a.diff(a)
     return {
-        "section": section,
-        "opt": opt,
-        "sub_post": sub_post,
-        "phi_post": phi_post,
-        "sweep_1d": sweep_1d,
-        "sweep_2d": sweep_2d,
-        "sweep_3d": sweep_3d,
-        "traj": traj_analysis,
-        "complexes": complexes_res,
         "diff": diff,
         "same_diff": same_diff,
     }
 
 
-def test_landscape_plot_and_margins(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-    section = workflow_results["section"]
-
-    fig = section.plot()
-    assert isinstance(fig, go.Figure)
-    assert len(fig.data) >= 1
-
-    fig_multi = section.plot(y=("phi", "signed_phi"), show_margins=True)
-    assert isinstance(fig_multi, go.Figure)
-    assert len(fig_multi.data) >= 2
-
-    with pytest.raises(ValueError, match="unknown column"):
-        section.plot(y="nonexistent")
-
-    # Empty section renders cleanly with annotation.
-    empty = dataclasses.replace(section, df=section.df.iloc[:0], sias=[], skipped=[0.5])
-    fig_empty = empty.plot()
-    assert isinstance(fig_empty, go.Figure)
-    assert fig_empty.layout.annotations
-
-
-def test_optimization_plot(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-    opt = workflow_results["opt"]
-
-    fig = opt.plot()
-    assert isinstance(fig, go.Figure)
-    assert len(fig.data) >= 2  # evaluations + best so far + best star
-
-    fig_compact = opt.plot(show_population=False)
-    assert isinstance(fig_compact, go.Figure)
-    assert len(fig_compact.data) == 2
-
-    empty = dataclasses.replace(opt, trajectory=opt.trajectory.iloc[:0])
-    assert isinstance(empty.plot(), go.Figure)
-
-
-def test_probability_heatmap_encodes_binary_edges_as_numbers():
-    from pyphi.visualize import plot_edge_probability
-
-    fig = plot_edge_probability([[False, True], [True, False]])
-    values = np.asarray(fig.data[0].z)
-    assert values.dtype.kind == "f"
-    np.testing.assert_array_equal(values, [[0, 1], [1, 0]])
-
-
-def test_phi_posterior_coverage_and_substrate_posterior_plots(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-    sub_post = workflow_results["sub_post"]
-    phi_post = workflow_results["phi_post"]
-
-    fig_cov = sub_post.coverage.plot()
-    assert isinstance(fig_cov, go.Figure)
-    assert isinstance(fig_cov.data[0], go.Bar)
-
-    fig_sub_cov = sub_post.plot(kind="coverage")
-    assert isinstance(fig_sub_cov, go.Figure)
-
-    fig_edge = sub_post.plot(
-        kind="edge_probability", n_samples=10, seed=1, threshold=0.2
-    )
-    assert isinstance(fig_edge, go.Figure)
-    assert isinstance(fig_edge.data[0], go.Heatmap)
-
-    with pytest.raises(ValueError, match="unknown kind"):
-        sub_post.plot(kind="bogus")
-
-    fig_post = phi_post.plot(threshold=0.05)
-    assert isinstance(fig_post, go.Figure)
-    assert len(fig_post.data) >= 1
-
-    # Single-panel without complexes.
-    fig_single = phi_post.plot(show_complexes=False)
-    assert isinstance(fig_single, go.Figure)
-
-    with pytest.raises(ValueError, match="threshold"):
-        phi_post.plot(threshold=-0.1)
-
-    # All-unreachable posterior renders cleanly.
-    all_nan = dataclasses.replace(
-        phi_post,
-        samples=np.full_like(phi_post.samples, np.nan),
-        complex_samples=(),
-        screened=True,
-    )
-    fig_nan = all_nan.plot()
-    assert isinstance(fig_nan, go.Figure)
-    assert fig_nan.layout.annotations
-
-    # Large coverage (> 64 states) uses line plot branch.
-    from pyphi.estimate import CoverageReport
-
-    large_cov = CoverageReport(counts=np.arange(128, dtype=np.int64), n_units=7)
-    fig_large = large_cov.plot()
-    assert isinstance(fig_large.data[0], go.Scatter)
-
-
-def test_sweep_plot_1d_2d_3d_and_empty(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-
-    fig1 = workflow_results["sweep_1d"].plot()
-    assert isinstance(fig1, go.Figure)
-    assert isinstance(fig1.data[0], go.Bar)
-
-    fig2 = workflow_results["sweep_2d"].plot()
-    assert isinstance(fig2, go.Figure)
-    assert isinstance(fig2.data[0], go.Heatmap)
-
-    fig3 = workflow_results["sweep_3d"].plot()
-    assert isinstance(fig3, go.Figure)
-    assert len(fig3.data) == 2  # grouped by substrate
-
-    with pytest.raises(ValueError, match="unknown column"):
-        workflow_results["sweep_1d"].plot(y="bogus")
-
-    empty = dataclasses.replace(
-        workflow_results["sweep_1d"],
-        df=workflow_results["sweep_1d"].df.iloc[:0],
-        results=[],
-    )
-    fig_empty = empty.plot()
-    assert isinstance(fig_empty, go.Figure)
-    assert fig_empty.layout.annotations
-
-
-def test_trajectory_plot(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-    traj = workflow_results["traj"]
-
-    fig = traj.plot()
-    assert isinstance(fig, go.Figure)
-    assert any(isinstance(t, go.Heatmap) for t in fig.data)
-
-    fig_no_states = traj.plot(show_states=False)
-    assert isinstance(fig_no_states, go.Figure)
-    assert not any(isinstance(t, go.Heatmap) for t in fig_no_states.data)
-
-
-def test_complexes_diff_and_matching_plots(workflow_results):
+def test_diff_and_matching_plots(workflow_results):
     go = pytest.importorskip("plotly.graph_objects")
     from pyphi.matching.matching import MatchingResult
-
-    fig_c = workflow_results["complexes"].plot()
-    assert isinstance(fig_c, go.Figure)
-    assert len(fig_c.data) >= 1
-
-    fig_c_only = workflow_results["complexes"].plot(show_candidates=False)
-    assert isinstance(fig_c_only, go.Figure)
 
     fig_diff = workflow_results["diff"].plot()
     assert isinstance(fig_diff, go.Figure)
