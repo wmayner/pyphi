@@ -1,4 +1,4 @@
-"""N1 -- paper-reproduction acceptance suite.
+"""Published results, computed again.
 
 This suite reproduces *published* worked examples from the IIT literature with
 expected values taken from the papers themselves (not from PyPhi), wired in as a
@@ -103,7 +103,7 @@ The IIT 4.0 Fig 1A substrate is read directly from the figure and self-validated
 against the published ``phi_s`` values. The Fig 6 (A/B/D/E) and Fig 7 weight
 matrices -- given only graphically in the paper -- were supplied by the authors.
 All three now ship as the ``iit4_2023_fig1a``/``iit4_2023_fig6*``/
-``iit4_2023_fig7`` example substrates, completing the N1 acceptance suite.
+``iit4_2023_fig7`` example substrates.
 """
 
 from __future__ import annotations

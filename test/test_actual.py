@@ -3,6 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
@@ -1820,3 +1821,139 @@ def test_mechanism_on_the_wrong_side_raises(method, direction, unit):
     transition = examples.prevention_transition()
     with pytest.raises(ValueError, match=rf"{unit} is not one of the {direction}"):
         getattr(transition, method)(Direction[direction], (unit,))
+
+
+class TestTransitionUnitLabels:
+    """Transition repertoire/probability/ratio methods coerce unit labels cleanly."""
+
+    @pytest.fixture
+    def transition(self):
+        sub = examples.basic_substrate()
+        s0 = (1, 0, 0)
+        s1 = sub.simulate(s0, 2, seed=0)[1]
+        return pyphi.Transition(sub, s0, s1, (0, 1, 2), (0, 1, 2))
+
+    def test_size_matches_len(self, transition):
+        assert transition.size == len(transition) == 3
+
+    def test_repertoire_methods_accept_labels(self, transition):
+        assert np.allclose(
+            transition.cause_repertoire(("C",), ("A", "B")),
+            transition.cause_repertoire((2,), (0, 1)),
+        )
+        assert np.allclose(
+            transition.effect_repertoire(("A",), ("B", "C")),
+            transition.effect_repertoire((0,), (1, 2)),
+        )
+        assert np.allclose(
+            transition.repertoire(Direction.CAUSE, ("C",), ("A",)),
+            transition.repertoire(Direction.CAUSE, (2,), (0,)),
+        )
+        assert np.allclose(
+            transition.unconstrained_cause_repertoire(("A", "B")),
+            transition.unconstrained_cause_repertoire((0, 1)),
+        )
+        assert np.allclose(
+            transition.unconstrained_effect_repertoire(("B", "C")),
+            transition.unconstrained_effect_repertoire((1, 2)),
+        )
+
+    def test_state_probability_coerces_labels_without_silent_wrong_answer(
+        self, transition
+    ):
+        # Asymmetric repertoire: (1, 0) has p=0.5, (0, 0) has p=0.0.
+        # Labels that were used as indices would give the probability of (0, 0).
+        rep = transition.cause_repertoire((2,), (0, 1))
+        expected = transition.state_probability(Direction.CAUSE, rep, (0, 1))
+        got = transition.state_probability(Direction.CAUSE, rep, ("A", "B"))
+        assert expected == pytest.approx(0.5)
+        assert got == pytest.approx(expected)
+
+    def test_probability_and_ratio_accept_labels(self, transition):
+        assert transition.probability(
+            Direction.CAUSE, ("C",), ("A", "B")
+        ) == pytest.approx(transition.probability(Direction.CAUSE, (2,), (0, 1)))
+        assert transition.unconstrained_probability(
+            Direction.CAUSE, ("A", "B")
+        ) == pytest.approx(transition.unconstrained_probability(Direction.CAUSE, (0, 1)))
+        assert transition.cause_ratio(("C",), ("A", "B")) == pytest.approx(
+            transition.cause_ratio((2,), (0, 1))
+        )
+        assert transition.effect_ratio(("A",), ("B", "C")) == pytest.approx(
+            transition.effect_ratio((0,), (1, 2))
+        )
+
+    @pytest.mark.parametrize("index", [-1, 99])
+    @pytest.mark.parametrize("as_units", [tuple, list])
+    def test_state_probability_rejects_invalid_units(self, transition, index, as_units):
+        rep = transition.cause_repertoire((2,), (0, 1))
+        with pytest.raises(ValueError, match="out of range"):
+            transition.state_probability(Direction.CAUSE, rep, as_units([index]))
+
+
+class TestAccountLookup:
+    """Links by mechanism in an account, and the labels of a link."""
+
+    @pytest.fixture
+    def accounts(self):
+        sub = examples.basic_substrate()
+        s0 = (1, 0, 0)
+        s1 = sub.simulate(s0, 2, seed=0)[1]
+        t = pyphi.Transition(sub, s0, s1, (0, 1, 2), (0, 1, 2))
+        acc = actual.account(t)
+        cause_acc = actual.account(t, Direction.CAUSE)
+        effect_acc = actual.account(t, Direction.EFFECT)
+        return acc, cause_acc, effect_acc
+
+    def test_directed_account_mechanism_lookup(self, accounts):
+        _, cause_acc, _ = accounts
+        assert len(cause_acc) >= 2
+        link_c = cause_acc["C"]
+        assert link_c == cause_acc[(2,)]
+        assert link_c == cause_acc[("C",)]
+        assert cause_acc.get("C") == link_c
+        assert cause_acc.get(("A", "B", "C")) is None
+        assert cause_acc.get("Z", "missing") == "missing"
+        assert "C" in cause_acc
+        assert (2,) in cause_acc
+        assert link_c in cause_acc
+        assert "Z" not in cause_acc
+        assert isinstance(cause_acc[:1], models.DirectedAccount)
+        with pytest.raises(KeyError, match="directed account"):
+            _ = cause_acc["Z"]
+
+    def test_account_directed_pair_lookup(self, accounts):
+        acc, cause_acc, effect_acc = accounts
+        assert acc[Direction.CAUSE, "C"] == cause_acc["C"]
+        assert acc[Direction.EFFECT, "C"] == effect_acc["C"]
+        assert acc.get((Direction.CAUSE, "C")) == cause_acc["C"]
+        assert acc.get((Direction.CAUSE, "Z")) is None
+        assert (Direction.CAUSE, "C") in acc
+        assert (Direction.CAUSE, "Z") not in acc
+        assert isinstance(acc[:1], models.Account)
+        with pytest.raises(KeyError, match="account"):
+            _ = acc[Direction.CAUSE, "Z"]
+
+    def test_causal_link_labels_and_diff(self, accounts):
+        _, cause_acc, _ = accounts
+        link_a = cause_acc["A"]
+        link_c = cause_acc["C"]
+        assert link_a.mechanism_label == "A"
+        assert link_a.purview_label == "BC"
+        assert link_a.ria.mechanism_label == "A"
+        assert link_a.ria.purview_label == "BC"
+        delta = link_a.diff(link_c)
+        assert delta.delta_phi_label == "Δα"
+        assert delta.delta_phi == pytest.approx(
+            float(link_c.alpha) - float(link_a.alpha)
+        )
+
+
+def test_filter_keeps_the_links_that_meet_a_condition():
+    t = actual.Transition(
+        examples.actual_causation_substrate(), (1, 0), (1, 0), (0, 1), (0, 1)
+    )
+    account = actual.account(t)
+    causes = account.filter(lambda link: link.direction is Direction.CAUSE)
+    assert tuple(causes) == account.irreducible_causes
+    assert 0 < len(causes) < len(account)

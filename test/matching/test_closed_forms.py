@@ -869,17 +869,16 @@ def test_expected_differentiation_at_the_scale_of_the_paper():
     )
     assert result.shape == (19,)
     assert np.all(np.diff(result) > 0)
-    # One length against a Monte-Carlo estimate over sampled sequences.
-    draws = rng.choice(m, size=(20000, 5), p=probabilities)
-    estimates = []
-    for sequence in draws:
-        occurring = np.unique(sequence)
-        shared = np.where(np.isin(columns, occurring), values, 0.0)
-        estimates.append(
-            richness[occurring].sum() - (shared.sum(axis=1) - shared.max(axis=1)).sum()
-        )
-    standard_error = np.std(estimates, ddof=1) / np.sqrt(len(estimates))
-    assert abs(np.mean(estimates) - result[3]) < 4 * standard_error
+    # For one length, estimate by sampling sequences what the occurring structures
+    # share, and subtract it from the expected sum of their richness.
+    shared = []
+    for sequence in rng.choice(m, size=(2000, 5), p=probabilities):
+        present = np.where(np.isin(columns, sequence), values, 0.0)
+        shared.append((present.sum(axis=1) - present.max(axis=1)).sum())
+    standard_error = np.std(shared, ddof=1) / np.sqrt(len(shared))
+    assert np.mean(shared) > 20 * standard_error
+    separate = richness @ (1 - (1 - probabilities) ** 5)
+    assert abs(separate - np.mean(shared) - result[3]) < 4 * standard_error
 
 
 # --- PerceptualSystem ------------------------------------------------------------

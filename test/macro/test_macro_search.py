@@ -150,6 +150,12 @@ class TestSearchBounds:
             SearchBounds(apportionment="ENUMERATE", max_background=1).max_background == 1
         )
 
+    def test_max_background_requires_enumerate(self):
+        with pytest.raises(ValueError, match="apportionment"):
+            SearchBounds(max_background=2)
+        with pytest.raises(ValueError, match="max_background"):
+            SearchBounds(max_background=-1)
+
 
 class TestCandidateMappings:
     def test_families_two_constituents_grain_one(self):
@@ -1947,3 +1953,22 @@ def test_dropped_candidate_warning_is_the_same_in_parallel():
     assert str(warning.message) == str(expected.message)
     assert warning.filename == expected.filename == __file__
     assert parallel == sequential
+
+
+def test_searches_take_states_by_name(tmp_path):
+    sub = Substrate(
+        np.array([[0.1, 0.1], [0.2, 0.8], [0.8, 0.2], [0.9, 0.9]]),
+        state_space=("off", "on"),
+        unit_labels=("A", "B"),
+    )
+    with config.override(**presets.iit4_2026, progress_bars=False):
+        # bounds defaults cleanly on intrinsic_units and valid_systems
+        iu = intrinsic_units(sub, ("off", "on"))
+        assert len(iu.units) >= 2
+        vs = valid_systems(sub, ("off", "on"))
+        assert len(vs) >= 1
+        # Custom state labels work directly in complexes and result.save()
+        res = complexes(sub, ("off", "on"))
+        path = tmp_path / "macro_complexes.json"
+        res.save(path)
+        assert ComplexesResult.load(path) == res

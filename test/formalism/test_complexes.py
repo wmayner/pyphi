@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import System
 from pyphi import config
 from pyphi import examples
@@ -9,6 +10,7 @@ from pyphi.formalism import iit3
 from pyphi.formalism.iit4 import ces
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.substrate import Substrate
 from pyphi.substrate import possible_complexes
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
@@ -618,3 +620,22 @@ class TestS1TerminalTieBranch:
         assert pickle.loads(pickle.dumps(empty)) == empty
         assert pickle.loads(pickle.dumps(empty)).ties == empty.ties
         assert empty != Complexes((), ties=())
+
+
+def test_evaluate_candidates_total_uses_causally_significant_units(monkeypatch):
+    # Unit 2 is disconnected; only units {0, 1} are causally significant -> total = 3.
+    f0 = np.array([[0.8, 0.2], [0.3, 0.7]])
+    f1 = np.array([[0.7, 0.3], [0.2, 0.8]])
+    f2 = np.array([0.5, 0.5])
+    sub = Substrate.from_factors([f0, f1, f2], [(1,), (0,), ()])
+    seen_total = []
+    real_mr = pyphi.parallel.map_reduce
+
+    def spy_mr(*args, **kwargs):
+        seen_total.append(kwargs.get("total"))
+        return real_mr(*args, **kwargs)
+
+    monkeypatch.setattr(pyphi.parallel, "map_reduce", spy_mr)
+    with IIT_4_CONFIG, config.override(progress_bars=False):
+        sub.all_sias((0, 0, 0))
+    assert seen_total == [3]

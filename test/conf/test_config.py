@@ -2,7 +2,9 @@
 
 import pytest
 
+import pyphi
 from pyphi import config
+from pyphi import examples
 
 
 @config.override()
@@ -41,3 +43,16 @@ class TestParallelKwargs:
             )
         assert kwargs["parallel"] is True
         assert kwargs["progress"] is True
+
+
+def test_config_override_accepts_snapshot_directly():
+    sub = examples.basic_substrate()
+    with config.override(pyphi.iit3, precision=5):
+        sia3 = pyphi.analyze(sub, (1, 0, 0), compute="sia")
+    assert config.formalism.iit.version == "IIT_4_0_2026"
+    with config.override(sia3.config):
+        assert config.formalism.iit.version == "IIT_3_0"
+        assert config.numerics.precision == 5
+    with config.override(sia3.config, precision=7):
+        assert config.formalism.iit.version == "IIT_3_0"
+        assert config.numerics.precision == 7

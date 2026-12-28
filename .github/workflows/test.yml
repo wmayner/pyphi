@@ -15,10 +15,13 @@ concurrency:
 permissions:
   contents: read
 
-# Dump all thread stacks on a hung test, including on Windows. Keep this
-# limit out of local runs and the separate slow-test workflow.
+# Use all processors. If a test takes more than five minutes, print the stack of
+# every thread and let the test fail. This limit is not for local runs or the
+# separate slow-test workflow.
 env:
-  PYTEST_ADDOPTS: --timeout=300 --timeout-method=thread
+  PYTEST_ADDOPTS: >-
+    -n logical
+    -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true
 
 # Third-party actions are pinned to a full commit SHA; the trailing comment
 # names the release the SHA belongs to.
@@ -153,7 +156,7 @@ jobs:
           uv venv --python 3.13 .venv-lowest
           uv pip install --python .venv-lowest --resolution lowest-direct \
             -e ".[cluster,visualize,emd,xarray,parquet,mcp]"
-          uv pip install --python .venv-lowest pytest pytest-timeout hypothesis
+          uv pip install --python .venv-lowest pytest pytest-xdist hypothesis
           uv pip list --python .venv-lowest
 
       - name: Run tests
@@ -181,7 +184,7 @@ jobs:
         run: |
           uv venv --python 3.14t .venv-ft
           uv pip install --python .venv-ft \
-            -e ".[visualize,emd,xarray,parquet]" pytest pytest-timeout hypothesis
+            -e ".[visualize,emd,xarray,parquet]" pytest pytest-xdist hypothesis
 
       - name: Assert the GIL stays disabled after import
         run: |

@@ -1,5 +1,12 @@
 # test/
 
+## Where a test belongs
+
+Put a test next to the others of the module or object that it tests. The folders
+are those of `pyphi/`. Besides these, `test/integration/` compares whole analyses
+with papers, stored results and an independent implementation, and `test/tools/`
+tests the scripts, the release process and the instructions for contributors.
+
 ## Nightly property tests
 
 Keep PR runs small with ``max_examples=example_budget(n)`` from
@@ -86,9 +93,9 @@ shows repeated work, and caches that no longer find their entries. It can't show
 the same calls have become slower. When a change is meant to alter the numbers,
 `just call-counts` prints new ones.
 
-Declare a new cache-key type in `test/data_structures/test_hash_quality.py`. If its
-hash stops separating different keys, every lookup becomes a linear scan. Tests in
-that file look at the keys that the caches receive during real analyses.
+Declare a new cache-key type in `test/cache/test_key_hashes.py`. If its hash stops
+separating different keys, every lookup becomes a linear scan. Tests in that file look at
+the keys that the caches receive during real analyses.
 
 The tests in a process share the tables of partitions and other combinatorial
 objects. Repertoires belong to one `System`, so a test that counts how often they

@@ -392,14 +392,19 @@ def _class(name: str) -> Any:
         return getattr(importlib.import_module(_MODULES[name]), name)
 
 
-class _Names(dict[str, Any]):
-    """Names in annotations that some modules import only for type checkers."""
-
-    def __missing__(self, name: str) -> Any:
-        return importlib.import_module("pandas") if name == "pd" else _class(name)
-
-
-_NAMES = _Names(Mapping=Mapping, Relations=Relations, UnitIndices=UnitIndices)
+def _declared_types(obj: Any, **names: Any) -> dict[str, Any]:
+    """Return the types in the annotations of a class or a function."""
+    names |= {"Mapping": Mapping, "Relations": Relations, "UnitIndices": UnitIndices}
+    while True:
+        try:
+            return typing.get_type_hints(obj, localns=names)
+        except NameError as error:
+            name = str(error.name)
+        # The module of `obj` imports this name only for type checkers.
+        if name == "pd":
+            names[name] = importlib.import_module("pandas")
+        else:
+            names[name] = _class(name)
 
 
 def _checker(annotation: Any) -> Callable[[Any], bool]:  # noqa: PLR0911
@@ -407,6 +412,8 @@ def _checker(annotation: Any) -> Callable[[Any], bool]:  # noqa: PLR0911
     if isinstance(annotation, typing.TypeAliasType):
         return _checker(annotation.__value__)
     origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if isinstance(origin, typing.TypeAliasType):  # such as NDArray since NumPy 2.5
+        return _checker(origin.__value__[args])
     if annotation is Any:
         return lambda _: True
     if annotation is float:  # as for type checkers, an integer is a float
@@ -457,7 +464,7 @@ class _Kind:
 
 def _attributes(cls: type) -> dict[str, Any]:
     """Return the attributes that a class declares, with their types."""
-    declared = typing.get_type_hints(cls, localns=_Names(_NAMES, Self=cls))
+    declared = _declared_types(cls, Self=cls)
     if is_dataclass(cls):
         return {field.name: declared[field.name] for field in fields(cls)}
     return {
@@ -476,7 +483,7 @@ def _kind(name: str) -> _Kind:
     cls = _class(name)
     if name in _MADE:
         save, make = _MADE[name]
-        parameters = typing.get_type_hints(make, localns=_NAMES)
+        parameters = _declared_types(make)
         del parameters["return"]
         return _Kind(name, cls, parameters, save, make, {}, _KEYS.get(name, id))
 

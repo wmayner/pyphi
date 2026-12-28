@@ -6,12 +6,10 @@ import atexit
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING
+
+from loky import ProcessPoolExecutor
 
 from pyphi.parallel._resources import BLAS_ENV
-
-if TYPE_CHECKING:
-    from joblib.externals.loky import ProcessPoolExecutor
 
 _IDLE_SECONDS = 60
 WORKER_ENV = {**BLAS_ENV, "PYPHI_WELCOME_OFF": "1", "PYPHI_AGENT_NOTE_OFF": "1"}
@@ -32,12 +30,9 @@ def process_pool(workers: int) -> ProcessPoolExecutor:
 
     Later calls with the same number of workers return the same pool. Its
     processes end after a minute without work, and start again when they are
-    needed. joblib keeps a pool as well, but ``joblib.Parallel`` fails if other
-    code has used it.
+    needed. loky also keeps a pool for the whole program, but it closes that pool
+    when someone asks for other settings, while other code may still be using it.
     """
-    # joblib takes long to import.
-    from joblib.externals.loky import ProcessPoolExecutor
-
     key = (os.getpid(), workers)
     with _lock:
         pool = _process_pools.get(key)

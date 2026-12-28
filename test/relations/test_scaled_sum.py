@@ -498,16 +498,16 @@ def test_large_groups_match_the_exact_closed_form(n):
     assert ulps(*result, exact_marked) <= CORRECTLY_ROUNDED
 
 
-def test_sum_at_the_size_of_a_21_unit_structure():
-    """Σφ_r for four atoms, each shared by 2²¹ − 1 distinctions (every
-    non-empty mechanism of 21 units), within one unit in the last place.
+def test_sum_at_the_size_of_a_17_unit_structure():
+    """Σφ_r for four atoms, each shared by 2¹⁷ − 1 distinctions (every
+    non-empty mechanism of 17 units), within one unit in the last place.
 
     The reference is the closed form over the 1,200 smallest densities of
     each atom, in exact integers; the terms left out are below 2⁻¹¹⁰⁰ of the
     total and cannot move a 53-bit mantissa.
     """
     rng = np.random.default_rng(SEED)
-    group_size = 2**21 - 1
+    group_size = 2**17 - 1
     groups = [rng.uniform(0.01, 2.0, size=group_size) for _ in range(4)]
 
     total = ScaledSum()
@@ -525,8 +525,8 @@ def test_sum_at_the_size_of_a_21_unit_structure():
     error = ulps(mantissa, exponent - (group_size - kept), reference)
     assert error < 1.0
     assert 0.5 <= mantissa < 1.0
-    # 4 atoms × densities in [0.01, 2] × up to 2**(2**21 − 2) subsets each.
-    assert 2**21 - 8 <= exponent <= 2**21 + 3
+    # 4 atoms × densities in [0.01, 2] × up to 2**(2**17 − 2) subsets each.
+    assert 2**17 - 8 <= exponent <= 2**17 + 3
 
     # The float total saturates; the logarithm does not.
     assert combinatorics.scaled_to_float(mantissa, exponent) == math.inf

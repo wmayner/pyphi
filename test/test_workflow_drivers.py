@@ -24,6 +24,7 @@ from pyphi import estimate_substrate
 from pyphi import examples
 from pyphi import exceptions
 from pyphi import landscape_section
+from pyphi import macro
 from pyphi import optimize
 from pyphi import perturb
 from pyphi import phi_posterior
@@ -631,3 +632,105 @@ def test_mean_dynamics_edge_cases_and_parallel_parity():
             dynamics.mean_dynamics(sub, repetitions=2, initial_state=(0, 0, 0))
         with pytest.raises(TypeError, match="unexpected keyword argument"):
             dynamics.mean_dynamics(sub, repetitions=2, bogus=1)
+
+
+def test_to_pandas_returns_defensive_copies():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        sw = pyphi.sweep(sub, states=[(1, 0, 0)], compute="sia")
+        df = sw.to_pandas()
+        df["phi"] = -999.0
+        assert float(sw.df["phi"].iloc[0]) != -999.0
+
+        w = np.array([[0.0, 1.0], [1.0, 0.0]])
+        axis = pyphi.weight_axis("ising", w, (0, 1), temperature=1.0)
+        section = pyphi.landscape_section(axis, (0, 0), [0.5, 1.0], progress=False)
+        sec_df = section.to_pandas()
+        sec_df["phi"] = -999.0
+        assert float(section.df["phi"].iloc[0]) != -999.0
+
+        opt = pyphi.optimize(
+            pyphi.weight_axes("ising", w, [(0, 1)], temperature=1.0),
+            (0, 0),
+            [(0.2, 1.0)],
+            popsize=2,
+            maxiter=1,
+            seed=0,
+            parallel=False,
+            progress=False,
+        )
+        opt_df = opt.to_pandas()
+        opt_df["objective"] = -999.0
+        assert float(opt.trajectory["objective"].iloc[0]) != -999.0
+
+
+def test_batch_results_are_sequences_of_their_items():
+    sub = examples.basic_substrate()
+    s0 = (1, 0, 0)
+    s1 = sub.simulate(s0, 2, seed=0)[1]
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        traj = pyphi.analyze_trajectory(sub, [s0, s1], parallel=False)
+        assert len(traj) == 2
+        assert list(traj) == list(traj.results)
+        assert traj[0] == traj.results[0]
+        assert traj.df.equals(traj.to_pandas())
+
+        sw = pyphi.sweep([sub], states=[s0, s1], parallel=False)
+        assert len(sw) == 2
+        assert list(sw) == sw.results
+        assert sw[0] == sw.results[0]
+
+        sec = pyphi.landscape_section(lambda _theta: sub, s0, [0.0, 0.5], parallel=False)
+        assert len(sec) == 2
+        assert sec.results is sec.sias
+        assert list(sec) == sec.sias
+        assert sec[0] == sec.sias[0]
+
+        opt = pyphi.optimize(
+            lambda _theta: sub,
+            s0,
+            [(0.0, 1.0)],
+            seed=0,
+            popsize=2,
+            maxiter=1,
+            parallel=False,
+        )
+        assert opt.df is opt.trajectory
+        assert opt.df.equals(opt.to_pandas())
+
+        fig1a = examples.iit4_2023_fig1a_substrate()
+        macro_res = macro.complexes(fig1a, [s0, (0, 0, 0)], parallel=False)
+        assert len(macro_res) == len(macro_res.complexes) == 3
+        assert list(macro_res) == list(macro_res.complexes)
+        assert macro_res[0] == macro_res.complexes[0]
+
+
+def test_scope_forwarding_in_sweep_and_analyze_trajectory():
+    sub = examples.basic_substrate()
+    s0 = (1, 0, 0)
+    scope = pyphi.CESScope.up_to_order(1)
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        ref = pyphi.analyze(sub, s0, compute="ces", scope=scope)
+        traj = pyphi.analyze_trajectory(
+            sub, [s0], compute="ces", scope=scope, parallel=False
+        )
+        sw = pyphi.sweep([sub], states=[s0], compute="ces", scope=scope, parallel=False)
+        assert traj[0] == ref
+        assert sw[0] == ref
+
+        with pytest.raises(ValueError, match="compute='sia'"):
+            pyphi.analyze_trajectory(sub, [s0], compute="sia", scope=scope)
+        with pytest.raises(ValueError, match="compute='sia'"):
+            pyphi.sweep([sub], states=[s0], compute="sia", scope=scope)
+        with pytest.raises(TypeError, match="CESScope"):
+            pyphi.sweep([sub], states=[s0], compute="ces", scope="bad")
+
+
+def test_iit3_sweep_with_a_scope():
+    sub = examples.basic_substrate()
+    s0 = (1, 0, 0)
+    scope = pyphi.CESScope.up_to_order(1)
+    with config.override(**pyphi.iit3, progress_bars=False):
+        ref = pyphi.analyze(sub, s0, compute="ces", scope=scope)
+        sw = pyphi.sweep([sub], states=[s0], compute="ces", scope=scope, parallel=False)
+        assert sw[0] == ref

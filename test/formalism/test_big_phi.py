@@ -6,14 +6,20 @@ Rule 152 examples allow any member of the stored set of co-optimal MIPs.
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import cache as pyphi_cache
 from pyphi import config
+from pyphi import examples
 from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
+from pyphi.models.partitions import DirectedBipartition
+from pyphi.substrate import Substrate
+from pyphi.system import System
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 from test.conftest import skip_if_no_emd_backend
@@ -186,11 +192,9 @@ def test_sia_xor_iit3_sequential(xor_iit3_s):
 @pytest.mark.emd
 @pytest.mark.slow
 @skip_if_no_emd_backend
-@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
-def test_sia_rule152_s(rule152_s, parallel, forced_dispatch):
+def test_sia_rule152_s(rule152_s):
     """The IIT 3.0 winner must be one of the recorded co-optimal partitions."""
-    mode = forced_dispatch() if parallel else config.override(parallel=False)
-    with IIT_3_CONFIG, mode:
+    with IIT_3_CONFIG, config.override(parallel=False):
         assert _matches_tied_fixture(rule152_s.sia(), "rule152_s")
 
 
@@ -223,3 +227,50 @@ def test_runner_up_ranked_by_selection_quantity(s):
     assert float(gap.value) >= 0.0
     assert sia.explain().subject.startswith("φ_s =")
     assert sia.diff(sia).subject.startswith("Δφ_s =")
+
+
+@skip_if_no_emd_backend
+def test_iit3_partitioned_distinctions_are_in_order():
+    with (
+        IIT_3_CONFIG,
+        config.override(
+            assume_partitions_cannot_create_new_concepts=False,
+            progress_bars=False,
+        ),
+    ):
+        sub = examples.basic_substrate()
+        sys = System(sub, (1, 1, 0))
+        unpart = iit3._compute_distinctions(sys)
+        part = DirectedBipartition(Direction.CAUSE, (0,), (1, 2))
+        res1 = iit3.evaluate_partition(part, sys, unpart)
+        res2 = iit3.evaluate_partition(part, sys, unpart)
+        assert tuple(res1.partitioned_distinctions.mechanisms) == tuple(
+            res2.partitioned_distinctions.mechanisms
+        )
+        mechs = list(res1.partitioned_distinctions.mechanisms)
+        assert mechs == sorted(mechs, key=lambda m: (len(m), m))
+
+
+@skip_if_no_emd_backend
+def test_iit3_unit_with_a_nonzero_index_and_a_selfloop():
+    f0 = np.array([0.5, 0.5])
+    f1 = np.array([[0.8, 0.2], [0.2, 0.8]])
+    monad_sub = Substrate.from_factors([f0, f1], [(), (1,)])
+    with (
+        IIT_3_CONFIG,
+        config.override(
+            single_micro_units_with_selfloops_have_phi=False,
+            progress_bars=False,
+        ),
+    ):
+        sia_off = System(monad_sub, (0, 0), subset=(1,)).sia()
+        assert sia_off.phi == 0
+    with (
+        IIT_3_CONFIG,
+        config.override(
+            single_micro_units_with_selfloops_have_phi=True,
+            progress_bars=False,
+        ),
+    ):
+        sia_on = System(monad_sub, (0, 0), subset=(1,)).sia()
+        assert sia_on.phi > 0

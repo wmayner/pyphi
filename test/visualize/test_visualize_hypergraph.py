@@ -509,7 +509,8 @@ def test_what_a_fold_is_shown_in():
     ces = example_structure("iit4_2023_fig1a")
     chosen = list(ces.distinctions)[:3]
     for part in (ces.fold(chosen), ces.induce(chosen)):
-        assert highlight_phi_fold(part) == highlight_phi_fold(ces, part)
+        shown = highlight_phi_fold(part)
+        assert shown.to_json() == highlight_phi_fold(ces, part).to_json()
     # A fold of a part of the structure can be shown in that part and in the whole.
     fold = ces.induce(chosen).fold(chosen[:1])
     title = highlight_phi_fold(fold).layout.title.text

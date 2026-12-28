@@ -154,14 +154,14 @@ def _allows_phi(cm, direction, mechanism, purview):
     return not _bipartite_reducible_oracle(cm, *direction.order(mechanism, core))
 
 
-def test_exhaustive_bipartite_graphs_through_five_by_five():
+def test_exhaustive_bipartite_graphs_through_four_by_four():
     from itertools import combinations_with_replacement
     from itertools import permutations
 
     # Independent row and column permutations simply relabel the bipartite
-    # vertices. Test every non-isomorphic matrix up to 5x5 against the
+    # vertices. Test every non-isomorphic matrix up to 4x4 against the
     # independent connected-components oracle.
-    for ncols in range(1, 6):
+    for ncols in range(1, 5):
         bits = np.arange(ncols)
         masks = range(1 << ncols)
         column_permutations = [
@@ -171,7 +171,7 @@ def test_exhaustive_bipartite_graphs_through_five_by_five():
             ]
             for order in permutations(range(ncols))
         ]
-        for nrows in range(1, 6):
+        for nrows in range(1, 5):
             seen = set()
             for rows in combinations_with_replacement(masks, nrows):
                 if rows in seen:

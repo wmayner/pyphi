@@ -44,7 +44,7 @@ ALLOWED_MODULES = {
 # PyPhi's configured precision — comparing φ through them bypasses the
 # tolerant layer just as surely as a raw ``==`` does.
 ISCLOSE_NAMES = {"isclose", "allclose"}
-PYPHI = Path(__file__).parent.parent / "pyphi"
+PYPHI = Path(__file__).parents[2] / "pyphi"
 
 # Existing pyphi/ sites the widened matcher flags that are correct as
 # written. Keyed by (path relative to the repo root, exact stripped source

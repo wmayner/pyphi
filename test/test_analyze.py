@@ -376,7 +376,7 @@ def test_every_formalism_spelling_selects_the_same_analysis(name):
     name or as the preset itself gives the analysis that
     config.override(**preset) gives, whichever formalism is active, and
     leaves the active configuration in place."""
-    substrate, state = random_substrate(52, 3), (0, 0, 1)
+    substrate, state = random_substrate(52, 2), (1, 1)
     preset = presets.by_name[name]
     with config.override(**preset):
         expected = analyze(substrate, state, parallel=False)
@@ -385,8 +385,12 @@ def test_every_formalism_spelling_selects_the_same_analysis(name):
         )
         expected_complexes = substrate.complexes(state, parallel=False)
     assert expected.phi > 0 and expected.ces.distinctions
+    # Each formalism gives this network another value of φ.
+    others = [other for other in presets.by_name if other != name]
+    for other in others:
+        assert analyze(substrate, state, formalism=other) != expected
     alias = FORMALISM_ALIASES[name]
-    active = next(other for other in presets.by_name if other != name)
+    active = others[0]
     with config.override(**presets.by_name[active]):
         for spelled in (name, name.lower(), alias, alias.upper(), preset, dict(preset)):
             got = analyze(substrate, state, formalism=spelled, parallel=False)

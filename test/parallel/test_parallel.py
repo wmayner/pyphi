@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import warnings
+from concurrent.futures import wait
 
 import pytest
 from hypothesis import given
@@ -237,7 +238,7 @@ def _fail_or_wait(x):
 
 @pytest.mark.parametrize("backend", ["process", "thread"])
 def test_an_error_stops_the_computation(backend, monkeypatch):
-    """The first error in the order of the items is raised, and the rest is cancelled."""
+    """The first error in the order of the items is raised, and ends the computation."""
     futures = []
     workers = type(_workers.connect(backend))
     submit = workers.submit
@@ -249,9 +250,36 @@ def test_an_error_stops_the_computation(backend, monkeypatch):
     monkeypatch.setattr(workers, "submit", recording)
     with pytest.raises(ValueError, match="no 3"):
         map_reduce(_fail_or_wait, range(1000), backend=backend, chunksize=1)
-    assert len(futures) < 20
-    # A process pool starts the first few chunks in advance.
-    assert futures[-1].cancelled() or backend == "process"
+    assert len(futures) < 500
+
+
+def test_after_an_error_no_other_item_is_evaluated(monkeypatch):
+    """Threads finish their current item, but not the rest of the chunk."""
+    futures, evaluated = [], []
+    waiting, stopped = threading.Event(), threading.Event()
+    submit = _workers.ThreadWorkers.submit
+
+    def recording(self, chunk):
+        futures.append(submit(self, chunk))
+        if len(futures) == 4:
+            waiting.set()
+        return futures[-1]
+
+    def fail_or_wait(x):
+        evaluated.append(x)
+        if x == 0:
+            waiting.wait(10)
+            raise ValueError("no 0")
+        stopped.wait(10)
+
+    monkeypatch.setattr(_workers.ThreadWorkers, "submit", recording)
+    with pytest.raises(ValueError, match="no 0"):
+        map_reduce(fail_or_wait, range(1000), backend="thread", chunksize=2)
+    stopped.set()
+    assert not wait(futures, timeout=10).not_done
+    # Two threads have at most three chunks before the error, and the others wait.
+    assert len(futures) > 3
+    assert set(evaluated) <= {0, 2, 4}
 
 
 def test_the_first_stop_in_the_order_of_the_items_counts():

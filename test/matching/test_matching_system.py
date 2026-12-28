@@ -8,6 +8,7 @@ import pytest
 
 import pyphi
 from pyphi import examples
+from pyphi import matching
 from pyphi import utils
 from pyphi.conf import presets
 from pyphi.exceptions import StateUnreachableError
@@ -330,3 +331,34 @@ def test_a_response_that_the_stimulus_excludes_has_no_causes():
         pytest.raises(StateUnreachableError, match="tau_clamp"),
     ):
         system.perceptions(tau=2, tau_clamp=1, parallel=False)
+
+
+def test_matching_accepts_unit_labels():
+    sub = examples.basic_substrate()
+    ps_idx = matching.PerceptualSystem(sub, system_indices=(0, 1), sensory_indices=(2,))
+    ps_lbl = matching.PerceptualSystem(
+        sub, system_indices=("A", "B"), sensory_indices=("C",)
+    )
+    assert ps_lbl == ps_idx
+    ttpm_idx = matching.build_triggered_tpm(
+        sub, sensory_indices=(2,), system_indices=(0, 1), tau=1, tau_clamp=1
+    )
+    ttpm_lbl = matching.build_triggered_tpm(
+        sub, sensory_indices=("C",), system_indices=("A", "B"), tau=1, tau_clamp=1
+    )
+    assert np.allclose(ttpm_lbl.array, ttpm_idx.array)
+    assert ttpm_lbl.conditional_probability(("A",), (1,), (0,)) == pytest.approx(
+        ttpm_idx.conditional_probability((0,), (1,), (0,))
+    )
+    with pytest.raises(ValueError, match="strictly increasing"):
+        matching.PerceptualSystem(sub, system_indices=("B", "A"), sensory_indices=("C",))
+
+
+def test_matching_index_arguments_are_keyword_only():
+    substrate = examples.basic_substrate()
+    with pytest.raises(TypeError):
+        PerceptualSystem(substrate, (1,), (0,))
+    with pytest.raises(TypeError):
+        matching.build_triggered_tpm(substrate, (0,), (1,), tau=1, tau_clamp=1)
+    with pytest.raises(TypeError):
+        matching.TriggeredTPM(np.ones((2, 2)), (0,), (1,), substrate.unit_labels)

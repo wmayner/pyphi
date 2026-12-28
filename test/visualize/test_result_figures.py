@@ -827,8 +827,9 @@ def test_perception_shows_how_far_each_distinction_was_triggered(perceptions, li
         name = distinction.mechanism_label
         expected[name] = (distinction.phi, f"t = {t:.3g}", t * distinction.phi)
     strongest = sorted(expected, key=lambda name: -expected[name][2])[:limit]
-    assert shown == pytest.approx({name: expected[name] for name in strongest})
     assert list(shown) == strongest
+    for name in strongest:
+        assert shown[name] == pytest.approx(expected[name])
     assert f"P = {perception.richness:.3g}" in fig.layout.title.text
     assert ("2 distinctions not shown" in fig.layout.title.text) == (limit == 3)
 

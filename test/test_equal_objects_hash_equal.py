@@ -7,8 +7,8 @@ which sends equal keys to different buckets of a set, a dictionary or a
 cache. A ``-0.0`` arises from ordinary arithmetic such as ``0.0 * -1`` or
 ``-(p - p)``.
 
-The collision behaviour of cache-key types is covered separately in
-``test/data_structures/test_hash_quality.py``.
+``test/cache/test_key_hashes.py`` tests that different cache keys have different
+hashes.
 """
 
 from __future__ import annotations

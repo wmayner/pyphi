@@ -1,4 +1,4 @@
-"""Preserve scientific parity, task identity and item positions across backends."""
+"""A campaign gives what one process gives, and each result stays with its item."""
 
 import math
 import os

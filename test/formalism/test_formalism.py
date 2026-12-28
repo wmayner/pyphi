@@ -1,4 +1,4 @@
-"""Tests for the formalism Protocol and registry skeleton.
+"""Tests for the protocol that a formalism follows, and for its registry.
 
 Concrete formalism behavior is tested in the IIT 3.0 / IIT 4.0 specific
 suites; this module verifies only the scaffolding: that the registry

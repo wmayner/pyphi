@@ -1,4 +1,4 @@
-"""Runtime bound-certificate assertions (B1).
+"""Runtime bound-certificate assertions.
 
 Tests the ``validate_phi_bounds`` machinery: ``check_phi_bound`` raises
 ``BoundViolationError`` only for an in-domain overshoot, and is a silent no-op

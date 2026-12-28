@@ -76,7 +76,7 @@ jobs:
 
       # -rs lists every skipped test with its reason at the end of the log.
       - name: Run the slow tests
-        run: uv run --no-sync pytest -m slow --slow --tb=short -v -rs
+        run: uv run --no-sync pytest -n logical -m slow --slow --tb=short -v -rs
 
   # Run fresh examples even if the commit has already passed the slow suite.
   properties:
@@ -93,5 +93,5 @@ jobs:
         run: uv sync --locked --python 3.13 --group dev --all-extras
       - name: Run up to 1,000 examples of every property
         run: |
-          uv run --no-sync pytest -m hypothesis --slow --hypothesis-profile=nightly \
-            --hypothesis-show-statistics --tb=short -rs
+          uv run --no-sync pytest -n logical -m hypothesis --slow \
+            --hypothesis-profile=nightly --hypothesis-show-statistics --tb=short -rs

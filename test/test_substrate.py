@@ -8,6 +8,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import exceptions
 from pyphi.substrate import Substrate
+from pyphi.substrate import reachable_systems
 
 
 @pytest.fixture()
@@ -637,3 +638,12 @@ def test_substrate_from_factors_auto_cm_and_large_sparse_operations():
     assert generated.size == n
     traj = generated.simulate((0,) * n, timesteps=10, seed=0)
     assert len(traj) == 10 and len(traj[0]) == n
+
+
+def test_reachable_systems_takes_state_then_subset():
+    substrate = examples.basic_substrate()
+    systems = list(reachable_systems(substrate, (1, 0, 0), subset=(0, 1)))
+    assert {s.unit_indices for s in systems} <= {(0, 1), (0,), (1,)}
+    assert all(s.state == (1, 0, 0) for s in systems)
+    with pytest.raises(TypeError):
+        list(reachable_systems(substrate, (0, 1), (1, 0, 0)))

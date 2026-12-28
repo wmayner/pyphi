@@ -2,6 +2,7 @@
 
 import pytest
 
+import pyphi
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -216,18 +217,6 @@ def test_meet_across_substrates_same_shape_is_empty(xor_ces, grid3_ces):
     assert len(met.distinctions) == 0
 
 
-def test_structure_view_save_raises_clear_error(tmp_path):
-    import pytest
-
-    from pyphi.models.ces import InducedSubstructure
-
-    assert callable(getattr(InducedSubstructure, "save", None))
-    # Any concrete view raises the documented error rather than an opaque
-    # serializer-dispatch TypeError.
-    with pytest.raises(NotImplementedError, match="view into its parent"):
-        InducedSubstructure.save(object.__new__(InducedSubstructure), tmp_path / "x")
-
-
 def test_views_do_not_compare_equal_to_parent_structure(xor_ces):
     """A view over all distinctions has the same content as its parent but is
     not interchangeable with it (views cannot be saved; folds are not
@@ -242,3 +231,22 @@ def test_views_do_not_compare_equal_to_parent_structure(xor_ces):
     assert fold != induced
     # Value semantics within one kind still hold.
     assert induced == xor_ces.induce(list(xor_ces.distinctions))
+
+
+def test_a_view_can_be_plotted_but_not_saved(tmp_path):
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        ces = pyphi.analyze(sub, (1, 0, 0)).ces
+        fold = ces.fold(["B"])
+        ind = ces.induce(["B"])
+
+        # PhiFold.plot() delegates to highlight_phi_fold
+        fig = fold.plot()
+        assert fig is not None
+
+        # Both .save() and pyphi.save() raise the same helpful NotImplementedError
+        for view in (fold, ind):
+            with pytest.raises(NotImplementedError, match="parent"):
+                view.save(tmp_path / "view.json")
+            with pytest.raises(NotImplementedError, match="parent"):
+                pyphi.save(view, tmp_path / "view.json")

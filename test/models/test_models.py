@@ -3,8 +3,10 @@ from collections import namedtuple
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Direction
 from pyphi import config
+from pyphi import examples
 from pyphi import exceptions
 from pyphi import models  # used by other tests in this module
 from pyphi.labels import UnitLabels
@@ -627,14 +629,14 @@ def test_sia_ordering(s, s_noised, subsys_n0n2, subsys_n1n2):
     _ = phi1 >= different_system
 
 
-def test_iit3_sia_orderable_across_substrates(s, micro_s):
+def test_iit3_sia_orderable_across_substrates(s, s_noised):
     """IIT 3.0 SIAs from different substrates are comparable by phi alone."""
     from pyphi.conf import presets
     from pyphi.formalism import iit3
 
     with config.override(**presets.iit3, progress_bars=False):
         sia_a = iit3.sia(s)
-        sia_b = iit3.sia(micro_s)
+        sia_b = iit3.sia(s_noised)
 
     # Comparison must not raise; result reduces to phi-ordering
     assert (sia_a == sia_b) == (sia_a.phi == sia_b.phi)
@@ -1348,3 +1350,40 @@ def test_distinctions_sum_phi_uses_compensated_summation():
         ]
     )
     assert ds.sum_phi() == 1.0
+
+
+def test_mice_is_true_if_phi_is_positive():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        sys = pyphi.System(sub, (1, 0, 0))
+        zero_mie = sys.mie((0,))
+        pos_mic = sys.mic((1,))
+        assert zero_mie.phi == 0.0
+        assert bool(zero_mie) is False
+        assert bool(pos_mic) is True
+
+
+def test_direction_indexing_on_distinction_and_sia():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        analysis = pyphi.analyze(sub, (1, 0, 0))
+        d = analysis.ces["B"]
+        assert d[Direction.CAUSE] is d.cause
+        assert d[Direction.EFFECT] is d.effect
+        with pytest.raises(KeyError):
+            _ = d["CAUSE"]  # type: ignore[index]
+        with pytest.raises(KeyError):
+            _ = d[0]  # type: ignore[index]
+        with pytest.raises(TypeError):
+            iter(d)  # type: ignore[call-overload]
+
+        sia = analysis.sia
+        assert sia[Direction.CAUSE] is sia.cause
+        assert sia[Direction.EFFECT] is sia.effect
+        assert sia.system_state[Direction.CAUSE] is sia.system_state.cause
+        with pytest.raises(KeyError):
+            _ = sia["CAUSE"]  # type: ignore[index]
+        with pytest.raises(KeyError):
+            _ = sia[0]  # type: ignore[index]
+        with pytest.raises(TypeError):
+            iter(sia)  # type: ignore[call-overload]

@@ -86,9 +86,10 @@ on the endpoint. Source lines are derived from the current Python files.
 ## Tests
 
 Run `uv run --no-sync pytest` without a path so the default suite includes package
-doctests. Use `uv run --no-sync pytest -m slow --slow` for the remaining expensive
-checks. Pin φ values to a complete formalism preset, for example
-`IIT_3_CONFIG` or `IIT_4_CONFIG` from `test/conftest.py`.
+doctests. Add `-n 4` to run the tests in four processes. Use
+`uv run --no-sync pytest -m slow --slow` for the remaining expensive checks. Pin φ
+values to a complete formalism preset, for example `IIT_3_CONFIG` or `IIT_4_CONFIG`
+from `test/conftest.py`.
 
 The tests don't compare times; the nightly benchmarks in `benchmarks/` do.
 `test/integration/test_perf_counters.py` counts the calls that some analyses make

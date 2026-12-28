@@ -57,8 +57,8 @@ def test_an_analysis_is_accepted_and_other_objects_are_explained():
         analysis = pyphi.analyze(examples.xor_substrate(), (0, 0, 0))
     ces = analysis.ces
     fold = ces.fold([ces.distinctions[0]])
-    assert plot_ces(analysis) == plot_ces(ces)
-    assert highlight_phi_fold(analysis, fold) == highlight_phi_fold(ces, fold)
+    for plot, args in ((plot_ces, ()), (highlight_phi_fold, (fold,))):
+        assert plot(analysis, *args).to_json() == plot(ces, *args).to_json()
     for wrong in (examples.xor_system(), examples.xor_substrate(), analysis.sia, 3):
         with pytest.raises(TypeError, match=r"analysis\.ces, or system\.ces\(\)") as e:
             plot_ces(wrong)
