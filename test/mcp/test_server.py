@@ -573,7 +573,7 @@ class TestCESCampaignTools:
             state=[1, 0, 0],
             formalism="IIT_4_0_2026",
             directory=str(directory),
-            units_per_job=50.0,
+            seconds_per_job=0.0022,
             scope={"mechanisms": {"max_order": 2}},
         )
         assert prepared["status"]["n_tasks"] >= 1
@@ -898,7 +898,7 @@ def test_prepare_ces_campaign_without_a_formalism(tmp_path):
         handle=handle,
         state=[1, 0, 0],
         directory=str(tmp_path / "camp"),
-        units_per_job=1e6,
+        seconds_per_job=60,
     )
     assert prepared["status"]["n_tasks"] >= 1
 

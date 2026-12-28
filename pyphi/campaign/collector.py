@@ -9,7 +9,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-import statistics
 import warnings
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -44,7 +43,6 @@ from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
-from pyphi.cost import SECONDS_PER_UNIT
 from pyphi.models.explanation import NullResultReason
 from pyphi.provenance import _pyphi_version
 from pyphi.scope import AxisScope
@@ -712,28 +710,21 @@ def collect_errors(directory: Path, manifest: CampaignManifest) -> list[TaskErro
 
 
 def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame:
-    """Return the time and cost of each task. See :meth:`.Campaign.metrics`."""
+    """Return the time of each task and its estimate. See :meth:`.Campaign.metrics`."""
     rows: list[dict[str, Any]] = []
     for record, output in read_outputs(directory, manifest):
         if output is None:
             continue
         metrics = output.metrics or {}
-        cpu_s = metrics.get("cpu_s")
-        wall_s = metrics.get("wall_s")
         rows.append(
             {
                 "task_id": record.task_id,
                 "kind": record.kind,
                 "status": "ok" if output.succeeded else "error",
-                "units": record.units,
                 "memory_bytes": record.memory_bytes,
-                "wall_s": None if wall_s is None else float(wall_s),
-                "cpu_s": None if cpu_s is None else float(cpu_s),
-                "seconds_per_unit": (
-                    float(cpu_s) / record.units
-                    if cpu_s is not None and record.units > 0
-                    else None
-                ),
+                "wall_s": metrics.get("wall_s"),
+                "cpu_s": metrics.get("cpu_s"),
+                "estimated_s": record.estimated_seconds,
                 "cache_hits": metrics.get("cache_hits"),
                 "cache_misses": metrics.get("cache_misses"),
             }
@@ -743,39 +734,40 @@ def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame
             "task_id",
             "kind",
             "status",
-            "units",
             "memory_bytes",
             "wall_s",
             "cpu_s",
-            "seconds_per_unit",
+            "estimated_s",
+            "ratio",
             "cache_hits",
             "cache_misses",
         ]
     )
-    return pd.DataFrame(rows, columns=columns)
+    frame = pd.DataFrame(rows, columns=columns)
+    # A missing time is NaN, also if none is known.
+    times = {
+        name: frame[name].astype(float) for name in ("wall_s", "cpu_s", "estimated_s")
+    }
+    ratio = times["cpu_s"] / times["estimated_s"].where(times["estimated_s"] > 0)
+    return frame.assign(**times, ratio=ratio)
 
 
 def calibrate_metrics(df: pd.DataFrame) -> CalibrationResult:
-    """Measure the time of a work unit from the table of :func:`collect_metrics`."""
-    valid = df[(df["status"] == "ok") & (df["units"] > 0) & df["cpu_s"].notna()]
-    if valid.empty:
+    """Compare times with their estimates in the table of :func:`collect_metrics`."""
+    tasks = df[(df["status"] == "ok") & df["ratio"].notna()]
+    if tasks.empty:
         raise ValueError(
-            "no completed tasks with positive units and recorded cpu_s to calibrate from"
+            "no completed task has both a measured CPU time and an estimate"
         )
-    total_cpu = float(valid["cpu_s"].sum())
-    total_units = float(valid["units"].sum())
-    rate = total_cpu / total_units
-    by_kind: dict[str, float] = {}
-    for kind, group in valid.groupby("kind"):
-        rates = [float(v) for v in group["seconds_per_unit"] if pd.notna(v)]
-        if rates:
-            by_kind[str(kind)] = statistics.median(rates)
+    cpu_seconds = float(tasks["cpu_s"].sum())
+    estimated_seconds = float(tasks["estimated_s"].sum())
     return CalibrationResult(
-        seconds_per_unit=rate,
-        reference_seconds_per_unit=SECONDS_PER_UNIT,
-        ratio_to_reference=rate / SECONDS_PER_UNIT,
-        n_tasks=len(valid),
-        total_cpu_s=total_cpu,
-        total_units=total_units,
-        by_kind=by_kind,
+        ratio=cpu_seconds / estimated_seconds,
+        by_kind={
+            str(kind): float(group.median())
+            for kind, group in tasks.groupby("kind")["ratio"]
+        },
+        n_tasks=len(tasks),
+        cpu_seconds=cpu_seconds,
+        estimated_seconds=estimated_seconds,
     )

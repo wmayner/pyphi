@@ -532,7 +532,7 @@ written against an rc, read this section before anything else.
   such as `"KLD"`) they work under every version.
 - `progress=` must be `True`/`False`/`None`; `SearchBounds` integer fields
   reject floats and booleans; the campaign planners reject `jobs` < 1, a
-  non-positive `units_per_job` and an unknown `ordering`;
+  non-positive `seconds_per_job` and an unknown `ordering`;
   `config.iit = replace(..., relation_computation=X)` applies as given;
   `create_substrate` and `substrate_generator.composite` raise `TypeError`
   for an unknown spec key or parameter.
@@ -574,6 +574,7 @@ written against an rc, read this section before anything else.
 | `pyphi.provenance.save_json`, `save_npz` and `save_dataframe` | `pyphi.provenance.save_data`, which writes JSON; `format="npz"` for arrays, `format="parquet"` for a table |
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`; `container_image=` and `request_disk=` belong to `HTCondorBackend`; no `seed=` or `ordering=` |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods of `Campaign.open(d)` |
+| `units_per_job=` in `campaign.prepare`, `campaign.prepare_ces` and the server's campaign tools; `infeasible_threshold=`; `pyphi.cost.units_for_runtime`, `runtime_seconds`, `SECONDS_PER_UNIT` | `seconds_per_job=`; `warn_above=`, in seconds. Work units are removed, since estimates are in seconds |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
 | `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; `best_objective` and the trajectory `objective` column keep their names |
 | `optimize(...)` with the default `quantity="signed_normalized_phi"` (normalized φₛ) | default `quantity="signed_phi"` (φₛ) |

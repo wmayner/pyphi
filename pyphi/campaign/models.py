@@ -8,6 +8,7 @@ campaign directory.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -20,6 +21,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display.numbers import format_duration
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.scope import CESScope
 
@@ -61,7 +63,7 @@ class MechanismsShardSpec:
     kind: ClassVar = "mechanisms"
 
     mechanisms: tuple[tuple[int, ...], ...]
-    units: float = 0.0
+    seconds: float = 0.0
     memory_bytes: int = 0
 
 
@@ -74,7 +76,7 @@ class PurviewRangeShardSpec:
     mechanism: tuple[int, ...]
     direction: str
     purviews: tuple[tuple[int, ...], ...]
-    units: float = 0.0
+    seconds: float = 0.0
     memory_bytes: int = 0
 
 
@@ -92,7 +94,7 @@ class PartitionRangeShardSpec:
     direction: str
     purview: tuple[int, ...]
     partitions: tuple[int, int | None]
-    units: float = 0.0
+    seconds: float = 0.0
     memory_bytes: int = 0
 
 
@@ -105,7 +107,7 @@ class SIAShardSpec:
     """
 
     partitions: tuple[int, int | None] | None = None
-    units: float = 0.0
+    seconds: float = 0.0
     memory_bytes: int = 0
 
     @property
@@ -207,9 +209,8 @@ class CellOutput:
 class CampaignTaskOutput:
     """The contents of a task's output file: one outcome for each of its inputs.
 
-    ``metrics`` records the running time, cache use, estimated cost and
-    checksums that :meth:`.Campaign.metrics` and :meth:`.Campaign.calibrate`
-    read.
+    ``metrics`` has the running time and cache use, for :meth:`.Campaign.metrics`,
+    and checksums of what the task was run with.
     """
 
     task_id: int
@@ -250,19 +251,20 @@ None."""
 
 # ---- versioned manifest structs (msgspec) ----
 
-MANIFEST_VERSION = 4
+MANIFEST_VERSION = 5
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
     """The entry of one task in ``manifest.json``.
 
     ``kind`` is one of those that :meth:`.CampaignPlan.task_kinds` lists, and
-    ``digest`` the checksum of the task's input files.
+    ``digest`` the checksum of the task's input files. ``estimated_seconds`` is None if
+    the time is unknown.
     """
 
     task_id: int
     kind: str
-    units: float
+    estimated_seconds: float | None
     memory_bytes: int
     digest: str = ""
     cell_indices: tuple[int, ...] = ()
@@ -278,7 +280,7 @@ class CESGroupRecord(msgspec.Struct, frozen=True):
     mechanisms_admitted: int
     mechanisms_connected: int
     system_solver: str | None = None
-    units: float = 0.0
+    estimated_seconds: float = 0.0
 
 
 class CampaignManifest(msgspec.Struct, frozen=True):
@@ -328,7 +330,8 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     compute: str | None = None
     compute_ref: str | None = None
     skip_uncomputable: bool = False
-    weights: tuple[float, ...] = ()
+    # The estimated time of each cell, or of each item of a map, if it is known
+    cell_seconds: tuple[float, ...] = ()
     capped: tuple[bool, ...] = ()
     # CES sharding metadata
     sia_mode: str = "none"
@@ -338,8 +341,8 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     n_items: int = 0
     # Packing & resource defaults
     jobs: int | None = None
-    units_per_job: float | None = None
-    infeasible_threshold: float = 1e9
+    seconds_per_job: float | None = None
+    warn_above: float = 86_400
     request_memory: str = "4GB"
 
     @property
@@ -348,9 +351,11 @@ class CampaignManifest(msgspec.Struct, frozen=True):
         return self.n_items if self.kind == "map" else len(self.cells)
 
     @property
-    def total_units(self) -> float:
-        """The estimated cost of all the tasks together, in work units."""
-        return float(sum(record.units for record in self.tasks))
+    def estimated_seconds(self) -> float | None:
+        """The estimated CPU time of all the tasks together, or None if it is unknown."""
+        times = [record.estimated_seconds for record in self.tasks]
+        known = [time for time in times if time is not None]
+        return math.fsum(known) if len(known) == len(times) else None
 
     def task_cells(self, record: TaskRecord) -> list[Cell]:
         """Return the cells that a task computes, or helps to compute."""
@@ -358,6 +363,11 @@ class CampaignManifest(msgspec.Struct, frozen=True):
 
 
 # ---- inspection & report models ----
+
+
+def format_estimate(seconds: float | None) -> str:
+    """Return an estimated time as text, such as ``"about 2.5 hours"``."""
+    return "unknown" if seconds is None else f"about {format_duration(seconds)}"
 
 
 @dataclass(frozen=True)
@@ -385,8 +395,9 @@ class CampaignStatus(Displayable, ToPandasMixin):
         for example because the task ran with other inputs.
     pending : tuple of int
         The tasks without a complete output.
-    total_units : float
-        The estimated cost of all the tasks together, in work units.
+    estimated_seconds : float or None
+        The estimated CPU time of all the tasks together, including those that are done.
+        None if it is unknown (see :attr:`.CampaignPlan.estimated_seconds`).
     """
 
     directory: str
@@ -395,7 +406,7 @@ class CampaignStatus(Displayable, ToPandasMixin):
     done: tuple[int, ...]
     failed: tuple[int, ...]
     pending: tuple[int, ...]
-    total_units: float
+    estimated_seconds: float | None
 
     @property
     def complete(self) -> bool:
@@ -410,7 +421,7 @@ class CampaignStatus(Displayable, ToPandasMixin):
             "done": len(self.done),
             "failed": len(self.failed),
             "pending": len(self.pending),
-            "total_units": self.total_units,
+            "estimated_seconds": self.estimated_seconds,
         }
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
@@ -421,7 +432,7 @@ class CampaignStatus(Displayable, ToPandasMixin):
             Row("Done", str(len(self.done))),
             Row("Failed", str(len(self.failed))),
             Row("Pending", str(len(self.pending))),
-            Row("Total work units", f"{self.total_units:.3g}"),
+            Row("Estimated CPU time", format_estimate(self.estimated_seconds)),
         ]
         return Description(
             title="CampaignStatus",
@@ -604,85 +615,56 @@ class TaskError(Displayable, ToPandasMixin):
 
 @dataclass(frozen=True)
 class CalibrationResult(Displayable, ToPandasMixin):
-    """How much CPU time a work unit took in the completed tasks of a campaign.
+    """How the CPU time of a campaign's completed tasks compares with the estimate.
 
-    Returned by :meth:`.Campaign.calibrate`. Pass the value of
-    :meth:`units_for_runtime` as ``units_per_job`` when planning the next
-    campaign.
+    Returned by :meth:`.Campaign.calibrate`.
 
     Attributes
     ----------
-    seconds_per_unit : float
-        The total CPU time divided by the total work units.
-    reference_seconds_per_unit : float
-        The value that PyPhi's estimates use,
-        :data:`pyphi.cost.SECONDS_PER_UNIT`.
-    ratio_to_reference : float
-        ``seconds_per_unit`` divided by the reference. Above 1, tasks take
-        longer than PyPhi estimates.
-    n_tasks : int
-        The number of completed tasks that were measured.
-    total_cpu_s : float
-        Their CPU time, in seconds.
-    total_units : float
-        Their estimated cost, in work units.
+    ratio : float
+        How many times as long as estimated the tasks took together. For tasks of about
+        an hour on the same machines, plan the next campaign with
+        ``seconds_per_job=3600 / ratio``.
     by_kind : dict
-        The median CPU seconds for each work unit, by the kind of task.
+        The median of this ratio over the tasks of each kind.
+    n_tasks : int
+        The number of tasks that were compared.
+    cpu_seconds : float
+        Their CPU time.
+    estimated_seconds : float
+        Their estimated CPU time.
     """
 
-    seconds_per_unit: float
-    reference_seconds_per_unit: float
-    ratio_to_reference: float
-    n_tasks: int
-    total_cpu_s: float
-    total_units: float
+    ratio: float
     by_kind: dict[str, float]
-
-    def units_for_runtime(self, seconds: float) -> float:
-        """Return the number of work units that take about a given CPU time.
-
-        Parameters
-        ----------
-        seconds : float
-            The CPU time that one task should take.
-
-        Returns
-        -------
-        float
-            The value to pass as ``units_per_job``.
-        """
-        return seconds / self.seconds_per_unit
+    n_tasks: int
+    cpu_seconds: float
+    estimated_seconds: float
 
     def _pandas_record(self) -> dict[str, Any]:
         return {
-            "seconds_per_unit": self.seconds_per_unit,
-            "reference_seconds_per_unit": self.reference_seconds_per_unit,
-            "ratio_to_reference": self.ratio_to_reference,
+            "ratio": self.ratio,
             "n_tasks": self.n_tasks,
-            "total_cpu_s": self.total_cpu_s,
-            "total_units": self.total_units,
+            "cpu_seconds": self.cpu_seconds,
+            "estimated_seconds": self.estimated_seconds,
         }
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        rows = [
-            Row("Empirical s / unit", f"{self.seconds_per_unit:.4g}"),
-            Row("Reference s / unit", f"{self.reference_seconds_per_unit:.4g}"),
-            Row("Ratio to reference", f"{self.ratio_to_reference:.2f}×"),
-            Row("Calibrated tasks", str(self.n_tasks)),
-            Row("Total CPU time", f"{self.total_cpu_s:.3g} s"),
-            Row("Total work units", f"{self.total_units:.3g}"),
-        ]
-        for kind, rate in sorted(self.by_kind.items()):
-            rows.append(Row(f"  {kind} s / unit", f"{rate:.4g}"))
+        rows = (
+            Row("Tasks", str(self.n_tasks)),
+            Row("CPU time", format_duration(self.cpu_seconds)),
+            Row("Estimated CPU time", format_duration(self.estimated_seconds)),
+        )
+        kinds = sorted(self.by_kind.items())
         return Description(
             title="CalibrationResult",
-            subtitle=(
-                f"{self.seconds_per_unit:.3g} s/unit "
-                f"({self.ratio_to_reference:.2f}× ref)"
+            subtitle=f"{self.ratio:.3g} times as long as estimated",
+            sections=(
+                Section(rows=rows),
+                Section(
+                    label="CPU time / estimate, by kind of task (median)",
+                    rows=tuple(Row(kind, f"{ratio:.3g}") for kind, ratio in kinds),
+                ),
             ),
-            sections=(Section(rows=tuple(rows)),),
-            compact=(
-                f"CalibrationResult(seconds_per_unit={self.seconds_per_unit:.3g}, "
-                f"n_tasks={self.n_tasks})"
-            ),
+            compact=f"CalibrationResult(ratio={self.ratio:.3g}, n_tasks={self.n_tasks})",
         )

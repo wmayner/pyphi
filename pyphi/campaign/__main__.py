@@ -102,7 +102,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_met.add_argument("--csv", action="store_true", help="emit CSV")
 
     p_cal = sub.add_parser(
-        "calibrate", help="derive empirical seconds/unit from completed outputs"
+        "calibrate", help="compare the time of completed tasks with the estimate"
     )
     p_cal.add_argument("directory", help="campaign directory")
     p_cal.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")

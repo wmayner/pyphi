@@ -10,26 +10,26 @@ from pyphi.campaign import Campaign
 from pyphi.campaign import runner
 from pyphi.serialize import load
 from test.campaign.helpers import BASIC_STATE
-from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import SPLIT_SECONDS
 from test.campaign.helpers import _run_all
 from test.campaign.helpers import load_output
 
 
 @pytest.mark.parametrize(
-    "formalism, budget, expected",
+    "formalism, seconds, expected",
     [
-        ("IIT_3_0", SPLIT_BUDGET, {"purview_range", "partition_range"}),
-        ("IIT_4_0_2026", SPLIT_BUDGET, {"purview_range"}),
-        ("IIT_4_0_2026", 100.0, {"mechanisms", "purview_range"}),
+        ("IIT_3_0", SPLIT_SECONDS, {"purview_range", "partition_range"}),
+        ("IIT_4_0_2026", SPLIT_SECONDS, {"purview_range"}),
+        ("IIT_4_0_2026", 0.0044, {"mechanisms", "purview_range"}),
     ],
 )
-def test_shard_outputs_align_with_items(tmp_path, formalism, budget, expected):
+def test_shard_outputs_align_with_items(tmp_path, formalism, seconds, expected):
     directory = tmp_path / "camp"
     Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms=formalism,
-        units_per_job=budget,
+        seconds_per_job=seconds,
     ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -54,7 +54,7 @@ def test_results_are_the_same_if_memory_is_too_short_for_caches(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
     ).write(directory)
     _run_all(directory)
     n_tasks = len(list((directory / "tasks").glob("task-*.json.gz")))
@@ -65,7 +65,7 @@ def test_results_are_the_same_if_memory_is_too_short_for_caches(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
     ).write(bounded_dir)
     with config.override(memory_ceiling_bytes=1):
         _run_all(bounded_dir)
@@ -88,7 +88,7 @@ def test_order_cap_agrees_between_planning_and_execution(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         scope=CESScope(max_purview_order_by_mechanism_order=((1, 1), (2, 2))),
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     _run_all(directory)
     result = Campaign.open(directory).collect_one()
@@ -117,7 +117,7 @@ def test_shard_output_records_what_the_shard_cost(tmp_path, monkeypatch):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -147,9 +147,8 @@ def _ring_substrate(units, radius=2):
 
 
 @pytest.mark.slow
-def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
-    """Shards packed to one budget take comparable time per unit."""
-    from pyphi.cost import runtime_seconds
+def test_estimates_predict_the_time_of_each_kind_of_task(tmp_path):
+    """The time divided by the estimate is similar for all kinds of tasks."""
     from pyphi.scope import AxisScope
     from pyphi.scope import CESScope
 
@@ -164,7 +163,7 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
             cause_purviews=AxisScope(max_order=3),
             effect_purviews=AxisScope(max_order=3),
         ),
-        units_per_job=1500.0,
+        seconds_per_job=0.066,
     ).write(directory)
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -173,9 +172,10 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
         if row["kind"] == "whole_sia":
             continue
         metrics = load_output(directory, row["task_id"]).metrics
-        observed.setdefault(row["kind"], []).append(metrics["cpu_s"] / row["units"])
+        ratio = metrics["cpu_s"] / row["estimated_seconds"]
+        observed.setdefault(row["kind"], []).append(ratio)
     assert {"mechanisms", "purview_range"} <= set(observed), sorted(observed)
-    per_form = {kind: sorted(rates)[len(rates) // 2] for kind, rates in observed.items()}
-    slowest, fastest = max(per_form.values()), min(per_form.values())
-    assert slowest / fastest < 4.0, per_form
-    assert 0.05 < runtime_seconds(1.0) / slowest < 20.0, per_form
+    per_kind = {kind: sorted(found)[len(found) // 2] for kind, found in observed.items()}
+    slowest, fastest = max(per_kind.values()), min(per_kind.values())
+    assert slowest / fastest < 4.0, per_kind
+    assert 0.05 < slowest < 20.0, per_kind

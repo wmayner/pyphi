@@ -53,11 +53,14 @@ Center for High Throughput Computing at UW–Madison, including the container.
 By default, each analysis is one task. If each takes only seconds, combine them, because
 starting a job takes time too. Aim for tasks of about an hour.
 
-- `jobs=100` makes at most 100 tasks with similar amounts of work.
-- `units_per_job` limits the work of a task, in units of estimated work.
-  `pyphi.cost.units_for_runtime(3600)` gives the number for about an hour. This is only an
-  estimate. After a few tasks have finished, `camp.calibrate().units_for_runtime(3600)` gives a
-  better one, and so does `campaign_metrics`: divide the seconds by `seconds_per_unit`.
+- `jobs=100` makes at most 100 tasks that take about equally long.
+- `seconds_per_job=3600` makes tasks of about an hour on one core. This is only an estimate.
+  After a few tasks have finished, `campaign_metrics` or `camp.calibrate()` gives the `ratio` of
+  the time that they took to the estimate. Divide by it: if the ratio is 2, use
+  `seconds_per_job=1800` for the next campaign on the same machines.
+
+PyPhi can't estimate the time of a function in `Campaign.map`. Use `jobs`, or give the seconds
+for each item as `weights`.
 
 A task asks for 4 GB of memory unless you set `request_memory`.
 
@@ -72,7 +75,8 @@ When you explain a part of a structure, read the `scope_report` first:
 
 - `resolved_distinctions` is the number of distinctions, and `sum_phi_r_observed` the sum of φ
   of the relations that were found.
-- `sum_phi_r_lower` is a lower bound for the complete structure, if it has a value.
+- `sum_phi_r_lower` is a lower bound for the complete structure in the same specified state, if
+  it has a value.
 - The upper bounds are for the distinctions that were collected, not for the complete
   structure.
 

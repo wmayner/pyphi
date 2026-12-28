@@ -117,7 +117,7 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
         shortcircuit_sia=False,
     ):
         camp = Campaign.ces(
-            substrate, states=STATE, formalisms=None, units_per_job=5.0
+            substrate, states=STATE, formalisms=None, seconds_per_job=0.0002
         ).write(directory)
         direct = System(substrate, STATE).ces()
     with config.override(**presets.by_name["IIT_4_0_2026"], precision=11):
@@ -173,7 +173,7 @@ def test_system_construction_errors_record_each_shard_failure(tmp_path, monkeypa
         examples.basic_substrate(),
         states=STATE,
         formalisms="IIT_4_0_2023",
-        units_per_job=5.0,
+        seconds_per_job=0.0002,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
 

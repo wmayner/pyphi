@@ -54,8 +54,7 @@ def test_campaign_plan_dry_run_writes_nothing(tmp_path):
     assert plan.kind == "sweep"
     assert plan.n_tasks == 4
     assert plan.n_cells == 16
-    assert plan.total_units > 0
-    assert plan.estimated_cpu_seconds > 0
+    assert plan.estimated_seconds > 0
     assert plan.memory_summary() == {"4096MB": 4}
     assert plan.task_kinds() == {"sweep_cells": 4}
     assert "CampaignPlan" in str(plan)
@@ -354,7 +353,7 @@ def test_cli_full_lifecycle(tmp_path, capsys):
     assert cli_main(["calibrate", d, "--json"]) == 0
     cal_json = json.loads(capsys.readouterr().out)
     assert cal_json["n_tasks"] == 2
-    assert cal_json["seconds_per_unit"] >= 0
+    assert cal_json["ratio"] >= 0
 
     out_file = tmp_path / "collected_sweep"
     if importlib.util.find_spec("pyarrow") is None:
@@ -391,7 +390,15 @@ def test_mcp_campaign_errors_metrics_and_multicell_scope_reports(tmp_path):
     assert errs == {"n_errors": 0, "errors": []}
     mets = srv.campaign_metrics(str(d))
     assert mets["n_outputs"] == 2
-    assert mets["calibration"] is not None
+    assert mets["calibration"]["by_kind"].keys() == {"sweep_cells"}
+
+    # An unknown time is null, because JSON has no NaN.
+    unknown = Campaign.map(_score_item, [4]).write(tmp_path / "map")
+    unknown.run(mode="sequential", progress=False)
+    mets = srv.campaign_metrics(str(unknown.directory))
+    assert mets["tasks"][0]["estimated_s"] is None
+    assert mets["calibration"] is None
+    json.dumps(mets, allow_nan=False)
 
     # Multi-cell CES campaign reports scope_reports in collect_campaign.
     ces_dir = tmp_path / "mcp-ces-multi"
@@ -399,7 +406,7 @@ def test_mcp_campaign_errors_metrics_and_multicell_scope_reports(tmp_path):
         examples.basic_substrate(),
         states=[(1, 0, 0), (1, 1, 0)],
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(ces_dir)
     camp_ces.run(mode="sequential", progress=False)
     col = srv.collect_campaign(str(ces_dir))

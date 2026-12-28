@@ -133,7 +133,8 @@ copy the folder to CHTC with `rsync -a` and submit it again.
   `request_memory` in `Campaign.sweep`.
 
 Begin with a small campaign, for example with two states. It shows whether the container works,
-and `camp.calibrate()` then tells you how fast CHTC's machines were ({doc}`campaigns`).
+and `camp.calibrate()` then compares the time on CHTC's machines with PyPhi's estimate
+({doc}`campaigns`).
 
 ## Use one job with several cores
 

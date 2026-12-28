@@ -117,12 +117,12 @@ def test_campaign_task_output_roundtrip_with_embedded_result(tmp_path):
 
 def test_ces_shard_task_roundtrip(tmp_path):
     for spec in (
-        MechanismsShardSpec(mechanisms=((0,), (1, 2)), units=12.0, memory_bytes=1024),
+        MechanismsShardSpec(mechanisms=((0,), (1, 2)), seconds=12.0, memory_bytes=1024),
         PurviewRangeShardSpec(
             mechanism=(0, 1),
             direction="CAUSE",
             purviews=((0,), (1, 2)),
-            units=8.0,
+            seconds=8.0,
             memory_bytes=2048,
         ),
         PartitionRangeShardSpec(
@@ -130,10 +130,10 @@ def test_ces_shard_task_roundtrip(tmp_path):
             direction="EFFECT",
             purview=(0, 2),
             partitions=(4, None),
-            units=4.0,
+            seconds=4.0,
             memory_bytes=4096,
         ),
-        SIAShardSpec(partitions=(0, 2), units=2.0, memory_bytes=1024),
+        SIAShardSpec(partitions=(0, 2), seconds=2.0, memory_bytes=1024),
         SIAShardSpec(),
     ):
         task = CESShardTask(
@@ -153,12 +153,12 @@ def test_ces_shard_task_roundtrip(tmp_path):
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
-def test_nonfinite_shard_costs_roundtrip(fmt):
+def test_infinite_times_of_shards_roundtrip(fmt):
     specs = (
-        MechanismsShardSpec(((0,),), units=math.inf),
-        PurviewRangeShardSpec((0,), "CAUSE", ((1,),), units=math.inf),
-        PartitionRangeShardSpec((0,), "CAUSE", (1,), (0, 2), units=math.inf),
-        SIAShardSpec(units=math.inf),
+        MechanismsShardSpec(((0,),), seconds=math.inf),
+        PurviewRangeShardSpec((0,), "CAUSE", ((1,),), seconds=math.inf),
+        PartitionRangeShardSpec((0,), "CAUSE", (1,), (0, 2), seconds=math.inf),
+        SIAShardSpec(seconds=math.inf),
     )
     cell = CellOutput(status="ok", result=specs)
     restored = serialize.loads(serialize.dumps(cell, format=fmt), format=fmt)

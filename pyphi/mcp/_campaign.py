@@ -55,7 +55,7 @@ def prepare_ces_campaign(
     handle: str,
     state: list[int],
     directory: str,
-    units_per_job: float | None = None,
+    seconds_per_job: float | None = None,
     subset: Units | None = None,
     scope: dict[str, Any] | None = None,
     formalism: str | None = None,
@@ -79,9 +79,9 @@ def prepare_ces_campaign(
         As for ``analyze``.
     directory : str
         The directory to create, as an absolute path. It must not exist.
-    units_per_job : float, optional
-        The most work that one task should do, in work units. ``campaign_metrics`` tells
-        how many seconds a unit takes on the machines that ran an earlier campaign. By
+    seconds_per_job : float, optional
+        The longest that one task should take, in seconds on one core, by PyPhi's
+        estimate. ``campaign_metrics`` compares the estimate with an earlier campaign. By
         default, the distinctions are one task and the search for φₛ another.
     scope : dict, optional
         The mechanisms and purviews to evaluate, in the form that ``estimate_cost``
@@ -107,7 +107,7 @@ def prepare_ces_campaign(
         states=tuple(state),
         subsets="full" if subset is None else [tuple(subset)],
         scope=scope_from_json(scope),
-        units_per_job=units_per_job,
+        seconds_per_job=seconds_per_job,
         formalisms=formalism,
         sia=None if sia_ref is None else get_result(sia_ref),
         limit=limit,
@@ -123,7 +123,7 @@ def prepare_campaign(
     formalisms: list[str] | None = None,
     compute: str = "sia",
     jobs: int | None = None,
-    units_per_job: float | None = None,
+    seconds_per_job: float | None = None,
 ) -> dict[str, Any]:
     """Divide a sweep into tasks for an HTCondor cluster.
 
@@ -154,10 +154,10 @@ def prepare_campaign(
     compute : str
         What to compute, as for ``analyze``. The default is ``"sia"``, only φₛ.
     jobs : int, optional
-        The largest number of tasks. Their estimated work is similar.
-    units_per_job : float, optional
-        About how much work each task should do, in work units. Pass this or ``jobs``,
-        not both. By default, each analysis is one task.
+        The largest number of tasks. They take about equally long.
+    seconds_per_job : float, optional
+        About how many seconds each task should take on one core, by PyPhi's estimate.
+        Pass this or ``jobs``, not both. By default, each analysis is one task.
 
     Returns
     -------
@@ -174,7 +174,7 @@ def prepare_campaign(
         formalisms=formalisms,
         compute=compute,
         jobs=jobs,
-        units_per_job=units_per_job,
+        seconds_per_job=seconds_per_job,
     )
     return _write(plan, directory)
 
@@ -195,8 +195,8 @@ def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
     -------
     dict
         ``card``, the report as text, and ``status``, with the numbers of the tasks that
-        are ``done``, ``failed`` and ``pending``. ``total_units`` is the estimated work
-        of all the tasks.
+        are ``done``, ``failed`` and ``pending``. ``estimated_seconds`` is the estimated
+        CPU time of all the tasks, or null if it is unknown.
     """
     campaign = _open(directory)
     return _status(campaign.sync() if sync else campaign.status())
@@ -225,10 +225,10 @@ def campaign_errors(directory: str) -> dict[str, Any]:
 
 
 def campaign_metrics(directory: str) -> dict[str, Any]:
-    """Return the running time, estimated work and cache use of a campaign's tasks.
+    """Return the running time, estimated time and cache use of a campaign's tasks.
 
-    Use ``calibration`` to choose ``units_per_job`` for the next campaign on the same
-    machines: divide the seconds that a task should take by ``seconds_per_unit``.
+    Use ``calibration`` to choose ``seconds_per_job`` for the next campaign on the same
+    machines: divide the seconds that a task should take by ``ratio``.
 
     Parameters
     ----------
@@ -239,9 +239,10 @@ def campaign_metrics(directory: str) -> dict[str, Any]:
     -------
     dict
         ``n_outputs``, the number of tasks that have run; ``tasks``, a record for each of
-        them, with the elapsed time (``wall_s``) and the CPU time (``cpu_s``) in seconds
-        and the estimated work (``units``); and ``calibration``, the CPU time for each
-        work unit over all the completed tasks, or null if there are none.
+        them, with the elapsed time (``wall_s``), the CPU time (``cpu_s``) and its
+        estimate (``estimated_s``) in seconds; and ``calibration``. In it, ``ratio`` says
+        how many times as long as estimated all the completed tasks took, and ``by_kind``
+        is the median for each kind of task. It is null if there is nothing to compare.
     """
     campaign = _open(directory)
     tasks = campaign.metrics()
@@ -251,7 +252,8 @@ def campaign_metrics(directory: str) -> dict[str, Any]:
         calibration = None
     return {
         "n_outputs": len(tasks),
-        "tasks": tasks.to_dict(orient="records"),
+        # JSON has no NaN.
+        "tasks": tasks.astype(object).where(tasks.notna(), None).to_dict("records"),
         "calibration": calibration,
     }
 

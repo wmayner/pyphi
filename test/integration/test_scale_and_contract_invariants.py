@@ -350,7 +350,7 @@ def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(
             states=np_state,
             formalisms="IIT_4_0_2026",
             scope=dup_scope,
-            units_per_job=1e9,
+            seconds_per_job=3600,
         ).write(camp_dir)
         assert status.n_tasks >= 1
         _run_all(camp_dir)

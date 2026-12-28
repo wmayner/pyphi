@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from itertools import count
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -10,6 +12,7 @@ import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
+from pyphi.campaign import runner
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -21,7 +24,7 @@ from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.system import System
-from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import SPLIT_SECONDS
 
 PIN = {"parallel": False, "progress_bars": False}
 
@@ -104,6 +107,48 @@ def test_campaign_map_rich_types_shared_and_weights(tmp_path):
 
     with pytest.raises(ValueError, match="exactly 1"):
         camp.collect_one()
+
+
+def test_weights_are_the_seconds_for_each_item():
+    plan = Campaign.map(
+        _identity_map, [1, 2, 3], weights=[30, 30, 60], seconds_per_job=60
+    )
+    assert plan.estimated_seconds == 120
+    assert "about 2 minutes" in str(plan)
+    assert {task.item_indices for task in plan._manifest.tasks} == {(0, 1), (2,)}
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        lambda **options: Campaign.map(_identity_map, [1, 2, 3], **options),
+        lambda **options: Campaign.sweep(
+            examples.basic_substrate(),
+            states="all",
+            compute=_return_scalar_phi,
+            **options,
+        ),
+    ],
+    ids=["map", "sweep"],
+)
+def test_the_time_of_a_function_is_unknown(tmp_path, plan):
+    """It is not made up, so tasks can be limited in number but not in length."""
+    planned = plan(jobs=2)
+    assert planned.n_tasks == 2
+    assert planned.estimated_seconds is None
+    assert "unknown" in str(planned)
+
+    camp = planned.write(tmp_path / "camp")
+    camp.run(mode="sequential", progress=False)
+    assert camp.status().estimated_seconds is None
+    metrics = camp.metrics()
+    assert metrics.cpu_s.notna().all()
+    assert metrics.ratio.isna().all()
+    with pytest.raises(ValueError, match="and an estimate"):
+        camp.calibrate()
+
+    with pytest.raises(ValueError, match="PyPhi can't estimate"):
+        plan(seconds_per_job=60)
 
 
 def test_campaign_map_single_item_collect_one_and_validation(tmp_path):
@@ -204,20 +249,20 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
             ring,
             states=(0,) * 70,
             scope=scope,
-            units_per_job=10_000.0,
+            seconds_per_job=0.44,
         )
         assert ces_plan.task_kinds().get("whole_sia") == 1
         (group,) = ces_plan._manifest.groups
         assert group.mechanisms_admitted == 70 + 70 * 69 // 2
         assert group.mechanisms_connected == 140
 
-        # Campaign.sweep under UPPER_BOUND must assign positive solver-aware weight.
+        # Campaign.sweep under UPPER_BOUND must estimate the time of this search.
         sweep_plan = Campaign.sweep(
             ring,
             states=[(0,) * 70],
             compute="sia",
         )
-        assert sweep_plan.total_units > 0.0
+        assert sweep_plan.estimated_seconds > 0.0
 
     # The analysis of a ring of 10 units is one task, not hundreds of ranges.
     ring10 = _ring_substrate(10, radius=1)
@@ -226,7 +271,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
             ring10,
             states=(0,) * 10,
             scope=CESScope.up_to_order(1),
-            units_per_job=100.0,
+            seconds_per_job=0.0044,
         )
         assert plan10.task_kinds().get("whole_sia") == 1
 
@@ -272,7 +317,7 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
     sub = examples.basic_substrate()
     state = (1, 0, 0)
     camp = Campaign.ces(
-        sub, states=state, formalisms="IIT_4_0_2026", units_per_job=1e9
+        sub, states=state, formalisms="IIT_4_0_2026", seconds_per_job=3600
     ).write(tmp_path / "camp")
     # Leave the search for φₛ pending.
     ces_ids = [r.task_id for r in camp.manifest.tasks if r.kind != "whole_sia"]
@@ -349,7 +394,7 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
         formalisms="IIT_4_0_2026",
         scope=scope,
         compute="all_distinctions",
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
     ).write(tmp_path / "ces-dist")
     assert camp.manifest.sia_mode == "none"
     assert all("sia" not in r.kind for r in camp.manifest.tasks)
@@ -368,29 +413,37 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
     )
 
 
-def test_metrics_and_calibration(tmp_path):
+def test_metrics_and_calibration(tmp_path, monkeypatch):
     plan = Campaign.ces(
         examples.basic_substrate(),
         states=(1, 0, 0),
         formalisms="IIT_4_0_2026",
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
     )
     camp = plan.write(tmp_path / "cal-camp")
     # Before execution, calibrate raises cleanly.
-    with pytest.raises(ValueError, match="no completed tasks"):
+    with pytest.raises(ValueError, match="no completed task"):
         camp.calibrate()
 
+    # Each task takes 0.25 seconds, of which 0.125 seconds are CPU time.
+    clocks = SimpleNamespace(
+        perf_counter=count(10, 0.25).__next__, process_time=count(20, 0.125).__next__
+    )
+    monkeypatch.setattr(runner, "time", clocks)
     camp.run(mode="sequential", progress=False)
     df = camp.metrics()
     assert len(df) == camp.n_tasks
-    assert {"task_id", "kind", "units", "wall_s", "cpu_s"} <= set(df.columns)
     assert dict(df.kind.value_counts()) == plan.task_kinds()
+    assert set(df.wall_s) == {0.25}
+    assert set(df.cpu_s) == {0.125}
+    assert list(df.estimated_s) == [t.estimated_seconds for t in camp.manifest.tasks]
+    assert list(df.ratio) == [0.125 / seconds for seconds in df.estimated_s]
+
     cal = camp.calibrate()
     assert cal.n_tasks == camp.n_tasks
-    assert cal.seconds_per_unit >= 0.0
-    assert cal.total_units > 0.0
-    assert cal.by_kind.keys() == plan.task_kinds().keys()
-    assert "CalibrationResult" in str(cal)
-    assert cal.to_pandas()["n_tasks"].iloc[0] == camp.n_tasks
-    if cal.seconds_per_unit > 0:
-        assert cal.units_for_runtime(3600) == pytest.approx(3600 / cal.seconds_per_unit)
+    assert cal.cpu_seconds == 0.125 * camp.n_tasks
+    assert cal.estimated_seconds == pytest.approx(plan.estimated_seconds)
+    assert cal.ratio == cal.cpu_seconds / cal.estimated_seconds
+    assert cal.by_kind == dict(df.groupby("kind").ratio.median())
+    assert "times as long as estimated" in str(cal)
+    assert cal.to_pandas()["ratio"].iloc[0] == cal.ratio

@@ -9,7 +9,7 @@ from pyphi.campaign import Campaign
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.serialize import load
-from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import SPLIT_SECONDS
 
 BASIC_STATE = (1, 0, 0)
 
@@ -20,7 +20,7 @@ def test_prepare_ces_writes_shard_campaign(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
     ).write(directory, backend="htcondor")
     assert isinstance(camp, Campaign)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -50,7 +50,7 @@ def test_precomputed_sia_skips_sia_shards(tmp_path):
         substrate,
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        seconds_per_job=0.0022,
         sia=sia,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -67,7 +67,7 @@ def test_scope_lands_in_manifest_and_tasks(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         scope=scope,
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     saved_scope = load(directory / "scope.json.gz")
     assert saved_scope.mechanisms.containing == (0,)
@@ -92,7 +92,7 @@ def test_empty_scope_is_an_error(tmp_path):
             states=BASIC_STATE,
             formalisms="IIT_4_0_2026",
             scope=CESScope(mechanisms=AxisScope(explicit=())),
-            units_per_job=1.0,
+            seconds_per_job=0.0001,
         ).write(tmp_path / "camp")
 
 
@@ -102,7 +102,7 @@ def test_limit_threads_through_prepare_ces(tmp_path):
             examples.basic_substrate(),
             states=BASIC_STATE,
             formalisms="IIT_4_0_2026",
-            units_per_job=50.0,
+            seconds_per_job=0.0022,
             limit=1,
         ).write(tmp_path / "camp")
     # The failed call must not leave a campaign directory behind.
@@ -115,7 +115,7 @@ def test_scaffold_requests_memory_and_inputs_per_task(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        seconds_per_job=0.0022,
     ).write(directory, backend="htcondor")
     sub = (directory / "pyphi.sub").read_text()
     assert "request_memory      = $(memory)" in sub
@@ -140,7 +140,7 @@ def test_sync_rewrite_preserves_memory_column(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        seconds_per_job=0.0022,
     ).write(directory, backend="htcondor")
     before = (directory / "remaining.txt").read_text()
     (directory / "remaining.txt").write_text("")  # clobber
@@ -155,7 +155,7 @@ def test_multi_state_campaign_replicates_shards_per_state(tmp_path):
         examples.basic_substrate(),
         states=states,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     assert len(manifest["cells"]) == 2
@@ -183,7 +183,7 @@ def test_multi_cell_rejects_precomputed_sia(tmp_path):
             substrate,
             states=[(1, 0, 0), (1, 1, 0)],
             formalisms="IIT_4_0_2026",
-            units_per_job=1e9,
+            seconds_per_job=3600,
             sia=sia,
         ).write(tmp_path / "camp")
 
@@ -193,7 +193,7 @@ def test_formalisms_accepts_bare_string(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(tmp_path / "camp")
     manifest = json.loads((tmp_path / "camp" / "manifest.json").read_text())
     assert manifest["cells"][0][1] == "IIT_4_0_2026"
@@ -205,7 +205,7 @@ def test_states_all_skips_unreachable_cells(tmp_path):
         examples.basic_substrate(),
         states="all",
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     # basic substrate: 2 of 8 states are dynamically unreachable
@@ -221,7 +221,7 @@ def test_explicit_unreachable_state_fails_loud(tmp_path):
             examples.basic_substrate(),
             states=(0, 1, 0),
             formalisms="IIT_4_0_2026",
-            units_per_job=1e9,
+            seconds_per_job=3600,
         ).write(tmp_path / "camp")
     assert not (tmp_path / "camp").exists()
 
@@ -253,7 +253,7 @@ def test_multi_state_resolution_state_mapping_suppresses_sia_shards(tmp_path):
         substrate,
         states=states,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        seconds_per_job=0.0022,
         resolution_state=resolution,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -272,7 +272,7 @@ def test_resolution_state_callable_form(tmp_path):
         substrate,
         states=states,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        seconds_per_job=0.0022,
         resolution_state=lambda cell: specs[tuple(cell[3])],
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -286,7 +286,7 @@ def test_resolution_state_type_validated_at_prepare(tmp_path):
             examples.basic_substrate(),
             states=BASIC_STATE,
             formalisms="IIT_4_0_2026",
-            units_per_job=50.0,
+            seconds_per_job=0.0022,
             resolution_state=BASIC_STATE,
         ).write(tmp_path / "camp")
 
@@ -299,7 +299,7 @@ def test_resolution_state_missing_cell_raises(tmp_path):
             substrate,
             states=[(1, 0, 0), (1, 1, 0)],
             formalisms="IIT_4_0_2026",
-            units_per_job=50.0,
+            seconds_per_job=0.0022,
             resolution_state=resolution,
         ).write(tmp_path / "camp")
 
@@ -312,7 +312,7 @@ def test_state_keyed_mapping_requires_singleton_axes(tmp_path):
             {"a": sub_a, "b": examples.basic_substrate()},
             states=(1, 0, 0),
             formalisms="IIT_4_0_2026",
-            units_per_job=50.0,
+            seconds_per_job=0.0022,
             resolution_state=resolution,
         ).write(tmp_path / "camp")
 
@@ -339,7 +339,7 @@ def test_submit_filenames_match_padded_task_files(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        seconds_per_job=0.0022,
     ).write(directory, backend="htcondor")
     submit = (directory / "pyphi.sub").read_text()
     entries = _parse_submit(submit)
@@ -371,7 +371,7 @@ def test_submit_preserves_relative_paths(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        seconds_per_job=0.0022,
     ).write(directory, backend="htcondor")
     assert "preserve_relative_paths = true" in (directory / "pyphi.sub").read_text()
     assert "tasks/task-" in (directory / "run_task.sh").read_text()
@@ -429,7 +429,7 @@ def test_condor_transfer_sandbox_end_to_end(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory, backend="htcondor")
     submit = (directory / "pyphi.sub").read_text()
     entries = _parse_submit(submit)
@@ -479,35 +479,35 @@ def test_condor_transfer_sandbox_end_to_end(tmp_path):
 def test_workloads_override_replaces_the_counting_walk(tmp_path):
     from pyphi.cost import MechanismWorkload
 
-    override = {(0,): MechanismWorkload(units=7, max_repertoire_cells=2)}
+    override = {(0,): MechanismWorkload(seconds=7, max_repertoire_cells=2)}
     directory = tmp_path / "camp"
     Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
         workloads=override,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["groups"][0]["mechanisms_admitted"] == 1
     assert manifest["groups"][0]["mechanisms_connected"] == 1
     ces_tasks = [t for t in manifest["tasks"] if t["kind"] != "whole_sia"]
-    assert [t["units"] for t in ces_tasks] == [7.0]
+    assert [t["estimated_seconds"] for t in ces_tasks] == [7.0]
     spec = load(directory / f"tasks/task-{ces_tasks[0]['task_id']:04d}.json.gz").spec
     assert spec.mechanisms == ((0,),)
 
 
 def test_workloads_override_splits_a_mechanism_the_model_would_not(tmp_path):
-    """An inflated charge drives the ladder down to purview ranges."""
+    """A mechanism is divided according to the time that is given for it."""
     from pyphi.cost import MechanismWorkload
 
-    override = {(0, 1, 2): MechanismWorkload(units=10**6, max_repertoire_cells=8)}
+    override = {(0, 1, 2): MechanismWorkload(seconds=44, max_repertoire_cells=8)}
     directory = tmp_path / "camp"
     Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=5_000.0,
+        seconds_per_job=0.22,
         workloads=override,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -523,14 +523,14 @@ def test_workloads_override_rejects_multiple_planning_groups(tmp_path):
             {"a": examples.basic_substrate(), "b": examples.basic_substrate()},
             states=BASIC_STATE,
             formalisms="IIT_4_0_2026",
-            units_per_job=1e9,
-            workloads={(0,): MechanismWorkload(units=7, max_repertoire_cells=2)},
+            seconds_per_job=3600,
+            workloads={(0,): MechanismWorkload(seconds=7, max_repertoire_cells=2)},
         ).write(tmp_path / "camp")
 
 
 def test_formalisms_default_to_the_active_configuration(tmp_path):
     camp = Campaign.ces(
-        examples.basic_substrate(), states=BASIC_STATE, units_per_job=1e6
+        examples.basic_substrate(), states=BASIC_STATE, seconds_per_job=60
     ).write(tmp_path / "camp")
     manifest = json.loads((tmp_path / "camp" / "manifest.json").read_text())
     assert camp.n_tasks == len(manifest["tasks"])
@@ -542,7 +542,7 @@ def test_iterator_states_survive_several_formalisms(tmp_path):
         examples.basic_substrate(),
         states=iter([BASIC_STATE]),
         formalisms=["IIT_4_0_2023", "IIT_4_0_2026"],
-        units_per_job=1e6,
+        seconds_per_job=60,
     ).write(tmp_path / "camp")
     assert camp.n_cells == 2
 
@@ -562,16 +562,16 @@ def test_precomputed_sia_of_another_state_is_rejected_before_writing(tmp_path):
             substrate,
             states=BASIC_STATE,
             formalisms="IIT_4_0_2026",
-            units_per_job=1e9,
+            seconds_per_job=3600,
             sia=sia,
         ).write(directory)
     assert not directory.exists()
 
 
-@pytest.mark.parametrize("units", [0, -5])
-def test_budget_must_be_positive(tmp_path, units):
-    with pytest.raises(ValueError, match="units_per_job must be a positive number"):
+@pytest.mark.parametrize("seconds", [0, -5])
+def test_seconds_per_job_must_be_positive(tmp_path, seconds):
+    with pytest.raises(ValueError, match="seconds_per_job must be a positive number"):
         Campaign.ces(
-            examples.basic_substrate(), states=(1, 0, 0), units_per_job=units
+            examples.basic_substrate(), states=(1, 0, 0), seconds_per_job=seconds
         ).write(tmp_path / "camp")
     assert not (tmp_path / "camp").exists()

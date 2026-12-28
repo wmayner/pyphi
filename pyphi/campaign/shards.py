@@ -1,7 +1,7 @@
-"""Divide a cause-effect analysis into tasks of limited cost.
+"""Divide a cause-effect analysis into tasks of limited length.
 
 :func:`plan_ces_shards` divides the search for distinctions, and divides each
-part further only if it exceeds the cost allowed for one task:
+part further only if it takes longer than one task may:
 
 1. Mechanisms, each with all its purviews. Several small ones share a task.
 2. The purviews of one mechanism.
@@ -35,8 +35,8 @@ from pyphi.cost import mechanism_workloads
 from pyphi.cost import partition_sweep_count
 from pyphi.cost import round_memory_bytes
 from pyphi.cost import shard_memory_bytes
-from pyphi.cost import units_for_runtime
 from pyphi.direction import Direction
+from pyphi.display.numbers import format_duration
 from pyphi.parallel.chunking import cost_balanced_partition
 from pyphi.warnings import PyPhiWarning
 
@@ -66,24 +66,19 @@ def _memory_class(cells: int, floor: int) -> int:
 
 
 def _pack_mechanism_specs(
-    items: list[MechanismsShardSpec], units_per_job: float
+    items: list[MechanismsShardSpec], seconds_per_job: float
 ) -> list[MechanismsShardSpec]:
-    """Combine small mechanism tasks that need the same memory, balancing their cost."""
+    """Combine short mechanism tasks that need the same memory, balancing their times."""
     packed: list[MechanismsShardSpec] = []
     for memory in sorted({s.memory_bytes for s in items}):
         group = [s for s in items if s.memory_bytes == memory]
-        weights = [s.units for s in group]
-        total = sum(weights)
-        jobs = (
-            1
-            if not math.isfinite(units_per_job) or total <= 0
-            else max(1, math.ceil(total / units_per_job))
-        )
-        bins = cost_balanced_partition(weights, jobs)
+        times = [s.seconds for s in group]
+        jobs = max(1, math.ceil(sum(times) / seconds_per_job))
+        bins = cost_balanced_partition(times, jobs)
         packed.extend(
             MechanismsShardSpec(
                 mechanisms=tuple(m for i in indices for m in group[i].mechanisms),
-                units=float(sum(group[i].units for i in indices)),
+                seconds=sum(times[i] for i in indices),
                 memory_bytes=memory,
             )
             for indices in (sorted(b) for b in bins)
@@ -94,7 +89,7 @@ def _pack_mechanism_specs(
 def plan_ces_shards(
     system: Any,
     scope: Any,
-    units_per_job: float,
+    seconds_per_job: float,
     limit: int = 10_000_000,
     workloads: dict[tuple[int, ...], MechanismWorkload] | None = None,
     memory_floor_bytes: int = 0,
@@ -107,21 +102,21 @@ def plan_ces_shards(
         The system to analyze.
     scope : CESScope
         The mechanisms and purviews to evaluate.
-    units_per_job : float
-        The most work units in one task. A warning is given if a single partition,
-        or a search that can't be divided, needs more.
+    seconds_per_job : float
+        The longest that one task should take, by PyPhi's estimate. A warning is given
+        if a single partition, or a search that can't be divided, takes longer.
     limit : int, optional
         The most steps to spend counting the work.
     workloads : dict, optional
-        The cost of each mechanism, if it has already been counted. Mechanisms
-        that are missing from it are left out.
+        The time and memory for each mechanism, if they have already been estimated.
+        Mechanisms that are missing from it are left out.
     memory_floor_bytes : int, optional
         The least memory to request for a task.
 
     Returns
     -------
     list of CESShardSpec
-        The tasks, with their estimated cost and memory.
+        The tasks, with their estimated time and memory.
     """
     from pyphi.formalism.iit4 import _mechanism_mip
 
@@ -132,15 +127,14 @@ def plan_ces_shards(
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     whole: list[MechanismsShardSpec] = []
     specs: list[CESShardSpec] = []
-    # The cost of the largest part that can't be divided further, and what it is for.
-    largest = (0.0, "")
+    # The time for the longest part that can't be divided further, and what it is for.
+    longest = (0.0, "")
     for mechanism, workload in workloads.items():
-        units = workload.units
-        if units <= units_per_job:
+        if workload.seconds <= seconds_per_job:
             whole.append(
                 MechanismsShardSpec(
                     mechanisms=(mechanism,),
-                    units=float(units),
+                    seconds=float(workload.seconds),
                     memory_bytes=_memory_class(
                         workload.max_repertoire_cells, memory_floor_bytes
                     ),
@@ -156,7 +150,7 @@ def plan_ces_shards(
             triples = [
                 (
                     p,
-                    units_for_runtime(_pair_seconds(len(mechanism), len(p), direction)),
+                    _pair_seconds(len(mechanism), len(p), direction),
                     _memory_class(
                         math.prod(int(alphabet[u]) for u in p), memory_floor_bytes
                     ),
@@ -164,66 +158,70 @@ def plan_ces_shards(
                 for p in purviews
             ]
             undivided = []
-            for purview, weight, memory in triples:
+            for purview, seconds, memory in triples:
                 parts = 1
                 solver = _mechanism_mip.solver(len(mechanism), len(purview), direction)
-                if weight > units_per_job and solver == "enumerated":
+                if seconds > seconds_per_job and solver == "enumerated":
                     # Rung 3: divide the partitions of this purview.
                     count = partition_sweep_count(len(mechanism), len(purview))
-                    parts = min(math.ceil(weight / units_per_job), count)
+                    parts = min(math.ceil(seconds / seconds_per_job), count)
                     specs.extend(
                         PartitionRangeShardSpec(
                             mechanism=mechanism,
                             direction=direction.name,
                             purview=purview,
                             partitions=partitions,
-                            units=float(weight / parts),
+                            seconds=seconds / parts,
                             memory_bytes=memory,
                         )
                         for partitions in _ranges(count, parts)
                     )
                 else:
-                    undivided.append((purview, weight, memory))
+                    undivided.append((purview, seconds, memory))
                 name = f"{direction.name.lower()} of {mechanism} over {purview}"
-                largest = max(largest, (weight / parts, name))
+                longest = max(longest, (seconds / parts, name))
             for memory in sorted({m for _, _, m in undivided}):
-                group = [(p, w) for p, w, m in undivided if m == memory]
-                jobs = max(1, math.ceil(sum(w for _, w in group) / units_per_job))
-                bins = cost_balanced_partition([float(w) for _, w in group], jobs)
+                group = [(p, s) for p, s, m in undivided if m == memory]
+                jobs = max(1, math.ceil(sum(s for _, s in group) / seconds_per_job))
+                bins = cost_balanced_partition([s for _, s in group], jobs)
                 specs.extend(
                     PurviewRangeShardSpec(
                         mechanism=mechanism,
                         direction=direction.name,
                         purviews=tuple(group[i][0] for i in bin_indices),
-                        units=float(sum(group[i][1] for i in bin_indices)),
+                        seconds=sum(group[i][1] for i in bin_indices),
                         memory_bytes=memory,
                     )
                     for bin_indices in (sorted(b) for b in bins)
                 )
-    units, name = largest
-    if units > units_per_job:
+    seconds, name = longest
+    if seconds > seconds_per_job:
         warnings.warn(
-            f"units_per_job={units_per_job:.3g} is too small. The largest task that "
-            f"can't be divided further, for the {name}, needs {units:.3g} units",
+            f"seconds_per_job={seconds_per_job:g} is too short. The longest task that "
+            f"can't be divided further, for the {name}, takes about "
+            f"{format_duration(seconds)}",
             PyPhiWarning,
             stacklevel=3,
         )
-    return [*_pack_mechanism_specs(whole, units_per_job), *specs]
+    return [*_pack_mechanism_specs(whole, seconds_per_job), *specs]
 
 
 @dataclass(frozen=True)
 class _StateReserve:
-    """The extra work that tied specified states can cause in one cell."""
+    """The extra work that tied specified states can cause in one cell.
+
+    ``distinction_seconds`` is the time to find all the distinctions of the system, if
+    this may be needed in addition.
+    """
 
     pairs: int = 1
-    composition: float = 0
+    distinction_seconds: float = 0.0
     capped: bool = False
 
-    def extra_units(self, estimate: AnalysisEstimate) -> float:
-        """Count one partition search for each extra pair and at most one full search."""
-        return (self.pairs - 1) * units_for_runtime(
-            estimate.system_partition_seconds or 0
-        ) + self.composition
+    def extra_seconds(self, estimate: AnalysisEstimate) -> float:
+        """Add up a partition search for each extra pair and the distinctions once."""
+        searches = (self.pairs - 1) * (estimate.system_partition_seconds or 0.0)
+        return searches + self.distinction_seconds
 
 
 def _state_reserve(
@@ -261,9 +259,7 @@ def _state_reserve(
         subset=system.unit_indices,
         compute="all_distinctions",
     )
-    return _StateReserve(
-        pairs, units_for_runtime(full.distinction_seconds or 0), full.capped
-    )
+    return _StateReserve(pairs, full.distinction_seconds or 0.0, full.capped)
 
 
 def _reserve_shards(
@@ -273,9 +269,9 @@ def _reserve_shards(
     return [
         replace(
             spec,
-            units=spec.units + reserve.extra_units(estimate)
+            seconds=spec.seconds + reserve.extra_seconds(estimate)
             if spec.partitions is None
-            else spec.units * reserve.pairs,
+            else spec.seconds * reserve.pairs,
         )
         for spec in specs
     ]
@@ -284,30 +280,31 @@ def _reserve_shards(
 def plan_sia_shards(
     system: Any,
     estimate: AnalysisEstimate,
-    units_per_job: float,
+    seconds_per_job: float,
     memory_floor_bytes: int = 0,
 ) -> list[SIAShardSpec]:
     """Plan the tasks that search for φₛ of one system.
 
     There is one task, which computes the system irreducibility analysis as
     usual, unless the configuration evaluates several partitions one by one and that
-    costs more than ``units_per_job``.
+    takes longer than ``seconds_per_job``.
 
     Parameters
     ----------
     system : System
         The system to analyze.
     estimate : AnalysisEstimate
-        The cost of the search. The work caused by tied states isn't included.
-    units_per_job : float
-        The most work units in one task.
+        The estimate for ``compute="sia"``. The work caused by tied states isn't
+        included.
+    seconds_per_job : float
+        The longest that one task should take, by PyPhi's estimate.
     memory_floor_bytes : int, optional
         The least memory to request for a task.
 
     Returns
     -------
     list of SIAShardSpec
-        The tasks, with their estimated cost and memory.
+        The tasks, with their estimated time and memory.
     """
     if estimate.system_solver == "upper_bound_factored":
         # Factored solver never allocates a full joint repertoire array.
@@ -316,17 +313,14 @@ def plan_sia_shards(
         alphabet = system.substrate.factored_tpm.alphabet_sizes
         cells = math.prod(int(alphabet[u]) for u in system.unit_indices)
     memory = _memory_class(cells, memory_floor_bytes)
-    units = units_for_runtime(
-        (estimate.system_partition_seconds or 0)
-        + (estimate.specified_state_seconds or 0)
-    )
+    seconds = estimate.estimated_seconds
     count = estimate.system_partitions or 1
     parts = 1
-    if estimate.system_solver == "enumerated" and units > units_per_job:
-        parts = min(math.ceil(units / units_per_job), count)
+    if estimate.system_solver == "enumerated" and seconds > seconds_per_job:
+        parts = min(math.ceil(seconds / seconds_per_job), count)
     if parts == 1:
-        return [SIAShardSpec(units=units, memory_bytes=memory)]
+        return [SIAShardSpec(seconds=seconds, memory_bytes=memory)]
     return [
-        SIAShardSpec(units=units / parts, memory_bytes=memory, partitions=partitions)
+        SIAShardSpec(seconds=seconds / parts, memory_bytes=memory, partitions=partitions)
         for partitions in _ranges(count, parts)
     ]

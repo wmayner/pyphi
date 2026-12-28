@@ -1,9 +1,11 @@
 import json
 import os
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from pyphi import Substrate
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.serialize import load
@@ -15,15 +17,15 @@ AXES = {"states": "all", "subsets": "full", "formalisms": ["IIT_4_0_2026"]}
 
 def test_prepare_writes_campaign_directory(tmp_path):
     directory = tmp_path / "camp"
-    camp = Campaign.sweep(examples.basic_substrate(), **AXES, units_per_job=50.0).write(
-        directory, backend="htcondor"
-    )
+    camp = Campaign.sweep(
+        examples.basic_substrate(), **AXES, seconds_per_job=0.0022
+    ).write(directory, backend="htcondor")
     assert isinstance(camp, Campaign)
     cs = camp.status()
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["kind"] == "sweep"
     assert len(manifest["cells"]) == 8  # 2**3 states x 1 subset x 1 formalism
-    assert len(manifest["weights"]) == 8
+    assert len(manifest["cell_seconds"]) == 8
     assert sorted(i for task in manifest["tasks"] for i in task["cell_indices"]) == list(
         range(8)
     )
@@ -62,10 +64,10 @@ def test_default_packing_is_one_cell_per_task(tmp_path):
     assert all(len(task["cell_indices"]) == 1 for task in manifest["tasks"])
 
 
-def test_jobs_and_units_per_job_are_exclusive(tmp_path):
-    with pytest.raises(ValueError, match=r"jobs.*units_per_job|units_per_job.*jobs"):
+def test_jobs_and_seconds_per_job_are_exclusive(tmp_path):
+    with pytest.raises(ValueError, match=r"jobs.*seconds_per_job|seconds_per_job.*jobs"):
         Campaign.sweep(
-            examples.basic_substrate(), **AXES, jobs=2, units_per_job=10.0
+            examples.basic_substrate(), **AXES, jobs=2, seconds_per_job=60
         ).write(tmp_path / "c")
 
 
@@ -81,14 +83,26 @@ def test_jobs_packing_is_cost_balanced_and_deterministic(tmp_path):
 
 
 def test_admission_control_warns_and_strict_raises(tmp_path):
-    with pytest.warns(PyPhiWarning, match="exceeds"):
-        Campaign.sweep(
-            examples.basic_substrate(), **AXES, infeasible_threshold=1.0
-        ).write(tmp_path / "warn")
-    with pytest.raises(ValueError, match="exceeds"):
-        Campaign.sweep(
-            examples.basic_substrate(), **AXES, infeasible_threshold=1.0, strict=True
-        ).write(tmp_path / "strict")
+    too_long = r"seconds, longer than warn_above \(0.0001 seconds\)"
+    substrate = examples.basic_substrate()
+    for plan, options in (
+        (Campaign.sweep, AXES),
+        (Campaign.ces, {"states": (1, 0, 0), "formalisms": "IIT_4_0_2026"}),
+    ):
+        with pytest.warns(PyPhiWarning, match=too_long):
+            planned = plan(substrate, **options, warn_above=0.0001)
+        assert planned.warnings
+        with pytest.raises(ValueError, match=too_long):
+            plan(substrate, **options, warn_above=0.0001, strict=True)
+
+
+def test_a_cell_without_a_search_takes_some_time():
+    """Its connections make φₛ zero, but finding that out takes about a millisecond."""
+    unconnected = Substrate(np.full((4, 2), 0.5))
+    plan = Campaign.sweep(unconnected, **AXES, seconds_per_job=60)
+    assert plan.n_cells == 4
+    assert plan.n_tasks == 1
+    assert plan.estimated_seconds == pytest.approx(0.004)
 
 
 def test_a_cell_whose_work_cannot_be_counted_is_reported(monkeypatch):
@@ -114,7 +128,7 @@ def test_a_cell_whose_work_cannot_be_counted_is_reported(monkeypatch):
     with pytest.warns(PyPhiWarning, match="could not be counted"):
         plan = Campaign.sweep(ring, **request)
     assert len(plan.warnings) == 2
-    assert plan.total_units > 10_000
+    assert plan.estimated_seconds > 0.4
     with pytest.raises(ValueError, match="could not be counted"):
         Campaign.sweep(ring, strict=True, **request)
 
@@ -200,8 +214,8 @@ def test_subsets_are_recorded_as_resolved_indices(tmp_path):
         ({"jobs": -1}, "jobs must be"),
         ({"jobs": 2.5}, "jobs must be"),
         ({"jobs": True}, "jobs must be"),
-        ({"units_per_job": 0}, "units_per_job must be a positive number"),
-        ({"units_per_job": -5.0}, "units_per_job must be a positive number"),
+        ({"seconds_per_job": 0}, "seconds_per_job must be a positive number"),
+        ({"seconds_per_job": -5.0}, "seconds_per_job must be a positive number"),
     ],
 )
 def test_packing_options_are_range_checked(tmp_path, packing, match):

@@ -52,24 +52,26 @@ interrupted, run it again. Tasks that are finished are skipped.
 By default, each system and state is one task. That is too fine if each takes only seconds,
 because starting a job takes time as well. There are two ways to combine them:
 
-- `jobs=100` makes at most 100 tasks with similar amounts of work.
-- `units_per_job` limits the work in each task. It is given in units of work, which
-  {func}`~pyphi.cost.units_for_runtime` calculates from a time:
+- `jobs=100` makes at most 100 tasks that take about equally long.
+- `seconds_per_job=3600` makes tasks of about an hour on one core:
 
 ```python
-from pyphi.cost import units_for_runtime
-
-plan = Campaign.sweep(
-    substrate, states="all", compute=None, units_per_job=units_for_runtime(3600)
-)
+plan = Campaign.sweep(substrate, states="all", compute=None, seconds_per_job=3600)
 ```
 
-These are estimates ({doc}`estimate-cost`). Once a few tasks have finished,
-`camp.calibrate().units_for_runtime(3600)` gives a better number, based on how fast your
-machines were.
+The times are estimates ({doc}`estimate-cost`). Once a few tasks have finished,
+`camp.calibrate()` compares them with the time that these tasks took. If its `ratio` is 2, they
+took twice as long as estimated. To get tasks of about an hour on the same machines, divide by
+the ratio when you plan the next campaign:
+
+```python
+ratio = camp.calibrate().ratio
+plan = Campaign.sweep(substrate, states="all", compute=None, seconds_per_job=3600 / ratio)
+```
 
 Each task requests 4 GB of memory unless you set `request_memory`. The plan warns you about
-tasks that look too large to finish.
+analyses that are estimated to take longer than a day. You can change this limit with
+`warn_above`, also in seconds.
 
 ## Run on a cluster
 
@@ -148,6 +150,10 @@ plan = Campaign.map(
 This calls `score_perturbation(item, substrate=substrate)` for each item. `collect` returns
 the values in the order of the items.
 
+PyPhi doesn't know how long your function takes, so each task gets about the same number of
+items. If some items take longer than others, give the seconds for each as `weights`. The tasks
+then take about equally long, and you can use `seconds_per_job` instead of `jobs`.
+
 The function must be in a module that the jobs can import, not in a notebook. If the module is
 your own file, send it along with `HTCondorBackend(code_files=["my_analysis.py"])` or
 `SlurmBackend(code_files=["my_analysis.py"])`. If you change the file later, write a new
@@ -164,7 +170,7 @@ plan = Campaign.ces(
     substrate,
     states=(1, 0, 0),
     scope=pyphi.CESScope.up_to_order(2),
-    units_per_job=units_for_runtime(3600),
+    seconds_per_job=3600,
 )
 camp = plan.write("structure")
 camp.run()
@@ -183,7 +189,7 @@ instead, which is simpler.
 
 | File or folder | Contents |
 | --- | --- |
-| `manifest.json` | The plan: all tasks, their estimated cost, the settings and the version of PyPhi |
+| `manifest.json` | The plan: all tasks, their estimated time, the settings and the version of PyPhi |
 | `substrates/`, `tasks/` | The input of the tasks |
 | `outputs/` | One result file for each finished task |
 | `logs/` | What the cluster's scheduler and the tasks printed |
