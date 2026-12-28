@@ -373,6 +373,8 @@ def search_purviews(
         )
         analyses, left_out = zip(*found, strict=True)
         return tuple(chain(*analyses)), tuple(chain(*left_out))
+    # Evaluating every purview in full takes longer, so fewer are worth dividing.
+    options["sequential_threshold"] = min(options["sequential_threshold"], 64)
     analyses = map_reduce(
         partial(find_mip, system, direction, mechanism),
         candidates,

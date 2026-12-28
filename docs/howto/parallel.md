@@ -64,6 +64,7 @@ It depends on what can be divided:
 | Computation | What is divided |
 | --- | --- |
 | Cause-effect structure of a system | Its mechanisms |
+| Cause or effect of a single mechanism | Its purviews, in a system of at least 9 units, or 7 under IIT 3.0 |
 | All complexes of a network | The candidate systems |
 | A sweep, a trajectory, a landscape, an optimization, a posterior | The states, parameters or networks |
 | Search over grains | The candidate macro systems |
@@ -94,7 +95,7 @@ pyphi.config.parallel_distinction_evaluation = {"sequential_threshold": 32}
 | `parallel_complex_evaluation` | Candidate systems | yes | 32 |
 | `parallel_macro_system_evaluation` | Candidate macro systems | yes | 16 |
 | `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
-| `parallel_purview_evaluation` | Purviews of a mechanism | yes | 512 |
+| `parallel_purview_evaluation` | Purviews of a mechanism | yes | 256, or 64 under IIT 3.0 |
 | `parallel_mechanism_partition_evaluation` | Partitions of a mechanism | no | 8192 |
 | `parallel_relation_evaluation` | Relations, if they are listed | no | 8192 |
 
