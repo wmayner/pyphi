@@ -11,8 +11,6 @@ from __future__ import annotations
 import pytest
 
 from pyphi.formalism import FORMALISM_REGISTRY
-from pyphi.formalism import ApproximateFormalism
-from pyphi.formalism import ExactFormalism
 from pyphi.formalism import FormalismRegistry
 from pyphi.formalism import PhiFormalism
 from pyphi.measures.distribution import resolve_mechanism_measure
@@ -140,17 +138,3 @@ def test_formalism_evaluate_system_matches_legacy_path():
         f"IIT 4.0 (2023) formalism wrapper diverges from iit4.sia: "
         f"{direct.phi} vs {via_formalism.phi}"
     )
-
-
-def test_exact_and_approximate_subtypes_exist():
-    """The ``ExactFormalism`` and ``ApproximateFormalism`` subtypes are
-    distinct Protocols. Concrete classes will declare ``exact`` to pick
-    one or the other; this test pins their availability via the public API.
-
-    ``issubclass`` is unsupported on Protocols with non-method members, so
-    the relationship is checked by attribute inspection instead.
-    """
-    assert ExactFormalism is not ApproximateFormalism
-    # ExactFormalism inherits from PhiFormalism per the source
-    assert PhiFormalism in ExactFormalism.__mro__
-    assert PhiFormalism in ApproximateFormalism.__mro__

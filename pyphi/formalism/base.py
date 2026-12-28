@@ -13,26 +13,18 @@ choose one of the published versions, see :doc:`/howto/earlier-versions`.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from typing import Any
 from typing import ClassVar
-from typing import Literal
 from typing import Protocol
 from typing import runtime_checkable
 
 from pyphi.registry import InstanceRegistry
-
-if TYPE_CHECKING:
-    pass
 
 __all__ = [
     "ACTUAL_CAUSATION_FORMALISM_REGISTRY",
     "FORMALISM_REGISTRY",
     "ActualCausationFormalism",
     "ActualCausationFormalismRegistry",
-    "ApproximateFormalism",
-    "ErrorInfo",
-    "ExactFormalism",
     "FormalismRegistry",
     "MeasureNotCompatibleError",
     "PhiFormalism",
@@ -378,65 +370,6 @@ def check_mechanism_partition_scheme_compatible(
             f"formalism.iit.mechanism_partition_scheme to one of those, or "
             f"change formalism.iit.version."
         )
-
-
-class ErrorInfo(Protocol):
-    """How the results of an :class:`ApproximateFormalism` relate to the true values.
-
-    Attributes
-    ----------
-    kind : str
-        ``"upper_bound"`` if a result is never below the true value,
-        ``"approximation_error"`` if it differs by a bounded error, or
-        ``"different_quantity"`` if it is a related quantity, such as φ* in place
-        of Φ.
-    bound : float or None
-        The numerical bound, if there is one.
-    notes : str
-        An explanation.
-    """
-
-    kind: Literal["upper_bound", "approximation_error", "different_quantity"]
-    bound: float | None
-    notes: str
-
-
-@runtime_checkable
-class ExactFormalism(PhiFormalism, Protocol):
-    """A :class:`PhiFormalism` that computes exact values.
-
-    Attributes
-    ----------
-    exact : bool
-        Always True.
-    """
-
-    exact: Literal[True]
-
-
-@runtime_checkable
-class ApproximateFormalism(PhiFormalism, Protocol):
-    """A :class:`PhiFormalism` that computes approximate values.
-
-    None of the built-in versions is one.
-
-    Attributes
-    ----------
-    exact : bool
-        Always False.
-    """
-
-    exact: Literal[False]
-
-    def error_characterization(self, system: Any) -> ErrorInfo:
-        """Return how the results for a system relate to the true values.
-
-        Parameters
-        ----------
-        system : System
-            The system.
-        """
-        ...
 
 
 class FormalismRegistry(InstanceRegistry[PhiFormalism]):
