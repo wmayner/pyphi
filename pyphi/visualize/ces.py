@@ -329,8 +329,8 @@ def highlight_phi_fold(
         If the part to highlight is neither a Φ-fold nor an induced substructure, or if
         the structure is neither a structure nor a full analysis.
     ValueError
-        If the structure has no distinctions, or not all of those that the Φ-fold was
-        taken from.
+        If the structure has no distinctions, or if it isn't the one that the Φ-fold
+        was taken from and doesn't contain that.
 
     Examples
     --------
@@ -351,16 +351,12 @@ def highlight_phi_fold(
     projection = project_ces(
         structure, unit_labels=unit_labels, max_relations=max_relations
     )
-    missing = [
-        tuple(d.mechanism)
-        for d in phi_fold.parent.distinctions
-        if structure.get(d.mechanism) is None
-    ]
-    if missing:
-        raise ValueError(
-            f"phi_fold is from another structure: ces_ has no distinction of the "
-            f"mechanism {missing[0]}"
-        )
+    for d in phi_fold.parent.distinctions:
+        if structure.get(d.mechanism) != d:
+            raise ValueError(
+                "phi_fold is from another structure: ces_ does not have its distinction "
+                f"of the mechanism {tuple(d.mechanism)}"
+            )
     mechanisms = {tuple(d.mechanism) for d in phi_fold.distinctions}
     source = {tuple(d.mechanism) for d in phi_fold.parent.distinctions}
 
