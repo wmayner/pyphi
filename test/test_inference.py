@@ -163,6 +163,31 @@ def test_simulate_trajectory_list_accepted_directly():
         )
 
 
+def test_list_of_recordings_joins_their_transitions():
+    substrate = examples.basic_substrate()
+    recordings = [
+        np.asarray(substrate.simulate((1, 0, 0), steps, seed=steps))
+        for steps in (30, 30, 7)
+    ]
+    # Two recordings of equal length must not be read as (current, next).
+    for given in (recordings[:2], recordings, recordings[:1]):
+        posterior = estimate_substrate(given, regime="observational")
+        pairs = (
+            np.concatenate([recording[:-1] for recording in given]),
+            np.concatenate([recording[1:] for recording in given]),
+        )
+        assert posterior.coverage.counts.sum() == sum(len(r) - 1 for r in given)
+        assert posterior == estimate_substrate(pairs, regime="observational")
+
+    # Rows of numbers are recordings too, and a part of one row adds nothing.
+    nested = [recordings[0].tolist(), recordings[1][:1].tolist()]
+    assert estimate_substrate(nested, regime="observational") == estimate_substrate(
+        recordings[0], regime="observational"
+    )
+    with pytest.raises(ValueError, match=r"shape \(30, 3\), \(30, 2\)"):
+        estimate_substrate([recordings[0], recordings[1][:, :2]], regime="observational")
+
+
 def test_jeffreys_is_default_prior():
     data = (np.zeros((1, 2), dtype=int), np.zeros((1, 2), dtype=int))
     posterior = estimate_substrate(data, regime="perturbational")
@@ -1271,7 +1296,7 @@ def test_data_must_have_at_least_one_unit():
 @pytest.mark.parametrize(
     ("data", "message"),
     [
-        (np.array([0, 1, 0]), r"got an array of shape \(3,\)"),
+        (np.array([0, 1, 0]), r"got arrays of shape \(3,\)"),
         (np.array([[0, 1], [np.nan, 1], [1, 0]]), "unit 0 has missing values"),
         (np.array([[0, 1], [1, None], [1, 0]], dtype=object), "unit 1 has missing"),
         (np.array([[0, 1]]), "at least one transition"),
