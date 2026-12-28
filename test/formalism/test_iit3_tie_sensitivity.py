@@ -197,19 +197,14 @@ def test_mip_and_sia_lex_tiebreak_preserve_all_phi_values(
 def test_iit3_path_never_invokes_4_0_cascade_resolvers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A full IIT 3.0 computation never calls the 4.0 specified-state /
-    distinction-congruence cascade resolvers or the legacy
-    ``resolve_ties.states``. The 3.0 path resolves ties only through the
-    config-driven ``resolve_ties.{partitions,purviews,sias}``."""
+    """IIT 3.0 has no specified states, so it never chooses between tied states or
+    between causes and effects that agree with the state of the system."""
 
     def boom(*_args: Any, **_kwargs: Any):
         raise AssertionError("a 4.0 tie resolver was called on the IIT 3.0 path")
 
-    for name in (
-        "states",
-        "congruent_distinction_readings",
-    ):
-        monkeypatch.setattr(f"pyphi.resolve_ties.{name}", boom)
+    monkeypatch.setattr("pyphi.resolve_ties.states", boom)
+    monkeypatch.setattr("pyphi.models.distinctions._congruent_pairs", boom)
 
     fixture = next(f for f in IIT3_FIXTURES if f.name == "basic_iit3_emd")
     # Exercises mechanism MIPs (purview + partition tie resolution) and the

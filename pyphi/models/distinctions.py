@@ -646,14 +646,16 @@ def _congruent_pairs(
 ) -> list[_Pair]:
     """Return each pair of a congruent cause and a congruent effect, in order.
 
-    If there is none, the distinction is not part of the structure.
+    A mechanism can have several causes or effects that tie: different purviews, and
+    different states of the same purview. Only those that agree with the state that the
+    system specifies can be part of its cause-effect structure (Albantakis et al. 2023,
+    Eq. 48, S1 Text). If there is none, the distinction is not part of the structure.
     """
-    from pyphi.resolve_ties import congruent_distinction_readings
 
     def congruent[M: MaximallyIrreducibleCauseOrEffect](mice: M) -> list[M]:
-        readings = congruent_distinction_readings(
-            mice.state_ties, mice.purview_ties, system_state[mice.direction]
-        )
+        state = system_state[mice.direction]
+        ties = {id(tie): tie for tied in mice.purview_ties for tie in tied.state_ties}
+        readings = [tie for tie in ties.values() if tie.is_congruent(state)]
         return sorted(readings, key=_reading_key)
 
     causes, effects = congruent(distinction.cause), congruent(distinction.effect)
