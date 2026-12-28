@@ -30,6 +30,7 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._units import is_sequence
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
+from pyphi._workflow import formalism_preset
 from pyphi._workflow import run_batch
 from pyphi.analysis import AnalysisRequest
 from pyphi.analysis import _structure_record
@@ -52,6 +53,7 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
+from pyphi.system import System
 
 
 @dataclass(frozen=True)
@@ -320,17 +322,6 @@ def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
     return list(dict.fromkeys(map(substrate.unit_labels.coerce_to_indices, subsets)))
 
 
-def _skips_unreachable(on_unreachable: Any, states: Any, subsets: Any) -> bool:
-    """Whether unreachable states are skipped instead of raising an error.
-
-    By default, they are skipped if PyPhi enumerates the states or the systems.
-    """
-    mode = check_on_unreachable(on_unreachable, allow_none=True)
-    if mode is None:
-        return any(isinstance(axis, str) and axis == "all" for axis in (states, subsets))
-    return mode == "skip"
-
-
 def _normalize_formalisms(formalisms: Any) -> list[str | None]:
     """The versions of IIT to run, each named once; ``None`` is the active config.
 
@@ -420,6 +411,47 @@ def _enumerate_cells(
             ):
                 cells.append((label, formalism, subset, state))
     return cells
+
+
+def _combinations(
+    substrates: Any, states: Any, subsets: Any, formalisms: Any, on_unreachable: Any
+) -> tuple[dict[Any, Substrate], list[tuple[Any, str | None, tuple, tuple]], bool]:
+    """Return the substrates by label, the cells, and whether to skip unreachable states.
+
+    By default, unreachable states are skipped if PyPhi lists the states. If they were
+    given, one that is unreachable for all systems is an error, before anything is
+    computed. Under IIT 3.0, a state can be reachable for some systems and not for
+    others, which are skipped if PyPhi lists the systems.
+    """
+    mode = check_on_unreachable(on_unreachable, allow_none=True)
+    states = _axis_values(states, "states")
+    subsets = _axis_values(subsets, "subsets")
+    labeled = _normalize_substrates(substrates)
+    cells = _enumerate_cells(labeled, states, subsets, _normalize_formalisms(formalisms))
+    if mode != "skip" and states != "all":
+        _require_reachable(dict(labeled), cells)
+    skip = "all" in (states, subsets) if mode is None else mode == "skip"
+    return dict(labeled), cells, skip
+
+
+def _require_reachable(
+    substrates: Mapping[Any, Substrate], cells: Iterable[tuple[Any, ...]]
+) -> None:
+    """Raise an error if a state is unreachable for all systems that it is given for."""
+    errors: dict[tuple[Any, ...], Exception | None] = {}
+    for label, formalism, subset, state in cells:
+        key = label, formalism, state
+        if errors.get(key, key) is None:
+            continue
+        with config.override(**formalism_preset(formalism)):
+            try:
+                System(substrates[label], state, subset=subset)
+            except _UNREACHABLE as error:
+                errors[key] = error
+            else:
+                errors[key] = None
+    for error in filter(None, errors.values()):
+        raise error
 
 
 # ---- per-cell compute + row extraction ----
@@ -624,9 +656,10 @@ def sweep(
         ``"sia"`` or a function.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a state that cannot be reached from any state: leave it
-        out of the table and list it in ``skipped``, or raise an error. By default
-        it is skipped if ``states`` or ``subsets`` is ``"all"`` and is an error
-        otherwise.
+        out of the table and list it in ``skipped``, or raise an error. By default,
+        it is skipped if ``states="all"``, and is an error if you give the states.
+        Under IIT 3.0, a state can be unreachable for some systems only. With
+        ``subsets="all"``, these are then skipped.
     parallel : bool, optional
         Whether to analyze the combinations in parallel processes. By default,
         ``config.infrastructure.parallel`` decides.
@@ -663,14 +696,12 @@ def sweep(
     1  (0, 1, 2)  (1, 0, 0)  0.134
     """
     start = time.perf_counter()
-    states = _axis_values(states, "states")
-    subsets = _axis_values(subsets, "subsets")
-    skip = _skips_unreachable(on_unreachable, states, subsets)
-    labeled = _normalize_substrates(substrates)
-    cells = _enumerate_cells(labeled, states, subsets, _normalize_formalisms(formalisms))
+    by_label, cells, skip = _combinations(
+        substrates, states, subsets, formalisms, on_unreachable
+    )
     # A state that is given several times has a row for each, but is analyzed once.
     distinct = list(dict.fromkeys(cells))
-    requests = _requests(dict(labeled), distinct, compute=compute, scope=scope)
+    requests = _requests(by_label, distinct, compute=compute, scope=scope)
     computed = run_batch(
         partial(_run_request, skip=skip),
         requests,

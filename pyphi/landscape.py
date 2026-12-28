@@ -173,6 +173,26 @@ def weight_axis(
     )
 
 
+def _compare_signed_values(df: pd.DataFrame, precision: int) -> None:
+    """Make the margin of the partition the difference of two signed values.
+
+    The minimum partition is the one with the lowest signed value, but the margin of an
+    analysis is between values whose negative part was replaced by 0. If only the minimum
+    partition has a negative one, its distance from 0 is added. If another one has too,
+    both counted as 0, so how far apart they are is unknown.
+    """
+    signed, margin = df["signed_normalized_phi"], df["partition_margin"]
+    below = numerics.positive_mask(-signed.to_numpy(), precision=precision)
+    ahead = numerics.positive_mask(margin.to_numpy(), precision=precision)
+    df["partition_margin"] = margin.where(~below, (margin - signed).where(ahead))
+    unknown = below & ~ahead
+    if unknown.any():
+        states = df[["cause_state_margin", "effect_state_margin"]].to_numpy()
+        tied = numerics.eq_mask(states, 0, precision=precision).any(axis=1)
+        known = df["effectively_tied"].astype(object)
+        df["effectively_tied"] = known.where(~unknown | tied, None)
+
+
 @dataclass(frozen=True, eq=False, repr=False)
 class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """φₛ and the selections behind it at a series of parameter values.
@@ -189,6 +209,10 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
         - ``theta``: the parameter value.
         - ``phi``, ``partition``, ``binding`` and the other columns that describe a
           system analysis in a :class:`~pyphi.sweeps.SweepResult`.
+        - ``partition_margin``: the difference between the two lowest values of the
+          signed normalized φ over the partitions. It is missing if one is negative
+          and the other is not positive, because an analysis keeps only the lowest.
+          ``effectively_tied`` is then missing too, unless a specified state is tied.
         - ``regime``: a number that increases by 1 when ``partition``,
           ``cause_state``, ``effect_state`` or ``binding`` changes from one row to
           the next.
@@ -424,6 +448,7 @@ def landscape_section(
         for before, after in pairwise(selections.itertuples(index=False, name=None))
     )
     df["regime"] = list(accumulate(changes, initial=0))[: len(df)]
+    _compare_signed_values(df, resolved_config.numerics.precision)
     return LandscapeSection(
         df=df,
         sias=result.results,
@@ -459,8 +484,9 @@ class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
         ``derivative`` is not meaningful.
     margins : dict of str to float
         How far the next best candidate was from being selected at θ, for the
-        ``"partition"``, the ``"cause_state"`` and the ``"effect_state"``. ``NaN``
-        if there was no other candidate, and under IIT 3.0.
+        ``"partition"``, the ``"cause_state"`` and the ``"effect_state"``, as in a
+        :class:`LandscapeSection`. ``NaN`` if it is missing there, if there was no
+        other candidate, and under IIT 3.0.
     margin_derivatives : dict of str to float
         The derivatives of the margins. ``NaN`` if a margin is missing at one of the
         three values.

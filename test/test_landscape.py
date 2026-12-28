@@ -12,10 +12,13 @@ import pyphi
 from pyphi import examples
 from pyphi import exceptions
 from pyphi import numerics
+from pyphi.formalism.iit4 import evaluate_partition
 from pyphi.landscape import Perturbation
 from pyphi.landscape import landscape_section
 from pyphi.landscape import perturb
 from pyphi.landscape import weight_axis
+from pyphi.measures.distribution import resolve_system_measure
+from pyphi.partition import system_partitions
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
 from test.conftest import skip_if_no_emd_backend
@@ -334,13 +337,47 @@ def test_signed_values_ignore_the_ambient_early_stop(axis, formalism, shortcircu
         PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9
     )
     assert row["signed_phi"] == pytest.approx(-0.201205859, abs=1e-9)
-    # Several partitions have non-positive integration and tie at a clamped
-    # value of zero, so the partition margin is defined and zero.
-    assert row["partition_margin"] == 0.0
-    assert row["effectively_tied"]
+    # Several partitions have a negative value, so the margin is unknown.
+    assert math.isnan(row["partition_margin"])
+    assert row["effectively_tied"] is None
     assert not section.sias[0].config.formalism.iit.shortcircuit_sia
     assert perturbation.value == pytest.approx(-0.201205859, abs=1e-9)
     assert perturbation.derivative == pytest.approx(-0.000402574, abs=1e-6)
+
+
+def test_margin_of_the_partition_compares_signed_values():
+    """It is the distance to the second-lowest one, or missing if both are negative."""
+    rng = np.random.default_rng(2)
+    offset, slope = rng.normal(size=(2, 4, 2))
+
+    def builder(theta):
+        return pyphi.Substrate(1 / (1 + np.exp(-(offset + theta * slope))))
+
+    known = []
+    with pyphi.config.override(**pyphi.iit4_2026):
+        measure = resolve_system_measure(pyphi.config.system_phi_measure)
+        section = landscape_section(builder, (0, 1), np.linspace(-3, 3, 25))
+        for row, sia in zip(section.df.itertuples(), section.sias, strict=True):
+            system = pyphi.System(builder(row.theta), (0, 1))
+            lowest, second, _ = sorted(
+                evaluate_partition(
+                    cut, system, sia.system_state, system_measure=measure
+                ).signed_normalized_phi
+                for cut in system_partitions((0, 1))
+            )
+            known.append(second > 0)
+            if known[-1]:
+                assert row.partition_margin == pytest.approx(second - lowest)
+                assert row.effectively_tied is False
+            else:
+                assert math.isnan(row.partition_margin)
+                assert row.effectively_tied is None
+            assert (row.phi > 0) == (lowest > 0)
+        at_zero = perturb(builder, (0, 1), 0.0)
+    assert {*known} == {True, False}
+    assert (section.df.phi[known] == 0).any()
+    assert at_zero.same_regime
+    assert math.isnan(at_zero.switch_distances["partition"])
 
 
 def test_fig1a_plateau_score_and_derivative_agree_across_unit_orders():

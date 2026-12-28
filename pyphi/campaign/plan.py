@@ -77,12 +77,8 @@ from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import _UNREACHABLE
-from pyphi.sweeps import _axis_values
 from pyphi.sweeps import _cell_key
-from pyphi.sweeps import _enumerate_cells
-from pyphi.sweeps import _normalize_formalisms
-from pyphi.sweeps import _normalize_substrates
-from pyphi.sweeps import _skips_unreachable
+from pyphi.sweeps import _combinations
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 
@@ -543,10 +539,10 @@ def plan_sweep(
         Limits on the mechanisms and purviews to evaluate. Not available with
         ``compute="sia"`` or a callable.
     on_unreachable : {"skip", "raise"}, optional
-        What to do with a cell whose state the substrate cannot reach. By default,
-        skip it if ``states`` or ``subsets`` is ``"all"``, and otherwise treat it as
-        an error. The check happens when the task runs, so the error is reported by
-        :meth:`.Campaign.errors`.
+        What to do with a state that cannot be reached from any state, as in
+        :func:`pyphi.sweep`. If one system of several can't be in a state that you
+        give, the error comes when its task runs, and :meth:`.Campaign.errors` reports
+        it.
     jobs : int, optional
         Group the cells into at most this many tasks that take about equally long.
     seconds_per_job : float, optional
@@ -579,16 +575,9 @@ def plan_sweep(
     _check_options(compute, scope)
     memory_bytes = parse_memory(request_memory)
 
-    states_ = _axis_values(states, "states")
-    subsets_ = _axis_values(subsets, "subsets")
-    skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
-    labeled = _normalize_substrates(substrates)
-    substrate_map = dict(labeled)
-    formalisms_ = _normalize_formalisms(formalisms)
-    cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
-    if not cells:
-        raise ValueError("the given axes enumerate no cells")
-
+    substrate_map, cells, skip_uncomputable = _combinations(
+        substrates, states, subsets, formalisms, on_unreachable
+    )
     times, capped, uncounted = _cell_times(cells, substrate_map, compute_name, scope)
     notices: list[str] = []
     for index, seconds in enumerate(times or ()):
@@ -652,7 +641,9 @@ def plan_sweep(
         warn_above=warn_above,
         request_memory=request_memory,
     )
-    return CampaignPlan(manifest, tuple(tasks), tuple(labeled), warnings=tuple(notices))
+    return CampaignPlan(
+        manifest, tuple(tasks), tuple(substrate_map.items()), warnings=tuple(notices)
+    )
 
 
 def _workload_axis(
@@ -783,9 +774,8 @@ def plan_ces(
         congruent with the state that the system specifies. That state doesn't have
         to be found then.
     on_unreachable : {"skip", "raise"}, optional
-        What to do with a state that the substrate cannot reach. By default, skip it
-        if ``states`` or ``subsets`` is ``"all"``, and otherwise raise
-        :class:`~pyphi.exceptions.StateUnreachableError`.
+        What to do with a state that cannot be reached from any state, as in
+        :func:`pyphi.sweep`.
     seconds_per_job : float, optional
         The longest that one task should take, in seconds on one core, by PyPhi's
         estimate (:func:`pyphi.estimate_analysis`). By default nothing is divided: the
@@ -854,18 +844,11 @@ def plan_ces(
     _, seconds_per_job = check_packing(None, seconds_per_job)
     time_limit = math.inf if seconds_per_job is None else seconds_per_job
 
-    formalisms_ = _normalize_formalisms(formalisms)
-    states_ = _axis_values(states, "states")
-    subsets_ = _axis_values(subsets, "subsets")
-    skip_uncomputable = _skips_unreachable(on_unreachable, states_, subsets_)
     user_scope = scope if scope is not None else CESScope()
     memory_floor = parse_memory(request_memory)
-    labeled = _normalize_substrates(substrates)
-    substrate_map = dict(labeled)
-    raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
-    if not raw_cells:
-        raise ValueError("the given axes enumerate no cells")
-
+    substrate_map, raw_cells, skip_uncomputable = _combinations(
+        substrates, states, subsets, formalisms, on_unreachable
+    )
     cells, skipped_cells = _split_computable_cells(
         raw_cells, substrate_map, skip_uncomputable=skip_uncomputable
     )
@@ -1036,7 +1019,11 @@ def plan_ces(
         request_memory=request_memory,
     )
     return CampaignPlan(
-        manifest, tuple(tasks), tuple(labeled), files, warnings=tuple(notices)
+        manifest,
+        tuple(tasks),
+        tuple(substrate_map.items()),
+        files,
+        warnings=tuple(notices),
     )
 
 
