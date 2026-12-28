@@ -607,11 +607,6 @@ def plan_sweep(
         cells=tuple(cells),
         compute=compute_name,
         compute_ref=compute_ref,
-        skip_uncomputable=skip_uncomputable,
-        cell_seconds=tuple(times or ()),
-        jobs=jobs,
-        seconds_per_job=seconds_per_job,
-        warn_above=warn_above,
         request_memory=request_memory,
     )
     return CampaignPlan(
@@ -839,8 +834,6 @@ def plan_ces(
                 subset=subset,
                 mechanisms_admitted=admitted_count,
                 mechanisms_connected=len(workloads),
-                system_solver=None if sia_est is None else sia_est.system_solver,
-                estimated_seconds=math.fsum(times),
             )
             group_parts[key] = resolved, ces_specs, sia_specs, sia_est
 
@@ -904,11 +897,8 @@ def plan_ces(
         cells=tuple(cells),
         skipped_cells=tuple(skipped_cells),
         compute=compute,
-        skip_uncomputable=skip_uncomputable,
         sia_mode=sia_mode,
         groups=tuple(groups.values()),
-        seconds_per_job=seconds_per_job,
-        warn_above=warn_above,
         request_memory=request_memory,
     )
     return CampaignPlan(
@@ -1051,10 +1041,6 @@ def plan_map(
         tasks=tuple(records),
         fn_ref=fn_ref,
         n_items=len(items_list),
-        cell_seconds=tuple(times or ()),
-        jobs=jobs,
-        seconds_per_job=seconds_per_job,
-        warn_above=warn_above,
         request_memory=request_memory,
     )
     files = {}

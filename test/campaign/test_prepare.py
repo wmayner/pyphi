@@ -34,7 +34,6 @@ def test_prepare_writes_campaign_directory(tmp_path):
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["kind"] == "sweep"
     assert len(manifest["cells"]) == 8  # 2**3 states x 1 subset x 1 formalism
-    assert len(manifest["cell_seconds"]) == 8
     assert sorted(i for task in manifest["tasks"] for i in task["cell_indices"]) == list(
         range(8)
     )
