@@ -91,7 +91,7 @@ class Campaign(Displayable, ToPandasMixin):
     """
 
     def __init__(self, directory: Path | str) -> None:
-        self._directory = Path(directory)
+        self._directory = Path(directory).absolute()
         self._manifest = load_manifest(self._directory)
 
     # ---- constructors ----
@@ -129,7 +129,7 @@ class Campaign(Displayable, ToPandasMixin):
 
     @property
     def directory(self) -> Path:
-        """The campaign directory."""
+        """The absolute path of the campaign directory."""
         return self._directory
 
     @property
@@ -173,8 +173,8 @@ class Campaign(Displayable, ToPandasMixin):
         of tasks that the next HTCondor submission runs. Memory requests that
         you edited there are kept.
 
-        :meth:`run`, :meth:`stage` and :meth:`collect` do this too. Call it
-        yourself before you submit the existing job file again.
+        :meth:`run` and :meth:`stage` do this too. Call it yourself before you
+        submit the existing job file again.
 
         Returns
         -------
@@ -409,6 +409,10 @@ class Campaign(Displayable, ToPandasMixin):
         cause-effect structure has only the mechanisms that were completed, and
         its :meth:`scope_report` lists what is missing. If that includes the
         analysis of the system, φₛ is NaN.
+
+        Without write access to the directory, you can still collect the results.
+        For a ``ces`` campaign, a warning then says that :meth:`scope_report` has
+        not been updated.
         """
         return collect_results(
             self._directory,

@@ -1,15 +1,20 @@
 """Local campaigns survive killed processes, and leave the session as it was."""
 
+import multiprocessing
 import os
+import subprocess
+import sys
 import threading
 import time
 
+import psutil
 import pytest
 
 from pyphi.campaign import Campaign
 from pyphi.campaign import DaskBackend
 from pyphi.campaign import LocalBackend
 from pyphi.campaign.backends import local
+from pyphi.parallel import _pool
 from pyphi.parallel import _resources
 
 
@@ -86,6 +91,44 @@ def test_interrupting_a_run_stops_the_remaining_tasks(tmp_path, monkeypatch, mod
     st = camp.status()
     assert 1 <= len(st.done) <= 4
     assert st.failed == ()
+
+
+@pytest.mark.parametrize("start", [_pool.process_pool, local._start_worker])
+def test_idle_processes_end_after_a_minute(monkeypatch, start):
+    """Otherwise they would stay forever if the main process is killed."""
+    monkeypatch.setattr(_pool, "_IDLE_SECONDS", _pool._IDLE_SECONDS / 60)
+    workers = start("process" if start is local._start_worker else 1)
+    process = psutil.Process(workers.submit(os.getpid).result())
+    try:
+        process.wait(timeout=20)
+    finally:
+        workers.shutdown()
+
+
+def use_a_lock(item):
+    use_a_lock.lock = multiprocessing.get_context("spawn").Lock()
+    return item
+
+
+RUN_CAMPAIGN = """
+import sys
+from pyphi.campaign import Campaign
+
+if __name__ == "__main__":
+    assert Campaign.open(sys.argv[1]).run(workers=2, progress=False).complete
+"""
+
+
+def test_a_run_ends_without_a_warning_about_locks(tmp_path):
+    """Python prints one if a process that has made a lock is killed."""
+    Campaign.map(use_a_lock, [1, 2, 3]).write(tmp_path / "camp")
+    job = subprocess.run(
+        [sys.executable, "-c", RUN_CAMPAIGN, str(tmp_path / "camp")],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    assert (job.returncode, job.stderr) == (0, "")
 
 
 def test_options_of_the_local_backend_are_not_ignored(tmp_path):

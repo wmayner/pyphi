@@ -32,7 +32,7 @@ from pyphi.campaign.store import task_filename
 from pyphi.campaign.store import write_output
 from pyphi.conf import config
 from pyphi.conf import fallback
-from pyphi.parallel._resources import BLAS_ENV
+from pyphi.parallel._pool import start_processes
 from pyphi.parallel._resources import cpu_budget
 from pyphi.parallel._resources import share_memory
 from pyphi.parallel._resources import worker_share
@@ -61,7 +61,7 @@ def _start_worker(mode: str) -> Executor:
     """Start a thread or process that runs one task at a time."""
     if mode == "thread":
         return ThreadPoolExecutor(max_workers=1)
-    return ProcessPoolExecutor(max_workers=1, env={**BLAS_ENV, "PYPHI_WELCOME_OFF": "1"})
+    return start_processes(1)
 
 
 def _run_with_share(share: int | None, run: Callable[[Path], int], path: Path) -> int:
@@ -98,9 +98,11 @@ def _run_in_workers(
                     idle[-1] = _start_worker(mode)
                 yield task_id, killed
     finally:
+        for worker in idle:
+            worker.shutdown(wait=False)
         # After an interruption, processes are killed in the middle of a task.
         # Threads can't be. They finish theirs.
-        for worker in (*idle, *(worker for _, worker in running.values())):
+        for _, worker in running.values():
             if isinstance(worker, ProcessPoolExecutor):
                 worker.shutdown(wait=False, kill_workers=True)
             else:
