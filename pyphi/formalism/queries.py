@@ -852,15 +852,15 @@ def find_mice(
             **parallel_kwargs,
         )
         ties = selection.ties
-        for tie in ties:
-            tie.set_purview_ties(ties)
         winner = ties[0]
+        margin = None
         if _reports_purview_margin():
-            if selection.margin is not None:
-                winner.purview_margin = selection.margin
-            elif skipped_zeros:
+            margin = selection.margin
+            if margin is None and skipped_zeros:
                 # numerics: exact — the only rivals have φ = 0.
-                winner.purview_margin = max(0.0, float(winner.phi))
+                margin = max(0.0, float(winner.phi))
+        for tie in ties:
+            tie.set_purview_ties(ties, margin)
     _validate_mice_bounds(winner, cs, direction, mechanism)
     return winner
 
@@ -1089,15 +1089,16 @@ def finalize_mice(
         if default is not None
         else tuple(resolve_ties.purviews(all_mice))
     )
-    for tie in ties:
-        tie.set_purview_ties(ties)
     winner = ties[0]
+    margin = None
     others = [m for m in all_mice if m is not winner]
     if others and _reports_purview_margin():
         # numerics: exact — reported margin, not a selection.
         best_rival = max(float(m.phi) for m in others)
         # numerics: exact — reported margin, not a selection.
-        winner.purview_margin = max(0.0, float(winner.phi) - best_rival)
+        margin = max(0.0, float(winner.phi) - best_rival)
+    for tie in ties:
+        tie.set_purview_ties(ties, margin)
     if system is not None:
         _validate_mice_bounds(winner, system, direction, mechanism)
     return winner

@@ -71,41 +71,6 @@ class MaximallyIrreducibleCauseOrEffect(
         self._purview_ties = None
         self._purview_margin = None
 
-    def _owned_copy(self, margin):
-        """Copy this cause or effect with its ties, sharing the analyses behind them.
-
-        A group of ties may contain its owner, share members with other groups
-        and form cycles. Each resolved distinction needs its own margins.
-        """
-        root = type(self)(self._ria)
-        copies = {id(self): root}
-        groups = {}
-        pending = [self]
-
-        def copy_of(peer):
-            if id(peer) not in copies:
-                copies[id(peer)] = type(peer)(peer._ria)
-                pending.append(peer)
-            return copies[id(peer)]
-
-        while pending:
-            original = pending.pop()
-            owner = copies[id(original)]
-            owner._purview_margin = original._purview_margin
-            for field in ("_state_ties", "_partition_ties", "_purview_ties"):
-                group = getattr(original, field)
-                if group is None:
-                    continue
-                if id(group) not in groups:
-                    peers = [copy_of(peer) for peer in group]
-                    groups[id(group)] = (
-                        peers if isinstance(group, list) else tuple(peers)
-                    )
-                setattr(owner, field, groups[id(group)])
-        if root._purview_margin is None:
-            root._purview_margin = margin
-        return root
-
     @property
     def phi(self):
         """φ, the integrated information of this cause or effect.
@@ -438,19 +403,23 @@ class MaximallyIrreducibleCauseOrEffect(
         """
         return self._purview_ties
 
-    def set_purview_ties(self, ties):
-        """Record the tied purviews on this object and on those tied with it.
+    def set_purview_ties(self, ties, margin=None):
+        """Record the tied purviews and the margin of the choice among purviews.
+
+        Both are also recorded on the other states and partitions that tie with
+        this one, because they have the same purview and the same φ.
 
         Parameters
         ----------
         ties : Iterable[MaximallyIrreducibleCauseOrEffect]
             The whole group, including this object.
+        margin : float, optional
+            The :attr:`purview_margin`.
         """
         ties = ties if isinstance(ties, list) else tuple(ties)
-        self._purview_ties = ties
-        # Update purview ties on other tied objects
         for tie in chain(self.state_ties, self.partition_ties):
             tie._purview_ties = ties
+            tie.purview_margin = margin
 
     @property
     def num_purview_ties(self):

@@ -967,14 +967,6 @@ def _resolve_congruence_jointly(
     return _choose_congruent_readings(distinctions, system_state)[0]
 
 
-def _owned_reading(reading, source):
-    from .mice import MaximallyIrreducibleCauseOrEffect
-
-    if isinstance(reading, MaximallyIrreducibleCauseOrEffect):
-        return reading._owned_copy(source.purview_margin)
-    return reading
-
-
 def _reading_groups(entries, variable, reading_stats):
     # Keep score classes separate from structural identity. Retain the
     # original pairs only for variable rows, before the optimizer merges them.
@@ -1159,8 +1151,8 @@ def _choose_congruent_readings(
         return [
             type(entries[i][0])(
                 mechanism=entries[i][0].mechanism,
-                cause=_owned_reading(choice_list[i][0], entries[i][0].cause),
-                effect=_owned_reading(choice_list[i][1], entries[i][0].effect),
+                cause=choice_list[i][0],
+                effect=choice_list[i][1],
             )
             for i in indices
         ]
