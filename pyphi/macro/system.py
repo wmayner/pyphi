@@ -17,6 +17,7 @@ import numpy as np
 
 from pyphi import exceptions
 from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.labels import UnitLabels
 from pyphi.macro.tpm import _macro_tpms
 from pyphi.macro.tpm import _normalize_history
 from pyphi.macro.tpm import _validate_units
@@ -184,16 +185,17 @@ class MacroSystem(System):
         macro_units = tuple(macro_units)
         _validate_units(substrate, macro_units)
         history = _normalize_history(macro_units, substrate, micro_history)
-        cause_marginal, effect_marginal = _macro_tpms(substrate, macro_units, history)
         if unit_labels is None:
             unit_labels = _micro_labels(substrate, macro_units)
+        labels = tuple(UnitLabels(unit_labels, range(len(macro_units))))
+        cause_marginal, effect_marginal = _macro_tpms(
+            substrate, macro_units, history, labels
+        )
         # A macro unit depends on another only where either TPM varies with
         # it; declaring every edge would hide a system that is not strongly
         # connected, which the micro analysis reports as reducible.
         cm = np.maximum(effect_marginal.infer_cm(), cause_marginal.infer_cm())
-        macro_substrate = Substrate.from_factored(
-            effect_marginal, cm=cm, unit_labels=unit_labels
-        )
+        macro_substrate = Substrate.from_factored(effect_marginal, cm=cm)
         return cls(
             substrate=macro_substrate,
             state=_macro_state(macro_units, history),

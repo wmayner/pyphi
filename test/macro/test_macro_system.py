@@ -154,6 +154,18 @@ class TestProtocolSurface:
             for k in range(2):
                 assert tpm.factor(k).shape == (2, 2, 2)
 
+    def test_both_tpms_have_the_labels_of_the_units(self):
+        system = _cg_macro_system()
+        given = MacroSystem.from_micro(
+            system.micro_substrate,
+            system.macro_units,
+            system.micro_history,
+            unit_labels=["X", "Y"],
+        )
+        for macro, labels in ((system, ("AB", "CD")), (given, ("X", "Y"))):
+            assert macro.cause_marginal.unit_labels == labels
+            assert macro.effect_marginal.unit_labels == labels
+
     def test_proper_tpms_equal_tpms(self):
         system = _cg_macro_system()
         for k in range(2):

@@ -482,7 +482,7 @@ def macro_tpms(substrate, units, micro_history):
     return _macro_tpms(substrate, units, history)
 
 
-def _macro_tpms(substrate, units, micro_history):
+def _macro_tpms(substrate, units, micro_history, unit_labels=None):
     """Compute :func:`macro_tpms` for units and a history that are known to be valid."""
     causes = []
     effects = []
@@ -500,7 +500,7 @@ def _macro_tpms(substrate, units, micro_history):
     parents = [tuple(range(n))] * n
     cause, effect = (
         substrate.factored_tpm._derive(
-            factors, parents, state_space=((0, 1),) * n, keep_labels=False
+            factors, parents, ((0, 1),) * n, unit_labels, keep_labels=False
         )
         for factors in (causes, effects)
     )
