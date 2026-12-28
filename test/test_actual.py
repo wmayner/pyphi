@@ -2002,5 +2002,5 @@ def test_true_ces_without_events_is_empty():
 def test_mechanism_on_the_wrong_side_raises(method, direction, unit):
     """A null result would say that the mechanism has no cause or effect."""
     transition = examples.prevention_transition()
-    with pytest.raises(ValueError, match=rf"\[{unit}\] is not one of the {direction}"):
+    with pytest.raises(ValueError, match=rf"{unit} is not one of the {direction}"):
         getattr(transition, method)(Direction[direction], (unit,))

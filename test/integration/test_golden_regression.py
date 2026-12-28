@@ -17,6 +17,10 @@ from __future__ import annotations
 
 import pytest
 
+from pyphi.direction import Direction
+from pyphi.models.partitions import JointPartition
+from pyphi.models.partitions import Part
+from pyphi.system import System
 from test.golden import ALL_FIXTURES
 from test.golden import GoldenFixture
 from test.golden.compare import assert_matches_golden
@@ -181,44 +185,37 @@ def test_iit3_emd_sia_phi_matches_pyphi_1x_reference(
     )
 
 
-def test_basic_iit3_emd_mechanism_mip_partitions_match_canonical_reference() -> None:
-    """basic_iit3_emd's MIC mechanism-MIP partitions match the canonical reference.
+def test_basic_iit3_emd_causes_and_effects_match_canonical_reference() -> None:
+    """The cause and the effect of each mechanism have the φ of the reference.
 
-    Detects mechanism-MIP regressions that don't propagate to sia.phi.
+    An error in them does not always change Φ. Several partitions can have the
+    smallest φ, and the canonical order of the units decides which one is
+    reported. The partition in the reference must have the same φ.
     """
-    fixture = _load_fixture("basic_iit3_emd")
-    canonical = _load_canonical("basic_sia_phi_canonical")
-    if "mechanism_mip_partitions" not in canonical["canonical_target"]:
-        import pytest
+    (fixture,) = (f for f in ALL_FIXTURES if f.name == "basic_iit3_emd")
+    canonical = _load_canonical("basic_sia_phi_canonical")["canonical_target"]
+    reference = canonical["mechanism_mip_partitions"]
+    del reference["comment"]
+    largest: dict[str, dict] = {}
+    for mip in _load_fixture(fixture.name)["mechanism_mips"]:
+        key = f"({','.join(map(str, mip['mechanism']))},)|{mip['direction']}"
+        if key not in largest or mip["phi"] > largest[key]["phi"]:
+            largest[key] = mip
+    assert largest.keys() >= reference.keys()
 
-        pytest.skip("canonical reference does not pin mechanism_mip_partitions")
-    expected = canonical["canonical_target"]["mechanism_mip_partitions"]
-    expected_keys = {k for k in expected if k != "comment"}
-
-    # Build the actual MIC map from the fixture's mechanism_mips list
-    by_md: dict = {}
-    for m in fixture["mechanism_mips"]:
-        key = (tuple(m["mechanism"]), m["direction"])
-        if key not in by_md or m["phi"] > by_md[key]["phi"]:
-            by_md[key] = m
-
-    actual = {}
-    for (mech, direction), mip in by_md.items():
-        canonical_key = f"({','.join(str(i) for i in mech)},)|{direction}"
-        actual[canonical_key] = {
-            "purview": list(mip["purview"]),
-            "phi": mip["phi"],
-            "partition": mip["partition"],
-        }
-
-    missing = expected_keys - actual.keys()
-    assert not missing, f"Canonical keys missing from fixture: {missing}"
-    for key in sorted(expected_keys):
-        assert actual[key]["partition"] == expected[key]["partition"], (
-            f"Mechanism-MIP partition mismatch at {key}:\n"
-            f"  fixture:   {actual[key]['partition']}\n"
-            f"  canonical: {expected[key]['partition']}"
-        )
+    with fixture.config_context():
+        system = System(fixture.build_substrate(), fixture.state)
+        for key, expected in reference.items():
+            mip = largest[key]
+            assert mip["purview"] == expected["purview"], key
+            for parts in (mip["partition"], expected["partition"]):
+                phi = system.evaluate_partition(
+                    Direction[mip["direction"]],
+                    mip["mechanism"],
+                    mip["purview"],
+                    JointPartition(*(Part(tuple(m), tuple(p)) for m, p in parts)),
+                ).phi
+                assert phi == pytest.approx(expected["phi"], abs=1e-5), (key, parts)
 
 
 def _current_commit_hash() -> str:
