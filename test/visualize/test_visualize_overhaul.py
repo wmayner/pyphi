@@ -19,7 +19,6 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi.visualize import DEFAULT_THEME
-from pyphi.visualize import Theme
 from test.conftest import IIT_4_CONFIG
 
 # ---------------------------------------------------------------------------
@@ -393,36 +392,3 @@ def test_substrate_plot_vectorized_matches_state_by_state():
     img = ax.get_images()[0].get_array()
     np.testing.assert_allclose(img, state_by_state(sub), atol=1e-14)
     plt.close(fig)
-
-
-# ---------------------------------------------------------------------------
-# 5. PyPhi 2.0 result renderers and .plot() hooks
-# ---------------------------------------------------------------------------
-
-
-def test_matching_plots():
-    go = pytest.importorskip("plotly.graph_objects")
-    from pyphi.matching.matching import MatchingResult
-
-    match_res = MatchingResult(
-        value=0.35,
-        seed=1,
-        n_trials=4,
-        k=5,
-        world_differentiation=(1.2, 1.4, 1.3, 1.5),
-        noise_differentiation=(0.9, 1.0, 1.0, 1.1),
-        window_length=3,
-        gap_by_length={2: 0.2, 3: 0.35, 4: 0.28, 5: 0.22},
-    )
-    fig_m = match_res.plot()
-    assert isinstance(fig_m, go.Figure)
-    assert len(fig_m.data) == 4  # world, noise, gap curve, winning star
-
-    match_no_win = dataclasses.replace(match_res, window_length=None, gap_by_length=None)
-    fig_m2 = match_no_win.plot()
-    assert isinstance(fig_m2, go.Figure)
-    assert len(fig_m2.data) == 2
-
-    # Custom theme propagates paper_bgcolor cleanly.
-    custom = dataclasses.replace(Theme(), background="#fafafa")
-    assert match_res.plot(theme=custom).layout.paper_bgcolor == "#fafafa"

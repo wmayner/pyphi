@@ -20,6 +20,7 @@ from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
 from pyphi.macro.search import EvaluationRecord
 from pyphi.matching import Differentiation
+from pyphi.matching import MatchingAnalysis
 from pyphi.matching import Perception
 from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
@@ -763,6 +764,70 @@ def test_diff_without_parts_shows_the_total(analyses):
 def perceptions():
     """Structures that share distinctions, with bounds on D_p that differ."""
     return triggered_perceptions(*hierarchy_substrate(15), fixed_background=True)
+
+
+@pytest.fixture(scope="module")
+def analysis(perceptions):
+    world = dict(zip(perceptions, (0.6, 0.1, 0.1, 0.2), strict=True))
+    return MatchingAnalysis(perceptions=perceptions, world_distribution=world)
+
+
+def means_in(fig):
+    """The heights of the two bars of a plot of matching, by their names."""
+    names = fig.layout.xaxis.ticktext
+    bars = [trace for trace in fig.data if trace.type == "bar"]
+    return {names[trace.x[0]]: trace.y[0] for trace in bars}
+
+
+def test_matching_shows_each_trial_and_the_means(analysis):
+    result = analysis.matching(seed=7, n_trials=6, k=3, subsequence_max=True)
+    fig = result.plot()
+    means = means_in(fig)
+    assert means["world"] - means["noise"] == pytest.approx(result.value)
+    trials = {
+        trace.name: dict(zip(trace.customdata, trace.y, strict=True))
+        for trace in fig.data
+        if trace.name.endswith("one trial")
+    }
+    assert trials == {
+        "world, one trial": dict(enumerate(result.world_differentiation, 1)),
+        "noise, one trial": dict(enumerate(result.noise_differentiation, 1)),
+    }
+    lengths, chosen = (trace for trace in fig.data if trace.xaxis == "x2")
+    assert dict(zip(lengths.x, lengths.y, strict=True)) == result.gap_by_length
+    assert (chosen.x[0], chosen.y[0]) == (result.window_length, result.value)
+    assert f"standard error {result.standard_error:.3g}" in fig.layout.title.text
+
+
+def test_exact_matching_shows_the_expected_values(analysis):
+    result = analysis.exact_matching(k=3, subsequence_max=False)
+    fig = result.plot()
+    assert means_in(fig) == {
+        "world": result.world_differentiation,
+        "noise": result.noise_differentiation,
+    }
+    assert f"M = {result.value:.3g}".replace("-", "−") in fig.layout.title.text
+
+
+@pytest.mark.parametrize("limit", [25, 3])
+def test_perception_shows_how_far_each_distinction_was_triggered(perceptions, limit):
+    perception = perceptions[0, 1]
+    fig = perception.plot(max_distinctions=limit)
+    phi, perceived = fig.data
+    shown = {
+        label: (phi.x[i], phi.text[i], perceived.x[i])
+        for i, label in enumerate(fig.layout.yaxis.ticktext)
+    }
+    expected = {}
+    for distinction in perception.ces.distinctions:
+        t = perception.triggering_coefficients[distinction.mechanism].value
+        name = distinction.mechanism_label
+        expected[name] = (distinction.phi, f"t = {t:.3g}", t * distinction.phi)
+    strongest = sorted(expected, key=lambda name: -expected[name][2])[:limit]
+    assert shown == pytest.approx({name: expected[name] for name in strongest})
+    assert list(shown) == strongest
+    assert f"P = {perception.richness:.3g}" in fig.layout.title.text
+    assert ("2 distinctions not shown" in fig.layout.title.text) == (limit == 3)
 
 
 def test_differentiation_shows_each_structure_even_if_a_stimulus_is_repeated(
