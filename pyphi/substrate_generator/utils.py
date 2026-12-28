@@ -18,6 +18,31 @@ def _number_for_one_state(function):
     return wrapper
 
 
+def _probability_of_on(function):
+    """Let a function that returns the probabilities of OFF and ON return that of ON.
+
+    The function itself stays available as the attribute ``off_and_on``.
+    """
+
+    @functools.wraps(function)
+    def probability(*args, **kwargs):
+        return function(*args, **kwargs)[1]
+
+    on = _number_for_one_state(probability)
+    on.off_and_on = function  # pyright: ignore[reportAttributeAccessIssue]
+    return on
+
+
+def _logistic(logits, floor=0.0, ceiling=1.0):
+    """Return the probabilities that a logistic unit is OFF and ON.
+
+    Both are computed directly. If one were what the other lacks to 1, a small one would
+    lose its digits.
+    """
+    span = ceiling - floor
+    return (1 - ceiling) + span * expit(-logits), floor + span * expit(logits)
+
+
 def inputs(element, weights, state):
     """Return the weights and the states of the unit's inputs.
 

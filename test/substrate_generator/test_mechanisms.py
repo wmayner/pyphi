@@ -7,6 +7,7 @@ spec in :data:`GOLDEN_CONFIGS` (regenerate with
 natively and assert the state-by-unit TPM is byte-identical.
 """
 
+import math
 import warnings
 from functools import partial
 from pathlib import Path
@@ -171,6 +172,22 @@ def test_sigmoid_saturates_at_one_and_keeps_extreme_small_values():
     assert M.sigmoid(0, _PAIR, (0, 1), determinism=1000.0) == 1.0
     # Just inside the representable range the value is tiny but not 0.
     assert 0.0 < M.sigmoid(0, _PAIR, (0, 0), determinism=700.0) < 1e-300
+
+
+@pytest.mark.parametrize(
+    ("rule", "parameters"),
+    [
+        ("sigmoid", {"determinism": 20.0}),
+        ("ising", {"temperature": 1 / 20}),
+        ("resonator", {"determinism": 16.0, "threshold": 0.5}),
+    ],
+)
+def test_a_small_probability_of_off_is_as_exact_as_one_of_on(rule, parameters):
+    """It would be 0 if it were calculated as 1 minus the probability of being ON."""
+    table = build_substrate(rule, np.ones((2, 2)), **parameters).tpm.factor(0)
+    small = pytest.approx(math.exp(-40), rel=1e-12, abs=0)
+    assert table[0, 0, 1] == small
+    assert table[1, 1, 0] == small
 
 
 @pytest.mark.parametrize("unit_function", ["sigmoid", "ising"])

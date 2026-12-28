@@ -1,0 +1,1 @@
+The unit rules `"sigmoid"` and `"resonator"` keep small probabilities of being OFF, as `"ising"` does. Below about 10⁻¹⁶ they were lost before, so that a state that is improbable but possible could be refused as unreachable.
