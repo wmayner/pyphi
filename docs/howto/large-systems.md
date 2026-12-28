@@ -163,7 +163,9 @@ integrated, because $\varphi_s$ could be zero over a partition that the search m
 ```
 
 We compared it with the exact search on random systems of 8 to 16 units with
-$\varphi_s > 0$ ([script](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/search_accuracy.py)):
+$\varphi_s > 0$
+([script](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/search_accuracy.py),
+[results](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/results/search_accuracy_networks250_states20.json)):
 
 | Network | Minimum partition found |
 | --- | --- |
