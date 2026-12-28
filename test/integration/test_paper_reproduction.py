@@ -963,7 +963,7 @@ def test_mayner_2026_fig3_differentiation_binds_above_threshold(
     finding = next(
         (f for f in sia.explain().findings if f.kind == "requirement_binding"), None
     )
-    binds = finding is not None and finding.value == "differentiation"
+    binds = finding is not None and "differentiation" in dict(finding.detail)
     assert binds == binds_on_differentiation
 
 
@@ -1020,8 +1020,7 @@ def test_mayner_2026_fig4_macro_phi_is_set_by_differentiation(_iit4_2026, p):
     differentiation via p -- the requirement binds on the effect side."""
     sia = _fig4_macro_sia(p)
     finding = next(f for f in sia.explain().findings if f.kind == "requirement_binding")
-    assert finding.value == "differentiation"
-    assert dict(finding.detail)["direction"] == "EFFECT"
+    assert finding.value == "differentiation (EFFECT)"
 
 
 @pytest.mark.parametrize("p", [0.05, 0.096, 0.3])

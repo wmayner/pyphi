@@ -132,7 +132,7 @@ def substrate_summary(substrate: Any) -> dict[str, Any]:
     return summary
 
 
-def requirement_binding(sia: Any) -> tuple[float, dict[str, str] | None] | None:
+def requirement_binding(sia: Any) -> tuple[float, str | None] | None:
     """Return ii(s) of a system analysis, and which term of it limits φₛ, if one does.
 
     ii(s) is the intrinsic information of the specified state. The second value is
@@ -144,16 +144,9 @@ def requirement_binding(sia: Any) -> tuple[float, dict[str, str] | None] | None:
     applies_requirement = getattr(sia, "_applies_requirement", None)
     if ii is None or applies_requirement is None or not applies_requirement():
         return None
-    finding = next(
-        (f for f in sia.explain().findings if f.kind == "requirement_binding"),
-        None,
-    )
-    if finding is None:
-        return float(ii), None
-    return float(ii), {
-        "term": str(finding.value),
-        "direction": str(dict(finding.detail)["direction"]),
-    }
+    findings = sia.explain().findings
+    binding = (f.value for f in findings if f.kind == "requirement_binding")
+    return float(ii), next(binding, None)
 
 
 def distinctions_summary(

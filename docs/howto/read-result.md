@@ -45,7 +45,7 @@ current state. The units that its cause or its effect is about are the *purview*
 | **Specified cause and effect state** | The past and the next state that the system as a whole {term}`specifies <specify>`. `analysis.sia.system_state` |
 | **MIP** | The minimum information partition: of all ways to divide the system, the one that makes the least difference. (Each difference is first divided by the largest one that this way of dividing could make.) Vertical bars separate the parts, and *cut* gives the connections that are cut. `analysis.sia.partition` |
 | **ii(s)** | Intrinsic information: how strongly the system picks out the two specified states, or how much of an alternative it has to them, whichever is smaller. $\varphi_s$ can't exceed it. `analysis.sia.intrinsic_information` |
-| **Requirement binds** | Shown when ii(s) is what limits $\varphi_s$. It says which part of ii(s) is the lowest: the *differentiation* (the alternatives) or the *specification* (how strongly the states are picked out), of the cause or of the effect. `analysis.explain()` |
+| **Requirement binds** | Shown when ii(s) is what limits $\varphi_s$. It says which part of ii(s) is the lowest: the *differentiation* (the alternatives) or the *specification* (how strongly the states are picked out), of the cause or of the effect. If several are equal, it names each. `analysis.explain()` |
 ```
 
 Letters show states. Uppercase is a unit that is ON and lowercase is OFF. The state is a

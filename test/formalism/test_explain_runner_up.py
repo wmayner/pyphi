@@ -35,7 +35,7 @@ def fig1a_ab_sia():
 def test_runner_up_gap_is_not_negative_when_the_requirement_binds(fig1a_ab_sia):
     sia = fig1a_ab_sia
     f = _findings(sia)
-    assert f["requirement_binding"] == "differentiation"
+    assert f["requirement_binding"] == "differentiation (EFFECT)"
     assert f["gap"] >= 0
     assert f["runner_up"] != f["winning_partition"]
     # The MIP is unique here, so the gap to the runner-up equals the selection
