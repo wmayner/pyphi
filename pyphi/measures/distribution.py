@@ -76,7 +76,6 @@ from pyphi import numerics
 from pyphi import validate
 from pyphi.cache import registry as _cache_registry
 from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.distribution import flatten
 from pyphi.distribution import marginal
@@ -1861,7 +1860,7 @@ def repertoire_distance(
     Returns
     -------
     float
-        The difference, rounded to ``config.numerics.precision`` decimal places.
+        The difference.
 
     Raises
     ------
@@ -1917,4 +1916,4 @@ def repertoire_distance(
             f"that takes two repertoires (DistributionMeasure or "
             f"StatefulDistributionMeasure)."
         )
-    return round(distance, config.numerics.precision)
+    return float(distance)

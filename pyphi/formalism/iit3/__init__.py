@@ -247,10 +247,9 @@ def conceptual_info(system: System, **kwargs: Any) -> float:
         If IIT 3.0 is not the selected version.
     """
     _check_active_version(system)
-    ci = ces_distance(
+    return ces_distance(
         _compute_distinctions(system, **kwargs), ResolvedDistinctions(()), system=system
     )
-    return round(ci, config.numerics.precision)
 
 
 def _compute_partitioned_concept(

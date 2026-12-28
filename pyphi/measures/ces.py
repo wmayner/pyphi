@@ -119,7 +119,7 @@ def emd_ground_distance(r1: Repertoire, r2: Repertoire) -> float:
     Returns
     -------
     float
-        The distance, rounded to ``config.numerics.precision`` decimal places.
+        The distance.
 
     Raises
     ------
@@ -326,7 +326,7 @@ def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> flo
     Returns
     -------
     float
-        The distance, rounded to ``config.numerics.precision`` decimal places.
+        The distance.
 
     Raises
     ------
@@ -346,7 +346,7 @@ def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> flo
         dist = _emd_simple(C1, C2, system)
     else:
         dist = _emd(concepts_only_in_C1, concepts_only_in_C2, system)
-    return round(dist, config.numerics.precision)
+    return float(dist)
 
 
 @measures.register("SUM_SMALL_PHI", asymmetric=True)
@@ -422,10 +422,10 @@ def ces_distance(
     Returns
     -------
     float
-        The value of the measure, rounded to ``config.numerics.precision`` decimal
-        places. ``"EMD"`` is a distance: it is 0 for equal structures, positive
-        otherwise, and does not depend on their order. ``"SUM_SMALL_PHI"`` has a
-        sign: it is positive when the first structure has the larger summed φ.
+        The value of the measure. ``"EMD"`` is a distance: it is 0 for equal
+        structures, positive otherwise, and does not depend on their order.
+        ``"SUM_SMALL_PHI"`` has a sign: it is positive when the first structure has
+        the larger summed φ.
 
     Raises
     ------
@@ -438,4 +438,4 @@ def ces_distance(
     dist: float = measures[measure_name](
         _distinctions_of(C1), _distinctions_of(C2), system=system
     )
-    return round(dist, config.numerics.precision)
+    return float(dist)

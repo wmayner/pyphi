@@ -1,7 +1,7 @@
 {
   "fixture_name": "basic_iit3_emd_tri",
   "schema_version": 1,
-  "generated_from_commit": "ed2a502f3c083130ff9a27a7f69c5dda0dfed918",
+  "generated_from_commit": "d53af436042997dfde43f7e073707c64ade689df",
   "description": "Evaluate the basic substrate under IIT 3.0 with Earth Mover's Distance and wedge tripartitions.",
   "config_overrides": {
     "actual_causation": {
@@ -831,9 +831,9 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.166667,
-      "normalized_phi": 0.166667,
-      "signed_normalized_phi": 0.166667,
+      "phi": 0.16666666666666669,
+      "normalized_phi": 0.16666666666666669,
+      "signed_normalized_phi": 0.16666666666666669,
       "partition": [
         [
           [],
@@ -897,9 +897,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.166667,
-      "normalized_phi": 0.166667,
-      "signed_normalized_phi": 0.166667,
+      "phi": 0.16666666666666669,
+      "normalized_phi": 0.16666666666666669,
+      "signed_normalized_phi": 0.16666666666666669,
       "partition": [
         [
           [],
@@ -964,9 +964,9 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.166667,
-      "normalized_phi": 0.166667,
-      "signed_normalized_phi": 0.166667,
+      "phi": 0.16666666666666666,
+      "normalized_phi": 0.16666666666666666,
+      "signed_normalized_phi": 0.16666666666666666,
       "partition": [
         [
           [],
@@ -1034,9 +1034,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.166667,
-      "normalized_phi": 0.166667,
-      "signed_normalized_phi": 0.166667,
+      "phi": 0.16666666666666666,
+      "normalized_phi": 0.16666666666666666,
+      "signed_normalized_phi": 0.16666666666666666,
       "partition": [
         [
           [],
@@ -1104,9 +1104,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.333333,
-      "normalized_phi": 0.333333,
-      "signed_normalized_phi": 0.333333,
+      "phi": 0.3333333333333333,
+      "normalized_phi": 0.3333333333333333,
+      "signed_normalized_phi": 0.3333333333333333,
       "partition": [
         [
           [],
@@ -1175,9 +1175,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.333333,
-      "normalized_phi": 0.333333,
-      "signed_normalized_phi": 0.333333,
+      "phi": 0.33333333333333326,
+      "normalized_phi": 0.33333333333333326,
+      "signed_normalized_phi": 0.33333333333333326,
       "partition": [
         [
           [],
@@ -2581,9 +2581,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.333333,
-      "normalized_phi": 0.333333,
-      "signed_normalized_phi": 0.333333,
+      "phi": 0.33333333333333337,
+      "normalized_phi": 0.33333333333333337,
+      "signed_normalized_phi": 0.33333333333333337,
       "partition": [
         [
           [],
@@ -2659,9 +2659,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.333333,
-      "normalized_phi": 0.333333,
-      "signed_normalized_phi": 0.333333,
+      "phi": 0.3333333333333333,
+      "normalized_phi": 0.3333333333333333,
+      "signed_normalized_phi": 0.3333333333333333,
       "partition": [
         [
           [],
@@ -2953,9 +2953,9 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.333333,
-      "normalized_phi": 0.333333,
-      "signed_normalized_phi": 0.333333,
+      "phi": 0.3333333333333333,
+      "normalized_phi": 0.3333333333333333,
+      "signed_normalized_phi": 0.3333333333333333,
       "partition": [
         [
           [],
@@ -3184,9 +3184,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.333333,
-      "normalized_phi": 0.333333,
-      "signed_normalized_phi": 0.333333,
+      "phi": 0.3333333333333333,
+      "normalized_phi": 0.3333333333333333,
+      "signed_normalized_phi": 0.3333333333333333,
       "partition": [
         [
           [],
@@ -4335,7 +4335,7 @@
     }
   ],
   "sia": {
-    "phi": 2.520833,
+    "phi": 2.5208333333333335,
     "partitioned_distinctions_size": 1,
     "partitioned_distinctions_phi_sum": 0.5
   }

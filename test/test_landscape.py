@@ -2,7 +2,6 @@
 
 import itertools
 import math
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -21,7 +20,6 @@ from pyphi.landscape import perturb
 from pyphi.landscape import weight_axis
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
-from pyphi.warnings import PyPhiWarning
 from test.conftest import skip_if_no_emd_backend
 
 # The IIT 4.0 (2023) Fig. 1A substrate, with the A→B weight as the parameter
@@ -591,41 +589,32 @@ def test_perturb_under_iit3_rejects_a_quantity_iit3_lacks(axis):
 
 
 @skip_if_no_emd_backend
-def test_perturb_under_iit3_warns_when_rounding_hides_the_derivative(axis):
-    """Φ is rounded to 6 decimals under IIT 3.0. At θ = 0.6 the derivative
-    is about −0.1147; a step of 1e-3 resolves it, the default step resolves
-    it only to 0.005, and a step of 1e-6 gives exactly 0."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        resolved = perturb(axis, STATE, 0.6, h=1e-3, quantity="phi", formalism="IIT_3_0")
-    assert resolved.derivative == pytest.approx(-0.1147, abs=1e-3)
-    with pytest.warns(PyPhiWarning, match="rounded to 6 decimal places"):
-        coarse = perturb(axis, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
-    assert coarse.derivative == pytest.approx(-0.115, abs=0.0051)
-    with pytest.warns(PyPhiWarning, match="use a larger h"):
-        flat = perturb(axis, STATE, 0.6, h=1e-6, quantity="phi", formalism="IIT_3_0")
-    assert flat.derivative == 0.0
+@pytest.mark.parametrize("h", [1e-3, 1e-4, 1e-6])
+def test_perturb_under_iit3_does_not_depend_on_the_step(axis, h):
+    """Φ is a smooth function of θ at 0.6, also at steps far below 10⁻⁶.
+
+    The comparison precision of the ``iit3`` preset, 6 decimal places, decides
+    which values tie. It does not limit the values themselves.
+    """
+    result = perturb(axis, STATE, 0.6, h=h, quantity="phi", formalism="IIT_3_0")
+    assert result.derivative == pytest.approx(-0.1145895, rel=1e-4)
 
 
 @skip_if_no_emd_backend
-def test_perturb_under_iit3_is_silent_where_phi_is_exactly_zero():
+def test_perturb_under_iit3_of_a_reducible_system_is_zero():
     """Unit C has no output to A or B, so the system is reducible at every
     θ: Φ is exactly 0, and so is its derivative."""
     weights = np.array([[0.2, 0.7, 0.3], [0.7, 0.2, 0.3], [0.0, 0.0, 0.2]])
     builder = weight_axis([ising.probability] * 3, weights, (0, 1), temperature=0.25)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        result = perturb(builder, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
+    result = perturb(builder, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
     assert result.value == 0.0
     assert result.derivative == 0.0
 
 
-def test_perturb_under_iit4_does_not_warn_at_a_small_step(axis):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        with pyphi.config.override(**pyphi.iit4_2026):
-            small = perturb(axis, STATE, 0.6, h=1e-7)
-            default = perturb(axis, STATE, 0.6)
+def test_perturb_under_iit4_does_not_depend_on_the_step(axis):
+    with pyphi.config.override(**pyphi.iit4_2026):
+        small = perturb(axis, STATE, 0.6, h=1e-7)
+        default = perturb(axis, STATE, 0.6)
     assert small.derivative == pytest.approx(default.derivative, rel=1e-5)
 
 
