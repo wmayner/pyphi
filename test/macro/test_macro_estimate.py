@@ -3,10 +3,13 @@
 import itertools
 from collections import Counter
 
+import numpy as np
 import pytest
 
 from pyphi import config
+from pyphi import estimate_analysis
 from pyphi.conf import presets
+from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.macro.estimate import SearchEstimate
 from pyphi.macro.estimate import _num_mappings
 from pyphi.macro.estimate import estimate_search
@@ -15,7 +18,9 @@ from pyphi.macro.search import _assemble_systems
 from pyphi.macro.search import _candidates
 from pyphi.macro.search import _variants
 from pyphi.macro.search import candidate_mappings
+from pyphi.macro.search import complexes
 from pyphi.macro.units import micro_unit
+from pyphi.substrate import Substrate
 from pyphi.substrate_generator import random_substrate
 
 
@@ -167,6 +172,17 @@ class TestCounts:
         assert est.partitions_capped is True
         assert est.distinct_systems_upper_bound == 1023
 
+    def test_estimate_and_search_require_binary_units(self):
+        rng = np.random.default_rng(0)
+        factors = [rng.dirichlet(np.ones(k), size=(2, 3)) for k in (2, 3)]
+        substrate = Substrate.from_factored(FactoredTPM(factors))
+        message = r"must be binary; got alphabet sizes \(2, 3\)"
+        with config.override(**presets.iit4_2026):
+            with pytest.raises(ValueError, match=message):
+                estimate_analysis(substrate, grains=True)
+            with pytest.raises(ValueError, match=message):
+                complexes(substrate, (0, 0))
+
     def test_estimate_requires_iit4(self):
         with (
             config.override(**presets.iit3),
@@ -177,7 +193,6 @@ class TestCounts:
 
 class TestAgainstRealSweeps:
     def test_min_defaults_estimate_equals_records(self):
-        from pyphi.macro.search import complexes
         from test.macro.test_macro_criteria import min_substrate
 
         substrate = min_substrate()
@@ -188,7 +203,6 @@ class TestAgainstRealSweeps:
         assert est.distinct_systems_upper_bound == len(result.records) == 8
 
     def test_min_exhaustive_estimate_equals_records(self):
-        from pyphi.macro.search import complexes
         from test.macro.test_macro_criteria import min_substrate
 
         substrate = min_substrate()
@@ -199,7 +213,6 @@ class TestAgainstRealSweeps:
         assert est.distinct_systems_upper_bound == len(result.records) == 10
 
     def test_bu_depth_zero_exact(self):
-        from pyphi.macro.search import complexes
         from test.macro.test_macro_criteria import bu_substrate
 
         substrate = bu_substrate()
@@ -213,7 +226,6 @@ class TestAgainstRealSweeps:
         assert len(result.records) == 7
 
     def test_bu_defaults_upper_bound(self):
-        from pyphi.macro.search import complexes
         from test.macro.test_macro_criteria import bu_substrate
 
         substrate = bu_substrate()
@@ -223,7 +235,6 @@ class TestAgainstRealSweeps:
         assert est.distinct_systems_upper_bound >= len(result.records)
 
     def test_min_depth_zero_exact_against_records(self):
-        from pyphi.macro.search import complexes
         from test.macro.test_macro_criteria import min_substrate
 
         substrate = min_substrate()
@@ -252,7 +263,6 @@ class TestAgainstRealSweeps:
         assert est.judgments_by_level == (len(result.verdicts) - len(substrate),)
 
     def test_chain_depth_zero_upper_bound(self):
-        from pyphi.macro.search import complexes
         from test.macro.test_macro_search import decaying_chain_substrate
 
         substrate = decaying_chain_substrate()
