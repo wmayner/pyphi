@@ -20,9 +20,7 @@ from typing import Any
 
 import anyio.from_thread
 import psutil
-from joblib.externals.loky import (  # pyright: ignore[reportMissingTypeStubs]
-    ProcessPoolExecutor,
-)
+from loky import ProcessPoolExecutor  # pyright: ignore[reportMissingTypeStubs]
 
 from pyphi.cache import cache_utils
 from pyphi.conf import config

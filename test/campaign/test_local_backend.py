@@ -4,9 +4,7 @@ import os
 import threading
 import time
 
-import joblib
 import pytest
-from joblib.externals import loky
 
 from pyphi.cache import cache_utils
 from pyphi.campaign import Campaign
@@ -73,13 +71,6 @@ def test_processes_share_the_memory_for_caches(tmp_path, monkeypatch):
     camp = Campaign.map(cache_ceiling, range(4), jobs=4).write(tmp_path / "camp")
     assert camp.run(workers=4, progress=False).complete
     assert 0 < sum(camp.collect()) <= cache_ceiling(None)
-
-
-def test_joblib_works_after_a_local_campaign(tmp_path):
-    loky.get_reusable_executor(max_workers=1).shutdown(kill_workers=True)
-    camp = Campaign.map(abs, [-1, -2, -3], jobs=3).write(tmp_path / "camp")
-    assert camp.run(workers=2, progress=False).complete
-    assert joblib.Parallel(n_jobs=2)(joblib.delayed(abs)(x) for x in (-1, 2)) == [1, 2]
 
 
 @pytest.mark.parametrize("mode", ["process", "thread"])

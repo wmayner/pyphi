@@ -23,6 +23,8 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
 
+import cloudpickle
+
 from pyphi.cache import cache_utils
 from pyphi.conf import config
 from pyphi.conf.registered import entries_to_send
@@ -110,9 +112,6 @@ def _dumps(job: Job, memory_share: int | None = None) -> bytes:
 
     Unlike :mod:`pickle`, cloudpickle can send functions defined in a notebook.
     """
-    # joblib takes long to import, and most computations do not need it.
-    from joblib.externals import cloudpickle
-
     entries = entries_to_send(job.settings.formalism)
     return cloudpickle.dumps((job, entries, memory_share))
 
@@ -154,8 +153,7 @@ def _cancel(futures: Iterable[Any]) -> None:
 class ProcessWorkers:
     """Processes on this computer, which stay ready for the next computation.
 
-    They are managed by loky, which comes with joblib. The warnings that they give appear
-    in this process.
+    They are managed by loky. The warnings that they give appear in this process.
     """
 
     def __init__(self, count: int) -> None:

@@ -37,11 +37,12 @@ classifiers = [
 # extra, installed at exactly its floor; the `lowest-direct` CI job
 # (.github/workflows/test.yml) keeps that true. Where a comment gives a reason,
 # older versions are known to fail; the other floors are the oldest versions
-# tested, and older ones may or may not work. joblib before 1.5.2 prints an error
+# tested, and older ones may or may not work. loky before 3.5.6 prints an error
 # for each of its locks under Python 3.13.7 and newer, and tqdm before 4.66.2
 # calls a `datetime` function that Python 3.12 deprecated.
 dependencies = [
-    "joblib>=1.5.2",
+    "cloudpickle>=3.0",
+    "loky>=3.5.6",
     "msgspec>=0.19",
     "numpy>=2.1",
     "pandas>=2.2.3",

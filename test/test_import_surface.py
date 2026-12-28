@@ -129,8 +129,7 @@ def test_examples_star_import_binds_only_examples():
 
 def test_substrate_import_does_not_pull_heavy_optional_deps():
     """Accessing pyphi.Substrate and running IIT 4.0 must stay free of eager
-    pandas, scipy, joblib, and msgspec imports so startup and worker spawn stay
-    lean."""
+    pandas, scipy, and msgspec imports so startup and worker spawn stay lean."""
     import subprocess
     import sys
 
@@ -138,7 +137,7 @@ def test_substrate_import_does_not_pull_heavy_optional_deps():
         "import sys, numpy as np, pyphi; "
         "sub = pyphi.Substrate(np.array([[0.1, 0.9], [0.9, 0.1], [0.9, 0.1], [0.1, 0.9]])); "
         "pyphi.System(sub, (0, 0)).sia(); "
-        "heavy = [m for m in ('pandas', 'scipy', 'joblib', 'msgspec') if m in sys.modules]; "
+        "heavy = [m for m in ('pandas', 'scipy', 'msgspec') if m in sys.modules]; "
         "assert not heavy, f'unexpectedly imported: {heavy}'"
     )
     proc = subprocess.run(
