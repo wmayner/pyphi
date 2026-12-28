@@ -497,7 +497,12 @@ class RepertoireIrreducibilityAnalysis(
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
-        compact = f"{cls}({fmt.SMALL_PHI}={format_value(self.phi)})"
+        side = "" if self.direction is None else f"{self.direction.name.lower()} "
+        compact = (
+            f"{cls}(mechanism={self.mechanism_label}, "
+            f"{side}purview={self.purview_label}, "
+            f"{fmt.SMALL_PHI}={format_value(self.phi)})"
+        )
         if verbosity == LOW:
             return Description(title=cls, compact=compact)
 

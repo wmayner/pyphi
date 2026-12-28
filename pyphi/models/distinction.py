@@ -96,13 +96,10 @@ class Distinction(
         name = type(self).__name__
 
         def section(label: str, mice: MaximallyIrreducibleCauseOrEffect) -> Section:
-            specified = mice.specified_state
-            state = None if specified is None else specified.state
-            rows = [
-                Row("Purview", mice.purview_label),
-                Row("φ", mice.phi),
-                Row("Specified state", str(state)),
-            ]
+            rows = [Row("Purview", mice.purview_label), Row("φ", mice.phi)]
+            # IIT 3.0 specifies no state.
+            if mice.specified_state is not None:
+                rows.append(Row("Specified state", mice.specified_state.state))
             if verbosity >= FULL:
                 margins = {
                     "Purview margin": mice.purview_margin,

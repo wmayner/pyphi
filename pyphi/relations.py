@@ -188,17 +188,27 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
         purview = _overlap_label(self.purview, self)
+        rows = []
+        for direction in Direction.both():
+            relata = [relatum for relatum in self if relatum.direction == direction]
+            if relata:
+                relata.sort(key=lambda relatum: relatum.mechanism)
+                side = direction.name.lower()
+                labels = " | ".join(relatum.mechanism_label for relatum in relata)
+                rows.append(Row(f"{side.title()}s of", labels, tone=side))
         return Description(
             title=cls,
             sections=(
                 Section(
                     rows=(
+                        *rows,
                         Row("Purview", purview),
-                        Row("Relata", len(self)),
+                        Row("φ_r", self.phi),
+                        Row("Degree", len(self)),
                     ),
                 ),
             ),
-            compact=f"{cls}(purview={purview}, relata={len(self)})",
+            compact=f"{cls}(purview={purview}, degree={len(self)})",
         )
 
     # frozenset.__repr__ takes priority in the MRO; delegate to Displayable.
@@ -253,11 +263,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         unit B in state 1. If a distinction has no unit labels, its unit indices are
         shown.
         """
-        return tuple(
-            getattr(distinction, "mechanism_label", None)
-            or str(tuple(distinction.mechanism))
-            for distinction in self._ordered_relata
-        )
+        return tuple(d.mechanism_label for d in self._ordered_relata)
 
     def _relatum_labels(self, distinction):
         unit_labels = getattr(distinction, "unit_labels", None)
@@ -405,11 +411,13 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
+        relata = " | ".join(self.labeled_mechanisms)
         return Description(
             title=cls,
             sections=(
                 Section(
                     rows=(
+                        Row("Relata", relata),
                         Row("φ_r", self.phi),
                         Row("Purview", _overlap_label(self.purview, self)),
                         Row("Degree", len(self)),
@@ -417,7 +425,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
                     ),
                 ),
             ),
-            compact=f"{cls}(φ_r={format_value(self.phi)}, degree={len(self)})",
+            compact=f"{cls}({relata}, φ_r={format_value(self.phi)})",
         )
 
 

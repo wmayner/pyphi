@@ -457,7 +457,9 @@ def test_ria_low_verbosity_compact():
     ria = _basic_ria()
     with pyphi.config.override(repr_verbosity=0):
         out = repr(ria)
-    assert out.startswith("RepertoireIrreducibilityAnalysis(φ=")
+    assert out == (
+        "RepertoireIrreducibilityAnalysis(mechanism=b, cause purview=c, φ=1.0)"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -488,7 +490,7 @@ def test_mice_low_verbosity_compact():
     mic = _basic_mic()
     with pyphi.config.override(repr_verbosity=0):
         out = repr(mic)
-    assert out.startswith("MaximallyIrreducibleCause(φ=")
+    assert out == "MaximallyIrreducibleCause(mechanism=b, cause purview=c, φ=1.0)"
 
 
 # ---------------------------------------------------------------------------
@@ -751,13 +753,27 @@ def test_the_strongest_relations_are_listed_first():
         ]
 
 
-def test_relation_is_card():
-    rels = _xor_relations()
-    r = next(iter(rels))
-    out = repr(r)
-    assert out.startswith("╭")
-    assert "φ_r" in out
-    assert "Degree" in out
+def test_the_card_of_a_relation_names_its_distinctions():
+    related = {(0, 1), (0, 2), (1, 2)}
+    (relation,) = [r for r in _xor_relations() if r.mechanisms == related]
+    card = repr(relation)
+    assert "│ Relata    ab | ac | bc │\n" in card
+    assert "│ φ_r       0.5          │\n" in card
+
+
+def test_the_card_of_a_face_names_its_causes_and_effects():
+    (relation,) = [r for r in _xor_relations() if r.mechanisms == {(0, 1), (0, 1, 2)}]
+    assert len(relation.faces) == 9
+    for face in relation.faces:
+        rows = {row.label: row.value for row in face._describe(2).sections[0].rows}
+        shown = {
+            (mechanism, side)
+            for side in ("CAUSE", "EFFECT")
+            for mechanism in rows.get(f"{side.title()}s of", "").split(" | ")
+            if mechanism
+        }
+        assert shown == {(r.mechanism_label, r.direction.name) for r in face}
+        assert rows["Degree"] == len(face)
 
 
 def test_relation_html_is_card():
