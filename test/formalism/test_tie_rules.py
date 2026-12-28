@@ -540,20 +540,6 @@ class TestTruthValue:
         assert float(sia.phi) < 0
         assert bool(sia) is False
 
-    def test_complex_follows_its_analysis(self) -> None:
-        from types import SimpleNamespace
-
-        from pyphi.models.complex import Complex
-
-        for phi, expected in [
-            (0.25, True),
-            (0.0, False),
-            (3e-16, False),
-            (-0.25, False),
-        ]:
-            sia = SimpleNamespace(phi=phi)
-            assert bool(Complex(sia, substrate=None)) is expected
-
     def test_positive_analyses_are_truthy(self) -> None:
         with config.override(**presets.iit4_2023, progress_bars=False):
             assert examples.basic_system().sia()

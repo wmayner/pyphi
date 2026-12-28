@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Self
@@ -23,11 +26,18 @@ from pyphi.utils import missing_attribute
 
 from . import cmp
 from . import fmt
+from .explanation import Explanation
+from .explanation import Finding
 from .pandas import ToPandasMixin
 from .pandas import records_to_frame
 
+if TYPE_CHECKING:
+    from pyphi.macro.units import MacroUnit
+    from pyphi.substrate import Substrate
 
-class ExcludedCandidate(Displayable, ToPandasMixin):
+
+@dataclass(frozen=True, eq=False, repr=False)
+class ExcludedCandidate(Displayable, cmp.EqualByFields, ToPandasMixin):
     """A candidate system that is not a complex because it shares units with one.
 
     Each :class:`Complex` lists such candidates in ``excluded``. By the exclusion
@@ -43,36 +53,26 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
     unit_indices : tuple[int, ...]
         The indices of the candidate's micro units.
     phi : float or None
-        φₛ of the candidate, or ``None`` if it was not computed.
-    macro_units : tuple or None
+        φₛ of the candidate. ``None`` if it was not computed, because its upper bound
+        was below the φₛ of a complex that shares units with the candidate.
+    macro_units : tuple[MacroUnit, ...] or None
         The candidate's units, each with its constituents and grain, if it comes from
         a grain search. A micro unit is then a unit with a single constituent.
         ``None`` if the search did not consider grains.
     ii_ceiling : float or None
-        An upper bound on φₛ, if the grain search computed one (see
+        The upper bound on φₛ, if φₛ was not computed (see
         :func:`pyphi.macro.complexes <pyphi.macro.search.complexes>`).
-    gated : bool
-        True if φₛ was not computed, because its upper bound was below the φₛ of
-        a complex that shares units with the candidate.
     """
 
-    def __init__(
-        self,
-        unit_indices: Any,
-        phi: Any,
-        macro_units: Any = None,
-        ii_ceiling: Any = None,
-        gated: bool = False,
-    ) -> None:
-        self.unit_indices: tuple[int, ...] = tuple(unit_indices)
-        self.phi: float | None = float(phi) if phi is not None else None
-        self.macro_units: tuple[Any, ...] | None = (
-            tuple(macro_units) if macro_units is not None else None
-        )
-        self.ii_ceiling: float | None = (
-            float(ii_ceiling) if ii_ceiling is not None else None
-        )
-        self.gated: bool = bool(gated)
+    unit_indices: tuple[int, ...]
+    phi: float | None = field(hash=False)
+    macro_units: tuple[MacroUnit, ...] | None = None
+    ii_ceiling: float | None = field(default=None, hash=False)
+
+    @property
+    def gated(self) -> bool:
+        """Whether φₛ was not computed, because an upper bound was enough."""
+        return self.phi is None
 
     def _pandas_record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -102,29 +102,15 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
             compact=f"{cls}({self.unit_indices}, {value})",
         )
 
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, ExcludedCandidate):
-            return NotImplemented
-        if self.unit_indices != other.unit_indices or (self.phi is None) != (
-            other.phi is None
-        ):
-            return False
-        if self.phi is not None:
-            assert other.phi is not None
-            if not numerics.eq(self.phi, other.phi):
-                return False
-        if (self.ii_ceiling is None) != (other.ii_ceiling is None):
-            return False
-        if self.ii_ceiling is None:
-            return True
-        assert other.ii_ceiling is not None
-        return numerics.eq(self.ii_ceiling, other.ii_ceiling)
 
-    def __hash__(self) -> int:
-        return hash(self.unit_indices)
-
-
-class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
+@dataclass(frozen=True, eq=False, repr=False)
+class Complex(
+    Displayable,
+    cmp.EqualByFields,
+    cmp.OrderableByPhi,
+    ToPandasMixin,
+    Serializable,
+):
     """A system that exists as one whole according to IIT, with what it excludes.
 
     The candidate system with the highest φₛ is a complex. Every candidate that
@@ -141,18 +127,23 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
 
     Attributes
     ----------
-    sia : SystemIrreducibilityAnalysis
+    sia : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis
         The analysis of the system, with φₛ, the minimum partition and the
         specified state.
-    substrate : Substrate
-        The substrate that the complex is part of.
+    substrate : Substrate or None
+        The substrate that the complex is part of. ``None`` only if a search over
+        grains had no candidates.
+    unit_indices : tuple[int, ...]
+        The indices of the micro units that make up the complex. For a complex of
+        macro units, these are all the micro units inside them. It is empty if the
+        substrate has no complex.
     is_maximal : bool
         Whether it has the highest φₛ of the substrate's complexes.
     excluded : tuple[ExcludedCandidate, ...]
         The other candidate systems with φₛ > 0 that share units with it. A
         grain search can also list candidates whose φₛ was not computed
         (``gated``), which might turn out to be 0.
-    macro_units : tuple or None
+    macro_units : tuple[MacroUnit, ...] or None
         The units of the complex, each with its constituents and grain, if it comes
         from a grain search. A micro unit is then a unit with a single constituent.
         ``None`` if the search did not consider grains.
@@ -164,38 +155,12 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
     ``<``, ``>`` and ``max()`` compare φₛ.
     """
 
-    def __init__(
-        self,
-        sia: Any,
-        substrate: Any,
-        is_maximal: bool = False,
-        excluded: Any = (),
-        macro_units: Any = None,
-        unit_indices: Any = None,
-    ) -> None:
-        self.sia = sia
-        self.substrate = substrate
-        self.is_maximal = bool(is_maximal)
-        self.excluded: tuple[ExcludedCandidate, ...] = tuple(excluded)
-        self.macro_units: tuple[Any, ...] | None = (
-            tuple(macro_units) if macro_units is not None else None
-        )
-        self._unit_indices: tuple[int, ...] | None = (
-            tuple(unit_indices) if unit_indices is not None else None
-        )
-
-    @property
-    def unit_indices(self) -> tuple[int, ...]:
-        """The indices of the micro units that make up the complex.
-
-        For a complex of macro units, these are all the micro units inside them.
-        It is empty if the substrate has no complex.
-        """
-        if self._unit_indices is not None:
-            return self._unit_indices
-        from pyphi.condensation import _sia_unit_indices
-
-        return _sia_unit_indices(self.sia) or ()
+    sia: Any  # the analysis of the formalism that computed it
+    substrate: Substrate | None = field(compare=False)
+    unit_indices: tuple[int, ...]
+    is_maximal: bool = False
+    excluded: tuple[ExcludedCandidate, ...] = ()
+    macro_units: tuple[MacroUnit, ...] | None = None
 
     if not TYPE_CHECKING:  # so that type checkers report other names
 
@@ -259,7 +224,7 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
             margin, precision=_recorded_precision(self.sia)
         )
 
-    def explain(self) -> Any:
+    def explain(self) -> Explanation:
         """Explain what determined φₛ, and what the complex excluded.
 
         Returns
@@ -269,10 +234,6 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
             maximal complex, the number of systems it excluded and
             :attr:`exclusion_margin`.
         """
-        from dataclasses import replace
-
-        from .explanation import Finding
-
         base = self.sia.explain()
         extra = [
             Finding("is_maximal", "Maximal complex", self.is_maximal),
@@ -286,11 +247,13 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
     def _pandas_record(self) -> dict[str, Any]:
         # ``unit_indices`` is the micro footprint; for a grain-search complex,
         # ``subset`` holds indices of the macro system's units.
-        record = {"unit_indices": self.unit_indices, **self.sia._pandas_record()}
-        record["is_maximal"] = self.is_maximal
-        record["exclusion_margin"] = self.exclusion_margin
-        record["effectively_tied"] = self.effectively_tied
-        return record
+        return {
+            "unit_indices": self.unit_indices,
+            **self.sia._pandas_record(),
+            "is_maximal": self.is_maximal,
+            "exclusion_margin": self.exclusion_margin,
+            "effectively_tied": self.effectively_tied,
+        }
 
     def order_by(self) -> Any:
         """Return the value that comparison operators use, which is φₛ."""
@@ -302,31 +265,12 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         It is false for the result of a search that found no complex. Under IIT
         3.0 with ``ces_measure="SUM_SMALL_PHI"``, a negative Φ is false too.
         """
-        if hasattr(type(self.sia), "__bool__"):
-            return bool(self.sia)
-        return numerics.is_positive(self.phi, precision=_recorded_precision(self.sia))
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Complex):
-            return NotImplemented
-        # unit_indices participates so that __hash__ (keyed on it) satisfies
-        # the equal-objects-hash-equal contract; for macro complexes it holds
-        # the micro footprint, distinguishing complexes over different micro
-        # constituents whose macro SIAs coincide.
-        return (
-            self.unit_indices == other.unit_indices
-            and self.sia == other.sia
-            and self.is_maximal == other.is_maximal
-            and self.excluded == other.excluded
-        )
-
-    def __hash__(self) -> int:
-        return hash((self.unit_indices, self.is_maximal))
+        return bool(self.sia)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
         num_gated = sum(c.gated for c in self.excluded)
-        phi_label = system_phi_label(getattr(self.sia, "config", None), self.sia)
+        phi_label = system_phi_label(self.sia.config, self.sia)
         rows = [
             Row(phi_label, self.phi),
             Row("Units", self._units()),
@@ -404,12 +348,8 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
             return tuple.__eq__(self, other)
         return NotImplemented
 
-    def __ne__(self, other: object) -> bool:
-        eq = self.__eq__(other)
-        return NotImplemented if eq is NotImplemented else not eq
-
-    def __hash__(self) -> int:
-        return tuple.__hash__(self)
+    __ne__ = object.__ne__
+    __hash__ = tuple.__hash__
 
     def _to_pandas(self):
         rows = [complex_._pandas_record() for complex_ in self]
@@ -443,9 +383,7 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
         ]
         phi_label = "φ_s"
         if self:
-            phi_label = system_phi_label(
-                getattr(self[0].sia, "config", None), self[0].sia
-            )
+            phi_label = system_phi_label(self[0].sia.config, self[0].sia)
             formalism = _recorded_formalism(self[0].sia)
             if formalism != IITConfig.version:
                 rows.append(Row("Formalism", formalism))

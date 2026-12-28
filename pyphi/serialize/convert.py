@@ -1051,13 +1051,12 @@ def _register_excluded_candidate() -> None:
         gated=e.gated,
     )
     _DECODERS[schema.ExcludedCandidateSchema] = lambda s: ExcludedCandidate(
-        _compat.renamed(s, "unit_indices", "node_indices"),
+        tuple(_compat.renamed(s, "unit_indices", "node_indices")),
         _dec_optional(s.phi),
         macro_units=_decode_optional_units(
             _compat.renamed(s, "macro_units", "units", default=None)
         ),
         ii_ceiling=_dec_optional(s.ii_ceiling),
-        gated=s.gated,
     )
 
 
@@ -1970,16 +1969,22 @@ def _register_complex() -> None:
         macro_units=_encode_optional_units(c.macro_units),
         unit_indices=tuple(c.unit_indices),
     )
-    _DECODERS[schema.ComplexSchema] = lambda s: Complex(
-        sia=from_schema(s.sia),
-        substrate=from_schema(s.substrate),
-        is_maximal=s.is_maximal,
-        excluded=tuple(from_schema(e) for e in s.excluded),
-        macro_units=_decode_optional_units(
-            _compat.renamed(s, "macro_units", "units", default=None)
-        ),
-        unit_indices=_compat.renamed(s, "unit_indices", "node_indices", default=None),
-    )
+
+    def decode(s: Any) -> Complex:
+        sia = from_schema(s.sia)
+        units = _compat.renamed(s, "unit_indices", "node_indices", default=None)
+        return Complex(
+            sia=sia,
+            substrate=from_schema(s.substrate),
+            unit_indices=tuple((sia.unit_indices or ()) if units is None else units),
+            is_maximal=s.is_maximal,
+            excluded=tuple(from_schema(e) for e in s.excluded),
+            macro_units=_decode_optional_units(
+                _compat.renamed(s, "macro_units", "units", default=None)
+            ),
+        )
+
+    _DECODERS[schema.ComplexSchema] = decode
 
     _ENCODERS[Complexes] = lambda cs: schema.ComplexesSchema(
         complexes=tuple(to_schema(c) for c in cs),

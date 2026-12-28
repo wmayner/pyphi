@@ -224,6 +224,7 @@ def test_complex_round_trips(fmt):
     obj = Complex(
         sia=NullSystemIrreducibilityAnalysis(unit_indices=(0, 1)),
         substrate=examples.basic_substrate(),
+        unit_indices=(0, 1),
         is_maximal=True,
         excluded=(ExcludedCandidate((0,), 0.1),),
     )
@@ -238,7 +239,7 @@ def test_excluded_candidate_round_trips_gated_and_certified(fmt):
     and the certification record (ii_ceiling, gated) must survive the
     round-trip -- for both gated and measured candidates.
     """
-    gated = ExcludedCandidate((0, 1), None, ii_ceiling=0.25, gated=True)
+    gated = ExcludedCandidate((0, 1), None, ii_ceiling=0.25)
     restored = round_trip(gated, fmt)
     assert restored == gated
     assert restored.phi is None

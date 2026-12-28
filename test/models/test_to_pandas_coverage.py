@@ -42,7 +42,7 @@ def test_complex_and_excluded_to_pandas_series():
     state = examples.basic_state()
     with config.override(**presets.iit4_2023):
         sia = substrate.sia(state)
-    cx = Complex(sia=sia, substrate=substrate, is_maximal=True, excluded=())
+    cx = Complex(sia, substrate, unit_indices=sia.unit_indices, is_maximal=True)
     s = _one_row(cx.to_pandas())
     assert float(s["phi"]) == float(sia.phi)
     assert bool(s["is_maximal"]) is True
