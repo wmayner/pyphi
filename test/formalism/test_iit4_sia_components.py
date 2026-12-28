@@ -15,14 +15,21 @@ Expected values are extracted from the same JSON fixtures used by golden
 tests, ensuring consistency.
 """
 
+import math
+
+import numpy as np
 import pytest
 
 from pyphi import config
 from pyphi.conf import presets
+from pyphi.direction import Direction
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.formalism.iit4 import _has_no_cause_or_effect
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models.explanation import NullResultReason
 from pyphi.models.partitions import NullCut
+from pyphi.models.state_specification import StateSpecification
 from test.conftest import IIT_4_CONFIG
 
 # Expected phi values extracted from JSON fixtures in test/data/sia/
@@ -72,86 +79,53 @@ def test_directional_results(s):
             assert ria.specified_state.state == state.state
 
 
-class TestNoCauseOrEffectShortCircuit:
-    """The no-cause/no-effect short-circuit treats a noise-level intrinsic
-    specification as zero."""
-
-    @staticmethod
-    def _system_state(cause_ii, effect_ii):
-        from types import SimpleNamespace
-
-        from pyphi.direction import Direction
-
-        return {
-            Direction.CAUSE: SimpleNamespace(intrinsic_specification=cause_ii, ties=()),
-            Direction.EFFECT: SimpleNamespace(
-                intrinsic_specification=effect_ii, ties=()
-            ),
-        }
-
-    def test_small_positive_specification_runs_the_search(self):
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        assert _has_no_cause_or_effect(self._system_state(3.2e-16, 0.5)) == []
-
-    def test_negative_noise_is_no_effect(self):
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-        from pyphi.models.explanation import NullResultReason
-
-        reasons = _has_no_cause_or_effect(self._system_state(0.5, -3.2e-16))
-        assert reasons == [NullResultReason.NO_EFFECT]
-
-    def test_genuinely_positive_ii_passes(self):
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        assert _has_no_cause_or_effect(self._system_state(0.5, 0.25)) == []
-
-    def test_tied_family_with_a_positive_member_is_not_short_circuited(self):
-        """One strictly positive specification suffices to run the search."""
-        from types import SimpleNamespace
-
-        from pyphi import numerics
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        tolerance = 10.0**-config.numerics.precision
-        representative = SimpleNamespace(intrinsic_specification=0.0)
-        peer = SimpleNamespace(intrinsic_specification=0.75 * tolerance)
-        assert numerics.eq(
-            representative.intrinsic_specification, peer.intrinsic_specification
+def _specification(direction, repertoire, by_chance):
+    """Return a specification in which all states of the purview tie."""
+    repertoire, by_chance = np.array(repertoire), np.array(by_chance)
+    states = [
+        StateSpecification(
+            direction,
+            purview=tuple(range(repertoire.ndim)),
+            state=state,
+            intrinsic_specification=p * math.log2(p / by_chance[state]),
+            repertoire=repertoire,
+            unconstrained_repertoire=by_chance,
         )
-        representative.ties = (representative, peer)
-        peer.ties = (representative, peer)
-        system_state = {
-            Direction.CAUSE: representative,
-            Direction.EFFECT: SimpleNamespace(intrinsic_specification=0.5, ties=()),
+        for state, p in np.ndenumerate(repertoire)
+    ]
+    states[0].set_ties(states)
+    return states[0]
+
+
+@pytest.mark.parametrize(
+    ("repertoire", "by_chance", "specified"),
+    [
+        ([0.3, 0.7], [0.5, 0.5], True),
+        ([0.5, 0.5], [0.5, 0.5], False),
+        # The relative difference is 2⁻⁴⁹. Rounding can't explain it for one unit, but for two.
+        ([0.5 - 2**-50, 0.5 + 2**-50], [0.5, 0.5], True),
+        ([[0.25, 0.25], [0.25 - 2**-51, 0.25 + 2**-51]], [[0.25] * 2] * 2, False),
+        # The intrinsic specification of the second state is about 5e-17 in both of these.
+        # In the last one it is only rounding: 0.1 * 3 is not the float closest to 0.3.
+        ([1.0, 3e-17], [1.0, 1e-17], True),
+        ([0.7, 0.1 * 3], [0.7, 0.3], False),
+    ],
+)
+def test_no_cause_or_effect(repertoire, by_chance, specified):
+    """One state that is more probable than by chance is enough for a cause or an effect."""
+    for direction, reason in (
+        (Direction.CAUSE, NullResultReason.NO_CAUSE),
+        (Direction.EFFECT, NullResultReason.NO_EFFECT),
+    ):
+        other = direction.flip()
+        states = {
+            direction: _specification(direction, repertoire, by_chance),
+            other: _specification(other, [0.3, 0.7], [0.5, 0.5]),
         }
-        assert _has_no_cause_or_effect(system_state) == []
-
-    def test_tied_family_with_no_positive_member_is_short_circuited(self):
-        from types import SimpleNamespace
-
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-        from pyphi.models.explanation import NullResultReason
-
-        tolerance = 10.0**-config.numerics.precision
-        first = SimpleNamespace(intrinsic_specification=-0.25 * tolerance)
-        second = SimpleNamespace(intrinsic_specification=0.0)
-        first.ties = second.ties = (first, second)
-        system_state = {
-            Direction.CAUSE: SimpleNamespace(intrinsic_specification=0.5, ties=()),
-            Direction.EFFECT: first,
-        }
-        assert _has_no_cause_or_effect(system_state) == [NullResultReason.NO_EFFECT]
-
-    def test_unrequested_direction_gives_no_reason(self):
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        system_state = self._system_state(0.5, 0.25)
-        system_state[Direction.CAUSE] = None
-        assert _has_no_cause_or_effect(system_state) == []
+        expected = [] if specified else [reason]
+        assert _has_no_cause_or_effect(states) == expected
+        # A direction that isn't analyzed gives no reason.
+        assert _has_no_cause_or_effect({**states, other: None}) == expected
 
 
 def test_sia_single_direction_with_shortcircuit():

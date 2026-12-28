@@ -140,12 +140,13 @@ value in a system of several units.
 | Why | How it shows | What it means |
 | --- | --- | --- |
 | **Not connected as a whole** | `sia.reasons` contains `NO_STRONG_CONNECTIVITY` or a similar structural reason | Some unit can't both affect and be affected by the rest, so a partition makes no difference. No partition had to be evaluated. |
+| **No cause or no effect** | `sia.reasons` contains `NO_CAUSE` or `NO_EFFECT` | The current state is equally probable after every past state, or it doesn't change the probability of any next state. Such a system has no causal power. No partition had to be evaluated. |
 | **Reducible** | $\varphi_c$ or $\varphi_e$ is 0 (`sia.cause.phi`, `sia.effect.phi`) | Some partition leaves the specified cause or effect as probable as before. |
 | **No alternatives** | $\varphi_c$ and $\varphi_e$ are positive and ii(s) is 0; `explain()` has "requirement binds: differentiation" | The system is integrated, but its state leaves only one possible effect (or cause). |
 | **No unique state** | `sia.reasons` contains `NONUNIQUE_SYSTEM_STATE` | Two specified states tie all the way through, and give different structures ({ref}`example <specificity-zero>`). |
 
 By the current definition, $\varphi_s$ is always zero in a **deterministic** network: for the
-third reason, if not already for one of the first two. Logic gates without noise are an
+fourth reason, if not already for one of the first three. Logic gates without noise are an
 example:
 
 ```{code-cell} python

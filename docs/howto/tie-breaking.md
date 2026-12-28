@@ -184,6 +184,10 @@ Don't combine this with the `formalism=` argument, which resets the option to it
 To use another version of IIT as well, pass its preset to `override`, as in
 `override(**pyphi.iit4_2023, shortcircuit_sia=False)`.
 
+Even with this option there is no margin if $\varphi_s$ is zero whatever the partitions do:
+when the system isn't {ref}`connected as a whole, or has no cause or no effect
+<zero-system-phi>`. PyPhi then doesn't compare any partitions.
+
 The option applies to mechanisms as well. If a mechanism has no cause or no effect, PyPhi
 also doesn't look for the other one, unless you set `shortcircuit_distinctions=False`. The
 faster search, `mip_search="UPPER_BOUND"`, gives no margin for the partitions of the system

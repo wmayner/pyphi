@@ -31,6 +31,8 @@ from dataclasses import field
 from dataclasses import replace
 from typing import Any
 
+import numpy as np
+
 from pyphi import _work
 from pyphi import combinatorics
 from pyphi import conf
@@ -1491,6 +1493,26 @@ def evaluate_partition(
         _DEFER_PROVENANCE.reset(token)
 
 
+def _exceeds_chance(state: StateSpecification) -> bool:
+    """Return whether a system makes a specified state more probable than by chance.
+
+    The probability is a product with one factor for each unit, and the one by chance is
+    an average of such products. Most factors, such as 0.1, are rounded when they are
+    stored, so equal probabilities can come out slightly different. A relative difference
+    of up to 10⁻¹⁵ for each unit therefore doesn't count.
+    """
+    if not numerics.strictly_positive(state.intrinsic_specification):
+        return False
+    probability, by_chance = (
+        float(values[state.state] if values.ndim else values)
+        for values in map(np.squeeze, (state.repertoire, state.unconstrained_repertoire))
+    )
+    # Smaller numbers have too few digits to be compared.
+    return by_chance < numerics.SMALLEST_NORMAL or not math.isclose(
+        probability, by_chance, rel_tol=1e-15 * len(state.purview)
+    )
+
+
 def _has_no_cause_or_effect(
     system_state: SystemStateSpecification,
 ) -> list[NullResultReason]:
@@ -1505,8 +1527,8 @@ def _has_no_cause_or_effect(
     -------
     list[NullResultReason]
         ``NO_CAUSE`` and/or ``NO_EFFECT`` for each direction in which no
-        specified state has positive intrinsic specification; empty when
-        both directions specify something.
+        specified state is more probable than by chance; empty when both
+        directions specify something.
 
     Notes
     -----
@@ -1514,9 +1536,8 @@ def _has_no_cause_or_effect(
     2023, after Eq. 13). Its φₛ is 0, even if every partition would change the
     probability of a tied state.
 
-    All the tied states are tested. If any of them has positive intrinsic
-    specification, even below the comparison tolerance, the partition search must
-    run.
+    All the tied states are tested. If any of them is more probable than by chance,
+    the partition search must run, however small its intrinsic specification is.
     """
     reasons = []
     for direction, reason in zip(
@@ -1525,10 +1546,7 @@ def _has_no_cause_or_effect(
         strict=True,
     ):
         candidates = _spec_candidates(system_state[direction])
-        if candidates and not any(
-            numerics.strictly_positive(candidate.intrinsic_specification)
-            for candidate in candidates
-        ):
+        if candidates and not any(map(_exceeds_chance, candidates)):
             reasons.append(reason)
     return reasons
 
