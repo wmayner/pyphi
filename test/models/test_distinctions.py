@@ -5,6 +5,10 @@ import pytest
 from pyphi import examples
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.substrate import Substrate
+from pyphi.system import System
+from pyphi.utils import powerset
+from test.conftest import IIT_4_CONFIG
 
 
 @pytest.fixture(scope="module")
@@ -34,6 +38,38 @@ def test_filter_empty_result(xor_ces):
     result = xor_ces.distinctions.filter(lambda _d: False)
     assert len(result) == 0
     assert type(result) is type(xor_ces.distinctions)
+
+
+def test_reducible_distinctions_are_not_part_of_a_structure():
+    """φ_d > 0 is required of a distinction (Albantakis et al. 2023, Eq. 48)."""
+    tpm = [[0.1, 0.1], [0.1, 0.1], [0.1, 0.1], [0.5, 0.5]]
+    with IIT_4_CONFIG:
+        system = System(Substrate(tpm), (0, 0))
+        everything = [system.distinction(m) for m in [(0,), (1,), (0, 1)]]
+        # The pair has an irreducible cause, but its effect is reducible.
+        pair = everything[-1]
+        assert pair.cause.phi > 0
+        assert pair.effect.phi == 0
+        assert pair.effect_purview
+        structure = system.ces(
+            distinctions=UnresolvedDistinctions(everything), allow_unverified=True
+        )
+        assert structure.distinctions.mechanisms == ((0,), (1,))
+        assert structure.relations.num_relations() == 3
+        assert structure == system.ces()
+
+
+def test_a_mechanism_without_effect_can_be_given_with_the_others():
+    with IIT_4_CONFIG:
+        system = examples.basic_system()
+        everything = [
+            system.distinction(m) for m in powerset(system.unit_indices, nonempty=True)
+        ]
+        assert () in [d.effect_purview for d in everything]
+        structure = system.ces(
+            distinctions=UnresolvedDistinctions(everything), allow_unverified=True
+        )
+        assert structure == system.ces()
 
 
 def test_distinction_identity_includes_specified_states():

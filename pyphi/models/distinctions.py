@@ -665,8 +665,8 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 
         A cause or effect is congruent when the state it specifies agrees with
         the system's specified cause or effect on every unit of its purview. A
-        distinction is kept when it has both a congruent cause and a congruent
-        effect.
+        distinction is kept when it has φ_d > 0 and both a congruent cause and a
+        congruent effect (Albantakis et al. 2023, Eq. 48).
 
         A kept distinction can still have several congruent readings, that is,
         tied causes or effects. One is then chosen for each distinction, such
@@ -1073,9 +1073,13 @@ def _composition_record(
 
 
 def _congruent_entries(distinctions, system_state):
-    """Collect eligible pairs, excluding mechanisms lacking either direction."""
+    """Collect eligible pairs, excluding mechanisms lacking either direction.
+
+    A distinction with φ_d = 0 is not part of a structure either (Albantakis et
+    al. 2023, Eq. 48).
+    """
     entries = []
-    for distinction in distinctions:
+    for distinction in filter(None, distinctions):
         options = _congruent_reading_options(distinction, system_state)
         if options is None:
             continue  # no congruent reading: excluded from the structure
