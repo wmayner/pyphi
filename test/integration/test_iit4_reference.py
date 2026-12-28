@@ -470,6 +470,7 @@ def test_tied_partitions_of_a_system(version):
     (minimum,) = reference("ring", (0, 1, 2)).solutions(version).values()
     assert len(minimum.partitions) == 3
     assert {x.partition.removed_edges() for x in ties} == minimum.partitions
+    assert [x.phi for x in ties] == approx([minimum.phi] * 3)
 
 
 def is_rejected(sia):

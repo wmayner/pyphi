@@ -847,12 +847,26 @@ def test_iit3_cuts_cost_all_distinctions_whatever_the_scope():
     assert scoped.system_partition_seconds == full.system_partition_seconds
 
 
-def test_workloads_of_the_mechanisms_add_up_to_the_estimate():
-    from pyphi.cost import mechanism_workloads
+@pytest.mark.parametrize("max_sources", [16, 3])
+def test_workloads_of_the_mechanisms_add_up_to_the_estimate(max_sources, monkeypatch):
+    """The workloads are counted one by one, and the estimate by the sizes of the pairs.
 
+    A pair with more than 16 sources can't be searched and takes longer. A lower limit
+    shows this in a small network.
+    """
+    from pyphi.cost import mechanism_workloads
+    from pyphi.formalism.iit4 import _mechanism_mip
+
+    monkeypatch.setattr(_mechanism_mip, "MAX_SOURCES", max_sources)
+    monkeypatch.setattr(_mechanism_mip, "MAX_TABULATED_PARTITIONS", 0)
+    # Two units with five inputs each. A cause can have more units here than an effect.
+    two_targets = pyphi.Substrate.from_factors(
+        [*[counting_factor(5)] * 2, *[[0.5, 0.5]] * 3], [range(5)] * 2 + [()] * 3
+    )
     for sub in (
         examples.iit4_2023_fig6a_substrate(),
         examples.iit4_2023_fig6d_substrate(),
+        two_targets,
     ):
         est = estimate_analysis(sub, compute="ces")
         wl = mechanism_workloads(sub)

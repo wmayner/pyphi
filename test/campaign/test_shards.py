@@ -1,5 +1,6 @@
 import math
 from collections import defaultdict
+from itertools import product
 
 import numpy as np
 import pytest
@@ -296,7 +297,7 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
             assert uncounted == [False]
 
 
-def test_networks_without_declared_connections_have_their_own_times():
+def test_each_network_and_version_has_its_own_time():
     from pyphi import Substrate
     from pyphi.campaign.plan import _cell_times
     from pyphi.utils import all_states
@@ -304,11 +305,14 @@ def test_networks_without_declared_connections_have_their_own_times():
 
     copies = Substrate([(0.8 * c + 0.1, 0.8 * a + 0.1, b) for a, b, c in all_states(3)])
     networks = {"copies": copies, "dense": dense_substrate(3)}
-    cells = [(label, "IIT_4_0_2026", (0, 1, 2), (0, 0, 0)) for label in networks]
-    with config.override(**presets.iit4_2026, **PIN):
+    pairs = list(product(networks, ("IIT_3_0", "IIT_4_0_2026")))
+    cells = [(label, version, (0, 1, 2), (0, 0, 0)) for label, version in pairs]
+    with config.override(**PIN):
         times, _ = _cell_times(cells, networks, "all_distinctions", None)
         assert times == [
-            estimate_analysis(substrate, compute="all_distinctions").estimated_seconds
-            for substrate in networks.values()
+            estimate_analysis(
+                networks[label], compute="all_distinctions", formalism=version
+            ).estimated_seconds
+            for label, version in pairs
         ]
-    assert times[0] < times[1]
+    assert len(set(times)) == 4
