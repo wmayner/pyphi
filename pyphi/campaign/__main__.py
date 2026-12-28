@@ -43,6 +43,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--shared", default=None, help="optional path to shared.msgpack.gz"
     )
+    p_run.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="number of processes that divide the work of the task (default: 1)",
+    )
 
     p_rem = sub.add_parser(
         "run-remaining",
@@ -278,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
             args.substrates,
             args.outputs,
             shared_path=args.shared,
+            workers=args.workers,
         )
 
     camp = Campaign.open(args.directory)

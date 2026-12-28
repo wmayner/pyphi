@@ -4,9 +4,12 @@ import sys
 import pytest
 
 from pyphi import examples
+from pyphi import parallel
+from pyphi.campaign import Campaign
 from pyphi.campaign import prepare
 from pyphi.campaign.runner import run_task
 from pyphi.serialize import load
+from test.campaign.helpers import _run_all
 from test.campaign.helpers import load_output
 
 AXES = {"states": "all", "subsets": "full", "formalisms": ["IIT_4_0_2026"]}
@@ -92,3 +95,53 @@ def test_config_overrides_recorded_in_task(tmp_path):
         prepare(examples.basic_substrate(), **AXES, directory=directory, jobs=1)
     task = load(directory / "tasks" / "task-0000.json.gz")
     assert task.config_overrides["precision"] == 7
+
+
+def runs_in_a_worker(item):
+    if item < 0:
+        raise ValueError(item)
+    return parallel._in_worker.get()
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_processes_divide_the_items_of_a_task(tmp_path, monkeypatch, workers):
+    monkeypatch.setattr(parallel, "cpu_budget", lambda: 2)
+    camp = Campaign.map(runs_in_a_worker, [1, -1, 1], jobs=1).write(tmp_path / "camp")
+    run_task(
+        camp.directory / "tasks" / "task-0000.json.gz",
+        outputs_dir=camp.directory / "outputs",
+        workers=workers,
+    )
+    first, second, third = load_output(camp.directory, 0).entries
+    assert first.result is third.result is (workers == 2)
+    assert "ValueError" in second.traceback
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        lambda: Campaign.sweep(
+            examples.basic_substrate(),
+            states="all",
+            formalisms=["IIT_3_0", "IIT_4_0_2023"],
+            compute="ces",
+            jobs=2,
+        ),
+        lambda: Campaign.ces(
+            examples.basic_substrate(),
+            states=[(1, 0, 0)],
+            formalisms=["IIT_4_0_2026"],
+            units_per_job=1e9,
+        ),
+    ],
+    ids=["sweep", "structure"],
+)
+def test_several_processes_give_the_same_results(tmp_path, monkeypatch, plan):
+    monkeypatch.setattr(parallel, "cpu_budget", lambda: 2)
+    results = []
+    for workers in (1, 2):
+        camp = plan().write(tmp_path / f"workers-{workers}")
+        _run_all(camp.directory, workers=workers)
+        results.append(camp.collect().results)
+    assert results[0] == results[1]
+    assert any(len(structure) for structure in results[0] if structure is not None)

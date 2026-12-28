@@ -667,7 +667,8 @@ class Campaign(Displayable, ToPandasMixin):
             ``status`` is ``"error"``. ``wall_s`` and ``cpu_s`` are seconds,
             ``units`` is the estimated cost in work units, and
             ``seconds_per_unit`` is ``cpu_s / units``. Cache counts are missing
-            for tasks that ran in threads, which share their caches.
+            for tasks that ran in threads, which share their caches. They and the
+            CPU time are missing for tasks that used several processes.
         """
         return collect_metrics(self._directory)
 

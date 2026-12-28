@@ -13,8 +13,8 @@ import threading
 import time
 import traceback as _traceback
 from collections.abc import Callable
-from collections.abc import Iterable
 from collections.abc import Mapping
+from collections.abc import Sequence
 from functools import partial
 from numbers import Real
 from pathlib import Path
@@ -22,9 +22,9 @@ from typing import Any
 
 from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
+from pyphi.campaign.integrity import config_digests
 from pyphi.campaign.integrity import execution_overrides
 from pyphi.campaign.integrity import load_artifact
 from pyphi.campaign.integrity import resolve_callable_ref
@@ -47,6 +47,7 @@ from pyphi.campaign.store import write_output
 from pyphi.conf import config
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.models.explanation import sia_runner_up_key
+from pyphi.parallel import map_reduce
 from pyphi.provenance import _pyphi_version
 from pyphi.sweeps import _run_cell
 from pyphi.sweeps import _Skipped
@@ -452,20 +453,35 @@ def sia_stride_entries(
     return entries
 
 
-def _outcomes(compute: Callable[[Any], Any], parts: Iterable[Any]) -> list[CellOutput]:
-    """Compute each part of a task. An error in one part doesn't stop the others."""
-    outcomes = []
-    for part in parts:
-        try:
-            result = compute(part)
-        except Exception:
-            outcomes.append(CellOutput("error", traceback=_traceback.format_exc()))
-        else:
-            skipped = isinstance(result, _Skipped)
-            outcomes.append(
-                CellOutput("skipped") if skipped else CellOutput("ok", result)
-            )
-    return outcomes
+def _outcome(compute: Callable[[Any], Any], part: Any) -> CellOutput:
+    """Compute one part of a task. An error in it doesn't stop the others."""
+    try:
+        result = compute(part)
+    except Exception:
+        return CellOutput("error", traceback=_traceback.format_exc())
+    return (
+        CellOutput("skipped")
+        if isinstance(result, _Skipped)
+        else CellOutput("ok", result)
+    )
+
+
+def _outcomes(compute: Callable[[Any], Any], parts: Sequence[Any]) -> list[CellOutput]:
+    """Compute each part of a task.
+
+    If the task has several processes, they divide the parts among them. With
+    fewer parts than processes, they divide the work within each part.
+    """
+    workers = config.infrastructure.parallel_workers
+    return map_reduce(
+        partial(_outcome, compute),
+        parts,
+        parallel=config.infrastructure.parallel,
+        sequential_threshold=workers,
+        # The cost of the parts can differ a lot, so the chunks are small.
+        chunksize=max(1, len(parts) // (16 * workers)),
+        ordered=True,
+    )
 
 
 def _run_sweep_task(
@@ -580,6 +596,7 @@ def execute_task_in_memory(
     substrates: Mapping[str | int, Any] = (),  # type: ignore[assignment]
     shared: Mapping[str, Any] | None = None,
     task_digest: str | None = None,
+    workers: int = 1,
 ) -> CampaignTaskOutput:
     """Run a task that is already loaded and return its output.
 
@@ -593,18 +610,20 @@ def execute_task_in_memory(
         For a map, the keyword arguments that every call shares.
     task_digest : str, optional
         The checksum of the task and its inputs, to be saved with the output.
+    workers : int, optional
+        The number of processes that divide the work. Default 1.
 
     Returns
     -------
     CampaignTaskOutput
         The output. Errors in the computation are recorded in it, not raised.
     """
-    # Cache counters are process-wide and cannot be attributed to overlapping
-    # tasks in a thread pool. Report them only for the main execution thread.
+    # Threads share the caches, and other processes have caches and clocks of
+    # their own, so the counts and the CPU time can be unknown.
     threaded = threading.current_thread() is not threading.main_thread()
     clock = time.thread_time if threaded else time.process_time
     wall, cpu = time.perf_counter(), clock()
-    before = None if threaded else _cache_totals()
+    before = None if threaded or workers > 1 else _cache_totals()
     if isinstance(task, SweepTask):
         formalisms: tuple[str | None, ...] = tuple(
             dict.fromkeys(cell[1] for cell in task.cells)
@@ -621,23 +640,23 @@ def execute_task_in_memory(
                 f"the campaign was prepared with PyPhi {task.pyphi_version}, but this "
                 f"is PyPhi {_pyphi_version()}. Run it with the version that prepared it"
             )
-        computed_digests: dict[str, str] = {}
-        for formalism in formalisms:
-            exec_cfg = execution_overrides(task.config_overrides, formalism)
-            with config.override(**exec_cfg):
-                computed_digests[formalism or "ambient"] = active_config_digest()
-        cfg_digests = computed_digests
-
-        if isinstance(task, CESShardTask):
-            entries = _run_ces_shard(task, substrates)
-        elif isinstance(task, SIAShardTask):
-            entries = _run_sia_shard(task, substrates)
-        elif isinstance(task, MapTask):
-            entries = _run_map_task(task, shared)
-        elif isinstance(task, SweepTask):
-            entries = _run_sweep_task(task, substrates)
-        else:
-            raise TypeError(f"unsupported campaign task type {type(task).__name__}")
+        cfg_digests = config_digests(task.config_overrides, formalisms)
+        with config.override(
+            parallel=workers > 1,
+            parallel_workers=workers,
+            parallel_backend="local",
+            progress_bars=False,
+        ):
+            if isinstance(task, CESShardTask):
+                entries = _run_ces_shard(task, substrates)
+            elif isinstance(task, SIAShardTask):
+                entries = _run_sia_shard(task, substrates)
+            elif isinstance(task, MapTask):
+                entries = _run_map_task(task, shared)
+            elif isinstance(task, SweepTask):
+                entries = _run_sweep_task(task, substrates)
+            else:
+                raise TypeError(f"unsupported task type {type(task).__name__}")
     except Exception:
         entries = [CellOutput(status="error", traceback=_traceback.format_exc())]
 
@@ -651,7 +670,7 @@ def execute_task_in_memory(
             "task_digest": task_digest,
             "config_digests": cfg_digests,
             "wall_s": time.perf_counter() - wall,
-            "cpu_s": clock() - cpu,
+            "cpu_s": None if workers > 1 else clock() - cpu,
             "cache_hits": cache_delta[0],
             "cache_misses": cache_delta[1],
             "cache_evictions": cache_delta[2],
@@ -666,6 +685,7 @@ def run_task(
     outputs_dir: Any = ".",
     *,
     shared_path: Any | None = None,
+    workers: int = 1,
 ) -> int:
     """Run one task file and write its output.
 
@@ -684,6 +704,8 @@ def run_task(
         For a map, the file with the keyword arguments that every call shares.
         By default, ``shared.msgpack.gz`` in the current directory if it exists,
         and otherwise in the campaign directory.
+    workers : int, optional
+        The number of processes that divide the work of the task. Default 1.
 
     Returns
     -------
@@ -731,5 +753,6 @@ def run_task(
         substrates=substrates,
         shared=shared,
         task_digest=task_digest,
+        workers=workers,
     )
     return 0 if checkpoint_output(output, Path(outputs_dir)) else 1

@@ -1,5 +1,6 @@
 """Slurm job arrays, run by an imitation of ``sbatch``."""
 
+import importlib
 import os
 import re
 import shlex
@@ -14,6 +15,7 @@ from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import SlurmBackend
 from pyphi.campaign.backends import slurm as slurm_backend
+from pyphi.parallel._resources import cpu_budget
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import requires_slurm_shell
 
@@ -100,6 +102,26 @@ def test_all_tasks_run_with_the_given_options(slurm, tmp_path):
     assert len(camp.collect().df) == 2
     assert "No remaining tasks" in camp.submit(backend)
     assert len(slurm.jobs) == 1
+
+
+@pytest.mark.skipif(cpu_budget() < 2, reason="needs two processors")
+def test_task_uses_all_the_processors_of_its_job(slurm, tmp_path, monkeypatch):
+    slurm.runs_tasks = True
+    module = tmp_path / "where_it_runs.py"
+    module.write_text(
+        "from pyphi.parallel import _in_worker\n\n"
+        "def in_a_worker(_):\n    return _in_worker.get()\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    in_a_worker = importlib.import_module("where_it_runs").in_a_worker
+    camp = Campaign.map(in_a_worker, [1, 2], jobs=1).write(tmp_path / "camp")
+    camp.submit(
+        SlurmBackend(
+            cpus_per_task=2, code_files=[module], python_executable=sys.executable
+        )
+    )
+    assert slurm.jobs[0]["cpus-per-task"] == "2"
+    assert camp.collect() == [True, True]
 
 
 def test_tasks_run_in_the_container(slurm, tmp_path, monkeypatch):

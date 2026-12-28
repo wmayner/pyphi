@@ -75,7 +75,10 @@ class SlurmBackend:
     account : str, optional
         The Slurm account to charge. By default, the cluster's own default.
     cpus_per_task : int, optional
-        The CPUs to request for each task. Default 1.
+        The CPUs to request for each task. Default 1. If there are more, a task
+        uses that many processes. They divide its systems, items or mechanisms
+        among them. If it has fewer of these than CPUs, they divide the work on
+        each one, as with ``parallel=True``.
     memory : str, optional
         The memory to request for each task, in MB or GB. By default, the
         largest request in ``remaining.txt``, since all the elements of an array
@@ -197,7 +200,8 @@ class SlurmBackend:
             "TASK=${TASKS[SLURM_ARRAY_TASK_ID + ${1:-0}]}",
             *(f"export {k}={v}" for k, v in environment.items()),
             f'exec {prefix}"{self.python_executable}" -m pyphi.campaign run '
-            '"tasks/task-$TASK.json.gz" --substrates substrates --outputs outputs',
+            '"tasks/task-$TASK.json.gz" --substrates substrates --outputs outputs'
+            f" --workers {self.cpus_per_task}",
         ]
         script_path = directory / "pyphi.sbatch"
         atomic_write_text(script_path, "\n".join(lines) + "\n")
