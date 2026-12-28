@@ -76,8 +76,9 @@ emd = ["pot>=0.9.6"]
 # xarray 2024.1.0 emits a NumPy deprecation warning at import under NumPy 2.1.
 xarray = ["xarray>=2024.2"]
 # Parquet files: `pyphi.provenance.save_data`, and saving or loading sweep and
-# optimization results, whose tables are stored as parquet.
-parquet = ["pyarrow>=18.1"]
+# optimization results, whose tables are stored as parquet. With pyarrow 25.0.0,
+# Python crashes if one thread imports it and ends, and another reads a table.
+parquet = ["pyarrow>=18.1,!=25.0.0"]
 # Model Context Protocol server exposing PyPhi to AI agents (`pyphi-mcp`).
 # Capped below 2.0, which removes the `mcp.server.fastmcp` module the server
 # is built on. mcp before 1.22 fails to import with pydantic 2.14, and before

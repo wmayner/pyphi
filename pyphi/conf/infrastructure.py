@@ -83,7 +83,7 @@ _PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
         2**4, 2**4, parallel=True, progress=True
     ),
     "parallel_purview_evaluation": _default_parallel_map(
-        2**9, 2**12, parallel=True, progress=True
+        2**8, 2**12, parallel=True, progress=True
     ),
     "parallel_mechanism_partition_evaluation": _default_parallel_map(
         2**13, 2**12, parallel=False, progress=True
@@ -169,7 +169,8 @@ class InfrastructureConfig:
     # usually many mechanisms, which are divided instead. Workers do not start parallel
     # work of their own, so there are never more of them than cores. The chunksize is
     # only an upper limit: there are about 16 chunks for each worker if there are enough
-    # items.
+    # items. Purviews are an exception under IIT 4.0. Each worker searches one part of
+    # them, because a search over many purviews can leave more of them out.
     parallel_complex_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_complex_evaluation"
     ]
@@ -197,7 +198,10 @@ class InfrastructureConfig:
         "parallel_purview_evaluation"
     ]
     """Parallel evaluation of the candidate purviews of a mechanism. The keys are
-    those of ``parallel_complex_evaluation``."""
+    those of ``parallel_complex_evaluation``. Under IIT 4.0, each worker searches one
+    part of the purviews, or several if a part would have more than ``chunksize``. Under
+    IIT 3.0 every purview is evaluated in full, which takes longer, so
+    ``sequential_threshold`` is at most 64."""
     parallel_mechanism_partition_evaluation: Mapping[str, Any] = (
         _PARALLEL_LEVEL_DEFAULTS["parallel_mechanism_partition_evaluation"]
     )

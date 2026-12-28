@@ -128,6 +128,24 @@ def test_iit3_partitions_are_distributed_by_default(monkeypatch):
     assert threading.get_ident() not in threads
 
 
+def test_iit3_purviews_are_distributed_by_default(monkeypatch):
+    """Every purview is evaluated in full, so 64 of them are worth distributing."""
+    monkeypatch.setattr(_queries, "find_mip", lambda *_: threading.get_ident())
+    ones = [state.bit_count() for state in range(2**7)]
+    substrate = Substrate(np.outer(ones, np.full(7, 0.1)) + 0.1)
+    purviews = list(powerset(range(7), nonempty=True))
+    with config.override(
+        **presets.iit3, parallel=True, parallel_backend="thread", parallel_workers=2
+    ):
+        search = _queries.search_purviews
+        arguments = System(substrate, (0,) * 7), Direction.CAUSE, (0,)
+        few, _ = search(*arguments, purviews[:63])
+        many, _ = search(*arguments, purviews[:64])
+    assert few == (threading.get_ident(),) * 63
+    assert len(many) == 64
+    assert threading.get_ident() not in many
+
+
 @pytest.mark.emd
 @skip_if_no_emd_backend
 @pytest.mark.parametrize(

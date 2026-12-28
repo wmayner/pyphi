@@ -23,6 +23,7 @@ tools, `pyphi.config.parallel_workers = 8` in Python.
 | Computation | What is divided |
 | --- | --- |
 | Structure of one system | Its mechanisms |
+| Cause or effect of one mechanism | Its purviews, in a system of at least 9 units, or 7 under IIT 3.0 |
 | All complexes of a network | The candidate systems |
 | A sweep, trajectory, landscape, optimization or posterior | The states, parameters or networks |
 | Search over grains | The candidate systems |
@@ -48,7 +49,7 @@ A level is a part of the computation that can be divided. It has a name for the 
 | `complexes` | `parallel_complex_evaluation` | Candidate systems | yes | 32 |
 | `macro_systems` | `parallel_macro_system_evaluation` | Candidate macro systems | yes | 16 |
 | `partitions` | `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
-| `purviews` | `parallel_purview_evaluation` | Purviews of a mechanism | yes | 512 |
+| `purviews` | `parallel_purview_evaluation` | Purviews of a mechanism | yes | 256, or 64 under IIT 3.0 |
 | `mechanism_partitions` | `parallel_mechanism_partition_evaluation` | Partitions of a mechanism | no | 8192 |
 | `relations` | `parallel_relation_evaluation` | Relations, if they are listed | no | 8192 |
 

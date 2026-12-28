@@ -3,7 +3,13 @@
 import subprocess
 import sys
 
-SCRIPT = """
+import pandas as pd
+import pytest
+
+import pyphi
+from pyphi import macro
+
+FIRST_COMPUTATIONS = """
 import threading
 
 import numpy as np
@@ -47,16 +53,78 @@ for job in jobs:
     threading.Thread(target=run, args=[job]).start()
 """
 
+LOAD_DURING_AN_IMPORT = """
+import threading
+import time
+from importlib.machinery import SourceFileLoader
 
-def test_the_first_computations_can_run_in_threads(tmp_path):
-    """No thread finds a module that another one is still importing."""
+import pyphi
+
+load = pyphi.load  # imports the loader before the threads start
+started = threading.Event()
+
+
+def create_module(self, spec):
+    if spec.name == "pyphi.macro":
+        started.set()
+        time.sleep(0.5)
+
+
+def load_a_unit():
+    started.wait()
+    load("unit.json")
+
+
+SourceFileLoader.create_module = create_module
+threading.Thread(target=load_a_unit).start()
+pyphi.macro.MacroUnit
+"""
+
+TABLES_IN_TWO_THREADS = """
+import threading
+
+import pyphi
+
+
+def in_a_thread(function, *args):
+    thread = threading.Thread(target=function, args=args)
+    thread.start()
+    thread.join()
+
+
+in_a_thread(lambda: pyphi.sweep)  # imports pandas, which imports pyarrow
+in_a_thread(pyphi.load, "table.json")
+"""
+
+
+def run(script, folder):
+    """Run a script in a new process. No thread may end with an error."""
     result = subprocess.run(
-        [sys.executable, "-W", "ignore", "-c", SCRIPT],
-        cwd=tmp_path,
+        [sys.executable, "-W", "ignore", "-c", script],
+        cwd=folder,
         capture_output=True,
         text=True,
         timeout=120,
-        check=True,
+        check=False,
     )
-    # Python writes the error of a thread to stderr, and exits normally.
+    # Python writes the error of a thread to stderr, and can still exit normally.
     assert "Error" not in result.stderr, result.stderr[-3000:]
+    assert result.returncode == 0
+
+
+def test_the_first_computations_can_run_in_threads(tmp_path):
+    """No thread finds a module that another one is still importing."""
+    run(FIRST_COMPUTATIONS, tmp_path)
+
+
+def test_a_result_can_be_loaded_while_its_package_is_imported(tmp_path):
+    """The thread that loads it waits for the one that imports the package."""
+    pyphi.save(macro.MacroUnit((0, 1), 1, (0, 0, 0, 1)), tmp_path / "unit.json")
+    run(LOAD_DURING_AN_IMPORT, tmp_path)
+
+
+def test_a_table_can_be_loaded_after_the_first_thread_with_tables_has_ended(tmp_path):
+    """Some versions of pyarrow need the thread that has imported them."""
+    pytest.importorskip("pyarrow")
+    pyphi.save(pd.DataFrame({"phi": [0.5]}), tmp_path / "table.json")
+    run(TABLES_IN_TWO_THREADS, tmp_path)
