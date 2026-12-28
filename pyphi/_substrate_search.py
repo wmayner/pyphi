@@ -23,6 +23,8 @@ from .condensation import find_complexes
 from .types import UnitIndices
 
 if TYPE_CHECKING:
+    from .models.complex import Complex
+    from .models.complex import Complexes
     from .substrate import Substrate
     from .system import System
 
@@ -287,7 +289,7 @@ def complexes(
     formalism: Any = None,
     parallel: bool | None = None,
     progress: bool | None = None,
-) -> Any:
+) -> Complexes:
     """See :meth:`~pyphi.substrate.Substrate.complexes`."""
     from pyphi.conf import presets
     from pyphi.models.complex import Complexes
@@ -345,7 +347,7 @@ def maximal_complex(
     formalism: Any = None,
     parallel: bool | None = None,
     progress: bool | None = None,
-) -> Any:
+) -> Complex:
     """See :meth:`~pyphi.substrate.Substrate.maximal_complex`."""
     from pyphi.conf import presets
     from pyphi.models.complex import Complex

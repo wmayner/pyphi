@@ -58,6 +58,10 @@ from .types import Mechanism
 from .types import Purview
 from .types import UnitIndices
 
+if TYPE_CHECKING:
+    from .models.complex import Complex
+    from .models.complex import Complexes
+
 
 def _alphabet_to_state_space(alphabet: int | Sequence[int]) -> StateSpace:
     """Return the list of integer states for each unit, given their number."""
@@ -706,7 +710,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         formalism: Any = None,
         parallel: bool | None = None,
         progress: bool | None = None,
-    ) -> Any:
+    ) -> Complexes:
         """Find the complexes of the substrate in a state.
 
         The system with the largest φₛ is a complex. All systems that share units with
@@ -769,7 +773,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         formalism: Any = None,
         parallel: bool | None = None,
         progress: bool | None = None,
-    ) -> Any:
+    ) -> Complex:
         """Find the complex with the largest φₛ in a state.
 
         This is the first of :meth:`complexes`, and takes as long to compute.
