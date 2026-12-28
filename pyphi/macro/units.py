@@ -16,6 +16,7 @@ from itertools import product
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi._units import as_integer
 from pyphi.core.tpm import marginalization
 from pyphi.serializable import Serializable
 
@@ -124,32 +125,35 @@ class MacroUnit(Serializable):
     background_apportionment: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "constituents", tuple(self.constituents))
-        object.__setattr__(self, "mapping", tuple(self.mapping))
-        # Composed grains and preimage counts can overflow a NumPy scalar.
-        object.__setattr__(self, "update_grain", operator.index(self.update_grain))
-        object.__setattr__(
-            self,
-            "background_apportionment",
-            tuple(self.background_apportionment),
+        if not set(self.mapping) <= {0, 1}:
+            raise ValueError("mapping entries must be 0 or 1")
+        # NumPy integers can overflow, and are not of the types that a file declares.
+        constituents = tuple(
+            c
+            if isinstance(c, MacroUnit)
+            else as_integer("a constituent that is not a MacroUnit", c, minimum=0)
+            for c in self.constituents
         )
+        background = tuple(
+            as_integer("an apportioned background unit", index, minimum=0)
+            for index in self.background_apportionment
+        )
+        update_grain = as_integer("update_grain", self.update_grain, minimum=1)
+        object.__setattr__(self, "constituents", constituents)
+        object.__setattr__(self, "update_grain", update_grain)
+        object.__setattr__(self, "mapping", tuple(map(int, self.mapping)))
+        object.__setattr__(self, "background_apportionment", background)
         if not self.constituents:
             raise ValueError("a macro unit requires at least one constituent")
-        if self.update_grain < 1:
-            raise ValueError(f"update grain must be >= 1; got {self.update_grain}")
         micro_sets = []
         grains = set()
         for c in self.constituents:
             if isinstance(c, MacroUnit):
                 micro_sets.append(set(c.micro_constituents))
                 grains.add(c.micro_grain)
-            elif isinstance(c, int) and not isinstance(c, bool):
-                if c < 0:
-                    raise ValueError(f"negative micro unit index: {c}")
+            else:
                 micro_sets.append({c})
                 grains.add(1)
-            else:
-                raise TypeError(f"constituents must be ints or MacroUnits; got {c!r}")
         union: set[int] = set()
         for s in micro_sets:
             if union & s:
@@ -172,16 +176,9 @@ class MacroUnit(Serializable):
                 f"{len(self.constituents)} constituents at update grain "
                 f"{self.update_grain}; got {len(self.mapping)}"
             )
-        if not set(self.mapping) <= {0, 1}:
-            raise ValueError("mapping entries must be 0 or 1")
         if 0 not in self.mapping or 1 not in self.mapping:
             raise ValueError("mapping must produce both macro states")
         apportionment = self.background_apportionment
-        if any(i < 0 for i in apportionment):
-            raise ValueError(
-                "negative background apportionment index: "
-                f"{sorted(i for i in apportionment if i < 0)}"
-            )
         if len(set(apportionment)) != len(apportionment):
             raise ValueError(f"duplicate background apportionment: {apportionment}")
         if set(apportionment) & union:
