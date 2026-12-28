@@ -98,27 +98,40 @@ calculates them once and then reads the probability under any partition from the
 
 | Units | Partitions | Method |
 | --- | --- | --- |
-| Up to 8 | Up to 510,313 | All are evaluated at once, as arrays. |
-| 9 to 20 | 4.4 million to $1.4 \times 10^{18}$ | A search with about $4^n$ steps finds the minimum without evaluating the rest. |
+| Up to 7 | Up to 61,888 | All are evaluated at once, as arrays. |
+| 8 to 20 | 510,313 to $1.4 \times 10^{18}$ | A search finds the minimum without evaluating the rest. |
 | More than 20 | | Only the {ref}`faster search <faster-search>` is practical. |
 
-The search for 9 to 20 units rests on two ideas. First, the logarithm turns the product
-into a sum, so the $\varphi$ of a partition is a sum with one term for each unit. So is the
-number of connections that it cuts. The normalized $\varphi$ is a ratio of these two sums,
-and minimizing such a ratio can be reduced to minimizing a few plain sums, one after
-another ([Dinkelbach, 1967](https://doi.org/10.1287/mnsc.13.7.492)). Second, the cheapest
-way to divide a set of units into parts follows from the cheapest ways to divide its
-subsets. Working from small sets to large ones therefore finds the minimum without listing
-the partitions. The same tables then give every partition that ties with it, and the
-runner-up.
+The search uses the fact that the logarithm turns a product into a sum. So the $\varphi$ of a
+partition is a sum with one term $a_i$ for each unit. The largest $\varphi$ that it could have
+is such a sum too, $\sum_i b_i$. For binary units, this is the number of connections that it
+cuts. The normalized $\varphi$ is the ratio of the two, and it is at most $r$ exactly if
 
-The [docstring of the module](https://github.com/wmayner/pyphi/blob/main/pyphi/formalism/iit4/_system_dp.py)
-has the derivation.
+$$
+\sum_i \, (a_i - r\, b_i) \le 0.
+$$
+
+This makes it possible to list all partitions with a normalized $\varphi$ up to $r$ and to skip
+the others. PyPhi puts a partition together one part at a time. It knows the least amount
+that the remaining units can add to the sum, and gives up a choice when even this would leave
+the sum above zero.
+
+The search starts with simple partitions, such as those with two parts. The lowest value among
+them is a limit for the minimum, and the next one is a limit for the runner-up. PyPhi then
+lists every partition up to the second value, which falls whenever a better partition turns up.
+The final list has the minimum partition, every partition that ties with it, and the runner-up.
+
+If the connections of a system are equally strong, millions of partitions can tie. PyPhi then
+lists only those with the largest $\varphi$, since the minimum partition is chosen among these
+({doc}`ties`). In this case, there is no runner-up.
+
+The [docstring of the module](https://github.com/wmayner/pyphi/blob/main/pyphi/formalism/iit4/_search.py)
+has the details.
 
 ## Partitions of a mechanism
 
-The same tables work for a mechanism and its purview, but this search runs for every pair
-of a mechanism and a purview, and the numbers of partitions are larger:
+The same tables and the same search work for a mechanism and its purview. But they are needed
+for every pair of a mechanism and a purview, and the numbers of partitions are larger:
 
 | Units in mechanism and purview | Partitions |
 | --- | --- |
@@ -127,10 +140,8 @@ of a mechanism and a purview, and the numbers of partitions are larger:
 | 6 and 6 | 1,444,149 |
 | 8 and 8 | 2,540,606,805 |
 
-Up to 10,000 partitions are evaluated together. For larger pairs, PyPhi
-again minimizes sums instead of a ratio. It calculates lower bounds that each hold for a
-large group of partitions, and discards the groups that can't contain the minimum. This is
-exact for up to 16 units on each side.
+For pairs of up to about four and five units, all partitions are evaluated together. The
+search takes over for larger ones, up to 16 units on each side.
 
 ## Purviews that can be skipped
 

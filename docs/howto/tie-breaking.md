@@ -168,8 +168,8 @@ network isn't integrated with respect to that state, so $\varphi_s$ drops to zer
 `partition_margin` is `None` if there was only one partition, or if PyPhi stopped before it
 had looked at all of them. By default it stops at the first partition that makes no
 difference, because $\varphi$ is then zero whatever the others do ({ref}`tie-early-stop`). To
-get the margin anyway, set `shortcircuit_sia=False`. PyPhi then looks at every partition, and
-may report another one of those that make no difference:
+get the margin anyway, set `shortcircuit_sia=False`. PyPhi then goes on searching, and may
+report another one of those that make no difference:
 
 ```{code-cell} python
 stopped = pyphi.analyze(fig1a, (1, 1, 0), compute="sia")
