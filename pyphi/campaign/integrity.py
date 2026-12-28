@@ -78,14 +78,14 @@ def format_memory(n_bytes: int) -> str:
     return f"{max(1, n_bytes // 1024**2)}MB"
 
 
-def check_packing(jobs: Any, units_per_job: Any) -> tuple[int | None, float | None]:
-    """Check the ``jobs`` and ``units_per_job`` arguments and return them as numbers.
+def check_packing(jobs: Any, seconds_per_job: Any) -> tuple[int | None, float | None]:
+    """Check the ``jobs`` and ``seconds_per_job`` arguments and return them as numbers.
 
     Raises
     ------
     ValueError
         If both are given, ``jobs`` is not a whole number of at least 1, or
-        ``units_per_job`` is not positive and finite.
+        ``seconds_per_job`` is not positive and finite.
     """
     if jobs is not None and (
         isinstance(jobs, bool) or not isinstance(jobs, int | np.integer) or jobs < 1
@@ -93,20 +93,20 @@ def check_packing(jobs: Any, units_per_job: Any) -> tuple[int | None, float | No
         raise ValueError(
             f"jobs must be a whole number of tasks, at least 1; got {jobs!r}"
         )
-    if units_per_job is not None and (
-        isinstance(units_per_job, bool)
-        or not isinstance(units_per_job, int | float | np.integer | np.floating)
-        or not math.isfinite(units_per_job)
-        or units_per_job <= 0
+    if seconds_per_job is not None and (
+        isinstance(seconds_per_job, bool)
+        or not isinstance(seconds_per_job, int | float | np.integer | np.floating)
+        or not math.isfinite(seconds_per_job)
+        or seconds_per_job <= 0
     ):
         raise ValueError(
-            f"units_per_job must be a positive number; got {units_per_job!r}"
+            f"seconds_per_job must be a positive number; got {seconds_per_job!r}"
         )
-    if jobs is not None and units_per_job is not None:
-        raise ValueError("pass either jobs or units_per_job, not both")
+    if jobs is not None and seconds_per_job is not None:
+        raise ValueError("pass either jobs or seconds_per_job, not both")
     return (
         None if jobs is None else int(jobs),
-        None if units_per_job is None else float(units_per_job),
+        None if seconds_per_job is None else float(seconds_per_job),
     )
 
 

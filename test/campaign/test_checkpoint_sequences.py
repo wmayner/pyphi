@@ -30,7 +30,7 @@ MANIFEST = CampaignManifest(
         TaskRecord(
             task_id=task,
             kind="map_items",
-            units=1.0,
+            estimated_seconds=1.0,
             memory_bytes=0,
             digest="inputs",
             item_indices=tuple(range(PARTS)),

@@ -28,19 +28,19 @@ def _system():
     return System(examples.basic_substrate(), (1, 0, 0))
 
 
-def test_generous_budget_yields_mechanism_shards():
+def test_long_tasks_have_whole_mechanisms():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = plan_ces_shards(_system(), CESScope(), units_per_job=1e9)
+        specs = plan_ces_shards(_system(), CESScope(), seconds_per_job=3600)
     assert all(s.kind == "mechanisms" for s in specs)
     covered = sorted(m for s in specs for m in s.mechanisms)
     assert covered == sorted([(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)])
 
 
-def _plan_sia(system, units_per_job, **kwargs):
+def _plan_sia(system, seconds_per_job, **kwargs):
     estimate = estimate_analysis(
         system.substrate, subset=system.unit_indices, compute="sia"
     )
-    return plan_sia_shards(system, estimate, units_per_job, **kwargs)
+    return plan_sia_shards(system, estimate, seconds_per_job, **kwargs)
 
 
 def _assert_covered(ranges, count):
@@ -60,10 +60,10 @@ def _assert_covered(ranges, count):
     ],
     ids=["IIT 3.0", "another partition scheme"],
 )
-def test_tiny_budget_divides_the_partitions_of_a_purview(settings):
+def test_short_tasks_have_a_part_of_the_partitions_of_a_purview(settings):
     with config.override({**settings, **PIN}):
         system = _system()
-        specs = plan_ces_shards(system, CESScope(), units_per_job=70.0)
+        specs = plan_ces_shards(system, CESScope(), seconds_per_job=0.0031)
         ranges = {}
         for spec in specs:
             if spec.kind == "partition_range":
@@ -89,24 +89,24 @@ def test_tiny_budget_divides_the_partitions_of_a_purview(settings):
 def test_faster_searches_are_not_divided():
     """Every task would do the whole search. A warning says that one is too long."""
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        with pytest.warns(PyPhiWarning, match=r"units_per_job=2 is too small") as seen:
-            specs = plan_ces_shards(_system(), CESScope(), units_per_job=2.0)
+        with pytest.warns(PyPhiWarning, match="seconds_per_job=0.0001 is too") as seen:
+            specs = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0001)
         assert len(seen) == 1
         assert {spec.kind for spec in specs} == {"purview_range"}
-        assert [spec.partitions for spec in _plan_sia(_system(), 2.0)] == [None]
+        assert [spec.partitions for spec in _plan_sia(_system(), 0.0001)] == [None]
 
 
 def test_plan_is_deterministic():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        a = plan_ces_shards(_system(), CESScope(), units_per_job=5.0)
-        b = plan_ces_shards(_system(), CESScope(), units_per_job=5.0)
+        a = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0002)
+        b = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0002)
     assert a == b
 
 
 def test_scope_restricts_the_plan():
     scope = CESScope(mechanisms=AxisScope(explicit=((0,),)))
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = plan_ces_shards(_system(), scope, units_per_job=1e9)
+        specs = plan_ces_shards(_system(), scope, seconds_per_job=3600)
     covered = [m for s in specs for m in s.mechanisms]
     assert covered == [(0,)]
 
@@ -117,10 +117,10 @@ def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
         system_partition_scheme="DIRECTED_BIPARTITION",
         **PIN,
     ):
-        specs = _plan_sia(_system(), units_per_job=80.0)
+        specs = _plan_sia(_system(), seconds_per_job=0.004)
         assert len(specs) == 3
         _assert_covered([spec.partitions for spec in specs], 6)
-        assert all(spec.units <= 80 for spec in specs)
+        assert all(spec.seconds <= 0.004 for spec in specs)
 
     # The search for a 10-unit ring doesn't go through the partitions one by one.
     from pyphi.substrate_generator import build_substrate
@@ -133,7 +133,7 @@ def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
         w[i, (i + 1) % n] = 1.0
     ring10 = build_substrate([ising.probability] * n, w, temperature=0.5)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = _plan_sia(System(ring10, (0,) * n), units_per_job=100.0)
+        specs = _plan_sia(System(ring10, (0,) * n), seconds_per_job=0.0044)
     assert [spec.partitions for spec in specs] == [None]
 
 
@@ -145,9 +145,9 @@ def test_precomputed_workloads_match_internal_walk():
         workloads = mechanism_workloads(
             system.substrate, subset=system.unit_indices, scope=CESScope()
         )
-        a = plan_ces_shards(_system(), CESScope(), units_per_job=5.0)
+        a = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0002)
         b = plan_ces_shards(
-            _system(), CESScope(), units_per_job=5.0, workloads=workloads
+            _system(), CESScope(), seconds_per_job=0.0002, workloads=workloads
         )
     assert a == b
 
@@ -155,10 +155,10 @@ def test_precomputed_workloads_match_internal_walk():
 def test_order_cap_restricts_planned_purviews():
     capped = CESScope(max_purview_order_by_mechanism_order=((1, 1),))
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        base = plan_ces_shards(_system(), CESScope(), units_per_job=1e9)
-        capped_specs = plan_ces_shards(_system(), capped, units_per_job=1e9)
-    total = sum(s.units for s in base)
-    capped_total = sum(s.units for s in capped_specs)
+        base = plan_ces_shards(_system(), CESScope(), seconds_per_job=3600)
+        capped_specs = plan_ces_shards(_system(), capped, seconds_per_job=3600)
+    total = sum(s.seconds for s in base)
+    capped_total = sum(s.seconds for s in capped_specs)
     assert capped_total < total
 
 
@@ -166,9 +166,9 @@ def test_shards_carry_memory_and_respect_floor():
     floor = 4 * 1024**3
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         specs = plan_ces_shards(
-            _system(), CESScope(), units_per_job=1e9, memory_floor_bytes=floor
+            _system(), CESScope(), seconds_per_job=3600, memory_floor_bytes=floor
         )
-        sia = _plan_sia(_system(), 1e9, memory_floor_bytes=floor)
+        sia = _plan_sia(_system(), 3600, memory_floor_bytes=floor)
     # tiny 3-unit system: every estimate is below the floor
     assert all(s.memory_bytes == floor for s in [*specs, *sia])
 
@@ -177,7 +177,7 @@ def test_packing_never_mixes_memory_classes():
     small = [
         MechanismsShardSpec(
             mechanisms=((i,),),
-            units=1.0,
+            seconds=1.0,
             memory_bytes=2 * 1024**3,
         )
         for i in range(4)
@@ -185,12 +185,12 @@ def test_packing_never_mixes_memory_classes():
     big = [
         MechanismsShardSpec(
             mechanisms=((10 + i,),),
-            units=1.0,
+            seconds=1.0,
             memory_bytes=8 * 1024**3,
         )
         for i in range(2)
     ]
-    packed = _pack_mechanism_specs(small + big, units_per_job=100.0)
+    packed = _pack_mechanism_specs(small + big, seconds_per_job=100)
     for spec in packed:
         members = set(spec.mechanisms)
         source_memories = {
@@ -207,23 +207,23 @@ def test_memory_classes_stratify_purview_ranges():
     from pyphi.cost import shard_memory_bytes
 
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        # A budget above the costliest single purview but below any whole
-        # mechanism forces rung 2 (purview-range) splitting.
+        # Longer than any single purview takes, but shorter than any whole
+        # mechanism, so that the purviews are divided (rung 2).
         specs = plan_ces_shards(
-            _system(), CESScope(), units_per_job=40.0, memory_floor_bytes=0
+            _system(), CESScope(), seconds_per_job=0.0018, memory_floor_bytes=0
         )
     ranges = [s for s in specs if s.kind == "purview_range"]
     assert ranges
     alphabet = _system().substrate.factored_tpm.alphabet_sizes
-    units = defaultdict(list)
+    times = defaultdict(list)
     for s in ranges:
         for p in s.purviews:
             cells = math.prod(alphabet[u] for u in p)
             assert round_memory_bytes(shard_memory_bytes(cells)) == s.memory_bytes
-        units[s.mechanism, s.direction, s.memory_bytes].append(s.units)
-    assert any(len(group) > 1 for group in units.values())
-    for group in units.values():
-        assert len(group) == math.ceil(sum(group) / 40)
+        times[s.mechanism, s.direction, s.memory_bytes].append(s.seconds)
+    assert any(len(group) > 1 for group in times.values())
+    for group in times.values():
+        assert len(group) == math.ceil(sum(group) / 0.0018)
 
 
 def test_plan_bounds_the_purview_enumeration(monkeypatch):
@@ -243,7 +243,7 @@ def test_plan_bounds_the_purview_enumeration(monkeypatch):
         effect_purviews=AxisScope(max_order=2),
     )
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        plan_ces_shards(_system(), scope, units_per_job=2.0)
+        plan_ces_shards(_system(), scope, seconds_per_job=0.0001)
     assert {len(purview) for purview in listed} == {1, 2}
 
 
@@ -254,22 +254,18 @@ def test_searches_that_do_not_list_the_partitions_are_not_divided():
 
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         r8 = noisy_ring(8, seed=0)
-        sia_specs = _plan_sia(System(r8, (0,) * 8), units_per_job=1_000.0)
+        sia_specs = _plan_sia(System(r8, (0,) * 8), seconds_per_job=0.044)
         assert [spec.partitions for spec in sia_specs] == [None]
 
         d6 = Substrate(np.full((64, 6), 0.5), cm=np.ones((6, 6), dtype=int))
         scope6 = CESScope(mechanisms=AxisScope(explicit=((0, 1, 2, 3, 4, 5),)))
-        ces_specs = plan_ces_shards(
-            System(d6, (0,) * 6), scope6, units_per_job=100_000.0
-        )
+        ces_specs = plan_ces_shards(System(d6, (0,) * 6), scope6, seconds_per_job=4.4)
         assert ces_specs
         assert all(s.kind != "partition_range" for s in ces_specs)
 
 
 def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep():
-    from pyphi.campaign.plan import _cell_weights
-    from pyphi.cost import estimate_analysis
-    from pyphi.cost import units_for_runtime
+    from pyphi.campaign.plan import _cell_times
     from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
 
     sub = _noisy_xor_substrate()
@@ -279,31 +275,30 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
         base = estimate_analysis(sub, compute="sia")
         full = estimate_analysis(sub, compute="ces")
         # The second pair of states, and the structures that are compared.
-        search = units_for_runtime(base.system_partition_seconds)
-        distinctions = units_for_runtime(full.distinction_seconds)
-        plan = Campaign.ces(sub, states=state, units_per_job=1e12)
+        search = base.system_partition_seconds
+        distinctions = full.distinction_seconds
+        plan = Campaign.ces(sub, states=state, seconds_per_job=3600)
         (task,) = plan._manifest.tasks[1:]
-        assert task.units == pytest.approx(base.total_units + search + distinctions)
+        assert task.estimated_seconds == pytest.approx(
+            base.estimated_seconds + search + distinctions
+        )
         for compute, scope in (
             ("sia", None),
             ("ces", None),
             ("ces", CESScope.up_to_order(1)),
         ):
-            weights, capped, uncounted = _cell_weights(
-                cells, {"xor": sub}, compute, scope
-            )
+            times, capped, uncounted = _cell_times(cells, {"xor": sub}, compute, scope)
             requested = estimate_analysis(sub, compute=compute, scope=scope)
-            expected = requested.total_units + search
+            expected = requested.estimated_seconds + search
             if compute == "sia" or scope is not None:
                 expected += distinctions
-            assert weights == [pytest.approx(expected)]
+            assert times == [pytest.approx(expected)]
             assert capped == uncounted == [False]
 
 
-def test_networks_without_declared_connections_have_their_own_weights():
+def test_networks_without_declared_connections_have_their_own_times():
     from pyphi import Substrate
-    from pyphi.campaign.plan import _cell_weights
-    from pyphi.cost import estimate_analysis
+    from pyphi.campaign.plan import _cell_times
     from pyphi.utils import all_states
     from test.example_substrates import dense_substrate
 
@@ -311,9 +306,9 @@ def test_networks_without_declared_connections_have_their_own_weights():
     networks = {"copies": copies, "dense": dense_substrate(3)}
     cells = [(label, "IIT_4_0_2026", (0, 1, 2), (0, 0, 0)) for label in networks]
     with config.override(**presets.iit4_2026, **PIN):
-        weights, _, _ = _cell_weights(cells, networks, "all_distinctions", None)
-        assert weights == [
-            estimate_analysis(substrate, compute="all_distinctions").total_units
+        times, _, _ = _cell_times(cells, networks, "all_distinctions", None)
+        assert times == [
+            estimate_analysis(substrate, compute="all_distinctions").estimated_seconds
             for substrate in networks.values()
         ]
-    assert weights[0] < weights[1]
+    assert times[0] < times[1]

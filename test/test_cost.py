@@ -14,7 +14,6 @@ from pyphi.cost import _Counter
 from pyphi.cost import _system_partition_count
 from pyphi.cost import estimate_analysis
 from pyphi.cost import partition_sweep_count
-from pyphi.cost import runtime_seconds
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from pyphi.scope import CESScope
@@ -347,9 +346,9 @@ class TestScopedEstimation:
         workloads = mechanism_workloads(substrate, scope=scope)
         scoped = estimate_analysis(substrate, compute="ces", scope=scope)
         assert set(workloads) == {(0,), (0, 1), (0, 2), (0, 1, 2)}
-        assert runtime_seconds(
-            sum(w.units for w in workloads.values())
-        ) == pytest.approx(scoped.distinction_seconds)
+        assert sum(w.seconds for w in workloads.values()) == pytest.approx(
+            scoped.distinction_seconds
+        )
 
     def test_partition_sweep_count_matches_enumeration(self):
         from pyphi.cost import partition_sweep_count
@@ -383,7 +382,7 @@ def test_mechanism_workloads_records_max_repertoire_cells():
     # connectivity restricts (0,) to cause purviews of size <= 2
     assert workloads[(0,)].max_repertoire_cells == 2**2
     assert workloads[(0, 1, 2)].max_repertoire_cells == 2**3
-    total = sum(w.units for w in workloads.values())
+    total = sum(w.seconds for w in workloads.values())
     assert total > 0
 
 
@@ -812,7 +811,7 @@ def test_workloads_of_the_mechanisms_add_up_to_the_estimate():
     ):
         est = estimate_analysis(sub, compute="ces")
         wl = mechanism_workloads(sub)
-        assert runtime_seconds(sum(w.units for w in wl.values())) == pytest.approx(
+        assert sum(w.seconds for w in wl.values()) == pytest.approx(
             est.distinction_seconds
         )
 

@@ -9,7 +9,7 @@ same directory can be run locally, with Dask, or as HTCondor or Slurm jobs.
 
 1. Plan. :meth:`.Campaign.sweep`, :meth:`.Campaign.ces` and
    :meth:`.Campaign.map` return a :class:`~pyphi.campaign.CampaignPlan`, which
-   gives the number of tasks and their estimated cost. Nothing is written to
+   gives the number of tasks and their estimated time. Nothing is written to
    disk.
 2. Write. :meth:`.CampaignPlan.write` creates the directory and returns a
    ``Campaign``. For a directory that exists, use :meth:`.Campaign.open`.

@@ -19,7 +19,7 @@ BASIC_STATE = (1, 0, 0)
 # On basic_substrate, this divides the purviews of every mechanism and, under IIT 3.0,
 # the partitions of the most expensive ones. test_shard_outputs_align_with_items asserts
 # both, so that a change in the cost model is visible.
-SPLIT_BUDGET = 40.0
+SPLIT_SECONDS = 0.0018
 
 
 def output_path(directory, task_id):

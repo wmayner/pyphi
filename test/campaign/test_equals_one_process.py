@@ -100,7 +100,7 @@ def test_scope_replacement_detected(tmp_path):
 def test_custom_workload_cannot_silently_narrow_full_ces(tmp_path):
     substrate = examples.xor_substrate()
     state = (0, 0, 0)
-    workloads = {(0,): MechanismWorkload(units=7, max_repertoire_cells=2)}
+    workloads = {(0,): MechanismWorkload(seconds=7, max_repertoire_cells=2)}
     plan = Campaign.ces(substrate, states=state, workloads=workloads)
     got = execute(plan, tmp_path).collect_one()
     assert got.scope.mechanisms.explicit == ((0,),)
@@ -114,7 +114,7 @@ def test_workload_outside_scope_rejected():
             examples.basic_substrate(),
             states=(1, 0, 0),
             scope=CESScope.up_to_order(1),
-            workloads={(0, 1): MechanismWorkload(units=7, max_repertoire_cells=2)},
+            workloads={(0, 1): MechanismWorkload(seconds=7, max_repertoire_cells=2)},
         )
 
 

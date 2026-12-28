@@ -234,6 +234,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `sweep(..., seed=)` | removed, because no random numbers are drawn; record a seed with `pyphi.provenance.save_data(..., seed=)` |
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `seed=` and `ordering=` are gone |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods: `Campaign.open(d).status()`, `.collect()`, `.scope_report()` |
+| `units_per_job=` in `campaign.prepare` and `campaign.prepare_ces`, in work units; `pyphi.cost.units_for_runtime`, `pyphi.cost.runtime_seconds`, `pyphi.cost.SECONDS_PER_UNIT` | `seconds_per_job=` in `Campaign.sweep` and `Campaign.ces`. All estimates are in seconds now, so nothing has to be converted |
+| `infeasible_threshold=` in the same functions, in work units | `warn_above=`, in seconds. The default is a day |
 | `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"`, `"all_distinctions"` and `None` (the full analysis), as in `analyze` |
 | `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal` |
 | `optimize(..., objective=)`; `OptimizationResult.objective_name` | `quantity=` (a callable is still accepted; `objective=` raises a `TypeError`); `quantity_name`. `best_objective` and the `objective` column of the trajectory keep their names |

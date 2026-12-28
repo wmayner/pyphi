@@ -1,4 +1,4 @@
-"""Plan a campaign: decide its tasks and estimate their cost.
+"""Plan a campaign: decide its tasks and estimate how long they take.
 
 :func:`plan_sweep`, :func:`plan_ces` and :func:`plan_map` return a
 :class:`CampaignPlan`, whose :meth:`~CampaignPlan.write` method creates the
@@ -48,6 +48,7 @@ from pyphi.campaign.models import MapSharedPayload
 from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskRecord
+from pyphi.campaign.models import format_estimate
 from pyphi.campaign.shards import _reserve_shards
 from pyphi.campaign.shards import _state_reserve
 from pyphi.campaign.shards import plan_ces_shards
@@ -60,12 +61,12 @@ from pyphi.campaign.store import task_filename
 from pyphi.conf import config
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
-from pyphi.cost import runtime_seconds
 from pyphi.cost import scoped_mechanism_count
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display.numbers import format_duration
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.parallel.chunking import cost_balanced_partition
 from pyphi.provenance import _pyphi_version
@@ -94,28 +95,45 @@ __all__ = [
 _COUNT_LIMIT = 10_000_000
 """Steps to spend counting the work of one cell, which can take about a minute."""
 
+_LEAST_CELL_SECONDS = 1e-3
+"""CPU seconds for a cell that needs no search, because its connections make φₛ zero."""
+
 
 def _pack(
-    weights: list[float], jobs: int | None, units_per_job: float | None
+    count: int,
+    times: list[float] | None,
+    jobs: int | None,
+    seconds_per_job: float | None,
 ) -> list[list[int]]:
-    if jobs is not None and units_per_job is not None:
-        raise ValueError("pass either jobs or units_per_job, not both")
-    if units_per_job is not None:
-        total = sum(weights)
-        jobs = 1 if total <= 0 else max(1, math.ceil(total / units_per_job))
+    """Divide cells or items among tasks, given how long each takes, if that is known."""
+    if seconds_per_job is not None:
+        if times is None:
+            raise ValueError(
+                "seconds_per_job can't be used here, because PyPhi can't estimate how "
+                "long your own function takes. Use jobs, or give Campaign.map the "
+                "seconds for each item as weights"
+            )
+        jobs = max(1, math.ceil(sum(times) / seconds_per_job))
     if jobs is None:
-        return [[i] for i in range(len(weights))]
-    bins = cost_balanced_partition(weights, jobs)
+        return [[i] for i in range(count)]
+    bins = cost_balanced_partition(times or [1.0] * count, jobs)
     return [sorted(b) for b in bins]
 
 
-def _cell_weights(
+def _too_long(what: str, seconds: float, warn_above: float, advice: str) -> str:
+    return (
+        f"{what} is estimated to take {format_duration(seconds)}, longer than "
+        f"warn_above ({format_duration(warn_above)}). Consider {advice}"
+    )
+
+
+def _cell_times(
     cells: list[Cell],
     substrate_map: dict[Any, Any],
     compute_name: str | None,
     scope: CESScope | None,
-) -> tuple[list[float], list[bool], list[bool]]:
-    """Estimate the work of each cell.
+) -> tuple[list[float] | None, list[bool], list[bool]]:
+    """Estimate how many seconds each cell takes, or return None for a user's function.
 
     Also return whether each estimate leaves out work that may be needed, and
     whether that is because counting stopped at :data:`_COUNT_LIMIT`.
@@ -130,7 +148,7 @@ def _cell_weights(
 
     if compute_name is None:
         none = [False] * len(cells)
-        return [1.0] * len(cells), none, none
+        return None, none, none
     networks = {
         label: (
             substrate._effective_cm.tobytes(),
@@ -141,7 +159,7 @@ def _cell_weights(
         for label, substrate in substrate_map.items()
     }
     memo = {}
-    weights, capped, uncounted = [], [], []
+    times, capped, uncounted = [], [], []
     for label, formalism, subset, state in cells:
         key = (networks[label], formalism, subset)
         with config.override(**formalism_preset(formalism), progress_bars=False):
@@ -154,7 +172,7 @@ def _cell_weights(
                     limit=_COUNT_LIMIT,
                 )
             est = memo[key]
-            weight, was_capped = est.total_units, est.capped
+            seconds, was_capped = est.estimated_seconds, est.capped
             uncounted.append(bool(est.walk_capped))
             if est.conditional_composition:
                 try:
@@ -166,11 +184,11 @@ def _cell_weights(
                     reserve = _state_reserve(
                         system, est, reuse=scope is None and est.compute in (None, "ces")
                     )
-                    weight += reserve.extra_units(est)
+                    seconds += reserve.extra_seconds(est)
                     was_capped |= reserve.capped
-            weights.append(float(weight or est.mechanisms or 1))
+            times.append(max(seconds, _LEAST_CELL_SECONDS))
             capped.append(was_capped)
-    return weights, capped, uncounted
+    return times, capped, uncounted
 
 
 def _split_computable_cells(
@@ -290,17 +308,17 @@ def normalize_resolution_states(
 
 @dataclass(frozen=True)
 class CampaignPlan(Displayable, ToPandasMixin):
-    """The tasks of a campaign and their estimated cost, before anything is written.
+    """The tasks of a campaign and how long they take, before anything is written.
 
     :meth:`.Campaign.sweep`, :meth:`.Campaign.ces` and :meth:`.Campaign.map`
-    return one. Print it for a summary. If the number of tasks and their cost
+    return one. Print it for a summary. If the number of tasks and their time
     are acceptable, call :meth:`write` to create the campaign directory.
 
     Attributes
     ----------
     warnings : tuple of str
         What was found while planning that may need attention, such as cells or
-        tasks above ``infeasible_threshold``.
+        tasks that take longer than ``warn_above``.
     """
 
     _manifest: CampaignManifest  # :meth:`write` adds the checksums of the files
@@ -325,24 +343,15 @@ class CampaignPlan(Displayable, ToPandasMixin):
         return self._manifest.n_cells
 
     @property
-    def total_units(self) -> float:
-        """The estimated cost of all the tasks together, in work units.
-
-        A work unit is about the work of evaluating one mechanism partition. For
-        a map, this is the sum of the item weights.
-        """
-        return self._manifest.total_units
-
-    @property
-    def estimated_cpu_seconds(self) -> float:
+    def estimated_seconds(self) -> float | None:
         """The estimated CPU time of all the tasks together, in seconds.
 
-        This is :attr:`total_units` times :data:`pyphi.cost.SECONDS_PER_UNIT`,
-        which was measured on one computer. Use :meth:`.Campaign.calibrate`
-        after a trial run to measure it on yours. For a map, the value means
-        something only if the weights are in work units.
+        It is None if the campaign calls a function of your own, whose time PyPhi can't
+        estimate. For a map, give the time of each item as ``weights``. After a trial
+        run, :meth:`.Campaign.calibrate` compares the estimate with the time that the
+        tasks took on your computer.
         """
-        return runtime_seconds(self.total_units)
+        return self._manifest.estimated_seconds
 
     def memory_summary(self) -> dict[str, int]:
         """Count the tasks by the memory they request.
@@ -374,8 +383,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
             "kind": self.kind,
             "n_tasks": self.n_tasks,
             "n_cells": self.n_cells,
-            "total_units": self.total_units,
-            "estimated_cpu_seconds": self.estimated_cpu_seconds,
+            "estimated_seconds": self.estimated_seconds,
             "n_warnings": len(self.warnings),
         }
 
@@ -384,8 +392,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
             Row("Kind", self.kind),
             Row("Tasks", str(self.n_tasks)),
             Row("Items / Cells", str(self.n_cells)),
-            Row("Total work units", f"{self.total_units:.3g}"),
-            Row("Est. CPU time (ref)", f"{self.estimated_cpu_seconds:.3g} s"),
+            Row("Estimated CPU time", format_estimate(self.estimated_seconds)),
             Row(
                 "Memory classes",
                 ", ".join(f"{k}: {v}" for k, v in self.memory_summary().items()) or "—",
@@ -403,7 +410,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
             sections=(Section(rows=tuple(rows)),),
             compact=(
                 f"CampaignPlan(kind={self.kind!r}, tasks={self.n_tasks}, "
-                f"items={self.n_cells}, units={self.total_units:.3g})"
+                f"items={self.n_cells})"
             ),
         )
 
@@ -498,8 +505,8 @@ def plan_sweep(
     scope: CESScope | None = None,
     on_unreachable: str | None = None,
     jobs: int | None = None,
-    units_per_job: float | None = None,
-    infeasible_threshold: float = 1e9,
+    seconds_per_job: float | None = None,
+    warn_above: float = 86_400,
     strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
@@ -539,14 +546,15 @@ def plan_sweep(
         an error. The check happens when the task runs, so the error is reported by
         :meth:`.Campaign.errors`.
     jobs : int, optional
-        Group the cells into at most this many tasks of similar estimated cost.
-    units_per_job : float, optional
-        Group the cells into tasks of about this many work units.
-        :func:`pyphi.cost.units_for_runtime` gives the number for a running time.
-        Pass this or ``jobs``, not both. By default, each cell is one task.
-    infeasible_threshold : float, optional
-        Warn about each cell whose estimated cost is above this many work units, or
-        could not be counted completely. Default ``1e9``.
+        Group the cells into at most this many tasks that take about equally long.
+    seconds_per_job : float, optional
+        Group the cells into tasks that take about this many seconds on one core, by
+        PyPhi's estimate (:func:`pyphi.estimate_analysis`). Not available if ``compute``
+        is a callable. Pass this or ``jobs``, not both. By default, each cell is one
+        task.
+    warn_above : float, optional
+        Warn about each cell that is estimated to take longer than this many seconds, or
+        whose work could not be counted completely. Default 86,400, which is a day.
     strict : bool, optional
         If True, such a cell is an error instead of a warning. Default False.
     request_memory : str, optional
@@ -555,16 +563,16 @@ def plan_sweep(
     Returns
     -------
     CampaignPlan
-        The tasks and their estimated costs. Nothing is written to disk until you
+        The tasks and their estimated times. Nothing is written to disk until you
         call its ``write`` method.
 
     Raises
     ------
     ValueError
         If an argument is invalid, no cells result from the axes, or ``strict`` is
-        True and a cell is above ``infeasible_threshold`` or could not be counted.
+        True and a cell takes longer than ``warn_above`` or could not be counted.
     """
-    jobs, units_per_job = check_packing(jobs, units_per_job)
+    jobs, seconds_per_job = check_packing(jobs, seconds_per_job)
     compute_name, compute_ref = compute_spec(compute)
     _check_options(compute, scope)
     memory_bytes = parse_memory(request_memory)
@@ -579,21 +587,18 @@ def plan_sweep(
     if not cells:
         raise ValueError("the given axes enumerate no cells")
 
-    weights, capped, uncounted = _cell_weights(cells, substrate_map, compute_name, scope)
+    times, capped, uncounted = _cell_times(cells, substrate_map, compute_name, scope)
     notices: list[str] = []
-    for cell, weight, partial in zip(cells, weights, uncounted, strict=True):
-        if partial:
+    for index, seconds in enumerate(times or ()):
+        cell = f"cell {cells[index]!r}"
+        if uncounted[index]:
             message = (
-                f"the work of cell {cell!r} could not be counted in "
-                f"{_COUNT_LIMIT:,} steps; it is at least {weight:.3g} work units "
-                "and can be far more. Consider a scope or fewer units"
+                f"the work of {cell} could not be counted in {_COUNT_LIMIT:,} steps. It "
+                f"takes at least {format_duration(seconds)} and can take far longer. "
+                "Consider a scope or fewer units"
             )
-        elif weight > infeasible_threshold:
-            message = (
-                f"cell {cell!r} estimate {weight:.3g} exceeds "
-                f"infeasible_threshold {infeasible_threshold:.3g}; consider "
-                "narrowing the axes or raising the threshold"
-            )
+        elif seconds > warn_above:
+            message = _too_long(cell, seconds, warn_above, "a scope or fewer units")
         else:
             continue
         if strict:
@@ -604,7 +609,7 @@ def plan_sweep(
     overrides = wire_overrides()
     tasks: list[SweepTask] = []
     records: list[TaskRecord] = []
-    for task_id, indices in enumerate(_pack(weights, jobs, units_per_job)):
+    for task_id, indices in enumerate(_pack(len(cells), times, jobs, seconds_per_job)):
         task = SweepTask(
             task_id=task_id,
             pyphi_version=_pyphi_version(),
@@ -620,7 +625,9 @@ def plan_sweep(
             TaskRecord(
                 task_id=task_id,
                 kind=task.kind,
-                units=float(sum(weights[i] for i in indices)),
+                estimated_seconds=(
+                    None if times is None else math.fsum(times[i] for i in indices)
+                ),
                 memory_bytes=memory_bytes,
                 cell_indices=tuple(indices),
             )
@@ -636,11 +643,11 @@ def plan_sweep(
         compute=compute_name,
         compute_ref=compute_ref,
         skip_uncomputable=skip_uncomputable,
-        weights=tuple(weights),
+        cell_seconds=tuple(times or ()),
         capped=tuple(capped),
         jobs=jobs,
-        units_per_job=units_per_job,
-        infeasible_threshold=infeasible_threshold,
+        seconds_per_job=seconds_per_job,
+        warn_above=warn_above,
         request_memory=request_memory,
     )
     return CampaignPlan(manifest, tuple(tasks), tuple(labeled), warnings=tuple(notices))
@@ -688,7 +695,7 @@ def _cell_sia_specs(
     cell: tuple,
     substrates: dict,
     notices: list[str],
-    threshold: float,
+    warn_above: float,
     strict: bool,
 ) -> list:
     """Add the work caused by tied states to one cell's system-search tasks."""
@@ -705,16 +712,19 @@ def _cell_sia_specs(
     if reserve.pairs <= 1:
         return specs
     specs = _reserve_shards(specs, reserve, estimate)
-    if specs[0].partitions is not None and reserve.composition:
+    if specs[0].partitions is not None and reserve.distinction_seconds:
         notices.append(
-            f"Cell {index} merge may require {reserve.composition:.3g} "
-            "additional Composition units"
+            f"collecting cell {index} may take another "
+            f"{format_duration(reserve.distinction_seconds)}, to choose among its tied "
+            "specified states"
         )
-    peak = max(reserve.composition, *(spec.units for spec in specs))
-    if peak > threshold:
-        msg = (
-            f"Cell {index} state tie estimate {peak:.3g} "
-            f"exceeds infeasible_threshold {threshold:.3g}"
+    longest = max(reserve.distinction_seconds, *(spec.seconds for spec in specs))
+    if longest > warn_above:
+        msg = _too_long(
+            f"the search for φₛ of cell {index}, whose specified states tie,",
+            longest,
+            warn_above,
+            "fewer units",
         )
         if strict:
             raise ValueError(msg)
@@ -732,12 +742,12 @@ def plan_ces(
     scope: CESScope | None = None,
     compute: Literal["ces", "distinctions", "all_distinctions"] = "ces",
     on_unreachable: str | None = None,
-    units_per_job: float | None = None,
+    seconds_per_job: float | None = None,
     limit: int = 100_000_000,
     workloads: dict[tuple[int, ...], Any] | None = None,
     sia: Any = None,
     resolution_state: Any = None,
-    infeasible_threshold: float = 1e9,
+    warn_above: float = 86_400,
     strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
@@ -776,17 +786,17 @@ def plan_ces(
         What to do with a state that the substrate cannot reach. By default, skip it
         if ``states`` or ``subsets`` is ``"all"``, and otherwise raise
         :class:`~pyphi.exceptions.StateUnreachableError`.
-    units_per_job : float, optional
-        The most work, in work units, that one task should do.
-        :func:`pyphi.cost.units_for_runtime` gives the number for a running time. By
-        default nothing is divided: the distinctions of a cell are one task (or one
-        for each memory size) and its search for φₛ is another. A warning says if
-        something that can't be divided needs more than this.
+    seconds_per_job : float, optional
+        The longest that one task should take, in seconds on one core, by PyPhi's
+        estimate (:func:`pyphi.estimate_analysis`). By default nothing is divided: the
+        distinctions of a cell are one task (or one for each memory size) and its search
+        for φₛ is another. A warning says if something that can't be divided takes
+        longer.
     limit : int, optional
         The most steps to spend on counting the work of each system. Raise it if
         planning fails because the limit was exceeded. Default 10⁸.
     workloads : dict, optional
-        The mechanisms to evaluate and their costs, as returned by
+        The mechanisms to evaluate, with the time and memory for each, as returned by
         :func:`pyphi.cost.mechanism_workloads`, to avoid counting them again.
         Leaving out mechanisms narrows the scope of the result. Only for a single
         substrate, version and candidate system.
@@ -800,9 +810,9 @@ def plan_ces(
         specification, a mapping from ``(label, formalism, subset, state)`` to
         specification, or a callable that takes that tuple. Pass this or ``sia``,
         not both.
-    infeasible_threshold : float, optional
-        Warn about each task whose estimated cost is above this many work units.
-        Default ``1e9``.
+    warn_above : float, optional
+        Warn about each task that is estimated to take longer than this many seconds.
+        Default 86,400, which is a day.
     strict : bool, optional
         If True, such a task is an error instead of a warning. Default False.
     request_memory : str, optional
@@ -812,15 +822,14 @@ def plan_ces(
     Returns
     -------
     CampaignPlan
-        The tasks and their estimated costs. Nothing is written to disk until you
+        The tasks and their estimated times. Nothing is written to disk until you
         call its ``write`` method.
 
     Raises
     ------
     ValueError
         If an argument is invalid, the scope admits no mechanisms, no state is
-        reachable, or a task is above ``infeasible_threshold`` and ``strict`` is
-        True.
+        reachable, or ``strict`` is True and a task takes longer than ``warn_above``.
 
     Notes
     -----
@@ -844,8 +853,8 @@ def plan_ces(
         raise ValueError(
             "sia and resolution_state cannot be combined with compute='all_distinctions'"
         )
-    check_packing(None, units_per_job)
-    budget = math.inf if units_per_job is None else float(units_per_job)
+    _, seconds_per_job = check_packing(None, seconds_per_job)
+    time_limit = math.inf if seconds_per_job is None else seconds_per_job
 
     formalisms_ = _normalize_formalisms(formalisms)
     states_ = _axis_values(states, "states")
@@ -878,7 +887,7 @@ def plan_ces(
 
     needs_sia_tasks = compute == "ces" and sia is None and resolution_states is None
     groups: dict[tuple[Any, ...], CESGroupRecord] = {}
-    # The scope and the tasks of each group, and the cost of its search for φₛ.
+    # The scope and the tasks of each group, and the estimate of its search for φₛ.
     group_parts: dict[tuple[Any, ...], tuple[Any, ...]] = {}
     notices: list[str] = []
 
@@ -915,7 +924,7 @@ def plan_ces(
             ces_specs = plan_ces_shards(
                 system,
                 resolved,
-                budget,
+                time_limit,
                 workloads=group_workloads,
                 memory_floor_bytes=memory_floor,
             )
@@ -927,20 +936,22 @@ def plan_ces(
                 else None
             )
             sia_specs = (
-                plan_sia_shards(system, sia_est, budget, memory_floor)
+                plan_sia_shards(system, sia_est, time_limit, memory_floor)
                 if sia_est is not None
                 else []
             )
-            for spec in [*ces_specs, *sia_specs]:
-                if spec.units > infeasible_threshold:
-                    msg = (
-                        f"shard {spec!r} estimate {spec.units:.3g} exceeds "
-                        f"infeasible_threshold {infeasible_threshold:.3g}"
-                    )
-                    if strict:
-                        raise ValueError(msg)
-                    notices.append(msg)
-                    warnings.warn(msg, PyPhiWarning, stacklevel=2)
+            times = [spec.seconds for spec in [*ces_specs, *sia_specs]]
+            if times and max(times) > warn_above:
+                msg = _too_long(
+                    f"the longest task for {key!r}",
+                    max(times),
+                    warn_above,
+                    "a shorter seconds_per_job, a scope or fewer units",
+                )
+                if strict:
+                    raise ValueError(msg)
+                notices.append(msg)
+                warnings.warn(msg, PyPhiWarning, stacklevel=2)
             groups[key] = CESGroupRecord(
                 label=label,
                 formalism=formalism_,
@@ -948,7 +959,7 @@ def plan_ces(
                 mechanisms_admitted=admitted_count,
                 mechanisms_connected=len(group_workloads),
                 system_solver=None if sia_est is None else sia_est.system_solver,
-                units=float(sum(spec.units for spec in [*ces_specs, *sia_specs])),
+                estimated_seconds=math.fsum(times),
             )
             group_parts[key] = resolved, ces_specs, sia_specs, sia_est
 
@@ -965,7 +976,7 @@ def plan_ces(
             cell,
             substrate_map,
             notices,
-            infeasible_threshold,
+            warn_above,
             strict,
         )
         for spec in [*ces_specs, *sia_specs]:
@@ -986,7 +997,7 @@ def plan_ces(
                 TaskRecord(
                     task_id=len(records),
                     kind=spec.kind,
-                    units=float(spec.units),
+                    estimated_seconds=float(spec.seconds),
                     memory_bytes=int(spec.memory_bytes),
                     cell_indices=(cell_index,),
                 )
@@ -1022,8 +1033,8 @@ def plan_ces(
         skip_uncomputable=skip_uncomputable,
         sia_mode=sia_mode,
         groups=tuple(groups.values()),
-        units_per_job=None if units_per_job is None else budget,
-        infeasible_threshold=infeasible_threshold,
+        seconds_per_job=seconds_per_job,
+        warn_above=warn_above,
         request_memory=request_memory,
     )
     return CampaignPlan(
@@ -1038,8 +1049,8 @@ def plan_map(
     shared: Mapping[str, Any] | None = None,
     weights: Iterable[float] | None = None,
     jobs: int | None = None,
-    units_per_job: float | None = None,
-    infeasible_threshold: float = 1e9,
+    seconds_per_job: float | None = None,
+    warn_above: float = 86_400,
     strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
@@ -1062,15 +1073,19 @@ def plan_map(
         Keyword arguments that are the same in every call, as in ``fn(item,
         **shared)``. They are saved once.
     weights : iterable of float, optional
-        The relative cost of each item, used to balance the tasks. By default, each
-        item counts 1.
+        About how many seconds each item takes on one core. ``jobs`` balances the tasks
+        with these times. For that, any numbers in the right proportion are enough, but
+        the times that the plan shows are then wrong. By default, the time is unknown
+        and all items count the same.
     jobs : int, optional
-        Group the items into at most this many tasks of similar cost.
-    units_per_job : float, optional
-        Group the items into tasks whose weights add up to about this much. Pass
-        this or ``jobs``, not both. By default, each item is one task.
-    infeasible_threshold : float, optional
-        Warn about each item whose weight is above this. Default ``1e9``.
+        Group the items into at most this many tasks that take about equally long.
+    seconds_per_job : float, optional
+        Group the items into tasks that take about this many seconds. This needs
+        ``weights``. Pass this or ``jobs``, not both. By default, each item is one
+        task.
+    warn_above : float, optional
+        Warn about each item that takes longer than this many seconds, by ``weights``.
+        Default 86,400, which is a day.
     strict : bool, optional
         If True, such an item is an error instead of a warning. Default False.
     request_memory : str, optional
@@ -1090,7 +1105,7 @@ def plan_map(
         If ``fn`` is not callable, or an item cannot be saved.
     """
     fn_ref = validate_callable_ref(fn, role="map function")
-    jobs, units_per_job = check_packing(jobs, units_per_job)
+    jobs, seconds_per_job = check_packing(jobs, seconds_per_job)
     memory_bytes = parse_memory(request_memory)
     items_list = list(items)
     if not items_list:
@@ -1100,24 +1115,20 @@ def plan_map(
         raise TypeError(f"shared must be a mapping or None; got {type(shared).__name__}")
     shared_dict = dict(shared) if shared is not None else None
 
-    if weights is None:
-        item_weights = [1.0] * len(items_list)
-    else:
-        item_weights = [float(w) for w in weights]
-        if len(item_weights) != len(items_list):
+    times = None if weights is None else [float(w) for w in weights]
+    if times is not None:
+        if len(times) != len(items_list):
             raise ValueError(
-                f"weights has {len(item_weights)} entries "
-                f"but items has {len(items_list)}"
+                f"weights has {len(times)} entries but items has {len(items_list)}"
             )
-        if any(not math.isfinite(w) or w <= 0 for w in item_weights):
+        if any(not math.isfinite(t) or t <= 0 for t in times):
             raise ValueError("all weights must be positive finite numbers")
 
     notices: list[str] = []
-    for idx, weight in enumerate(item_weights):
-        if weight > infeasible_threshold:
-            msg = (
-                f"item {idx} weight {weight:.3g} exceeds "
-                f"infeasible_threshold {infeasible_threshold:.3g}"
+    for idx, seconds in enumerate(times or ()):
+        if seconds > warn_above:
+            msg = _too_long(
+                f"item {idx}", seconds, warn_above, "dividing it into several items"
             )
             if strict:
                 raise ValueError(msg)
@@ -1132,7 +1143,9 @@ def plan_map(
 
     tasks: list[MapTask] = []
     records: list[TaskRecord] = []
-    for task_id, indices in enumerate(_pack(item_weights, jobs, units_per_job)):
+    for task_id, indices in enumerate(
+        _pack(len(items_list), times, jobs, seconds_per_job)
+    ):
         task = MapTask(
             task_id=task_id,
             pyphi_version=_pyphi_version(),
@@ -1149,7 +1162,9 @@ def plan_map(
             TaskRecord(
                 task_id=task_id,
                 kind=task.kind,
-                units=float(sum(item_weights[i] for i in indices)),
+                estimated_seconds=(
+                    None if times is None else math.fsum(times[i] for i in indices)
+                ),
                 memory_bytes=memory_bytes,
                 item_indices=tuple(indices),
             )
@@ -1163,10 +1178,10 @@ def plan_map(
         tasks=tuple(records),
         fn_ref=fn_ref,
         n_items=len(items_list),
-        weights=tuple(item_weights),
+        cell_seconds=tuple(times or ()),
         jobs=jobs,
-        units_per_job=units_per_job,
-        infeasible_threshold=infeasible_threshold,
+        seconds_per_job=seconds_per_job,
+        warn_above=warn_above,
         request_memory=request_memory,
     )
     files = {}

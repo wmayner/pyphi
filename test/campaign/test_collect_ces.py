@@ -22,7 +22,7 @@ from pyphi.sweeps import SweepResult
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import BASIC_STATE
-from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import SPLIT_SECONDS
 from test.campaign.helpers import _run_all
 from test.campaign.helpers import output_path
 
@@ -42,13 +42,13 @@ def _resolution_state(system):
     )
 
 
-def _campaign(tmp_path, formalism, *, budget=SPLIT_BUDGET, **kwargs):
+def _campaign(tmp_path, formalism, *, seconds_per_job=SPLIT_SECONDS, **kwargs):
     directory = tmp_path / "camp"
     Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms=formalism,
-        units_per_job=budget,
+        seconds_per_job=seconds_per_job,
         **kwargs,
     ).write(directory)
     _run_all(directory)
@@ -56,15 +56,15 @@ def _campaign(tmp_path, formalism, *, budget=SPLIT_BUDGET, **kwargs):
 
 
 @pytest.mark.parametrize(
-    "formalism, budget",
+    "formalism, seconds",
     [
-        ("IIT_4_0_2026", 5.0),
-        ("IIT_4_0_2026", SPLIT_BUDGET),
-        ("IIT_4_0_2023", SPLIT_BUDGET),
+        ("IIT_4_0_2026", 0.0002),
+        ("IIT_4_0_2026", SPLIT_SECONDS),
+        ("IIT_4_0_2023", SPLIT_SECONDS),
     ],
 )
-def test_sharded_equals_unsharded(tmp_path, formalism, budget):
-    directory = _campaign(tmp_path, formalism, budget=budget)
+def test_sharded_equals_unsharded(tmp_path, formalism, seconds):
+    directory = _campaign(tmp_path, formalism, seconds_per_job=seconds)
     sweep_res = Campaign.open(directory).collect()
     assert isinstance(sweep_res, SweepResult)
     result = Campaign.open(directory).collect_one()
@@ -99,7 +99,7 @@ def test_divided_system_search_equals_undivided(tmp_path, monkeypatch):
             examples.basic_substrate(),
             states=BASIC_STATE,
             formalisms=None,
-            units_per_job=5.0,
+            seconds_per_job=0.0002,
         ).write(directory)
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     manifest = json.loads((directory / "manifest.json").read_text())
@@ -120,15 +120,15 @@ def test_divided_system_search_equals_undivided(tmp_path, monkeypatch):
 
 
 def test_search_over_one_system_partition_is_not_divided(tmp_path):
-    """One unit has a single partition, however small the budget for a task is."""
+    """One unit has a single partition, however short the tasks should be."""
     directory = tmp_path / "camp"
     substrate = Substrate(np.array([[0.2], [0.9]]))
     with config.override(
         **presets.by_name["IIT_4_0_2026"], **PIN, system_partition_scheme="EDGE_CUT_ALL"
     ):
-        Campaign.ces(substrate, states=(0,), formalisms=None, units_per_job=1e-3).write(
-            directory
-        )
+        Campaign.ces(
+            substrate, states=(0,), formalisms=None, seconds_per_job=1e-8
+        ).write(directory)
         reference = System(substrate, (0,)).ces()
     _run_all(directory)
     assert Campaign.open(directory).collect_one() == reference
@@ -156,7 +156,7 @@ def test_partial_collect_before_the_sia_finishes(tmp_path, formalism):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms=formalism,
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     sia_tasks = {
@@ -194,7 +194,7 @@ def test_resolution_state_is_rejected_under_iit3(tmp_path):
             examples.basic_substrate(),
             states=BASIC_STATE,
             formalisms="IIT_3_0",
-            units_per_job=SPLIT_BUDGET,
+            seconds_per_job=SPLIT_SECONDS,
             resolution_state=state,
         ).write(tmp_path / "camp")
     assert not (tmp_path / "camp").exists()
@@ -310,7 +310,7 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
         resolution_state=state,
     ).write(directory)
     _run_all(directory)
@@ -371,7 +371,7 @@ def test_partial_structure_has_the_distinctions_of_failed_tasks(tmp_path, monkey
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     )
     camp = plan.write(tmp_path / "camp")
     with monkeypatch.context() as patch:
@@ -401,7 +401,7 @@ def test_multi_state_collect_returns_sweep_result(tmp_path):
     states = [(1, 0, 0), (1, 1, 0)]
     directory = tmp_path / "camp"
     Campaign.ces(
-        substrate, states=states, formalisms="IIT_4_0_2026", units_per_job=1e9
+        substrate, states=states, formalisms="IIT_4_0_2026", seconds_per_job=3600
     ).write(directory)
     _run_all(directory)
     result = Campaign.open(directory).collect()
@@ -435,7 +435,7 @@ def test_weakly_connected_subset_collects(tmp_path):
         states=BASIC_STATE,
         subsets=[(0, 1)],
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     _run_all(directory)
     result = Campaign.open(directory).collect_one()
@@ -460,7 +460,7 @@ def test_multi_subset_sweep_collects_each_cell(tmp_path):
         states=BASIC_STATE,
         subsets=subsets,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     _run_all(directory)
     result = Campaign.open(directory).collect()
@@ -495,7 +495,7 @@ def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
         states=state,
         scope=scope,
         formalisms="IIT_4_0_2026",
-        units_per_job=1e9,
+        seconds_per_job=3600,
     ).write(directory)
     assert (directory / "substrates" / "substrate-a.msgpack.gz").exists()
     assert (directory / "substrates" / "substrate-b.msgpack.gz").exists()
@@ -535,7 +535,7 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
         substrate,
         states=states,
         formalisms="IIT_4_0_2026",
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
         resolution_state=resolution,
     ).write(multi_dir)
     _run_all(multi_dir)
@@ -546,7 +546,8 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
     per_cell: dict = {}
     for row in multi_manifest["tasks"]:
         for cell_idx in row["cell_indices"]:
-            per_cell.setdefault(cell_idx, []).append((row["kind"], row["units"]))
+            times = per_cell.setdefault(cell_idx, [])
+            times.append((row["kind"], row["estimated_seconds"]))
 
     for i, s in enumerate(states):
         single_dir = tmp_path / f"single{i}"
@@ -554,7 +555,7 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
             substrate,
             states=s,
             formalisms="IIT_4_0_2026",
-            units_per_job=SPLIT_BUDGET,
+            seconds_per_job=SPLIT_SECONDS,
             resolution_state=resolution[tuple(s)],
         ).write(single_dir)
         _run_all(single_dir)
@@ -572,7 +573,9 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
         assert got == want
         assert float(structure.relations.sum_phi()) == float(single.relations.sum_phi())
         single_manifest = json.loads((single_dir / "manifest.json").read_text())
-        assert per_cell[i] == [(r["kind"], r["units"]) for r in single_manifest["tasks"]]
+        assert per_cell[i] == [
+            (row["kind"], row["estimated_seconds"]) for row in single_manifest["tasks"]
+        ]
 
     again = Campaign.open(multi_dir).collect(resolution_state=resolution)
     assert isinstance(again, SweepResult)
@@ -581,13 +584,13 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
 
 @pytest.mark.parametrize("formalism", ["IIT_4_0_2026", "IIT_3_0"])
 def test_unsharded_by_default(tmp_path, formalism):
-    """Without units_per_job each cell's structure is one task."""
+    """Without seconds_per_job each cell's structure is one task."""
     directory = tmp_path / "camp"
     Campaign.ces(
         examples.basic_substrate(), states=BASIC_STATE, formalisms=formalism
     ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
-    assert manifest["units_per_job"] is None
+    assert manifest["seconds_per_job"] is None
     tasks = sorted((directory / "tasks").glob("task-*.json.gz"))
     assert 1 <= len(tasks) <= 2
     _run_all(directory)
@@ -612,7 +615,9 @@ def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
     state = (0, 0, 0)
     scope = CESScope.up_to_order(3, max_purview_order=1)
     with config.override(**presets.iit4_2026, **PIN):
-        Campaign.ces(sub, states=state, scope=scope, units_per_job=1000).write(directory)
+        Campaign.ces(sub, states=state, scope=scope, seconds_per_job=0.044).write(
+            directory
+        )
         _run_all(directory)
         result = Campaign.open(directory).collect_one()
         direct = pyphi.analyze(sub, state, scope=scope)

@@ -170,7 +170,7 @@ class TestScopedAnalyzeAPI:
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
             plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=22)
             assert tuple(plan) == ((0,), whole)
-            assert plan[(0,)].units > 0
+            assert plan[(0,)].seconds > 0
             assert plan == pyphi.cost.mechanism_workloads(sub, scope=scope)
             with pytest.raises(ValueError, match="exceeded limit"):
                 pyphi.cost.mechanism_workloads(sub, scope=scope, limit=1)
@@ -195,9 +195,7 @@ class TestScopedAnalyzeAPI:
             assert estimate.purview_evaluations == 2
             plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=6)
             assert plan[(0,)].max_repertoire_cells == 8
-            assert pyphi.cost.runtime_seconds(plan[(0,)].units) == pytest.approx(
-                estimate.distinction_seconds
-            )
+            assert plan[(0,)].seconds == pytest.approx(estimate.distinction_seconds)
 
     def test_scoped_iit4_exact_subset_and_lower_bound(self):
         sub, state = noisy_copy_ring(5, eps=0.02)

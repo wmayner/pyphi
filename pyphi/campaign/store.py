@@ -298,7 +298,7 @@ def inspect_status(
         done=tuple(done),
         failed=tuple(failed),
         pending=tuple(pending),
-        total_units=manifest.total_units,
+        estimated_seconds=manifest.estimated_seconds,
     )
 
 

@@ -139,7 +139,7 @@ def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):
             subsets="full",
             formalisms=None,
             compute="sia",
-            units_per_job=100.0,
+            seconds_per_job=0.0044,
         ).write(directory)
         _run_in_new_processes(directory)
         result = Campaign.open(directory).collect()

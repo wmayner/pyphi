@@ -21,6 +21,7 @@ from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import ScopeReport
 from pyphi.campaign.models import TaskError
+from pyphi.campaign.models import format_estimate
 from pyphi.campaign.plan import plan_ces
 from pyphi.campaign.plan import plan_map
 from pyphi.campaign.plan import plan_sweep
@@ -47,7 +48,7 @@ class Campaign(Displayable, ToPandasMixin):
 
     To make a campaign, call :meth:`sweep`, :meth:`ces` or :meth:`map`. They
     return a :class:`~pyphi.campaign.CampaignPlan`, which gives the number of
-    tasks and their estimated cost and writes nothing.
+    tasks and their estimated time and writes nothing.
     :meth:`.CampaignPlan.write` then creates the directory and returns a
     ``Campaign``. For a directory that already exists, use :meth:`open`.
 
@@ -325,35 +326,39 @@ class Campaign(Displayable, ToPandasMixin):
         return collect_errors(self._directory, self._manifest)
 
     def metrics(self) -> pd.DataFrame:
-        """Return the running time, estimated cost and cache use of each task.
+        """Return the running time, estimated time and cache use of each task.
 
         Returns
         -------
         pandas.DataFrame
             One row for each task that has run, including failed ones, whose
-            ``status`` is ``"error"``. ``wall_s`` and ``cpu_s`` are seconds,
-            ``units`` is the estimated cost in work units, and
-            ``seconds_per_unit`` is ``cpu_s / units``. Cache counts are missing
-            for tasks that ran in threads, which share their caches. They and the
-            CPU time are missing for tasks that used several processes.
+            ``status`` is ``"error"``. ``wall_s`` is the elapsed time, ``cpu_s``
+            the CPU time and ``estimated_s`` the estimated CPU time, in seconds, and
+            ``ratio`` is ``cpu_s / estimated_s``. These two are missing if the time
+            is unknown (see :attr:`.CampaignPlan.estimated_seconds`). Cache counts are
+            missing for tasks that ran in threads, which share their caches. They and
+            the CPU time are missing for tasks that used several processes.
         """
         return collect_metrics(self._directory, self._manifest)
 
     def calibrate(self) -> CalibrationResult:
-        """Measure how much CPU time a work unit takes on the machine that ran the tasks.
+        """Compare the CPU time of the completed tasks with the estimate.
 
-        Use the result's :meth:`~.CalibrationResult.units_for_runtime` to choose
-        ``units_per_job`` for the next campaign.
+        If the ``ratio`` is 2, they took twice as long as estimated. For tasks of about
+        an hour on the same machines, plan the next campaign with
+        ``seconds_per_job=3600 / ratio``. Tasks of less than a second make the ratio too
+        high, because each also needs some milliseconds to start.
 
         Returns
         -------
         CalibrationResult
-            The CPU seconds for each work unit, over all the completed tasks.
+            How many times as long as estimated the tasks took, over all of them and for
+            each kind of task.
 
         Raises
         ------
         ValueError
-            If no task has been completed.
+            If no task has been completed, or their times were not estimated.
         """
         return calibrate_metrics(self.metrics())
 
@@ -508,7 +513,7 @@ class Campaign(Displayable, ToPandasMixin):
             Row("Items / Cells", str(self.n_cells)),
             Row("Failed", str(len(st.failed))),
             Row("Pending", str(len(st.pending))),
-            Row("Total work units", f"{st.total_units:.3g}"),
+            Row("Estimated CPU time", format_estimate(st.estimated_seconds)),
         ]
         return Description(
             title="Campaign",

@@ -131,13 +131,13 @@ def test_a_function_that_exits_fails_only_its_own_item(tmp_path):
             examples.basic_substrate(),
             states=[(1, 0, 0)],
             formalisms=["IIT_4_0_2026"],
-            units_per_job=1e9,
+            seconds_per_job=3600,
         ),
         lambda: Campaign.ces(
             examples.basic_substrate(),
             states=[(1, 0, 0)],
             formalisms=["IIT_4_0_2026"],
-            units_per_job=500,  # divides the purviews of some mechanisms
+            seconds_per_job=0.022,  # divides the purviews of some mechanisms
         ),
     ],
     ids=["sweep", "structure", "purviews"],

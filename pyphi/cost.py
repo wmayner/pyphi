@@ -7,11 +7,10 @@ seconds at most. The work grows faster than exponentially with the number of
 units, so make an estimate before analyzing more than a handful of them. See
 :doc:`/howto/estimate-cost`.
 
-The counts are converted to CPU seconds with measured times. The tasks of a
-:mod:`pyphi.campaign` are planned in *work units* instead, each
-:data:`SECONDS_PER_UNIT` seconds long: :func:`runtime_seconds` converts them to
-seconds and :func:`units_for_runtime` converts back. The remaining functions help to
-divide a large analysis into such tasks.
+The counts are converted to CPU seconds with times that were measured on one computer.
+To compare them with another one, run some tasks of a :mod:`pyphi.campaign` there and
+call :meth:`Campaign.calibrate <pyphi.campaign.Campaign.calibrate>`. The remaining
+functions help to divide a large analysis into such tasks.
 """
 
 from __future__ import annotations
@@ -60,21 +59,11 @@ __all__ = [
     "mechanism_workloads",
     "partition_sweep_count",
     "round_memory_bytes",
-    "runtime_seconds",
     "scoped_mechanism_count",
     "shard_memory_bytes",
-    "units_for_runtime",
 ]
 
 _PARTITION_COUNT_CAP = 6
-
-SECONDS_PER_UNIT = 4.4e-5
-"""CPU seconds in one work unit on the reference processor.
-
-Other processors differ. To measure the value on another machine, run some tasks of a
-campaign there and call :meth:`Campaign.calibrate
-<pyphi.campaign.Campaign.calibrate>`.
-"""
 
 SECONDS_PER_SYSTEM_PARTITION = 1.5e-3
 """CPU seconds to evaluate one partition of a system by itself, under IIT 4.0."""
@@ -103,20 +92,21 @@ _MEMORY_STEP_BYTES = 512 * 1024**2
 
 @dataclass(frozen=True)
 class MechanismWorkload:
-    """The work and memory needed to evaluate one mechanism.
+    """The time and memory needed to evaluate one mechanism.
 
     Returned by :func:`mechanism_workloads`.
 
     Attributes
     ----------
-    units : float
-        Work units for all the purviews of the mechanism, in both directions.
+    seconds : float
+        The approximate time for all the purviews of the mechanism, in both
+        directions, in seconds on one core.
     max_repertoire_cells : int
         The number of states of the largest purview, which is the size of the
         largest repertoire. :func:`shard_memory_bytes` converts it to bytes.
     """
 
-    units: float
+    seconds: float
     max_repertoire_cells: int
 
 
@@ -156,55 +146,6 @@ def round_memory_bytes(n: int) -> int:
         The rounded number, at least 512 MiB.
     """
     return max(1, math.ceil(n / _MEMORY_STEP_BYTES)) * _MEMORY_STEP_BYTES
-
-
-def runtime_seconds(units: float) -> float:
-    """Convert work units to CPU seconds on the reference processor.
-
-    Parameters
-    ----------
-    units : float
-        The number of work units, such as :attr:`AnalysisEstimate.total_units`.
-
-    Returns
-    -------
-    float
-        The approximate time on one core. See :data:`SECONDS_PER_UNIT`.
-
-    Examples
-    --------
-    >>> round(runtime_seconds(1e6))
-    44
-    """
-    return units * SECONDS_PER_UNIT
-
-
-def units_for_runtime(seconds: float) -> float:
-    """Convert CPU seconds on the reference processor to work units.
-
-    Use the result as ``units_per_job`` in :meth:`Campaign.sweep
-    <pyphi.campaign.Campaign.sweep>` or :meth:`Campaign.ces
-    <pyphi.campaign.Campaign.ces>` to get tasks of about this length. When some
-    tasks have run, the method of the same name on the result of
-    :meth:`Campaign.calibrate <pyphi.campaign.Campaign.calibrate>` converts for the
-    machine that ran them.
-
-    Parameters
-    ----------
-    seconds : float
-        The running time on one core.
-
-    Returns
-    -------
-    float
-        The approximate number of work units.
-
-    Examples
-    --------
-    >>> round(units_for_runtime(3600))
-    81818182
-    """
-    return seconds / SECONDS_PER_UNIT
 
 
 class _LimitReached(Exception):
@@ -540,11 +481,6 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             + (self.distinction_seconds or 0.0)
         )
 
-    @property
-    def total_units(self) -> float:
-        """The running time in work units, for :mod:`pyphi.campaign`."""
-        return units_for_runtime(self.estimated_seconds)
-
     def _qualifier(self) -> str:
         walk_capped = self.capped if self.walk_capped is None else self.walk_capped
         return "≥" if walk_capped else "="
@@ -694,9 +630,8 @@ def estimate_analysis(
     Returns
     -------
     AnalysisEstimate or SearchEstimate
-        The counts, their total in work units (``total_units``) and an approximate
-        running time (``estimated_seconds``). With ``grains``, a
-        :class:`~pyphi.macro.estimate.SearchEstimate`.
+        The counts and an approximate running time (``estimated_seconds``). With
+        ``grains``, a :class:`~pyphi.macro.estimate.SearchEstimate`.
 
     Raises
     ------
@@ -1107,7 +1042,7 @@ def mechanism_workloads(
     scope: Any | None = None,
     limit: int = 10_000_000,
 ) -> dict[tuple[int, ...], MechanismWorkload]:
-    """Estimate the work and memory of each mechanism of a system.
+    """Estimate the time and memory that each mechanism of a system needs.
 
     Use this to see which mechanisms are expensive, or to divide a cause-effect
     structure among the tasks of a campaign.
@@ -1171,8 +1106,6 @@ def mechanism_workloads(
             "scope or raise the limit"
         ) from None
     return {
-        mechanism: MechanismWorkload(
-            units_for_runtime(seconds[mechanism]), cells[mechanism]
-        )
+        mechanism: MechanismWorkload(seconds[mechanism], cells[mechanism])
         for mechanism in sorted(seconds, key=lambda m: (len(m), m))
     }
