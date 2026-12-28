@@ -60,7 +60,6 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import NullCut
 from pyphi.models.partitions import concise_partition
-from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import UnitState
 from pyphi.partition import system_partition_types
 from pyphi.scope import _normalize_scope
@@ -102,27 +101,6 @@ _PARALLEL_OPTIONS = ("parallel", "progress", "chunksize", "sequential_threshold"
 def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
     """Raise an error for an option that the method does not have."""
     reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *_PARALLEL_OPTIONS])
-
-
-def _mip_options(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Check the options of a search for a mechanism's minimum partition.
-
-    The names of measures are replaced by the measures.
-    """
-
-    for name in ("mechanism_measure", "specification_measure"):
-        if kwargs.get(name) is not None:
-            kwargs[name] = _resolve_measure(
-                name, kwargs[name], resolve_mechanism_measure
-            )
-    state = kwargs.get("state")
-    if state is not None and not isinstance(state, StateSpecification):
-        raise TypeError(
-            "state must be a specified state (a StateSpecification, such as a "
-            "MIP's specified_state); got "
-            f"{type(state).__name__} {state!r}"
-        )
-    return kwargs
 
 
 def _resolve_measure(argument: str, measure: Any, resolve: Any) -> Any:
@@ -1771,7 +1749,11 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         _reject_unknown("find_mip", kwargs, *_MIP_OPTIONS)
         direction = validate._coerce_direction(direction)
-        kwargs = _mip_options(kwargs)
+        for name in ("mechanism_measure", "specification_measure"):
+            if name in kwargs:
+                kwargs[name] = _resolve_measure(
+                    name, kwargs[name], resolve_mechanism_measure
+                )
         return _find_mip(self, direction, mechanism, purview, **kwargs)
 
     def _coerce_units(self, nodes: Any) -> tuple[int, ...]:
@@ -1951,7 +1933,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         mechanism: Any,
         purview: Any,
         partition: Any,
-        **kwargs: Any,
+        *,
+        state: Any = None,
+        mechanism_measure: Any = None,
+        repertoire: Any = None,
+        partitioned_repertoire: Any = None,
+        partitioned_repertoire_kwargs: dict[str, Any] | None = None,
     ) -> Any:
         """Evaluate one partition of a mechanism and a purview.
 
@@ -1965,34 +1952,59 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the purview.
         partition : JointPartition
             The partition.
-        **kwargs : Any
-            ``state``: the :class:`~pyphi.models.state_specification.StateSpecification`
-            of the purview, which IIT 4.0 requires. See
-            :func:`pyphi.formalism.queries.evaluate_partition` for the others.
+        state : StateSpecification, optional
+            The specified state of the purview, such as the ``specified_state`` of the
+            analysis that :meth:`find_mip` returns. IIT 4.0 requires it. Under IIT 3.0,
+            it is only for measures that compare repertoires at one state, and can also
+            be the states of the units, in the order of ``purview``.
+        mechanism_measure : str or measure, optional
+            The measure to use instead of the configured one.
+        repertoire : numpy.ndarray, optional
+            The repertoire of the mechanism over the purview, if already computed.
+        partitioned_repertoire : numpy.ndarray or float, optional
+            The repertoire after the partition, if already computed. Under IIT 4.0, this
+            is the probability of the specified state only.
+        partitioned_repertoire_kwargs : dict, optional
+            Options for computing the partitioned repertoire, under IIT 3.0 only.
 
         Returns
         -------
         RepertoireIrreducibilityAnalysis
             The analysis for this partition. Its ``phi`` is the difference that the
             partition makes.
-        """
-        from pyphi.formalism import evaluate_partition as _evaluate_partition
 
-        if isinstance(kwargs.get("state"), (tuple, list, np.ndarray)):
-            if config.formalism.iit.version != "IIT_3_0":
-                raise TypeError("state must be a StateSpecification")
-            mechanism, purview, _, kwargs["state"] = self._coerce_pair(
-                mechanism, purview, None, kwargs["state"]
+        Raises
+        ------
+        TypeError
+            If ``state`` is not a specified state under IIT 4.0.
+        ValueError
+            If ``direction`` is neither cause nor effect, or a measure is unknown.
+        ~pyphi.formalism.base.MeasureNotCompatibleError
+            If the version of IIT 4.0 that is used does not define the measure.
+        """
+        from pyphi.formalism import queries
+
+        direction = validate._coerce_direction(direction)
+        if isinstance(state, (tuple, list, np.ndarray)):
+            mechanism, purview, _, state = self._coerce_pair(
+                mechanism, purview, None, state
             )
         else:
             mechanism, purview = self._coerce_pair(mechanism, purview)
-        return _evaluate_partition(
-            self,
-            direction,
-            mechanism,
-            purview,
-            partition,
-            **kwargs,
+        options = _given(
+            state=state,
+            mechanism_measure=_resolve_measure(
+                "mechanism_measure", mechanism_measure, resolve_mechanism_measure
+            ),
+            repertoire=repertoire,
+            partitioned_repertoire=partitioned_repertoire,
+            partitioned_repertoire_kwargs=partitioned_repertoire_kwargs,
+        )
+        if config.formalism.iit.version != "IIT_3_0":
+            # Under IIT 3.0, any measure of two repertoires can be used here.
+            queries._check_measures(options)
+        return queries.evaluate_partition(
+            self, direction, mechanism, purview, partition, **options
         )
 
     def potential_purviews(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:

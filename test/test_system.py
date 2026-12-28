@@ -761,6 +761,54 @@ def test_mip_query_options_are_checked(query, error, match):
     assert type(raised.value).__name__ == error
 
 
+@pytest.mark.parametrize(
+    ("options", "error", "match"),
+    [
+        ({"partitions": []}, "TypeError", "unexpected keyword argument 'partitions'"),
+        ({"state": None}, "TypeError", "IIT 4.0 needs `state`"),
+        ({"state": (0,)}, "TypeError", "StateSpecification"),
+        ({"mechanism_measure": "KLD"}, "MeasureNotCompatibleError", "not compatible"),
+        ({"mechanism_measure": "NOPE"}, "ValueError", "Unknown mechanism measure"),
+        ({"direction": "cause"}, "ValueError", "Direction.CAUSE or Direction.EFFECT"),
+    ],
+)
+def test_the_options_for_one_partition_are_checked(options, error, match):
+    with config.override(**presets.iit4_2026):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        mip = system.find_mip(Direction.CAUSE, (0,), (1,))
+        arguments = {
+            "direction": Direction.CAUSE,
+            "mechanism": (0,),
+            "purview": (1,),
+            "partition": mip.partition,
+            "state": mip.specified_state,
+        }
+        with pytest.raises(Exception, match=match) as raised:
+            system.evaluate_partition(**{**arguments, **options})
+        assert type(raised.value).__name__ == error
+
+
+@pytest.mark.parametrize(
+    ("preset", "measure"),
+    [("iit4_2026", "GENERALIZED_INTRINSIC_DIFFERENCE"), ("iit3", "L1")],
+)
+def test_one_partition_can_be_evaluated_with_a_named_measure(preset, measure):
+    pair = Direction.CAUSE, (0,), (1,)
+    with config.override(**getattr(presets, preset)):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        mip = system.find_mip(*pair, mechanism_measure=measure)
+        by_name, by_object = (
+            system.evaluate_partition(
+                *pair,
+                mip.partition,
+                state=mip.specified_state,
+                mechanism_measure=given,
+            )
+            for given in (measure, resolve_mechanism_measure(measure))
+        )
+    assert by_name.phi == by_object.phi == mip.phi > 0
+
+
 @pytest.mark.parametrize("value", [0, 1, np.int64(1)])
 def test_a_direction_may_be_given_by_value(value):
     """Direction(value) accepts 0 and 1, and so do the mechanism queries."""

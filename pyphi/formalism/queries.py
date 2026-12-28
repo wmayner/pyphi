@@ -44,7 +44,6 @@ from pyphi.partition import mechanism_partitions
 
 from .base import FORMALISM_REGISTRY
 from .base import MeasureNotCompatibleError
-from .base import PhiFormalism
 
 if TYPE_CHECKING:
     from pyphi.system import System
@@ -69,7 +68,8 @@ def _check_state(cs: System, purview: Purview, state: Any) -> None:
     """Raise an error if ``state`` does not give a possible state of ``purview``."""
     if not isinstance(state, StateSpecification):
         raise TypeError(
-            f"state must be a StateSpecification, got {type(state).__name__}"
+            "IIT 4.0 needs `state` to be a specified state, a StateSpecification such "
+            f"as the `specified_state` of a result; got {type(state).__name__}"
         )
     _validate._coerce_state(state.state, cs.substrate.state_space, purview)
 
@@ -125,8 +125,8 @@ def evaluate_partition(
     TypeError
         If ``state`` is not a specified state.
     """
-    if kwargs.get("state") is not None and config.formalism.iit.version != "IIT_3_0":
-        _check_state(cs, purview, kwargs["state"])
+    if config.formalism.iit.version != "IIT_3_0":
+        _check_state(cs, purview, kwargs.get("state"))
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     return formalism.evaluate_mechanism_partition(
         cs,
@@ -419,11 +419,14 @@ def _null_mice_reason(
 # ---- mechanism MIP search ----
 
 
-def _check_measures(formalism: PhiFormalism, given: Mapping[str, Any]) -> None:
-    """Raise an error if a version of IIT does not accept a measure given to a call.
+def _check_measures(given: Mapping[str, Any]) -> None:
+    """Raise an error if the version of IIT does not accept a measure given to a call.
 
     A function without a ``name`` is not a registered measure, and is not checked.
     """
+    if not config.infrastructure.validate_config:
+        return
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     for argument, option in (
         ("mechanism_measure", "mechanism_phi_measure"),
         ("specification_measure", "specification_measure"),
@@ -500,8 +503,7 @@ def find_mip(
                 raise ValueError(f"passing `{option}` is not supported with IIT 3.0")
     elif state is not None:
         _check_state(cs, purview, state)
-    if config.infrastructure.validate_config:
-        _check_measures(formalism, kwargs)
+    _check_measures(kwargs)
 
     def null_mip(reason: NullResultReason) -> Any:
         return _null_ria(
