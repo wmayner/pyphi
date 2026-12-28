@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import os
+from functools import partialmethod
+
 import pytest
 
 from pyphi.conf import config
+from pyphi.parallel import FilterFold
+from pyphi.parallel import map_fold
 from pyphi.parallel.backends.dask import DaskScheduler
 from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ProgressPolicy
@@ -52,6 +57,28 @@ def test_basic_map_reduce(dask_client):
         chunking=ChunkingPolicy(chunksize=1, sequential_threshold=1),
     )
     assert result == 2 + 3 + 4 + 5
+
+
+def _process_id(_x):
+    """Top-level function for serialization."""
+    return os.getpid()
+
+
+def test_every_worker_counts(dask_client, monkeypatch):
+    """Some versions of Dask describe only the first few workers of a cluster."""
+    first_only = partialmethod(distributed.Client.scheduler_info, n_workers=1)
+    monkeypatch.setattr(distributed.Client, "scheduler_info", first_only)
+    processes = map_fold(
+        _process_id,
+        range(8),
+        folder=FilterFold(),
+        parallel=True,
+        backend="dask",
+        chunksize=1,
+        sequential_threshold=1,
+    )
+    # With a single worker, the calling process would do the work itself.
+    assert os.getpid() not in processes
 
 
 def test_ordered_returns_submission_order(dask_client):

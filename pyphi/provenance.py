@@ -67,9 +67,10 @@ def _environment() -> tuple[str, str, str, str]:
 
 @functools.cache
 def _git_info() -> tuple[str | None, bool | None]:
-    """Return the commit of PyPhi's repository and whether files in it were changed.
+    """Return the commit of PyPhi's repository and whether the package was changed.
 
-    Returns ``(None, None)`` if PyPhi does not run from its own repository, for
+    Files outside the package, such as notes or tests, do not count. Returns
+    ``(None, None)`` if PyPhi does not run from its own repository, for
     example if it was installed with pip, or if git is not available. git is
     called once in each process.
     """
@@ -96,7 +97,7 @@ def _git_info() -> tuple[str | None, bool | None]:
             # says nothing about the pyphi code version.
             return None, None
         status = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "status", "--porcelain", "--", "."],
             cwd=_PACKAGE_ROOT,
             capture_output=True,
             text=True,
@@ -138,7 +139,7 @@ class Provenance:
     git_sha : str or None
         The commit, if PyPhi ran from its git repository.
     git_dirty : bool or None
-        Whether files in that repository had been changed since the commit.
+        Whether files of the package had been changed since the commit.
     timestamp : str
         When the record was made, in UTC and the ISO 8601 format.
     python_version : str

@@ -134,6 +134,30 @@ class TestEvaluateSystems:
         assert received == [(first, {"system_state": "one"})]
         assert memo == {first: 1.25, second: 1.25}
 
+    @pytest.mark.parametrize(
+        ("threshold", "each_in_parallel"),
+        [
+            pytest.param(3, True, id="too-few-to-distribute"),
+            pytest.param(1, False, id="distributed"),
+        ],
+    )
+    def test_parallel_runs_on_one_level(self, threshold, each_in_parallel, monkeypatch):
+        """If the systems are not distributed, the parts of each one can be."""
+        first, _second, other = _twins()
+        settings = []
+
+        def recording(self, **kwargs):
+            settings.append(config.infrastructure.parallel)
+            return type("Result", (), {"phi": 1.25})()
+
+        monkeypatch.setattr(MacroSystem, "sia", recording)
+        options = {"sequential_threshold": threshold, "chunksize": 1}
+        with config.override(
+            parallel=True, parallel_backend="thread", parallel_workers=2
+        ):
+            _evaluate_systems([first, other], _PhiMemo(), options)
+        assert settings == [each_in_parallel] * 2
+
     def test_parallel_dispatch_sends_one_system_per_kernel(self, monkeypatch):
         import pyphi.parallel
 

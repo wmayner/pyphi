@@ -201,7 +201,7 @@ class IITConfig:
     positive φₛ (default ``True``). ``False`` defines its φₛ as 0, which is the
     convention of PyPhi 1.x and is set by the ``iit3`` preset. A single unit
     without such a connection has φₛ = 0 in any case."""
-    state_tie_resolution: str = "PHI"
+    state_tie_resolution: str | Sequence[str] = "PHI"
     """How to choose when several states of a purview tie as the one that a
     mechanism specifies, under IIT 4.0. The value is the name of a rule, or a
     list of names that are applied in order, each keeping the states with the

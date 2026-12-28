@@ -28,7 +28,8 @@ def write_atomic(
     next_path : callable, optional
         A function that returns another path to try if there already is a file.
         Two processes that try the same path at once then get different ones.
-        Without it, an existing file is replaced.
+        On a file system without hard links, the file is empty for a moment in
+        this case. Without it, an existing file is replaced.
 
     Returns
     -------
@@ -66,10 +67,29 @@ def write_atomic(
             return temporary.replace(path)
         while True:
             try:
-                path.hardlink_to(temporary)
+                _publish(temporary, path)
             except FileExistsError:
                 path = next_path()
             else:
                 return path
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _publish(temporary: Path, path: Path) -> None:
+    """Give a complete file its final name.
+
+    Raises
+    ------
+    FileExistsError
+        If there already is a file with that name.
+    """
+    try:
+        path.hardlink_to(temporary)
+    except FileExistsError:
+        raise
+    except OSError:
+        # Some file systems have no hard links. An empty file reserves the name
+        # until the complete one takes its place.
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+        temporary.replace(path)
