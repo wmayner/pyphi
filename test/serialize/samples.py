@@ -236,6 +236,7 @@ def one_of_each() -> dict[str, Any]:
         {"state": [(0, 1), None], "phi": [0.1, math.nan]},
         pd.Index(["a", "b"], name="unit"),
     )
+    table.attrs["seed"] = 42
     made: dict[str, Any] = {
         "ConfigSnapshot": config.snapshot(),
         "ConcreteRelations": relations,

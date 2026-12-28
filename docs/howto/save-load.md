@@ -63,12 +63,8 @@ You can save networks, systems, and what PyPhi computes from them: analyses, cau
 structures and their parts, complexes, sweeps, trajectories, matching results, actual-causation
 accounts, and more. To save several objects in one file, put them in a list or a dictionary.
 
-There are two exceptions:
-
-- **Results with a table**, such as sweeps and trajectories, need the `parquet` extra
-  ({doc}`/platforms`).
-- **Views and comparisons** can't be saved. These include folds, explanations, and the result of
-  `diff`. Save the results from which they were made.
+**Views and comparisons** can't be saved. These include folds, explanations, and the result of
+`diff`. Save the results from which they were made.
 
 ## Repeat a computation
 
@@ -104,7 +100,8 @@ path.name
 ```
 
 It never replaces a file. If you run the script again, the name ends in `_v2`. With `format="npz"`
-it saves NumPy arrays, and with `format="parquet"` a table.
+it saves NumPy arrays, and with `format="parquet"` a table. This needs the `parquet` extra
+({doc}`/platforms`).
 
 {func}`~pyphi.provenance.read_metadata` returns the parameters and the record from such a file:
 

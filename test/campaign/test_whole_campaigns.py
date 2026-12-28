@@ -206,7 +206,6 @@ def test_callable_compute_scalar_roundtrip(tmp_path):
     assert got.results == ref.results
 
 
-@pytest.mark.usefixtures("parquet")
 def test_callable_compute_rich_payload_roundtrip(tmp_path):
     camp = Campaign.sweep(
         examples.basic_substrate(),

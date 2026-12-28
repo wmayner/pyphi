@@ -29,7 +29,6 @@ from typing import BinaryIO
 import msgspec
 
 from pyphi._files import write_atomic
-from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.provenance import _pyphi_version
 
 from . import convert
@@ -154,7 +153,7 @@ def loads(data: bytes, *, format: str = "json", unit_labels: Any = None) -> Any:
             f"{versions}, which does not have {error}; load it with a newer version of "
             "PyPhi"
         ) from error
-    except (MissingOptionalDependenciesError, MemoryError, Warning):
+    except (MemoryError, Warning):
         raise
     except Exception as error:
         raise ValueError(
@@ -207,16 +206,15 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
     NotImplementedError
         If ``obj`` is a part of a cause-effect structure, such as a Φ-fold. Save
         the whole structure instead.
-    ValueError
-        If ``obj`` has a DataFrame whose index has no name.
-    MissingOptionalDependenciesError
-        If ``obj`` has a table, as a sweep does, and ``pyarrow`` is not
-        installed. To install it, use ``pip install "pyphi[parquet]"``.
 
     Notes
     -----
     If the name ends in ``.gz``, as in ``result.json.gz``, the file is
     compressed.
+
+    The columns of a DataFrame can have numbers, dates, text or Python objects. For
+    another type, such as ``category``, the error says which column it is, so that
+    you can convert it.
 
     A version of PyPhi older than this one may not be able to read the file.
 
@@ -273,9 +271,6 @@ def load(target: Any, *, format: str | None = None) -> Any:
         If the file was not saved by PyPhi 2, is damaged, or comes from a newer
         version. The message says which. Results saved by PyPhi 1.x or by a release
         candidate of 2.0 can't be loaded, so they have to be computed again.
-    MissingOptionalDependenciesError
-        If the file has a table, as that of a sweep does, and ``pyarrow`` is not
-        installed. To install it, use ``pip install "pyphi[parquet]"``.
 
     Warns
     -----

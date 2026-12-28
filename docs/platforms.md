@@ -12,7 +12,7 @@ brackets after `pyphi`, as in `pyphi[visualize,parquet]`.
 | --- | --- | --- |
 | `visualize` | {doc}`Figures <howto/visualize>`, and networks as NetworkX graphs | Matplotlib, seaborn, Plotly, NetworkX |
 | `emd` | The earth mover's distance of {doc}`IIT 3.0 <howto/earlier-versions>` | POT |
-| `parquet` | {doc}`Saving tables <howto/save-load>`, such as the results of a sweep | PyArrow |
+| `parquet` | {doc}`Saving your own tables <howto/save-load>` as parquet files | PyArrow |
 | `xarray` | {doc}`Exporting <howto/export>` probabilities as labeled arrays | xarray |
 | `cluster` | {doc}`Computing on a Dask cluster <howto/parallel>` | Dask, dask-jobqueue |
 | `mcp` | {doc}`The server for AI assistants <howto/mcp-server>` | MCP, Pydantic |

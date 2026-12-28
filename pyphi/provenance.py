@@ -40,6 +40,7 @@ import numpy as np
 
 from pyphi._files import write_atomic
 from pyphi.conf import config
+from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.utils import NO_DEFAULT
 
 if TYPE_CHECKING:
@@ -387,18 +388,25 @@ def _npz_writer(
     return write
 
 
+def _pyarrow() -> Any:
+    """Return the ``pyarrow`` package, which reads and writes parquet files."""
+    try:
+        import pyarrow.parquet
+    except ModuleNotFoundError as error:
+        raise MissingOptionalDependenciesError(
+            MissingOptionalDependenciesError.MSG.format(dependencies="parquet")
+        ) from error
+    return pyarrow
+
+
 def _parquet_writer(
     df: pd.DataFrame, record: dict[str, Any]
 ) -> Callable[[BinaryIO], Any]:
-    from pyphi.serialize import frames
-
-    pa = frames.require_pyarrow()
-    import pyarrow.parquet as pq
-
+    pa = _pyarrow()
     table = pa.Table.from_pandas(df, preserve_index=True)
     metadata = {f"pyphi_{key}": _to_json(value) for key, value in record.items()}
     table = table.replace_schema_metadata({**(table.schema.metadata or {}), **metadata})
-    return lambda stream: pq.write_table(table, stream)
+    return lambda stream: pa.parquet.write_table(table, stream)
 
 
 _WRITERS = {"json": _json_writer, "npz": _npz_writer, "parquet": _parquet_writer}
@@ -528,12 +536,7 @@ def read_metadata(path: Path | str) -> dict[str, Any]:
             with np.load(path) as arrays:
                 return {key: json.loads(arrays[f"_{key}"].item()) for key in keys}
         if path.suffix == ".parquet":
-            from pyphi.serialize import frames
-
-            frames.require_pyarrow()
-            import pyarrow.parquet as pq
-
-            stored = pq.read_schema(path).metadata or {}
+            stored = _pyarrow().parquet.read_schema(path).metadata or {}
             return {key: json.loads(stored[f"pyphi_{key}".encode()]) for key in keys}
     except (KeyError, TypeError):
         raise ValueError(f"no pyphi provenance metadata in {path}") from None

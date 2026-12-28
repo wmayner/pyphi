@@ -151,10 +151,10 @@ def test_mice_frame_holds_plain_values(basic_ces):
     )
 
 
-@pytest.mark.usefixtures("parquet")
 def test_mice_frame_writes_to_parquet(basic_ces):
     import io
 
+    pytest.importorskip("pyarrow")
     mice = next(iter(basic_ces.distinctions)).cause
     mice.to_pandas().to_parquet(io.BytesIO())
 

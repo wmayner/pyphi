@@ -275,7 +275,6 @@ def test_result_to_pandas_copies_trajectory(completed_optimization):
     assert result.to_pandas() is not result.trajectory
 
 
-@pytest.mark.usefixtures("parquet")
 def test_result_round_trip(completed_optimization, tmp_path):
     result = completed_optimization
     path = tmp_path / "run_seed5.json"
@@ -541,7 +540,6 @@ def test_numpy_typed_arguments_produce_plain_settings(typed_and_plain_results):
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-@pytest.mark.usefixtures("parquet")
 def test_a_result_from_numpy_typed_arguments_saves(
     typed_and_plain_results, tmp_path, suffix
 ):
@@ -625,7 +623,6 @@ def test_no_reachable_candidate_results_compare_equal():
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-@pytest.mark.usefixtures("parquet")
 def test_a_result_with_no_reachable_candidate_equals_its_reloaded_copy(tmp_path, suffix):
     result = _unreachable_run()
     path = tmp_path / f"result{suffix}"
