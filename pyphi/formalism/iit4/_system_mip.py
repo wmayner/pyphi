@@ -953,13 +953,25 @@ def find_minimum_partition(
             unit_labels=system.unit_labels,
         )
 
-    # Compare in ascending global unit order. Outside the subsystem all
-    # matrices contain the same zeros, so we can omit those positions.
+    # Compare in ascending global unit order for runner-up ties, and in the
+    # system's canonical frame when PARTITION_LEX breaks ties among winning cuts.
     order = np.argsort(units)
     sources = (np.uint32(1) << order.astype(np.uint32))[:, None]
 
     def lex_key(row: int) -> bytes:
         return ((sources & severed[int(row), order]) != 0).tobytes()
+
+    def canonical_lex_keys(rows_idx: NDArray[np.intp]) -> list[Any]:
+        from pyphi.automorphism import canonical_partition_key_fn
+
+        key_fn = canonical_partition_key_fn(
+            system,
+            state_pair=(
+                specified_states.get(Direction.CAUSE),
+                specified_states.get(Direction.EFFECT),
+            ),
+        )
+        return [key_fn(partition(int(row))) for row in rows_idx]
 
     keys = {
         "NORMALIZED_PHI": lambda rows: normalized[rows],
@@ -967,7 +979,7 @@ def find_minimum_partition(
         "SIGNED_NORMALIZED_PHI": lambda rows: signed_normalized[rows],
         "PHI": lambda rows: phi[rows],
         "NEGATIVE_PHI": lambda rows: -phi[rows],
-        "PARTITION_LEX": lambda rows: [lex_key(row) for row in rows],
+        "PARTITION_LEX": canonical_lex_keys,
     }
     strategy = config.formalism.iit.sia_tie_resolution
 

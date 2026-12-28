@@ -235,7 +235,7 @@ def _build_stride_summary(
         selectable = [(idx, c) for idx, c in indexed if id(c) in kept_objs]
 
     if indexed and config.formalism.iit.version != "IIT_3_0":
-        # Retain all competitors whose normalized scores may overlap
+        # Retain all competitors whose normalized or primary scores may overlap
         # the minimum, including an apparent tie lost to rounding.
         # numerics: exact — screen for replay, preserving all possible winners.
         floor = min(float(c.normalized_phi) for _, c in indexed)
@@ -248,6 +248,19 @@ def _build_stride_summary(
             # numerics: exact — retain all candidates in the padded interval.
             if i not in seen and c.normalized_phi <= ceiling
         )
+        if primary != "NONE":
+            pkey = resolve_ties.phi_object_tie_resolution_strategies[primary]
+            pvals = [pkey(c) for _, c in indexed]
+            pmin = min(pvals)
+            if isinstance(pmin, Real):
+                pfloor = float(pmin)
+                pceil = pfloor + scores.GUARD * max(1.0, abs(pfloor))
+                seen = {idx for idx, _ in selectable}
+                selectable.extend(
+                    (i, c)
+                    for (i, c), pv in zip(indexed, pvals, strict=True)
+                    if i not in seen and isinstance(pv, Real) and float(pv) <= pceil
+                )
 
     tie_ids = {id(tie) for tie in ties}
     extra_candidates = tuple(

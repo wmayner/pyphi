@@ -1,0 +1,1 @@
+Added `docs/theory/ties.md` and rewrote `docs/howto/tie-breaking.md` to cover all IIT 4.0 tie types, reporting guidance, storage-noise partition tie handling, extrinsic mirror-image ties, failed exclusion cliques, and diagnostic Φ at φₛ = 0.

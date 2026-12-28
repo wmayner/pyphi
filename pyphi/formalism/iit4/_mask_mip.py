@@ -513,9 +513,10 @@ def batches(
             if replay is None
             else replay.laws[0].binary_counts
         )
-        terms = _product_bounds.centered_costs(counts)
-        if terms is None:
+        centered = _product_bounds._centered_costs_and_tie_width(counts)  # pyright: ignore[reportPrivateUsage]
+        if centered is None:
             raise
+        terms, tie_width = centered
         if not np.any(terms):
             # Every normalized loss ties. The complete cut uniquely
             # maximizes raw φ. One other legal cut proves a zero margin.
@@ -525,9 +526,11 @@ def batches(
             trials = _trials(terms, weights, direction)
             costs = np.sum(terms[np.arange(values.n_targets), trials], axis=1)
             ratios = costs / weights[trials].sum(axis=1)
+            first = float(ratios.min())
             second = float(np.partition(ratios, 1)[1])
-            # Scaled terms are at most 17 and the sum has at most 16
-            # terms. Final comparison uses the original rational ratios.
-            found = _collect(terms - second * weights, cause, 1e-10)
+            # Cover both the second trial score and the full relative tie
+            # band above the best trial score in rescaled units.
+            limit = max(second, first + 1.5 * tie_width)
+            found = _collect(terms - limit * weights, cause, 1e-10)
     if len(found) >= 2:
         yield _locate(found, direction, values.n_sources, False)

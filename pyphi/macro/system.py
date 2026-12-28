@@ -238,6 +238,11 @@ class MacroSystem(System):
         """The same as :attr:`cause_marginal`, because no unit is external."""
         return self.cause_marginal
 
+    @cached_property
+    def _effective_cm(self) -> Any:
+        """Macro systems infer ``cm`` from both cause and effect marginals."""
+        return self.cm
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, MacroSystem):
             # A plain System over the macro substrate is a different analysis

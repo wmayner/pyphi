@@ -3419,21 +3419,32 @@ They do not depend on the system's state or transition probabilities.
 """
 
 
-def _purview_fingerprint(cs: Any) -> bytes:
-    """Return a hash of a system's connectivity and units."""
-    fp = getattr(cs, "_purview_fingerprint", None)
-    if fp is not None:
-        return fp
+def _effective_cm(cs: Any) -> Any:
+    """Return the connections of a system that its transition probabilities need."""
+    cm = getattr(cs, "_effective_cm", None)
+    return cs.cm if cm is None else cm
+
+
+def _cm_fingerprint_bytes(cs: Any, cm: Any) -> bytes:
+    """Return a hash of the connections ``cm`` and the units of a system."""
     import hashlib
 
-    cm = np.asarray(cs.cm)
+    arr = np.asarray(cm)
     h = hashlib.blake2b(digest_size=24)
-    h.update(str(cm.shape[0]).encode())
+    h.update(str(arr.shape[0]).encode())
     h.update(b"|")
     h.update(np.asarray(cs.unit_indices, dtype=np.int64).tobytes())
     h.update(b"|")
-    h.update((cm != 0).tobytes())
+    h.update((arr != 0).tobytes())
     return h.digest()
+
+
+def _purview_fingerprint(cs: Any) -> bytes:
+    """Identify the effective connectivity and units of a system."""
+    fp = getattr(cs, "_purview_fingerprint", None)
+    if fp is not None:
+        return fp
+    return _cm_fingerprint_bytes(cs, _effective_cm(cs))
 
 
 def reachable_units(
@@ -3530,6 +3541,10 @@ def potential_purviews(
     # attached to a null MICE (``pyphi.formalism.queries._null_mice_reason``)
     # depends on this. Purviews that the transition probabilities rule out
     # are left out later, by ``pyphi.formalism.iit4._dependence``.
+    # Explicit transition purview indices (actual causation) keep declared
+    # connectivity; system purview searches use effective TPM connectivity so
+    # unused declared edges cannot introduce constant-unit purview ties.
+    cm = cs.cm if purview_indices is not None else _effective_cm(cs)
     if purview_indices is not None:
         purview_indices = tuple(
             sorted(set(cs.unit_indices).intersection(purview_indices))
@@ -3543,12 +3558,11 @@ def potential_purviews(
         if not candidates or not mechanism:
             return ()
         _validate.direction(direction)
-        return tuple(irreducible_purviews(cs.cm, direction, mechanism, candidates))
+        return tuple(irreducible_purviews(cm, direction, mechanism, candidates))
 
     def compute() -> tuple[tuple[int, ...], ...]:
         if not mechanism or (max_order is not None and max_order <= 0):
             return ()
-        cm = cs.cm
         units = (
             tuple(sorted(cs.unit_indices))
             if purview_indices is None
@@ -3573,7 +3587,11 @@ def potential_purviews(
             )
         )
 
-    fingerprint = _purview_fingerprint(cs)
+    fingerprint = (
+        _purview_fingerprint(cs)
+        if purview_indices is None
+        else _cm_fingerprint_bytes(cs, cs.cm)
+    )
     _PURVIEW_CACHE.observe(cs, fingerprint)
     return _PURVIEW_CACHE.get_or_compute(
         fingerprint,

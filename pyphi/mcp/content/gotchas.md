@@ -55,14 +55,23 @@ and `sia.state_tie` for the separate system-state appeal. Failure to
 certify a maximum raises `UnresolvedCompositionError` by default. An
 explicitly requested greedy result is uncertified and cannot decide
 system-state or exclusion comparisons. If overlapping candidate systems tie at the top of an exclusion round in φₛ
-and then Φ, none of those tied systems qualifies as a complex. If tied
-specified cause–effect states of a single system still tie in Φ, the system
-does not qualify as a complex unless their tied cause–effect structures are
-identical from the intrinsic perspective (Albantakis et al. 2023, S1 Text). PyPhi's tie-resolution
-settings pick one reading so that the computation can proceed. If a small
-example gives a surprising or unstable result, suspect a tie. In realistic
-systems with graded connection strengths and some indeterminism, ties are less
-likely.
+and then Φ, none of those tied systems qualifies as a complex (even if they
+are mirror images), and `substrate.complexes(state).ties` records those
+dropped cliques even when no complexes remain. If tied specified cause–effect
+states of a single system still tie in Φ at φₛ > 0, the system does not
+qualify as a complex (φₛ = 0 with reason `NONUNIQUE_SYSTEM_STATE` and
+`sia.pre_specificity_phi` preserving the tied value) unless their cause–effect
+structures are identical from the intrinsic perspective — up to unit
+relabeling and consistent per-unit state relabelings (`state_tie.status == "extrinsic"`).
+When φₛ = 0 and specified states tie (`state_tie.status == "inapplicable"`),
+Composition does not adjudicate: the reported Φ is diagnostic and conditional
+on the canonical representative state. For nonzero IIT 4.0 partition scores,
+PyPhi treats cuts within a fixed storage-noise tie band as tied (independent
+of `precision`) while keeping exact zero separate from every nonzero loss,
+and breaks remaining `PARTITION_LEX` ties in the system's canonical frame
+independently of unit numbering. If a small example gives a surprising or
+unstable result, suspect a tie. In realistic systems with graded connection
+strengths and some indeterminism, ties are less likely.
 
 ## 5. Results from earlier versions of IIT are not comparable
 
@@ -85,14 +94,15 @@ for multi-valued units.
 ## 7. The connectivity matrix must include every real connection
 
 The connectivity matrix is an optimization: absent connections let PyPhi rule
-out influence and skip work. A matrix with extra connections is harmless. A
-matrix that omits a real connection is an error: by default PyPhi checks the
-matrix against the TPM and raises a `ValueError` naming the missing
+out influence and skip work. A matrix with extra connections is harmless.
+Purview eligibility uses effective connectivity from the TPM, so unused
+declared connections cannot add spurious purviews or change Φ even when
+φₛ = 0. A matrix that omits a real connection is an error: by default PyPhi
+checks the matrix against the TPM and raises a `ValueError` naming the missing
 connections. If that check is turned off (`validate_connectivity=False`), the
 omitted dependency is silently marginalized out and φ is wrong. When unsure of
 the wiring, omit the matrix; PyPhi then assumes full connectivity, which is
-always correct and only slower. One exception: when φₛ = 0, Φ can differ,
-because a purview that the matrix rules out can tie and be reported.
+always correct and only slower.
 
 ## 8. The TPM must be interventional
 

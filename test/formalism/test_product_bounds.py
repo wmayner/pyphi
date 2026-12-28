@@ -213,6 +213,27 @@ def test_centering_requires_positive_losses_and_preserves_exact_rate_ties():
         assert pb.centered_costs(counts) is None
 
 
+def test_centered_costs_certifies_decimal_jitter_within_relative_tolerance():
+    """Sub-REL_TIE_TOL binary64 jitter still certifies as uniform-rate tied."""
+    rng = np.random.default_rng(2026)
+    s, t = 6, 4
+    jitter = 1.0 + rng.uniform(-2e-16, 2e-16, (t, 1 << s))
+    f_tied = _factors_from_off(_equal_rate_off(s, t, rate=0.7) * jitter)
+    values_tied = _kernels.MechanismFactors(
+        f_tied, math.prod(f_tied[:, -1].tolist()), 0.5, None
+    )
+    assert not np.any(pb.centered_costs(pb.factor_counts(values_tied)))
+
+    # A 1e-13 perturbation exceeds REL_TIE_TOL and must not collapse to zero.
+    f_sep = _factors_from_off(_equal_rate_off(s, t, rate=0.7))
+    f_sep[0, 1] *= 1.0 + 1e-13
+    values_sep = _kernels.MechanismFactors(
+        f_sep, math.prod(f_sep[:, -1].tolist()), 0.5, None
+    )
+    centered = pb.centered_costs(pb.factor_counts(values_sep))
+    assert centered is not None and np.any(centered)
+
+
 def test_below_cutoff_pruning_for_equal_rates(monkeypatch):
     s, t = 11, 4
     f = _factors_from_off(_equal_rate_off(s, t))

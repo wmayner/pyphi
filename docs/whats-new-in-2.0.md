@@ -239,7 +239,10 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 - **Minimum partitions.** For a fixed state in either IIT 4.0 preset, a
   single cut with zero clamped loss establishes reducibility. A positive
   minimum counts however small it is. The exact search refines close
-  comparisons from the underlying probabilities. A full sweep can select
+  comparisons from the underlying probabilities, keeping exact zero
+  separate from every nonzero loss and treating nonzero scores within a
+  fixed storage-noise band ($\max(10^{-14}\lvert m\rvert, \min(5\times 10^{-16}\,s, 10^{-6}\lvert m\rvert))$)
+  as tied so binary64 decimal rounding does not break symmetry. A full sweep can select
   a different zero cut and report a different signed value.
 - **Ambiguous structures.** More than one set of cause and effect purviews
   can maximize Φ. Inspect `ces.reading_status` and

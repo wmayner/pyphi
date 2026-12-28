@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
+from typing import Self
 
 from pyphi import numerics
 from pyphi.display import Description
@@ -12,11 +14,14 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
+from pyphi.display.tables import capped_table
+from pyphi.provenance import _recorded_formalism
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
 
 from . import cmp
 from .pandas import ToPandasMixin
+from .pandas import records_to_frame
 
 
 class ExcludedCandidate(Displayable, ToPandasMixin):
@@ -324,4 +329,160 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
                 f"{cls}({self.unit_indices}, {phi_label}={format_value(self.phi)},"
                 f" is_maximal={self.is_maximal})"
             ),
+        )
+
+
+def _format_clique_units(clique: tuple[ExcludedCandidate, ...]) -> str:
+    return ", ".join(
+        "{" + ",".join(map(str, cand.unit_indices)) + "}" for cand in clique
+    )
+
+
+def _format_clique_phi(clique: tuple[ExcludedCandidate, ...]) -> str:
+    phis = [cand.phi for cand in clique if cand.phi is not None]
+    if not phis:
+        return "—"
+    return format_value(phis[0])
+
+
+class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
+    """The non-overlapping complexes of a substrate, together with any
+    overlapping tie cliques that failed exclusion.
+
+    Subclasses :class:`tuple` of :class:`Complex` objects in descending-φₛ
+    order, so indexing, unpacking, iteration, length, truthiness, and
+    equality with plain tuples work unchanged. When overlapping candidates
+    tie at φₛ and still tie at Φ (or under IIT 3.0, tie at Φ in a
+    multi-candidate clique), none of them qualifies as a complex;
+    :attr:`ties` records those dropped cliques even when the accepted
+    complexes are empty.
+
+    Attributes
+    ----------
+    ties : tuple[tuple[ExcludedCandidate, ...], ...]
+        Cliques of overlapping candidates that failed the exclusion
+        postulate, in exclusion-round order. Each clique is a tuple of
+        :class:`ExcludedCandidate` records ordered by ``unit_indices``.
+    """
+
+    ties: tuple[tuple[ExcludedCandidate, ...], ...]
+
+    def __new__(
+        cls,
+        complexes: Iterable[Complex] = (),
+        *,
+        ties: Iterable[Iterable[ExcludedCandidate]] = (),
+    ) -> Self:
+        instance = super().__new__(cls, complexes)
+        instance.ties = tuple(
+            tuple(sorted(clique, key=lambda c: c.unit_indices)) for clique in ties
+        )
+        return instance
+
+    def __getnewargs_ex__(
+        self,
+    ) -> tuple[
+        tuple[tuple[Complex, ...]],
+        dict[str, tuple[tuple[ExcludedCandidate, ...], ...]],
+    ]:
+        return (tuple(self),), {"ties": self.ties}
+
+    @property
+    def maximal_complex(self) -> Complex | None:
+        """The φₛ-maximal complex, or ``None`` when no complex exists."""
+        return self[0] if self else None
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Complexes):
+            return tuple.__eq__(self, other) and self.ties == other.ties
+        if type(other) is tuple:
+            return tuple.__eq__(self, other)
+        return NotImplemented
+
+    def __ne__(self, other: object) -> bool:
+        eq = self.__eq__(other)
+        return NotImplemented if eq is NotImplemented else not eq
+
+    def __hash__(self) -> int:
+        return tuple.__hash__(self)
+
+    def _to_pandas(self):
+        rows = [complex_._pandas_record() for complex_ in self]
+        columns = (
+            None
+            if rows
+            else [
+                "unit_indices",
+                "phi",
+                "is_maximal",
+                "exclusion_margin",
+                "effectively_tied",
+            ]
+        )
+        return records_to_frame(rows, columns=columns)
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        from pyphi.conf.formalism import IITConfig
+
+        cls = type(self).__name__
+        noun = "complex" if len(self) == 1 else "complexes"
+        compact = f"{cls}({len(self)} {noun}"
+        if self.ties:
+            tie_noun = "tied clique" if len(self.ties) == 1 else "tied cliques"
+            compact += f", {len(self.ties)} {tie_noun}"
+        compact += ")"
+
+        rows: list[Row] = [
+            Row("Complexes", len(self)),
+            Row("Tied cliques", len(self.ties)),
+        ]
+        phi_label = "φ_s"
+        if self:
+            phi_label = system_phi_label(
+                getattr(self[0].sia, "config", None), self[0].sia
+            )
+            formalism = _recorded_formalism(self[0].sia)
+            if formalism != IITConfig.version:
+                rows.append(Row("Formalism", formalism))
+
+        sections = [Section(rows=tuple(rows))]
+        if self:
+            sections.append(
+                Section(
+                    label="Complexes",
+                    body=(
+                        capped_table(
+                            (phi_label, "Units", "Excluded"),
+                            self,
+                            lambda c: (
+                                format_value(c.phi),
+                                str(c.unit_indices),
+                                str(len(c.excluded)),
+                            ),
+                            total=len(self),
+                        ),
+                    ),
+                )
+            )
+        if self.ties:
+            sections.append(
+                Section(
+                    label="Tied cliques (failed exclusion)",
+                    body=(
+                        capped_table(
+                            (phi_label, "Candidates"),
+                            self.ties,
+                            lambda clique: (
+                                _format_clique_phi(clique),
+                                _format_clique_units(clique),
+                            ),
+                            total=len(self.ties),
+                        ),
+                    ),
+                )
+            )
+        return Description(
+            title=cls,
+            sections=tuple(sections),
+            compact=compact,
         )

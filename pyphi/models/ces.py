@@ -487,6 +487,19 @@ class CauseEffectStructure(
                     "Mechanism readings", f"{self.reading_status} (representative shown)"
                 )
             )
+        state_tie = getattr(self.sia, "state_tie", None)
+        if (
+            not isinstance(self.relations, NullRelations)
+            and state_tie is not None
+            and state_tie.status == "inapplicable"
+        ):
+            n_tied = len(state_tie.alternatives)
+            summary_rows.append(
+                Row(
+                    "System state",
+                    f"tied at φ_s = 0 ({n_tied} states; diagnostic Φ)",
+                )
+            )
         if self.distinctions.resolution_method == "greedy":
             summary_rows.append(Row("Reading selection", "Greedy (Φ may be suboptimal)"))
         elif self.distinctions.resolution_method == "exact":
@@ -861,6 +874,23 @@ class CauseEffectStructure(
                 )
             )
             findings.append(Finding("big_phi", big_phi_label, self.big_phi))
+            state_tie = getattr(self.sia, "state_tie", None)
+            if state_tie is not None and state_tie.status == "inapplicable":
+                n_tied = len(state_tie.alternatives)
+                findings.append(
+                    Finding(
+                        "diagnostic_big_phi",
+                        "Diagnostic Φ",
+                        (
+                            "conditional on canonical tie-break among "
+                            f"{n_tied} tied states at φ_s = 0"
+                        ),
+                        detail=(
+                            ("n_tied_states", n_tied),
+                            ("state_tie_status", state_tie.status),
+                        ),
+                    )
+                )
         if self.distinctions.resolution_method == "greedy":
             findings.append(
                 Finding(

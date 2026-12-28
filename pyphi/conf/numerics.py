@@ -29,8 +29,9 @@ class NumericsConfig:
     which candidates tie. A lower value treats larger differences as ties, which
     helps when rounding in a TPM hides a tie that should be exact. When an exact
     IIT 4.0 search compares the partitions of a given state, it decides close
-    cases from the probabilities themselves, whatever this value is. See
-    :func:`pyphi.numerics.eq`."""
+    cases from the probabilities themselves, whatever this value is: two
+    partitions tie if their values differ by no more than the rounding of the
+    stored probabilities can explain. See :func:`pyphi.numerics.eq`."""
 
     __repr__ = yaml_repr
 

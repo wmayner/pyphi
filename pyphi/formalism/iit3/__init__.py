@@ -490,9 +490,17 @@ def _sia_map_reduce(
     kwargs.pop("ordered", None)
     null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
     total = len(cuts) if isinstance(cuts, Sequence) else None
+    strategy = config.formalism.iit.sia_tie_resolution
+    strategy_names = (strategy,) if isinstance(strategy, str) else tuple(strategy)
+    lex_key = None
+    if "PARTITION_LEX" in strategy_names:
+        from pyphi.automorphism import canonical_partition_key_fn
+
+        lex_key = canonical_partition_key_fn(system)
     fold = iit3_system_partition_fold(
-        strategy=config.formalism.iit.sia_tie_resolution,
+        strategy=strategy,
         default=null,
+        lex_key=lex_key,
     )
     selection = map_fold(
         evaluate_partition,

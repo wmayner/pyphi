@@ -629,10 +629,26 @@ def test_mice_scores_identical_driver_states_once(monkeypatch, stop):
         warnings.catch_warnings(),
     ):
         warnings.simplefilter("error", MechanismFallbackWarning)
-        sub, now = _driver_substrate(11, 4)
-        estimate_analysis(sub, now, compute="ces")
+        # Gate cross-connections on a deterministic background copy unit 11
+        # (state 1): the substrate TPM genuinely connects 0..10 -> 0..3, while
+        # causal marginalization given background state 0 places weight 1 on
+        # u11=0 and yields the exact 4-driver + 7-unlinked system on subset 0..10.
+        n = 12
+        now = (0,) * n
+        states = np.arange(1 << n)
+        table = np.full((1 << n, n), 0.5)
+        x = (states[:, None] >> np.arange(4)[None, :]) & 1
+        table[:, :4] = np.where(x, 0.625, 0.125)
+        bg = (states >> 11) & 1
+        table[:, 11] = bg.astype(float)
+        parity = np.zeros(1 << n, dtype=np.int64)
+        for bit in range(11):
+            parity ^= (states >> bit) & 1
+        table[:, :4] += np.where((bg == 1) & (parity == 1), 0.0625, 0.0)[:, None]
+        sub = Substrate(table)
+        estimate_analysis(sub, now, subset=tuple(range(11)), compute="ces")
         m, z = tuple(range(4)), tuple(range(11))
-        system = System(sub, now)
+        system = System(sub, now, subset=tuple(range(11)))
         result = system.find_mice(Direction.CAUSE, m, purviews=[z])
         assert searches == 1
         assert len(result.state_ties) == 128

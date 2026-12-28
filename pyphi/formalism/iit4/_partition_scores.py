@@ -45,6 +45,20 @@ from pyphi.direction import Direction
 # by the cut weight can affect both ends of a comparison. This window only
 # adds comparisons. It never declares two values equal.
 GUARD = 1e-13
+# Fixed partition tie tolerances for nonzero IIT 4.0 partition scores.
+# Absorbs IEEE-754 binary64 decimal representation differences in both
+# strong connections (relative to the score) and weak connections (where
+# probability storage noise shifts log2(p/q) additively by ~eps_mach/ln2,
+# scaling with selectivity, capped at WEAK_REL_CAP of |min| so tiny
+# genuinely distinct losses like 1e-13 couplings stay separated), while
+# staying well inside GUARD and keeping exact zero strictly separated from
+# every positive or negative loss.
+REL_TIE_TOL = 1e-14
+_REL_TIE_FRAC = Fraction(1, 10**14)
+LOG_TIE_TOL = 5e-16
+_LOG_TIE_FRAC = Fraction(5, 10**16)
+WEAK_REL_CAP = 1e-6
+_WEAK_REL_CAP_FRAC = Fraction(1, 10**6)
 _DIGITS = (40, 100, 250, 625, 1600)
 _AVERAGE = slice(None)
 _MAX_SHARED_MEANS = 512
@@ -52,6 +66,24 @@ _MAX_SHARED_MEANS = 512
 # When p/q is within sqrt(machine epsilon) of one, rounding p and q
 # first can lose half the significand of the reported log ratio.
 REPORT_GUARD = math.sqrt(math.ulp(1.0))
+
+
+def float_ties_minimum(
+    value: float, minimum: float, *, selectivity: float = 0.0
+) -> bool:
+    """Whether ``value`` ties exact ``minimum`` under partition tolerances.
+
+    Exact zero never ties any nonzero value, and opposite signs never tie.
+    """
+    if value == minimum:
+        return True
+    if minimum == 0.0 or value == 0.0 or (minimum < 0.0) != (value < 0.0):
+        return False
+    if not (math.isfinite(value) and math.isfinite(minimum)):
+        return False
+    abm = abs(minimum)
+    tol = max(REL_TIE_TOL * abm, min(LOG_TIE_TOL * selectivity, WEAK_REL_CAP * abm))
+    return value - minimum <= tol
 
 
 def _canonical_dyadic(num: int, shift: int) -> tuple[int, int]:
@@ -315,6 +347,73 @@ class Loss:
         ):
             return False
         return self.ratio**relative.numerator == other.ratio**relative.denominator
+
+    def _scaled_ceiling(self, frac: Fraction) -> Loss:
+        if not self.selectivity or self.ratio == 1:
+            return ZERO
+        scale = 1 + frac if self.ratio.numerator > self.ratio.denominator else 1 - frac
+        return Loss(self.ratio, self.selectivity * scale, self.base)
+
+    def tie_ceiling(self) -> Loss:
+        """Upper bound of the relative tie band above this minimum score."""
+        return self._scaled_ceiling(_REL_TIE_FRAC)
+
+    def _within_log_floor(self, minimum: Loss, floor: Fraction) -> bool:
+        """Whether ``self - minimum <= floor`` using enclosed logarithms."""
+        for digits in _DIGITS:
+            lo1, hi1 = self.bounds(digits)
+            lo0, hi0 = minimum.bounds(digits)
+            if hi1 - lo0 <= floor:
+                return True
+            if lo1 - hi0 > floor:
+                return False
+        # Indistinguishable from the exact boundary to 1,600 decimal digits.
+        return True
+
+    def ties_minimum(
+        self,
+        minimum: Loss,
+        *,
+        ceiling: Loss | None = None,
+        selectivity_floor: Fraction | None = None,
+    ) -> bool:
+        """Whether this score ties exact ``minimum`` under partition tolerances.
+
+        Two nonzero same-sign scores tie when ``self - minimum`` lies within
+        ``max(REL_TIE_TOL * |min|, min(LOG_TIE_TOL * s, WEAK_REL_CAP * |min|))``.
+        Exact zero never ties a nonzero score, and opposite signs never tie.
+        """
+        if self is minimum:
+            return True
+        a, b = self.ratio.numerator, self.ratio.denominator
+        c, d = minimum.ratio.numerator, minimum.ratio.denominator
+        self_zero = not self.selectivity or a == b
+        min_zero = not minimum.selectivity or c == d
+        if min_zero or self_zero or (a < b) != (c < d):
+            return min_zero and self_zero
+        if self.compare(minimum) <= 0:
+            return True
+        sel = minimum.selectivity if selectivity_floor is None else selectivity_floor
+        # Fast float screen well away from the tie boundary.
+        bv = minimum.value()
+        cv = self.value()
+        abv = abs(bv)
+        tol_f = max(REL_TIE_TOL * abv, min(LOG_TIE_TOL * float(sel), WEAK_REL_CAP * abv))
+        if (
+            1e-290 <= tol_f <= 1e290
+            and 1e-290 <= abv <= 1e290
+            and 1e-290 <= abs(cv) <= 1e290
+        ):
+            diff = cv - bv
+            if diff <= 0.25 * tol_f:
+                return True
+            if diff >= 1.75 * tol_f:
+                return False
+        bound = minimum.tie_ceiling() if ceiling is None else ceiling
+        return self.compare(bound) <= 0 or (
+            self.compare(minimum._scaled_ceiling(_WEAK_REL_CAP_FRAC)) <= 0
+            and self._within_log_floor(minimum, _LOG_TIE_FRAC * sel)
+        )
 
 
 ZERO = Loss(Fraction(1), Fraction(1))
@@ -895,21 +994,29 @@ class Replay:
         Zero if another analysis ties with the winner, and ``None`` if there is no
         other.
         """
-        from . import _kernels
-
-        return _kernels.partition_margin(
-            0.0,
-            (
-                self.gap(
-                    winner,
-                    other,
-                    "NORMALIZED_PHI",
-                    float(winner.normalized_phi),
-                    float(other.normalized_phi),
-                )
-                for other in others
-            ),
-        )
+        w = float(winner.normalized_phi)
+        # numerics: exact — Replay guard screen, not a tolerant selection.
+        guard = GUARD * max(1.0, abs(w))
+        winner_loss: Loss | None = None
+        winner_ceiling: Loss | None = None
+        nearest: float | None = None
+        for other in others:
+            o = float(other.normalized_phi)
+            if o <= w + guard:  # numerics: exact — Replay guard screen.
+                if winner_loss is None:
+                    winner_loss = self(winner.partition).key("NORMALIZED_PHI")
+                    winner_ceiling = winner_loss.tie_ceiling()
+                other_loss = self(other.partition).key("NORMALIZED_PHI")
+                if other_loss.compare(winner_loss) <= 0 or other_loss.ties_minimum(
+                    winner_loss, ceiling=winner_ceiling
+                ):
+                    return 0.0
+                gap = other_loss.difference(winner_loss)
+            else:
+                gap = o - w
+            if nearest is None or gap < nearest:
+                nearest = gap
+        return nearest
 
 
 @dataclass(slots=True)
@@ -982,8 +1089,9 @@ def refine_minimum(
 ) -> NDArray[np.intp]:
     """Return the rows that attain the minimum, comparing close values exactly.
 
-    ``keys`` holds each row's value under the tie-resolution criterion ``name``.
-    The rows keep their order.
+    ``keys`` holds each row's value under the tie-resolution criterion ``name``. Rows
+    that differ from the minimum by no more than :meth:`Loss.ties_minimum` allows are
+    included. The rows keep their order.
     """
     least = float(keys.min())
     window = max(guard, GUARD) * max(1.0, abs(least))
@@ -992,16 +1100,15 @@ def refine_minimum(
         return rows[possible]
     candidates = rows[possible]
     losses, inverse = _groups(candidates, replay)
-    best = None
-    ties = []
-    for i, loss in enumerate(losses):
-        score = loss.key(name)
-        order = -1 if best is None else score.compare(best)
-        if order < 0:
+    keyed = [loss.key(name) for loss in losses]
+    best = keyed[0]
+    for score in keyed[1:]:
+        if score.compare(best) < 0:
             best = score
-            ties = [i]
-        elif order == 0:
-            ties.append(i)
+    ceiling = best.tie_ceiling()
+    ties = [
+        i for i, score in enumerate(keyed) if score.ties_minimum(best, ceiling=ceiling)
+    ]
     if len(losses) == len(candidates) and not isinstance(replay, GroupedReplay):
         return candidates[ties]
     selected = np.zeros(len(losses), dtype=bool)
@@ -1016,19 +1123,37 @@ def runner_row(
     replay: Callable[[int], Loss],
     lex_key: Callable[[int], bytes],
 ) -> int | None:
-    """Return the row with the least value strictly above the winner's, or ``None``.
+    """Return the row with the least value above the winner's, or ``None``.
 
-    Values close to each other are compared exactly. Rows that tie are ordered by
-    ``lex_key``.
+    Rows that tie with the winner are left out. Values close to each other are compared
+    exactly, and rows that tie are ordered by ``lex_key``.
     """
     value = float(values[winner])
-    guard = GUARD * max(1, abs(value))
+    least = float(values.min())
+    guard = GUARD * max(1.0, abs(value), abs(least))
     eligible = values > value + guard
-    close = np.flatnonzero(np.abs(values - value) <= guard)
+    close = np.flatnonzero(
+        (np.abs(values - value) <= guard)
+        | ((value - least <= guard) & (values <= least + guard))
+    )
     if len(close) > 1:
         selected = replay(winner).key(name)
         losses, inverse = _groups(close, replay)
-        greater = np.array([loss.key(name).compare(selected) > 0 for loss in losses])
+        keyed = [loss.key(name) for loss in losses]
+        min_loss = keyed[0]
+        for score in keyed[1:]:
+            if score.compare(min_loss) < 0:
+                min_loss = score
+        floor_loss = min_loss if selected.ties_minimum(min_loss) else selected
+        ceiling = floor_loss.tie_ceiling()
+        greater = np.array(
+            [
+                score.compare(selected) > 0
+                and not score.ties_minimum(floor_loss, ceiling=ceiling)
+                for score in keyed
+            ],
+            dtype=bool,
+        )
         eligible[close] = greater[inverse]
     rows = np.flatnonzero(eligible)
     if not len(rows):

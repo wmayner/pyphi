@@ -537,6 +537,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         "_compact",
         "_flat",
         "_hash",
+        "_inferred_cm",
         "_lookup",
         "_parents",
         "_state_space",
@@ -550,6 +551,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     _compact: tuple[NDArray[np.float64], ...]
     _flat: NDArray[np.float64]
     _hash: int | None
+    _inferred_cm: NDArray[np.int_] | None
     _lookup: tuple[Any, ...] | None
     _unit_labels: tuple[str, ...] | None
     _parents: tuple[tuple[int, ...], ...]
@@ -619,6 +621,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._lookup = None
         self._hash = None
         self._canonical_hash = None
+        self._inferred_cm = None
 
     def _derive(
         self,
@@ -1510,6 +1513,13 @@ class FactoredTPM(Displayable, ToPandasMixin):
             ``b``'s next state depends on unit ``a``'s current state, as tested by
             :meth:`infer_edge`, and 0 otherwise.
         """
+        return self._effective_cm_array().copy()
+
+    def _effective_cm_array(self) -> NDArray[np.int_]:
+        """Cached read-only connectivity matrix implied by this TPM."""
+        cached = self._inferred_cm
+        if cached is not None:
+            return cached
         n = self.n_units
         cm = np.zeros((n, n), dtype=int)
         for b in range(n):
@@ -1517,6 +1527,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
             for axis, a in enumerate(self._parents[b]):
                 if self._varies_along_axis(table, axis):
                     cm[a, b] = 1
+        cm.setflags(write=False)
+        self._inferred_cm = cm
         return cm
 
     def parents_cm(self) -> NDArray[np.int_]:

@@ -412,7 +412,7 @@ def complexes(
     formalism: Any = None,
     parallel: bool | None = None,
     progress: bool | None = None,
-) -> tuple[Any, ...]:
+) -> Any:
     """Return the complexes of a substrate in a state.
 
     The candidate system with the highest φₛ is a complex. Every candidate that shares
@@ -450,13 +450,16 @@ def complexes(
     If candidates that share units tie for the highest φₛ, the one with the highest Φ
     is the complex, which requires computing their cause-effect structures. If Φ
     also ties, none of them is a complex. IIT 3.0 has no rule for ties, so there none
-    of the tied candidates is a complex.
+    of the tied candidates is a complex. In both cases the ``ties`` attribute of the
+    result lists them, also if there are no complexes.
 
     There are up to 2ⁿ − 1 candidates for n units. Give ``candidates`` to consider
     fewer. The result then depends on which candidates you give.
     """
     from pyphi.conf import presets
     from pyphi.models.complex import Complex
+    from pyphi.models.complex import Complexes
+    from pyphi.models.complex import ExcludedCandidate
     from pyphi.system import System
 
     with presets.use(formalism):
@@ -493,25 +496,38 @@ def complexes(
         del analyses
         explicit.clear()
         if not cascade_candidates:
-            return ()
+            return Complexes()
         cascade = (
             iit3_exclusion_cascade
             if _config_iit_version() == "IIT_3_0"
             else exclusion_cascade
         )
         outcome = cascade(cascade_candidates)
+        ties = tuple(
+            tuple(
+                ExcludedCandidate(
+                    unit_indices=tuple(sorted(cand.footprint)),
+                    phi=cand.phi,
+                )
+                for cand in sorted(clique, key=lambda c: tuple(sorted(c.footprint)))
+            )
+            for clique in outcome.failed_cliques
+        )
         if not outcome.accepted:
-            return ()
+            return Complexes((), ties=ties)
 
         records = exclusion_records(outcome.accepted, cascade_candidates)
-        result = tuple(
-            Complex(
-                sia=cand.sia_provider(),
-                substrate=substrate,
-                is_maximal=(i == 0),
-                excluded=records[tuple(sorted(cand.footprint))],
-            )
-            for i, cand in enumerate(outcome.accepted)
+        result = Complexes(
+            (
+                Complex(
+                    sia=cand.sia_provider(),
+                    substrate=substrate,
+                    is_maximal=(i == 0),
+                    excluded=records[tuple(sorted(cand.footprint))],
+                )
+                for i, cand in enumerate(outcome.accepted)
+            ),
+            ties=ties,
         )
         validate.non_overlapping(result)
         return result

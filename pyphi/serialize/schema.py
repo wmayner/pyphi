@@ -732,6 +732,11 @@ class ComplexSchema(msgspec.Struct, frozen=True, tag="complex", omit_defaults=Tr
     node_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
 
 
+class ComplexesSchema(msgspec.Struct, frozen=True, tag="complexes"):
+    complexes: tuple[ComplexSchema, ...]
+    ties: tuple[tuple[ExcludedCandidateSchema, ...], ...] = ()
+
+
 # --- Macro systems and the grain search ---------------------------------------
 
 
@@ -1241,6 +1246,7 @@ Schema = (
     | DirectedAccountSchema
     | AcSIASchema
     | ComplexSchema
+    | ComplexesSchema
     | MacroSystemSchema
     | EvaluationRecordSchema
     | ComplexesResultSchema

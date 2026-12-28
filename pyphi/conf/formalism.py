@@ -245,10 +245,13 @@ class IITConfig:
     ``("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")``.
     It keeps the partitions with the smallest normalized φ; then, among those
     where φ is 0, the ones with the lowest value before negative values are
-    replaced by 0; then the ones with the largest φ; and then the first in a
-    fixed order. The ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``. The
-    names are those of ``state_tie_resolution``. See
-    :doc:`the guide to ties </howto/tie-breaking>`."""
+    replaced by 0; then the ones with the largest φ; and then the first in an
+    order that does not depend on how the units are numbered. Under IIT 4.0, two
+    values are equal if they differ by no more than the rounding of the stored
+    probabilities can explain, whatever ``precision`` is, and a φ of exactly 0
+    never equals a positive one. The ``iit3`` preset uses
+    ``("PHI", "PARTITION_LEX")``. The names are those of
+    ``state_tie_resolution``. See :doc:`the guide to ties </howto/tie-breaking>`."""
 
     __repr__ = yaml_repr
 
