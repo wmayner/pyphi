@@ -48,7 +48,7 @@ Candidate systems, `_substrate_search.py`
 
 Repertoires, `core/repertoire_algebra.py`
 : They agree with an independent calculation.\
-  `test/core/test_repertoire_reference.py::test_reference_matches_hand_computed_swap`
+  `test/integration/test_iit4_reference.py::test_severed_connections`
 
 Partitions of a system, `formalism/iit4/_partition_scores.py`
 : Stopping early or relabeling the units doesn't change which partitions qualify.\
@@ -72,7 +72,9 @@ Saving, `serialize/`
 
 Before you change a mathematical rule, read the paper in `papers/` and the
 tests in `test/integration/` that reproduce its values. Cite the equation in
-the code.
+the code. `test/reference/iit4.py` computes each equation of IIT 4.0 by plain
+enumeration in exact arithmetic, and `test/integration/test_iit4_reference.py`
+compares PyPhi with it on small networks.
 
 For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
 then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review

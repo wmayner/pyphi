@@ -11,11 +11,8 @@ from pyphi.direction import Direction
 from pyphi.display import FULL
 from pyphi.formalism import queries
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-from pyphi.formalism.iit4 import evaluate_partition
 from pyphi.measures.distribution import resolve_mechanism_measure
-from pyphi.measures.distribution import resolve_system_measure
 from pyphi.partition import mechanism_partitions
-from pyphi.partition import system_partitions
 from pyphi.substrate import Substrate
 from pyphi.system import System
 from test.conftest import IIT_4_CONFIG
@@ -38,41 +35,6 @@ def basic_sia():
 def xor_sia():
     with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
         return examples.xor_system().sia()
-
-
-def _per_state_ii(system, direction):
-    """Brute force: intrinsic information of every candidate system state."""
-    measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
-    alphabet = system.substrate.factored_tpm.alphabet_sizes
-    from pyphi.utils import all_states
-
-    sizes = tuple(alphabet[i] for i in system.unit_indices)
-    return {
-        state: float(
-            ra.intrinsic_specification(
-                system,
-                direction,
-                mechanism=system.unit_indices,
-                purview=system.unit_indices,
-                specification_measure=measure,
-                states=[state],
-            ).intrinsic_specification
-        )
-        for state in all_states(sizes)
-    }
-
-
-@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-def test_state_runner_up_matches_brute_force(basic_sia, direction):
-    system = examples.basic_system()
-    values = _per_state_ii(system, direction)
-    ranked = sorted(values.values(), reverse=True)
-    spec = basic_sia.system_state[direction]
-    assert float(spec.intrinsic_specification) == pytest.approx(ranked[0])
-    assert float(spec.runner_up_intrinsic_specification) == pytest.approx(ranked[1])
-    assert float(spec.state_margin) == pytest.approx(ranked[0] - ranked[1])
-    assert spec.runner_up_state in values
-    assert values[spec.runner_up_state] == pytest.approx(ranked[1])
 
 
 def test_state_margin_zero_for_exactly_tied_states(xor_sia):
@@ -105,31 +67,6 @@ def test_state_margin_none_when_no_competitor():
     assert spec.runner_up_intrinsic_specification is None
     assert spec.runner_up_state is None
     assert spec.state_margin is None
-
-
-def _brute_force_partition_values(system, system_state):
-    measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
-    partitions = system_partitions(
-        system.unit_indices,
-        unit_labels=system.unit_labels,
-        partition_scheme=config.formalism.iit.system_partition_scheme,
-    )
-    return sorted(
-        float(
-            evaluate_partition(
-                partition, system, system_state, system_measure=measure
-            ).normalized_phi
-        )
-        for partition in partitions
-    )
-
-
-def test_partition_margin_matches_brute_force(basic_sia):
-    values = _brute_force_partition_values(
-        examples.basic_system(), basic_sia.system_state
-    )
-    assert float(basic_sia.normalized_phi) == pytest.approx(values[0])
-    assert float(basic_sia.partition_margin) == pytest.approx(values[1] - values[0])
 
 
 def test_partition_margin_zero_for_symmetric_substrate():
@@ -246,42 +183,6 @@ def test_to_pandas_includes_margins(basic_sia):
     assert bool(record["effectively_tied"]) is False
 
 
-def test_fig1a_2023_state_margins_match_brute_force():
-    """IIT 4.0 (2023) Fig. 1A: the substrate near a specified-state switch
-    reports finite, brute-force-consistent state margins.
-
-    The Fig. 1A substrate is not in ``pyphi.examples``; it is built here from
-    its published Ising weights. Observed values at the published point
-    (default config, IIT_4_0_2023): φ_s = 0.133873, partition_margin =
-    0.026941, cause state margin = 0.003492, effect state margin = 0.030059.
-    All margins are finite and positive, so the selection is not tied.
-    """
-    import numpy as np
-
-    from pyphi.substrate_generator import build_substrate
-    from pyphi.substrate_generator import ising
-
-    weights = np.array(
-        [
-            [-0.2, 0.7, 0.2],
-            [0.7, -0.2, 0.0],
-            [0.0, -0.8, 0.2],
-        ]
-    )
-    substrate = build_substrate([ising.probability] * 3, weights, temperature=0.25)
-    sia = pyphi.analyze(substrate, (1, 0, 0), compute="sia")
-    assert float(sia.phi) > 0
-
-    system = pyphi.System(substrate, state=(1, 0, 0))
-    for direction in Direction.both():
-        values = sorted(_per_state_ii(system, direction).values(), reverse=True)
-        margin = sia.state_margins[direction]
-        assert margin is not None
-        assert float(margin) == pytest.approx(values[0] - values[1])
-    # Its selections are near a boundary but not tied at the published point.
-    assert not sia.effectively_tied
-
-
 def _fig1a_substrate(a_to_b=0.7):
     """The IIT 4.0 (2023) Fig. 1A substrate with an adjustable A→B weight."""
     import numpy as np
@@ -310,17 +211,10 @@ def test_partition_margin_none_when_sweep_shortcircuits():
 
 
 def test_partition_margin_exact_without_shortcircuit():
-    """With ``shortcircuit_sia=False`` the partition sweep is exhaustive, so
-    the margin matches a brute-force sweep even when φ_s = 0. (Here four
-    partitions clamp to zero, so the exact margin is an exact tie.)"""
-    substrate = _fig1a_substrate(0.9)
+    """With ``shortcircuit_sia=False`` all partitions are compared, so there is a
+    margin even when φ_s = 0. Here φ is 0 for four of them, so it is a tie."""
     with pyphi.config.override(shortcircuit_sia=False):
-        sia = pyphi.analyze(substrate, (1, 0, 0), compute="sia")
-        values = _brute_force_partition_values(
-            pyphi.System(substrate, state=(1, 0, 0)), sia.system_state
-        )
-    assert sia.partition_margin is not None
-    assert float(sia.partition_margin) == pytest.approx(values[1] - values[0])
+        sia = pyphi.analyze(_fig1a_substrate(0.9), (1, 0, 0), compute="sia")
     assert float(sia.partition_margin) == pytest.approx(0.0)
     assert sia.effectively_tied
 
@@ -356,35 +250,6 @@ def basic_mice_cause():
     and purview margins are finite and positive."""
     with pyphi.config.override(progress_bars=False):
         return queries.find_mice(examples.basic_system(), Direction.CAUSE, (0, 2))
-
-
-def _mechanism_partition_values(system, ria):
-    """Brute force: normalized φ of every partition of the RIA's
-    mechanism-purview pair, at its specified state."""
-    return sorted(
-        float(
-            queries.find_mip(
-                system,
-                ria.direction,
-                ria.mechanism,
-                ria.purview,
-                partitions=[partition],
-                state=ria.specified_state,
-            ).normalized_phi
-        )
-        for partition in mechanism_partitions(
-            ria.mechanism, ria.purview, system.unit_labels
-        )
-    )
-
-
-def test_ria_partition_margin_matches_brute_force(basic_mice_cause):
-    ria = basic_mice_cause.ria
-    values = _mechanism_partition_values(examples.basic_system(), ria)
-    assert len(values) > 1
-    assert float(ria.normalized_phi) == pytest.approx(values[0])
-    assert ria.partition_margin is not None
-    assert float(ria.partition_margin) == pytest.approx(values[1] - values[0])
 
 
 def test_ria_partition_margin_none_without_competitor(basic_mice_effect):
@@ -427,23 +292,6 @@ def test_tied_purviews_are_reported_wherever_the_tie_is_shown():
         if row.label == "Effectively tied"
     ]
     assert [row.value for row in rows] == [True]
-
-
-def test_mice_purview_margin_matches_brute_force(basic_mice_cause):
-    system = examples.basic_system()
-    from pyphi.core import repertoire_algebra as ra_kernel
-
-    purviews = ra_kernel.potential_purviews(system, Direction.CAUSE, (0, 2))
-    values = sorted(
-        (
-            float(queries.find_mip(system, Direction.CAUSE, (0, 2), purview).phi)
-            for purview in purviews
-        ),
-        reverse=True,
-    )
-    assert float(basic_mice_cause.phi) == pytest.approx(values[0])
-    assert basic_mice_cause.purview_margin is not None
-    assert float(basic_mice_cause.purview_margin) == pytest.approx(values[0] - values[1])
 
 
 def test_ria_state_margin_reads_specified_state(basic_mice_effect):

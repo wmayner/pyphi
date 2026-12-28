@@ -1,0 +1,547 @@
+"""Compare PyPhi with an independent implementation of IIT 4.0.
+
+:mod:`test.reference.iit4` follows the equations of the papers one by one, in exact
+arithmetic, and lists all ties. Here every candidate system of small networks is analyzed
+with both: φₛ and everything that it is made of, every mechanism over every purview, the
+distinctions, Φ, and the complexes. The smaller candidates have background units.
+
+The networks are small, but chosen for what goes wrong most easily: ties, probabilities that
+are not floats, units with more than two states, and unequal numbers of states.
+
+If φ is exactly 0, PyPhi can find about 1e-17 instead, because probabilities such as 0.1 are
+rounded when they are stored. Which states, partitions and distinctions have a φ of 0 is
+therefore not compared.
+"""
+
+import random
+from fractions import Fraction
+from functools import cache
+from itertools import product
+from math import exp
+
+import numpy as np
+import pytest
+from hypothesis import given
+from hypothesis import settings
+
+import pyphi
+from pyphi.direction import Direction
+from pyphi.models.explanation import NullResultReason
+from pyphi.models.partitions import EdgeCut
+from test.hypothesis_utils import binary_transition
+from test.hypothesis_utils import example_budget
+from test.reference import iit4
+from test.reference.iit4 import CAUSE
+from test.reference.iit4 import DIRECTIONS
+from test.reference.iit4 import EFFECT
+
+PRESETS = {2023: pyphi.iit4_2023, 2026: pyphi.iit4_2026}
+VERSIONS = pytest.mark.parametrize("version", PRESETS)
+
+
+def approx(value):
+    if isinstance(value, list):
+        value = [float(x) for x in value]
+    return pytest.approx(None if value is None else value, abs=1e-12)
+
+
+# Networks
+
+
+def network(num_states, distribution):
+    """Return the transition probabilities of a substrate as the reference takes them.
+
+    ``distribution(i, u)`` has the probabilities of the states of unit i after the state u, or
+    only that of state 1 for a binary unit.
+    """
+
+    def row(u):
+        probabilities = (distribution(i, u) for i in range(len(u)))
+        return [
+            p if isinstance(p, tuple) else (1 - Fraction(p), Fraction(p))
+            for p in probabilities
+        ]
+
+    return {u: row(u) for u in product(*map(range, num_states))}
+
+
+def gates(num_units, function, noise="1/8"):
+    """Return binary units that compute ``function(u)`` and err with some probability."""
+    e = Fraction(noise)
+    return network([2] * num_units, lambda i, u: e + (1 - 2 * e) * int(function(u)[i]))
+
+
+def random_network(seed, num_states, denominator):
+    """Return a network whose probabilities are multiples of 1 / denominator, and a state."""
+    rng = random.Random(seed)
+
+    def distribution(i, u):
+        cuts = sorted(rng.randint(0, denominator) for _ in range(num_states[i] - 1))
+        ends = zip([0, *cuts], [*cuts, denominator], strict=True)
+        return tuple(Fraction(b - a, denominator) for a, b in ends)
+
+    tpm = network(num_states, distribution)
+    return tpm, rng.choice([u for u in tpm if reachable(tpm, u)])
+
+
+def reachable(tpm, state):
+    return any(
+        all(p[v] for p, v in zip(row, state, strict=True)) for row in tpm.values()
+    )
+
+
+def copy_with_errors(num_states):
+    """Return units that copy their left neighbor, or else are in any other state."""
+
+    def distribution(i, u):
+        copied = min(u[i - 1], num_states[i] - 1)
+        error = Fraction(1, 8) / (num_states[i] - 1)
+        return tuple(
+            Fraction(7, 8) if v == copied else error for v in range(num_states[i])
+        )
+
+    return network(num_states, distribution)
+
+
+NETWORKS = {
+    # The limit on φₛ in the version of 2026 applies here, and φₛ is positive.
+    "copies of each other": (gates(2, lambda u: (u[1], u[0]), "1/5"), (1, 1)),
+    "XOR": (gates(2, lambda u: [u[0] ^ u[1]] * 2), (0, 1)),
+    "NOT": (network([2], lambda _, u: ("9/10", "3/20")[u[0]]), (1,)),
+    # Two causes have the largest intrinsic information. φₛ decides between them in the version
+    # of 2023, and Φ in that of 2026.
+    "tied causes": (
+        network(
+            [2, 2],
+            lambda i, u: "1/8" if u[0] == u[1] else ("9/16", "1")[u[i]],
+        ),
+        (0, 0),
+    ),
+    # Every state leads to this one with probability 1/8. So the system has no cause, and φₛ is
+    # 0, although every partition changes the probability of one of the tied causes.
+    "no cause": (
+        network(
+            [2, 2],
+            lambda i, u: {
+                (0, 0): ("1/2", "1/4"),
+                (1, 0): ("1", "1/8"),
+                (0, 1): ("1/4", "1/2"),
+                (1, 1): ("1/2", "1/4"),
+            }[u][i],
+        ),
+        (1, 1),
+    ),
+    # Here the limit would lead to another partition if it were applied to each of them.
+    "limit and partition": (
+        network(
+            [2, 2],
+            lambda i, u: {
+                (0, 0): ("0", "3/4"),
+                (1, 0): ("1/2", "1/2"),
+                (0, 1): ("3/4", "1/4"),
+                (1, 1): ("0", "3/4"),
+            }[u][i],
+        ),
+        (0, 1),
+    ),
+    "ring": (gates(3, lambda u: (u[2], u[0], u[1]), "1/10"), (0, 0, 1)),
+    # Two overlapping systems have the largest φₛ. Here one of them has the larger Φ,
+    "AND, OR and XOR": (
+        gates(3, lambda u: (u[1] & u[2], u[0] | u[2], u[0] ^ u[1]), "1/10"),
+        (0, 1, 1),
+    ),
+    # and here they tie in Φ too, so neither is a complex.
+    "OR of the others": (gates(3, lambda u: [sum(u) > x for x in u]), (1, 0, 0)),
+    "ring of 2 and 3 states": (copy_with_errors([2, 3]), (1, 1)),
+    "deterministic": random_network(3, [2, 2, 2], 1),
+    "tenths": random_network(1, [2, 2, 2], 10),
+    "2 and 4 states": random_network(5, [2, 4], 16),
+}
+EACH_NETWORK = pytest.mark.parametrize("name", [*NETWORKS])
+MORE_NETWORKS = {
+    "AND and OR": (gates(2, lambda u: (all(u), any(u))), (0, 1)),
+    "majority": (gates(3, lambda u: [sum(u) > 1] * 3), (1, 0, 0)),
+    "parity": (gates(3, lambda u: [sum(u) % 2] * 3), (1, 0, 0)),
+    "separate units": (gates(3, lambda u: u), (0, 1, 0)),
+    "weak connections": (gates(3, lambda u: [sum(u) > 1] * 3, "499/1000"), (1, 0, 0)),
+    "ring of 3 states": (copy_with_errors([3, 3]), (2, 1)),
+}
+MORE_NETWORKS |= {
+    f"{num_states} states, 1/{denominator}, seed {seed}": random_network(
+        seed, num_states, denominator
+    )
+    for num_states, denominator, seed in [
+        *product([(2, 2), (3, 2), (3, 3), (2, 4)], [1, 4, 10, 1000], range(2)),
+        *product([(2, 2, 2)], [1, 4, 10, 1000], range(3)),
+        *product([(2, 3, 2)], [1, 10, 16], [0]),
+    ]
+}
+NETWORKS |= MORE_NETWORKS
+NETWORKS["2, 3 and 4 states"] = random_network(0, [2, 3, 4], 16)  # for repertoires only
+
+
+@cache
+def reference(name, units):
+    return iit4.System(*NETWORKS[name], units)
+
+
+def substrate(tpm, cm=None):
+    """Return the network as a PyPhi substrate."""
+    num_states = [len(p) for p in next(iter(tpm.values()))]
+    tables = [np.empty((*num_states, k)) for k in num_states]
+    for u, row in tpm.items():
+        for table, p in zip(tables, row, strict=True):
+            table[u] = [float(x) for x in p]
+    state_space = tuple(tuple(range(k)) for k in num_states)
+    return pyphi.Substrate(marginals=tables, state_space=state_space, cm=cm)
+
+
+def systems(name, version=2023):
+    """Yield each candidate system twice: as PyPhi has it, and as the reference does.
+
+    The preset of the version is in effect until the last one is done.
+    """
+    tpm, state = NETWORKS[name]
+    with pyphi.config.override(**PRESETS[version]):
+        for units in iit4.subsets(range(len(state))):
+            yield (
+                pyphi.System(substrate(tpm), state, subset=units),
+                reference(name, units),
+            )
+
+
+def state_of(specification):
+    """Return the state that PyPhi reports as a set of (unit, state) pairs."""
+    return frozenset(zip(specification.purview, specification.state, strict=True))
+
+
+def states_of(sia):
+    return tuple(state_of(sia.system_state[Direction[d]]) for d in DIRECTIONS)
+
+
+def margin(values):
+    """Return the distance between the two largest values, if there are two."""
+    values = sorted(values)
+    return values[-1] - values[-2] if len(values) > 1 else None
+
+
+# The reference itself
+
+
+def test_reference_reproduces_printed_values():
+    """Albantakis et al. (2023), Figs. 1 and 2, with the units of Eq. (60) and k = 4."""
+    weights = [[-0.2, 0.7, 0.2], [0.7, -0.2, 0], [0, -0.8, 0.2]]  # from A, B and C
+
+    def probability(i, u):
+        total = sum(w[i] * (1 if x else -1) for w, x in zip(weights, u, strict=True))
+        # As a decimal number, it is exactly 1 minus the probability for the opposite input.
+        return str(round(1 / (1 + exp(-4 * total)), 9))
+
+    tpm, state = network([2, 2, 2], probability), (0, 1, 1)
+    system = {units: iit4.System(tpm, state, units) for units in iit4.subsets(range(3))}
+    printed = {(0,): 0.04, (2,): 0.21, (0, 1): 0.17, (0, 1, 2): 0.13}
+    assert {x: round(float(system[x].phi_s()), 2) for x in printed} == printed
+    assert iit4.complexes(tpm, state) == [(0, 1), (2,)]
+    ((cause, effect),) = system[0, 1].solutions()
+    assert cause == effect == {(0, 1), (1, 0)}
+    distinctions = system[0, 1].distinctions(cause, effect).items()
+    phi_d = {units: round(float(d.phi), 2) for units, (d,) in distinctions}
+    assert phi_d == {(0,): 0.33, (1,): 0.32, (0, 1): 0.07}
+
+
+# Mechanisms
+
+
+def compare_repertoire(system, expected, direction, m, purview, severed=frozenset()):
+    states = expected.states(purview)
+    p = {z: expected.pi(direction, m, z, severed) for z in states}
+    if direction == CAUSE:
+        p = {z: x / sum(p.values()) for z, x in p.items()}
+    found = system.repertoire(Direction[direction], iit4.units_of(m), purview)
+    num_states = enumerate(expected.num_states)
+    assert found.shape == tuple(k if i in purview else 1 for i, k in num_states)
+    for z in states:
+        where = tuple(dict(z).get(i, 0) for i in range(found.ndim))
+        assert found[where] == approx(p[z]), (direction, sorted(m), sorted(z), severed)
+
+
+def test_severed_connections():
+    """An input is averaged if a partition or the connectivity matrix leaves it out."""
+    rng = random.Random(0)
+    for system, expected in systems("2, 3 and 4 states"):
+        units, n = expected.units, len(expected.num_states)
+        connections = list(product(units, repeat=2))
+        for k in range(1, len(connections) + 1, 2):
+            severed = rng.sample(connections, k)
+            cut = np.zeros((n, n), int)
+            cut[tuple(zip(*severed, strict=True))] = 1
+            partition = EdgeCut(units, cut[np.ix_(units, units)])
+            found = [system.apply_partition(partition)]
+            if len(units) == n:  # else the background units would lose inputs too
+                tpm, state = NETWORKS["2, 3 and 4 states"]
+                with pyphi.config.override(validate_connectivity=False):
+                    found.append(pyphi.System(substrate(tpm, 1 - cut), state))
+            mechanisms = map(frozenset, iit4.subsets(expected.state))
+            cases = product(found, DIRECTIONS, mechanisms, iit4.subsets(units))
+            for cut_system, direction, m, purview in cases:
+                compare_repertoire(cut_system, expected, direction, m, purview, severed)
+
+
+@EACH_NETWORK
+def test_mechanisms(name):
+    tpm, _ = NETWORKS[name]
+    for system, expected in systems(name):
+        for units in iit4.subsets(expected.units):
+            m = frozenset(x for x in expected.state if x[0] in units)
+            for direction, search in ((CAUSE, system.mic), (EFFECT, system.mie)):
+                phi = {}
+                for purview in iit4.subsets(expected.units):
+                    value = compare_purview(system, expected, direction, m, purview)
+                    if is_candidate(tpm, direction, units, purview):
+                        phi[purview] = value
+                found = search(units)
+                largest, purviews = expected.purviews(direction, m)
+                assert found.phi == approx(largest)
+                if largest > iit4.EQUAL:
+                    assert found.purview_margin == approx(margin(phi.values()))
+                    ties = {x.purview for x in found.purview_ties}
+                    assert ties == {iit4.units_of(z) for z in purviews} & set(phi)
+
+
+def is_candidate(tpm, direction, mechanism, purview):
+    """Return whether each unit of the purview is connected with the mechanism.
+
+    PyPhi leaves other purviews out, because φ is at least as large without such a unit. It
+    is equal only for effects on a unit that is always in the same state, and then φₛ is 0.
+    """
+
+    def connected(i, j):
+        return any(row[j] != tpm[*u[:i], 0, *u[i + 1 :]][j] for u, row in tpm.items())
+
+    return all(
+        any(connected(*((m, z) if direction == EFFECT else (z, m))) for m in mechanism)
+        for z in purview
+    )
+
+
+def compare_purview(system, expected, direction, m, purview):
+    """Compare all that a mechanism specifies over one purview, and return its φ."""
+    where = (direction, sorted(m), purview)
+    mechanism = iit4.units_of(m)
+    compare_repertoire(system, expected, direction, m, purview)
+
+    minima = {
+        z: expected.mechanism_minimum(direction, m, z)
+        for z in expected.specified_states(direction, m, purview)
+    }
+    best = iit4.largest(minima, lambda z: minima[z].phi)
+    found = system.find_mip(Direction[direction], mechanism, purview)
+    assert found.phi == approx(minima[best[0]].phi), where
+    compare_information(found.specified_state, expected, direction, m)
+
+    minimum = minima[state_of(found.specified_state)]
+    partitions = {severed(x.partition, direction) for x in found.partition_ties}
+    if minimum.phi > iit4.EQUAL:
+        tied_states = {state_of(x.specified_state) for x in found.state_ties}
+        assert tied_states == set(best), where
+        assert partitions == minimum.partitions, where
+        cut = severed(found.partition, direction)
+        normalized = minimum.phi / capacity(expected, cut)
+        assert found.normalized_phi == approx(normalized), where
+        assert found.partition_margin == approx(minimum.margin), where
+    else:  # the search may stop at the first partition that makes no difference
+        assert partitions <= minimum.partitions, where
+        assert found.partition_margin in (None, approx(minimum.margin)), where
+    return minimum.phi
+
+
+def compare_information(specified, expected, direction, m):
+    """Compare the intrinsic information of the specified state and of the runner-up."""
+    units = specified.purview
+    ii = {z: expected.information(direction, m, z) for z in expected.states(units)}
+    first = state_of(specified)
+    second = frozenset(zip(units, specified.runner_up_state, strict=True))
+    assert specified.intrinsic_specification == approx(ii[first]), (units, first)
+    assert specified.state_margin == approx(margin(ii.values())), (units, first)
+    assert first != second, (units, first)
+    assert ii[first] - ii[second] == approx(margin(ii.values())), (units, second)
+
+
+def capacity(expected, partition):
+    """Return the most that the severed connections can add to φ, by which it is divided."""
+    return sum(iit4.log2(expected.num_states[source]) for source, _ in partition)
+
+
+def severed(partition, direction):
+    """Return the severed connections of a mechanism's partition as (source, target).
+
+    PyPhi describes them all as running from the mechanism to the purview.
+    """
+    connections = partition.removed_edges()
+    if direction == EFFECT:
+        return connections
+    return frozenset((j, i) for i, j in connections)
+
+
+# Systems
+
+
+@VERSIONS
+@EACH_NETWORK
+@pytest.mark.parametrize("stop", [True, False])
+def test_systems(name, version, stop):
+    """The result is the same whether or not the search stops at the first φ of 0."""
+    for system, expected in systems(name, version):
+        with pyphi.config.override(shortcircuit_sia=stop):
+            compare_system(system.sia(), expected, version)
+
+
+@VERSIONS
+def test_tied_partitions_of_a_system(version):
+    """PyPhi lists all of them if the last criterion, their order, is left out."""
+    tpm, state = NETWORKS["ring"]
+    with pyphi.config.override(**PRESETS[version]):
+        *criteria, _ = pyphi.config.formalism.iit.sia_tie_resolution
+        with pyphi.config.override(sia_tie_resolution=criteria):
+            ties = pyphi.System(substrate(tpm), state).sia().ties
+    (minimum,) = reference("ring", (0, 1, 2)).solutions(version).values()
+    assert len(minimum.partitions) == 3
+    assert {x.partition.removed_edges() for x in ties} == minimum.partitions
+
+
+def is_rejected(sia):
+    """Return whether PyPhi rejects a system because its tied states also tie in Φ.
+
+    It does so if their structures differ in more than the names of units and states. The
+    papers don't say when structures are identical, and the reference leaves it open.
+    """
+    return NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or ())
+
+
+def compare_system(found, expected, version):
+    where, s = expected.units, expected.state
+    if is_rejected(found):
+        assert found.pre_specificity_phi == approx(expected.phi_s(version)), where
+        assert len(expected.structures(version)) > 1, where
+        return
+    assert found.phi == approx(expected.phi_s(version)), where
+    if found.system_state is None:  # not strongly connected
+        assert found.phi == 0, where
+        return
+    states = states_of(found)
+    for direction, z in zip(DIRECTIONS, states, strict=True):
+        key = Direction[direction]
+        compare_information(found.system_state[key], expected, direction, s)
+        if not found.reasons:
+            differentiation = expected.differentiation(direction, z)
+            assert found.intrinsic_differentiation[key] == approx(differentiation), where
+
+    minimum = expected.solutions(version)[states]
+    if found.reasons:  # no cause or no effect
+        assert minimum == iit4.Minimum(0), where
+        return
+    ties = found.ties or (found,)
+    assert all(x.phi == approx(minimum.phi) for x in ties), where
+    if minimum.phi > iit4.EQUAL:
+        assert {states_of(x) for x in ties} == set(expected.solutions(version)), where
+    if len(where) == 1:  # no partition
+        return
+
+    def phi(cut):  # φ_c and φ_e
+        pairs = zip(DIRECTIONS, states, strict=True)
+        return [expected.phi(direction, s, z, cut) for direction, z in pairs]
+
+    cut = found.partition.removed_edges()
+    assert cut in minimum.partitions, where
+    if minimum.phi > iit4.EQUAL:
+        assert [found.cause.phi, found.effect.phi] == approx(phi(cut)), where
+        normalized = minimum.phi / capacity(expected, cut)
+        assert found.normalized_phi == approx(normalized), where
+        assert found.partition_margin == approx(minimum.margin), where
+        if minimum.margin > iit4.EQUAL:
+            second = found.runner_up
+            second_phi = min(phi(second.partition.removed_edges()))
+            assert second.phi == approx(second_phi), where
+            assert second.gap == approx(minimum.margin), where
+    else:
+        assert found.partition_margin in (None, approx(minimum.margin)), where
+
+
+# Cause-effect structures
+
+
+@VERSIONS
+@EACH_NETWORK
+def test_structures(name, version):
+    tpm, _ = NETWORKS[name]
+    for system, expected in systems(name, version):
+        compare_structure(system.ces(), expected, version, tpm)
+
+
+def compare_structure(found, expected, version, tpm):
+    if found.sia.system_state is None:  # not strongly connected
+        return
+    distinctions = [d for d in found.distinctions if d.phi > 1e-12]
+    states = states_of(found.sia)
+    tied = {
+        units: [
+            d for d in ds if is_candidate(tpm, EFFECT, units, iit4.units_of(d.effect))
+        ]
+        for units, ds in expected.distinctions(*states).items()
+    }
+    assert {d.mechanism for d in distinctions} == set(tied)
+    chosen = [
+        d
+        for x in distinctions
+        for d in tied[x.mechanism]
+        if d.phi == approx(x.phi)
+        and d.cause == state_of(x.cause.specified_state)
+        and d.effect == state_of(x.effect.specified_state)
+    ]
+    assert len(chosen) == len(tied)
+    assert found.big_phi == approx(iit4.big_phi(chosen))
+    assert found.big_phi == approx(iit4.largest_big_phi(tied))
+    if expected.phi_s(version) > iit4.EQUAL:
+        assert states in expected.structures(version)
+        assert found.big_phi == approx(expected.big_phi(version))
+
+
+@VERSIONS
+@EACH_NETWORK
+def test_complexes(name, version):
+    tpm, state = NETWORKS[name]
+    with pyphi.config.override(**PRESETS[version]):
+        found = substrate(tpm).complexes(state)
+        sias = substrate(tpm).all_sias(state)
+    rejected = {x.unit_indices for x in sias if is_rejected(x)}
+    expected = iit4.complexes(tpm, state, version, rejected)
+    assert sorted(x.unit_indices for x in found) == expected
+
+
+# More networks
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", MORE_NETWORKS)
+def test_more_networks(name):
+    test_mechanisms(name)
+    for version in PRESETS:
+        test_systems(name, version, stop=False)
+        test_structures(name, version)
+        test_complexes(name, version)
+
+
+@pytest.mark.slow
+@settings(max_examples=example_budget(10), deadline=None)
+@given(binary_transition(levels=(0, 1, 0.5, 0.25, 0.1, 0.3, 0.9)))
+def test_random_networks(transition):
+    """The nightly run draws many more of them."""
+    substrate, _, state = transition
+    p = [substrate.factored_tpm.factor(i) for i in range(len(state))]
+    tpm = network([2] * len(state), lambda i, u: str(float(p[i][u][1])))
+    expected = iit4.System(tpm, state)
+    for version, preset in PRESETS.items():
+        with pyphi.config.override(**preset):
+            found = pyphi.System(substrate, state).ces()
+        compare_system(found.sia, expected, version)
+        compare_structure(found, expected, version, tpm)

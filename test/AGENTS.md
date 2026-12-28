@@ -45,6 +45,12 @@ uncertified answer for every input.
   `Fraction.from_float` for a reference independent of the optimized path.
   At large sizes check invariants such as row sums. Block an unintended
   dense allocation *before* calling the code, as in `test/macro/test_macro_tpm.py`.
+- **Rules of IIT 4.0.** `test/reference/iit4.py` follows the papers equation
+  by equation, in exact arithmetic, with all ties. If a rule or a search
+  changes, add a network on which it matters to
+  `test/integration/test_iit4_reference.py`. Don't import anything from PyPhi
+  into the reference, and don't change it to agree with PyPhi unless a paper
+  says so.
 - **Valid inputs.** Compare equivalent calls using indices, labels and
   objects where supported, with the units in any order. Use asymmetric data
   and check the individual answers in both directions. Exercise real

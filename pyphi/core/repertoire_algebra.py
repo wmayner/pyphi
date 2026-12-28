@@ -3316,7 +3316,17 @@ def _build_state_specification(
     runner_up_state: tuple[int, ...] | None,
     runner_up_information: float | None,
 ) -> Any:
-    """Return the specified state, linked to all states that are tied with it."""
+    """Return the specified state, linked to all states that are tied with it.
+
+    The runner-up is given for the first tied state. If it is itself one of the tied
+    states, the first one is its runner-up.
+    """
+
+    def runner_up(state: tuple[int, ...]) -> tuple[Any, float | None]:
+        if state == runner_up_state:
+            return tied_states[0]
+        return runner_up_state, runner_up_information
+
     # set_ties freezes its input with tuple(). Share one immutable family
     # across all k members instead of copying k references for each member.
     ties = tuple(
@@ -3327,10 +3337,11 @@ def _build_state_specification(
             intrinsic_specification=float(information),
             repertoire=rep,
             unconstrained_repertoire=unconstrained_rep,
-            runner_up_state=runner_up_state,
-            runner_up_intrinsic_specification=runner_up_information,
+            runner_up_state=second_state,
+            runner_up_intrinsic_specification=second_information,
         )
         for state, information in tied_states
+        for second_state, second_information in [runner_up(state)]
     )
     for tie in ties:
         tie.set_ties(ties)

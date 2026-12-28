@@ -18,12 +18,7 @@ from pyphi.measures.distribution import composite_measures
 
 @pytest.fixture
 def noisy_copy_system():
-    """2-node noisy COPY, p=0.8, state (1, 1).
-
-    Matches the canonical fixture used by
-    :class:`TestEq23IntrinsicInformationCap` so ground-truth values are
-    directly comparable.
-    """
+    """2-node noisy COPY, p=0.8, state (1, 1)."""
     p = 0.8
     tpm = np.array(
         [

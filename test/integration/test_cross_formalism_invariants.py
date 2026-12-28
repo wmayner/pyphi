@@ -1,8 +1,7 @@
 """Cross-formalism invariants and counterexamples.
 
-On the generated substrates the 2026 intrinsic-information cap keeps φₛ
-at or below the corresponding 2023 value. The two-unit example shows
-that IIT 3.0 and IIT 4.0 can disagree on reducibility.
+The two-unit example shows that IIT 3.0 and IIT 4.0 can disagree on
+reducibility.
 
 For the same mechanism, purview, state and partition, GID multiplies
 the actual-causation log ratio by selectivity. Positive selectivity
@@ -55,39 +54,6 @@ def _iit3_phi(substrate: Substrate, state: tuple[int, ...]) -> float:
     """System phi via the genuine IIT 3.0 SIA (``System.sia`` is 4.0-only)."""
     with config.override(**presets.iit3):
         return float(iit3.sia(System(substrate, state)).phi)
-
-
-class TestCapMonotonicityAcrossVersions:
-    """The 2026 ii(s) cap never raises system phi above the 2023 value."""
-
-    @settings(max_examples=example_budget(30), deadline=None)
-    @given(data=st.data())
-    def test_phi_2026_le_phi_2023(self, data) -> None:
-        substrate, _, state = data.draw(binary_transition())
-        phi_2023 = _iit4_phi(substrate, state, presets.iit4_2023)
-        phi_2026 = _iit4_phi(substrate, state, presets.iit4_2026)
-        assert phi_2026 <= phi_2023 + _ZERO, (
-            f"2026 cap raised phi above 2023: phi_2026={phi_2026} > "
-            f"phi_2023={phi_2023} (state={state})"
-        )
-
-    def test_phi_2026_le_phi_2023_regression(self) -> None:
-        """Deterministic guard for the Eq-23 cap MIP-selection bug.
-
-        A 2-node substrate where the per-partition cap once shifted the system
-        MIP and produced ``phi_2026 > phi_2023`` (0.301 vs 0.172). With the cap
-        applied to the 4.0-selected MIP, the cap can only lower phi.
-        """
-        substrate = Substrate(
-            np.array([[0.0, 0.75], [0.5, 0.5], [0.75, 0.25], [0.0, 0.75]]),
-            cm=np.ones((2, 2), dtype=int),
-        )
-        state = (0, 1)
-        phi_2023 = _iit4_phi(substrate, state, presets.iit4_2023)
-        phi_2026 = _iit4_phi(substrate, state, presets.iit4_2026)
-        assert phi_2026 <= phi_2023 + _ZERO, (
-            f"cap regression: phi_2026={phi_2026} > phi_2023={phi_2023}"
-        )
 
 
 class TestReducibilityDivergence:

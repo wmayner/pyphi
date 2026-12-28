@@ -174,6 +174,29 @@ def _iit4_2026():
         yield
 
 
+def _letters(units, state):
+    """Return units as the papers write them, with a capital letter for ON."""
+    letters = ("ABCDEF"[i] for i in units)
+    return "".join(x if on else x.lower() for x, on in zip(letters, state, strict=True))
+
+
+def _assert_table(distinctions, table):
+    """Compare distinctions with the rows "mechanism cause effect phi_d" of a table.
+
+    If purviews tie, the table can have any of them. Its last digit can be truncated.
+    """
+    rows = {row.split()[0]: row.split()[1:] for row in table.split(",")}
+    found = {_letters(d.mechanism, d.mechanism_state): d for d in distinctions}
+    assert set(found) == set(rows)
+    for mechanism, (cause, effect, phi) in rows.items():
+        distinction = found[mechanism]
+        last_digit = 10.0 ** -len(phi.split(".")[1])
+        assert float(distinction.phi) == pytest.approx(float(phi), abs=last_digit)
+        for side, purview in ((distinction.cause, cause), (distinction.effect, effect)):
+            tied = [x.specified_state for y in side.purview_ties for x in y.state_ties]
+            assert purview in {_letters(x.purview, x.state) for x in tied}
+
+
 @pytest.mark.parametrize(("candidate", "expected"), list(_FIG1_PUBLISHED_PHI_S.items()))
 def test_iit4_2023_fig1_system_phi(_iit4_2023, candidate, expected):
     """Reproduce the Fig 1E published phi_s for each candidate system."""
@@ -210,10 +233,14 @@ def test_iit4_2023_fig1_aB_is_a_complex(_iit4_2023):
             )
 
 
-def test_iit4_2023_fig1D_aB_cause_effect_phi(_iit4_2023):
-    """Fig 1D ("Integration"): aB's phi_s = min(phi_c, phi_e), with the published
-    cause/effect split phi_c = 0.24 and phi_e = 0.17."""
+def test_iit4_2023_fig1_aB_information_and_integration(_iit4_2023):
+    """Fig 1C ("Information"): the cause and the effect that aB specifies are both in
+    state Ab, with ii_c = 0.84 and ii_e = 1.1. Fig 1D ("Integration"): aB's phi_s =
+    min(phi_c, phi_e), with phi_c = 0.24 and phi_e = 0.17."""
     sia = System(_fig1_substrate(), _FIG1_STATE, subset=(0, 1)).sia()
+    assert sia.system_state.cause.state == sia.system_state.effect.state == (1, 0)
+    assert round(float(sia.intrinsic_specification[Direction.CAUSE]), 2) == 0.84
+    assert round(float(sia.intrinsic_specification[Direction.EFFECT]), 1) == 1.1
     assert round(float(sia.cause.phi), 2) == 0.24
     assert round(float(sia.effect.phi), 2) == 0.17
     assert round(float(sia.phi), 2) == 0.17  # phi_s = min(phi_c, phi_e)
@@ -277,6 +304,10 @@ def test_iit4_2023_fig6C_copy_ring(_iit4_2023):
     assert float(sia.phi) == pytest.approx(1.74, abs=0.01)  # phi_s = 1.7467
 
     distinctions = system.distinctions().resolve_congruence(sia.system_state)
+    _assert_table(
+        distinctions,
+        "A F B 0.9563, b a c 0.9563, c b d 0.9563, d c e 0.9563, e d f 0.9563, f e a 0.9563",
+    )
     sum_phi_d = sum(float(d.phi) for d in distinctions)
     sum_phi_r = float(AnalyticalRelations(distinctions).sum_phi())
     assert round(sum_phi_d + sum_phi_r, 2) == 7.65
@@ -520,13 +551,13 @@ def test_iit4_2023_fig6a_bottleneck(_iit4_2023):
     ab = System(substrate, state, subset=(0, 1)).ces()
     assert float(ab.sia.phi) == pytest.approx(0.05, abs=0.01)  # shown as 0.05
     assert float(ab.big_phi) == pytest.approx(0.48, abs=0.01)
-    assert len(ab.distinctions) == 2
+    _assert_table(ab.distinctions, "A B B 0.1864, b a a 0.0575")
     assert ab.relations.num_relations() == 2
 
     c = System(substrate, state, subset=(2,)).ces()
     assert float(c.sia.phi) == pytest.approx(0.008, abs=0.005)
     assert float(c.big_phi) == pytest.approx(0.02, abs=0.01)
-    assert len(c.distinctions) == 1
+    _assert_table(c.distinctions, "c c c 0.0079")
     assert c.relations.num_relations() == 1
 
 
@@ -542,14 +573,18 @@ def test_iit4_2023_fig6b_modular(_iit4_2023):
     ab = System(substrate, state, subset=(0, 1)).ces()
     assert float(ab.sia.phi) == pytest.approx(0.53, abs=0.01)
     assert float(ab.big_phi) == pytest.approx(2.74, abs=0.02)
-    assert len(ab.distinctions) == 2
+    _assert_table(ab.distinctions, "A B B 0.7326, b a a 0.6418")
     assert ab.relations.num_relations() == 2
 
-    for module in [(2, 3), (4, 5)]:  # cd and ef are symmetric
+    # The table has 0.7551 for d and f too, but their sum of phi_d, 1.5513, needs 0.6369.
+    for module, table in {
+        (2, 3): "c d d 0.7551, d c c 0.6369, cd d cd 0.1594",
+        (4, 5): "e f f 0.7551, f e e 0.6369, ef f ef 0.1594",
+    }.items():
         ces = System(substrate, state, subset=module).ces()
         assert float(ces.sia.phi) == pytest.approx(0.45, abs=0.01)
         assert float(ces.big_phi) == pytest.approx(3.18, abs=0.01)
-        assert len(ces.distinctions) == 3
+        _assert_table(ces.distinctions, table)
         assert ces.relations.num_relations() == 5
 
 
@@ -616,20 +651,39 @@ def test_iit4_2023_fig6d_specialized(_iit4_2023):
 # Fig 7: the same 5-unit substrate, the full system in two states (panels A & B).
 # The published Phi (= sum phi_d + sum phi_r) and relation count use *all* relation
 # degrees (the figures depict only degree-2/3 faces); Phi is summed analytically.
-# (state, phi_s, n_d, n_r, Phi). Panel A matches the published figure exactly.
+# (state, phi_s, n_r, Phi, table). Panel A matches the published figure exactly.
 # Panel B's published values (13111 relations, Phi = 18.55) embed an
 # enumeration-order resolution of tied distinction cause-effect states, which is
 # relabeling-dependent and sub-maximal under the S1 supplement's own rule; PyPhi
 # resolves the ties by joint Phi-maximization and finds a strictly larger
-# structure (13498 relations, Phi = 19.32). phi_s and n_d match the figure.
-_FIG7_PANELS = [
-    ((1, 1, 0, 0, 1), 1.1, 23, 13740, 22.26),  # A: ABcdE (E active)
-    ((1, 1, 0, 0, 0), 1.31, 23, 13498, 19.32),  # B: ABcde (E inactive)
-]
+# structure (13498 relations, Phi = 19.32). phi_s and the 23 distinctions match the figure.
+_FIG7A_TABLE = """
+    A E B 0.783749, B A C 0.898722, c b d 0.898722, d c e 0.898722, E D A 0.783749,
+    Ac b Be 0.017030, Ad bE Ce 0.017030, AE D AC 0.032622, BE E BC 0.017030,
+    dE E Cd 0.011872, ABc D B 0.009392, ABd E Ce 0.011014, ABE E BC 0.018266,
+    Acd bE Be 0.011014, AcE bD Bd 0.011014, AdE E C 0.023537, BcE D B 0.023537,
+    BdE E C 0.009392, ABcd cDE BCe 0.004834, ABcE D B 0.007660, ABdE E C 0.007660,
+    BcdE cD Cd 0.003332, ABcdE cDE BC 0.002781"""
+_FIG7B_TABLE = """
+    A E B 0.783749, B A C 0.898722, c b d 0.898722, d c e 0.898722, e d a 0.783749,
+    Ac b Be 0.017030, Ad bE Ce 0.017030, Bc c aB 0.023376, Bd E aC 0.023376,
+    ce c ae 0.023376, de b ae 0.023376, ABd E Ce 0.011014, Acd bE Be 0.011014,
+    Ace Ab e 0.023537, Ade b e 0.009392, Bcd c a 0.043528, Bce c a 0.018799,
+    Bde c aC 0.004390, cde c ade 0.013217, ABce Ab aBe 0.001563,
+    ABde AbcE aCe 0.002215, Acde b e 0.007660, Bcde c a 0.001969"""
+_FIG7C_TABLE = """
+    A D B 0.885623, B A C 0.901797, c b d 0.881767, d c a 0.124119,
+    AB AD BC 0.025988, Ac b B 0.013543, Ad b C 0.011167, Bc cD aB 0.011863,
+    Bd c aC 0.015793, cd b ad 0.015793, ABc AbD B 0.011127, ABd bD aC 0.000758,
+    Bcd c a 0.001969, ABcd bD aBC 0.001248"""
+_FIG7_PANELS = {
+    "A": ((1, 1, 0, 0, 1), 1.1, 13740, 22.26, _FIG7A_TABLE),  # ABcdE (E active)
+    "B": ((1, 1, 0, 0, 0), 1.31, 13498, 19.32, _FIG7B_TABLE),  # ABcde (E inactive)
+}
 
 
-@pytest.mark.parametrize(("state", "phi_s", "n_d", "n_r", "big_phi"), _FIG7_PANELS)
-def test_iit4_2023_fig7_state_dependence(_iit4_2023, state, phi_s, n_d, n_r, big_phi):
+@pytest.mark.parametrize("panel", _FIG7_PANELS)
+def test_iit4_2023_fig7_state_dependence(_iit4_2023, panel):
     """Fig 7: state-dependence of the cause-effect structure.
 
     The same 5-unit substrate is analysed in two states: (A) ABcdE with E active
@@ -639,12 +693,13 @@ def test_iit4_2023_fig7_state_dependence(_iit4_2023, state, phi_s, n_d, n_r, big
     Panel B's relation count and Phi deviate from the published figure -- see the
     note on ``_FIG7_PANELS``.
     """
+    state, phi_s, n_r, big_phi, table = _FIG7_PANELS[panel]
     system = System(examples.iit4_2023_fig7_substrate(), state, subset=(0, 1, 2, 3, 4))
     sia = system.sia()
     assert float(sia.phi) == pytest.approx(phi_s, abs=0.01)
 
     distinctions = system.distinctions().resolve_congruence(sia.system_state)
-    assert len(distinctions) == n_d
+    _assert_table(distinctions, table)
     assert concrete_relations(distinctions).num_relations() == n_r
     sum_phi_d = sum(float(d.phi) for d in distinctions)
     sum_phi_r = float(AnalyticalRelations(distinctions).sum_phi())
@@ -673,7 +728,7 @@ def test_iit4_2023_fig7C_inactivated(_iit4_2023):
     assert float(sia.phi) == pytest.approx(0.11, abs=0.01)
 
     distinctions = system.distinctions().resolve_congruence(sia.system_state)
-    assert len(distinctions) == 14
+    _assert_table(distinctions, _FIG7C_TABLE)
     assert concrete_relations(distinctions).num_relations() == 363
     sum_phi_d = sum(float(d.phi) for d in distinctions)
     sum_phi_r = float(AnalyticalRelations(distinctions).sum_phi())
@@ -1030,14 +1085,15 @@ def test_marshall_2023_fig1_information(
 # --------------------------------------------------------------------------- #
 # Marshall et al. (2023), Fig 2 -- fault lines reduce integration
 # --------------------------------------------------------------------------- #
-# Section 3.2 (k = 3, l = 1, all units OFF): phi_s = 0.3393 (A, two equivalent
-# MIPs {AB}|{CD} and {AD}|{BC}), 0.0628 (B, MIP {ABC}<- | {D}->), 0.1477 (C,
-# MIP {AB}<->{CD}); the integrated cause and effect information are 48.1 %,
-# 10.0 %, 21.2 % of the intrinsic information.
+# Section 3.2 (k = 3, l = 1, all units OFF): A has two equivalent MIPs, {AB}|{CD} and
+# {AD}|{BC}, B has {ABC}<- | {D}->, and C has {AB}<->{CD}. The integrated cause and
+# effect information, phi_c and phi_e, are 48.1 %, 10.0 % and 21.2 % of the intrinsic
+# information, ii_c and ii_e. phi_s is the smaller one, phi_c.
 _MARSHALL_FIG2 = {
-    "A": (0.3393, 0.481),
-    "B": (0.0628, 0.100),
-    "C": (0.1477, 0.212),
+    # phi_c, phi_e, ii_c, ii_e
+    "A": (0.3393, 0.9096, 0.7054, 1.8912),
+    "B": (0.0628, 0.1812, 0.6258, 1.8046),
+    "C": (0.1477, 0.3996, 0.6952, 1.8806),
 }
 
 
@@ -1045,20 +1101,15 @@ _MARSHALL_FIG2 = {
 def test_marshall_2023_fig2_fault_lines(
     _iit4_2023_current_state_background, panel, expected
 ):
-    """Fig 2A-C: phi_s, and the paper's ratio of integrated to intrinsic
-    information. The paper reports phi_c / ii_c (equal to phi_e / ii_e for
-    these systems, whose specified cause and effect states are the current
-    state); ``integrated_fraction`` divides by ii(s), which also includes the
-    intrinsic differentiation, so the ratio is computed directly here."""
-    phi_s, fraction = expected
+    """Fig 2A-C: integrated and intrinsic information of three networks."""
     sia = System(
         examples.marshall_2023_fig2_substrate(panel),
         (0, 0, 0, 0),
         subset=(0, 1, 2, 3),
     ).sia()
-    assert float(sia.phi) == pytest.approx(phi_s, abs=0.0005)
-    ratio = float(sia.cause.phi) / sia.intrinsic_specification[Direction.CAUSE]
-    assert ratio == pytest.approx(fraction, abs=0.001)
+    found = (sia.cause.phi, sia.effect.phi, *sia.intrinsic_specification.values())
+    assert [float(x) for x in found] == pytest.approx(expected, abs=1e-4)
+    assert sia.phi == sia.cause.phi
 
 
 def test_marshall_2023_fig2a_two_equivalent_mips(_iit4_2023_current_state_background):

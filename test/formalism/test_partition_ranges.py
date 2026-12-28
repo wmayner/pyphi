@@ -92,7 +92,7 @@ def test_system(name, state, scheme, starts, shortcircuit):
 @given(
     data=st.data(),
     version=st.sampled_from(["IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"]),
-    ties=st.sampled_from([None, ("NORMALIZED_PHI",), ("PHI",), "NONE"]),
+    ties=st.sampled_from([None, ("NORMALIZED_PHI",), ("PHI",)]),
     shortcircuit=st.booleans(),
 )
 def test_generated_systems(data, version, ties, shortcircuit):

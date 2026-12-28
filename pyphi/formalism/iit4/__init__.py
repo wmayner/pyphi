@@ -1493,7 +1493,9 @@ def evaluate_partition(
         _DEFER_PROVENANCE.reset(token)
 
 
-def _has_no_cause_or_effect(system_state):
+def _has_no_cause_or_effect(
+    system_state: SystemStateSpecification,
+) -> list[NullResultReason]:
     """Return the reasons, if any, that a system specifies no cause or effect.
 
     Parameters
@@ -1510,6 +1512,10 @@ def _has_no_cause_or_effect(system_state):
 
     Notes
     -----
+    A system without a cause or an effect has no causal power (Albantakis et al.
+    2023, after Eq. 13). Its φₛ is 0, even if every partition would change the
+    probability of a tied state.
+
     All the tied states are tested. If any of them has positive intrinsic
     specification, even below the comparison tolerance, the partition search must
     run.
@@ -1990,10 +1996,9 @@ def _search_sia(  # noqa: C901
             directions=directions,
         )
 
-    if config.formalism.iit.shortcircuit_sia:
-        shortcircuit_reasons = _has_no_cause_or_effect(system_state)
-        if shortcircuit_reasons:
-            return _null_sia(reasons=shortcircuit_reasons)
+    no_power = _has_no_cause_or_effect(system_state)
+    if no_power:
+        return _null_sia(reasons=no_power)
 
     default_sia = _null_sia(reasons=[NullResultReason.NO_VALID_PARTITIONS])
     parallel_kwargs = conf.parallel_kwargs(
