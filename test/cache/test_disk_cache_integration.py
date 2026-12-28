@@ -11,6 +11,7 @@ from pyphi import examples
 from pyphi.cache import disk
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.warnings import PyPhiWarning
 
 
 def _fresh_cache(tmp_path, monkeypatch):
@@ -279,11 +280,12 @@ def test_sia_warm_cache_still_rejects_invalid_options(tmp_path, monkeypatch):
         assert disk._RESULT_DISK_CACHE.hits == 1
 
 
-def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, caplog):
+def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch):
     from pyphi import partition
     from test.conftest import IIT_4_CONFIG
 
     _fresh_cache(tmp_path, monkeypatch)
+    disk._warn_bypass.cache_clear()
     registry = partition.system_partition_types.store
     monkeypatch.setitem(registry, "W2A", partition.directed_set_partitions)
 
@@ -297,8 +299,8 @@ def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, 
         system = examples.iit4_2023_fig1a_system()
         original = system.sia()
         monkeypatch.setitem(registry, "W2A", custom)
-        assert disk.result_cache_key(system, "sia", config.snapshot()) is None
-        assert "__pyphi_cache_id__" in caplog.text
+        with pytest.warns(PyPhiWarning, match="__pyphi_cache_id__"):
+            assert disk.result_cache_key(system, "sia", config.snapshot()) is None
         replacement = system.sia()
         assert replacement.phi != original.phi
         with config.override(disk_cache_results=False):
@@ -313,12 +315,15 @@ def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, 
         assert disk._RESULT_DISK_CACHE.get(second) is None
 
 
-def test_dirty_tree_bypass_is_visible(tmp_path, monkeypatch, caplog):
+def test_a_warning_says_once_why_the_cache_is_not_used(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
     disk._warn_bypass.cache_clear()
     monkeypatch.setattr(disk, "_git_info", lambda: ("head", True))
-    with config.override(disk_cache_results=True):
-        system = examples.basic_system()
+    with (
+        config.override(**presets.iit4_2023, disk_cache_results=True),
+        pytest.warns(PyPhiWarning, match="changed since the last commit") as warned,
+    ):
         for _ in range(2):
-            assert disk.maybe_disk_cached(system, "sia", {}, lambda: 42) == 42
-    assert caplog.text.count("modified PyPhi working tree") == 1
+            examples.basic_system().sia()
+    (warning,) = warned
+    assert warning.filename == __file__

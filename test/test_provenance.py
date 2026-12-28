@@ -236,6 +236,33 @@ def test_git_info_ignores_unrelated_enclosing_repository(tmp_path):
         provenance._git_info.cache_clear()
 
 
+def test_only_changes_to_the_package_count_as_changes(tmp_path):
+    import subprocess
+
+    from pyphi import provenance
+
+    package = tmp_path / "pyphi"
+    package.mkdir()
+    module = package / "__init__.py"
+    module.write_text("")
+    identity = ["-c", "user.email=t@t", "-c", "user.name=t"]
+    for command in (["init", "-q"], ["add", "."], [*identity, "commit", "-qm", "init"]):
+        subprocess.run(["git", "-C", str(tmp_path), *command], check=True)
+
+    def changed():
+        provenance._git_info.cache_clear()
+        with mock.patch.object(provenance, "_PACKAGE_ROOT", package):
+            return provenance._git_info()[1]
+
+    try:
+        (tmp_path / "analysis.ipynb").write_text("{}")
+        assert changed() is False
+        module.write_text("changed = True")
+        assert changed() is True
+    finally:
+        provenance._git_info.cache_clear()
+
+
 def test_capture_reads_static_metadata_once(monkeypatch):
     from pyphi import provenance
 

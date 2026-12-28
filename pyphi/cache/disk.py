@@ -8,9 +8,10 @@ process, it is loaded from there.
 The name of a file is a checksum of everything that the result depends on: the
 system, the options in ``formalism`` and ``numerics``, the version of PyPhi and
 the format of the file. In some cases there is no such checksum, and the result
-is computed without the cache, with a warning in the log:
+is computed without the cache. A :class:`~pyphi.warnings.PyPhiWarning` then says
+why:
 
-- PyPhi runs from a repository with uncommitted changes.
+- PyPhi runs from its repository, and its code has uncommitted changes.
 - The settings name a function or object that is not part of PyPhi, such as a
   measure, a partition scheme, a rule for ties or a version of IIT that you
   registered. Give it a ``__pyphi_cache_id__``, a string that must change
@@ -26,10 +27,10 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import logging
 import os
 import threading
 import uuid
+import warnings
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -39,10 +40,10 @@ from pyphi.cache.cache_utils import _CacheInfo
 from pyphi.cache.registry import register as _register_policy
 from pyphi.conf.registered import is_part_of_pyphi
 from pyphi.conf.registered import registered_entries
+from pyphi.provenance import _PACKAGE_ROOT
 from pyphi.provenance import _git_info
 from pyphi.provenance import _pyphi_version
-
-log = logging.getLogger(__name__)
+from pyphi.warnings import PyPhiWarning
 
 
 def __getattr__(name: str) -> Any:
@@ -70,14 +71,18 @@ def _decode_or_none(data: bytes, unit_labels: Any = None) -> Any | None:
     try:
         return _get_serialize().loads(data, format="msgpack", unit_labels=unit_labels)
     except Exception:
-        _warn_bypass("unreadable result file")
+        _warn_bypass("a saved result cannot be read")
         return None
 
 
 @lru_cache(maxsize=64)
 def _warn_bypass(reason: str) -> None:
-    """Log that the disk cache is not used, once for each reason."""
-    log.warning("Disk result cache bypassed (%s). Computing the result.", reason)
+    """Warn that the disk cache is not used, once for each reason."""
+    warnings.warn(
+        f"The disk cache is not used for a result, because {reason}.",
+        PyPhiWarning,
+        skip_file_prefixes=(f"{_PACKAGE_ROOT}{os.sep}",),
+    )
 
 
 _CHECKSUM_SIZE = 16
@@ -139,11 +144,11 @@ class DiskCache:
         except FileNotFoundError:
             return None
         except OSError as exc:
-            _warn_bypass(f"read failed: {exc.strerror}")
+            _warn_bypass(f"a file cannot be read: {exc.strerror}")
             return None
         checksum, data = content[:_CHECKSUM_SIZE], content[_CHECKSUM_SIZE:]
         if checksum != _checksum(data):
-            _warn_bypass("damaged file")
+            _warn_bypass("a file is damaged")
             return None
         return data
 
@@ -265,7 +270,7 @@ def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
     """
     sha, dirty = _git_info()
     if dirty:
-        _warn_bypass("modified PyPhi working tree")
+        _warn_bypass("PyPhi's code was changed since the last commit")
         return None
     identities = _identities(snapshot.formalism)
     if identities is None:
@@ -304,8 +309,8 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
     -------
     object
         The result. It is computed without the cache if the cache is off or
-        cannot be used, for the reasons that the module docstring lists. If it
-        cannot be saved, this is only logged.
+        cannot be used, for the reasons that the module docstring lists. A
+        warning then says why.
     """
     from pyphi.conf import config
 
@@ -313,7 +318,7 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
         return compute()
     unsupported = user_kwargs.keys() - {"progress", "parallel", "partition_scheme"}
     if unsupported:
-        _warn_bypass("result-affecting arguments: " + ", ".join(sorted(unsupported)))
+        _warn_bypass(f"it depends on the arguments {', '.join(sorted(unsupported))}")
         return compute()
     key = result_cache_key(system, kind, config.snapshot())
     if key is None:
@@ -326,11 +331,8 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
     result = compute()
     try:
         _RESULT_DISK_CACHE.put(key, _get_serialize().dumps(result, format="msgpack"))
-    except Exception:
+    except Exception as exc:
         # The write is best-effort: never let a serialization or storage
         # failure destroy a freshly computed result.
-        log.warning(
-            "disk result cache write failed; returning the result uncached",
-            exc_info=True,
-        )
+        _warn_bypass(f"it could not be saved: {exc}")
     return result
