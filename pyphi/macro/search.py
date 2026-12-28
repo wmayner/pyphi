@@ -27,8 +27,10 @@ import operator
 import os
 import warnings
 from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import cache
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -71,6 +73,7 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.models import fmt
 from pyphi.models.complex import Complex
+from pyphi.models.complex import _rows_about_equals
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.parallel import map_reduce
@@ -108,6 +111,7 @@ _INT_BOUNDS = (
     "max_depth",
     "exhaustive_cap",
     "max_background",
+    "max_systems",
 )
 
 
@@ -157,6 +161,11 @@ class SearchBounds:
     max_background : int
         The largest number of background units that can be apportioned in one system. It
         must be 0, the default, with ``"NONE"``, and at least 1 with ``"ENUMERATE"``.
+    max_systems : int
+        The largest number of candidate systems. Once the search knows the intrinsic
+        units, it counts the systems that they can form. If there are more than this, it
+        raises an error before it builds any of them. The default is one million, which
+        need about 15 GB of memory and more than an hour on one core.
 
     Raises
     ------
@@ -194,6 +203,7 @@ class SearchBounds:
     exhaustive_cap: int = 8
     apportionment: str = "NONE"
     max_background: int = 0
+    max_systems: int = 1_000_000
 
     def __post_init__(self) -> None:
         for name in _INT_BOUNDS:
@@ -231,6 +241,8 @@ class SearchBounds:
                 f"(got apportionment={self.apportionment!r}, "
                 f"max_background={self.max_background})"
             )
+        if self.max_systems < 1:
+            raise ValueError(f"max_systems must be >= 1; got {self.max_systems}")
 
     @property
     def max_micro_grain(self) -> int:
@@ -425,12 +437,49 @@ def _other_systems(own: MacroSystem | None, systems) -> list[MacroSystem]:
     return [s for s in systems if own is None or not _same_system(s, own)]
 
 
-def _assemble_systems(pool, background_cap: int):
-    """The sets of units of a pool that can form a system (Eq. 19).
+def _num_systems(pool, max_background: int) -> int:
+    """Count the sets that :func:`_assemble_systems` lists, without listing them."""
+    # How many units use the same micro units, by the lowest of these. The micro units
+    # that a macro unit uses, as constituents or as background, are the bits of a number.
+    alike: defaultdict[int, Counter] = defaultdict(Counter)
+    everything = 0
+    for unit in pool:
+        background = unit.background_apportionment
+        used = sum(1 << index for index in (*unit.micro_constituents, *background))
+        alike[used & -used][used, len(background)] += 1
+        everything |= used
+
+    @cache
+    def count(free: int, spare: int) -> int:
+        """Count the sets, including the empty one, that use only the ``free`` units."""
+        if not free:
+            return 1
+        lowest = free & -free
+        return count(free ^ lowest, spare) + sum(
+            number * count(free ^ used, spare - apportioned)
+            for (used, apportioned), number in alike[lowest].items()
+            if used & free == used and apportioned <= spare
+        )
+
+    return count(everything, max_background) - 1
+
+
+def _assemble_systems(pool, bounds: SearchBounds) -> list[tuple[MacroUnit, ...]]:
+    """List the sets of units of a pool that can form a system (Eq. 19).
 
     No two units of a set have a micro constituent or an apportioned background unit in
-    common, and at most ``background_cap`` background units are apportioned in all.
+    common, and at most ``bounds.max_background`` background units are apportioned in
+    all. Raises an error if there are more than ``bounds.max_systems`` sets.
     """
+    number = _num_systems(pool, bounds.max_background)
+    if number > bounds.max_systems:
+        raise exceptions.WorkLimitExceeded(
+            "candidate systems",
+            number,
+            bounds.max_systems,
+            "Set a lower max_micro_units in SearchBounds, or a higher max_systems if "
+            "there is enough memory: each system takes about 15 kB.",
+        )
     out: list[tuple[MacroUnit, ...]] = []
 
     def extend(start, partial, claimed, apportioned):
@@ -440,7 +489,7 @@ def _assemble_systems(pool, background_cap: int):
             if claimed & stake:
                 continue
             total = apportioned + len(unit.background_apportionment)
-            if total > background_cap:
+            if total > bounds.max_background:
                 continue
             current = (*partial, unit)
             out.append(current)
@@ -721,9 +770,7 @@ class _Search:
         constituents = [candidate.constituents for candidate in candidates]
         scopes = [candidate.scope for candidate in candidates]
         rivals = {
-            scope: _assemble_systems(
-                _competitor_members(pool, *scope), self.bounds.max_background
-            )
+            scope: _assemble_systems(_competitor_members(pool, *scope), self.bounds)
             for scope in dict.fromkeys(scopes)
         }
         # All of them are built here, in one batch. After that they are only looked up.
@@ -882,8 +929,8 @@ def competing_systems(
     ------
     ValueError
         If the micro grain of ``unit`` is above ``bounds.max_micro_grain``, or ``unit``
-        cannot be a unit of a system in ``substrate``. The errors for ``substrate`` and
-        ``micro_history`` are those of :func:`complexes`.
+        cannot be a unit of a system in ``substrate``. The errors for ``substrate``,
+        ``micro_history`` and the number of systems are those of :func:`complexes`.
 
     Notes
     -----
@@ -901,7 +948,7 @@ def competing_systems(
     candidate = _decomposition_of(unit)
     (own,) = search.systems([candidate.constituents])
     members = _competitor_members(pool, *candidate.scope)
-    systems = search.distinct_systems(_assemble_systems(members, bounds.max_background))
+    systems = search.distinct_systems(_assemble_systems(members, bounds))
     return tuple(_other_systems(own, systems))
 
 
@@ -948,8 +995,8 @@ def is_intrinsic_unit(
     ------
     ValueError
         If the micro grain of ``unit`` is above ``bounds.max_micro_grain``, or ``unit``
-        cannot be a unit of a system in ``substrate``. The errors for ``substrate`` and
-        ``micro_history`` are those of :func:`complexes`.
+        cannot be a unit of a system in ``substrate``. The errors for ``substrate``,
+        ``micro_history`` and the number of systems are those of :func:`complexes`.
 
     Notes
     -----
@@ -1157,7 +1204,7 @@ def valid_systems(
     """
     search = _Search(substrate, micro_history, bounds, parallel, progress)
     units, _ = search.units()
-    systems = search.distinct_systems(_assemble_systems(units, bounds.max_background))
+    systems = search.distinct_systems(_assemble_systems(units, bounds))
     search.warn_dropped()
     return tuple(systems)
 
@@ -1206,7 +1253,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
 
     @property
     def maximal_complex(self):
-        """The complex with the highest φₛ.
+        """The complex with the highest φₛ, or the first of them if several have it.
 
         If there is no complex, this is a :class:`~pyphi.models.complex.Complex` without
         units, which is false in a boolean test.
@@ -1291,6 +1338,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         # not the default. It is read from the complexes' analyses, so a
         # result with no complex has none to show.
         if self.complexes:
+            rows.extend(_rows_about_equals(self.complexes, "φ_s"))
             formalism = _recorded_formalism(self.complexes[0].sia)
             if formalism != IITConfig.version:
                 rows.append(Row("Formalism", formalism))
@@ -1390,6 +1438,8 @@ def complexes(
     pyphi.exceptions.StateUnreachableError
         If a state in ``micro_history`` cannot follow the one before it, or if nothing
         leads to the current state and ``bounds`` allows no unit with several updates.
+    pyphi.exceptions.WorkLimitExceeded
+        If there are more than ``bounds.max_systems`` candidate systems.
 
     Warns
     -----
@@ -1421,7 +1471,7 @@ def complexes(
     """
     search = _Search(substrate, micro_history, bounds, parallel, progress)
     units, _ = search.units()
-    systems = search.distinct_systems(_assemble_systems(units, bounds.max_background))
+    systems = search.distinct_systems(_assemble_systems(units, bounds))
     phis = search.evaluate(systems)
     candidates = [
         Candidate(

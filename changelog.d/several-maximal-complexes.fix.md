@@ -1,0 +1,1 @@
+If several complexes have the highest φₛ, `is_maximal` is now true for each of them, and the card of the result says how many there are. Before, it was true only for the one that the search listed first. `maximal_complex` still returns the first one.

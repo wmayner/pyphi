@@ -702,7 +702,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     ) -> Complex:
         """Find the complex with the largest φₛ in a state.
 
-        This is the first of :meth:`complexes`, and takes as long to compute.
+        This is the first of :meth:`complexes`, and takes as long to compute. If several
+        complexes have the largest φₛ, use :meth:`complexes` to get all of them.
 
         Parameters
         ----------

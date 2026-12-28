@@ -1,8 +1,8 @@
 """Limits on the amount of work that one call may do.
 
 PyPhi's MCP server uses these to refuse a request that would take too long or need
-too much memory. Without a :class:`Budget`, as in ordinary use from Python, there is
-no limit.
+too much memory. Without a :class:`Budget`, as in ordinary use from Python, these
+limits do not apply.
 """
 
 from collections.abc import Iterator
