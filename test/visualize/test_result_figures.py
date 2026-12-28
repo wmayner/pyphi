@@ -59,13 +59,11 @@ def marks(fig):
 # ---- sweeps ----
 
 
-def sweep_table(
-    substrates=("a", "b"), subsets=((0, 1), (0, 1, 2)), states=((1, 0), (0, 1))
-):
+def sweep_table(substrates=("a", "b"), subsets=("AB", "ABC"), states=((1, 0), (0, 1))):
     """A sweep whose rows all have different values of φₛ."""
     df = pd.DataFrame(
         [
-            {"substrate": a, "formalism": "IIT_4_0_2023", "subset": b, "state": c}
+            {"substrate": a, "formalism": "IIT_4_0_2023", "subset": tuple(b), "state": c}
             for a in substrates
             for b in subsets
             for c in states
@@ -81,7 +79,7 @@ def sweep_table(
 def test_every_row_of_a_sweep_is_one_mark(x, color):
     sweep = sweep_table()
     expected = {
-        frozenset({a, ",".join(map(str, b)), "".join(map(str, c))}): phi
+        frozenset({a, "".join(b), "".join(map(str, c))}): phi
         for a, b, c, phi in zip(
             *(sweep.df[column] for column in ("substrate", "subset", "state", "phi")),
             strict=True,
@@ -96,7 +94,7 @@ def test_every_row_of_a_sweep_is_one_mark(x, color):
 
 @pytest.mark.parametrize("x", [None, "substrate", "state"])
 def test_heatmap_of_a_sweep(x):
-    sweep = sweep_table(subsets=[(0, 1)], substrates=("b", "a", "c"))
+    sweep = sweep_table(subsets=["AB"], substrates=("b", "a", "c"))
     fig = sweep.plot(x=x)
     assert [trace.type for trace in fig.data] == ["heatmap"]
     names = [
@@ -118,7 +116,7 @@ def test_a_state_given_several_times_is_drawn_once():
 
 def test_sweep_over_a_parameter_has_a_numeric_axis():
     values = (0.5, 0.1, 2.0)
-    sweep = sweep_table(substrates=values, subsets=[(0, 1)])
+    sweep = sweep_table(substrates=values, subsets=["AB"])
     fig = sweep.plot(color="state")
     assert fig.layout.xaxis.type != "category"
     for trace, state in zip(fig.data, [(1, 0), (0, 1)], strict=True):
@@ -130,7 +128,7 @@ def test_sweep_over_a_parameter_has_a_numeric_axis():
     (heatmap,) = sweep.plot().data
     assert list(heatmap.x) == sorted(values)
     # Substrates given as a list are numbered. The numbers are names, not values.
-    fig = sweep_table(substrates=(0, 1, 2), subsets=[(0, 1)], states=[(1, 0)]).plot()
+    fig = sweep_table(substrates=(0, 1, 2), subsets=["AB"], states=[(1, 0)]).plot()
     assert fig.layout.xaxis.type == "category"
     assert [trace.type for trace in fig.data] == ["bar"]
 
@@ -142,7 +140,7 @@ def test_sweep_with_a_result_on_the_horizontal_axis_has_a_point_for_each_row():
     assert {trace.mode for trace in fig.data} == {"markers"}
     points = [y for trace in fig.data for y in trace.y]
     assert sorted(points) == list(sweep.df["phi"])
-    assert "a | 0,1 | 10" in fig.data[0].hovertext
+    assert "a | AB | 10" in fig.data[0].hovertext
 
 
 def test_sweep_names_units_and_the_quantity_as_the_cards_do():

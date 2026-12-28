@@ -255,7 +255,7 @@ None."""
 
 # ---- versioned manifest structs (msgspec) ----
 
-MANIFEST_VERSION = 6
+MANIFEST_VERSION = 7
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
@@ -325,6 +325,7 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     # Set when the directory is written
     created: str = ""
     substrate_digests: dict[str, str] = {}
+    unit_labels: dict[str, tuple[str, ...]] = {}
     file_digests: dict[str, str] = {}
     # Sweep / CES cell metadata
     cells: tuple[Cell, ...] = ()

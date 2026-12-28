@@ -52,6 +52,7 @@ from .exceptions import WorkLimitExceeded
 from .labels import UnitLabels
 from .models.fmt import fmt_units
 from .models.pandas import ToPandasMixin
+from .models.pandas import unit_names
 from .provenance import HasProvenance
 from .provenance import Provenance
 from .serializable import Serializable
@@ -805,22 +806,32 @@ class PhiPosterior(
         source = config if self.config is None else self.config
         return numerics.tolerance(source.numerics.precision)
 
+    def _labels(self) -> UnitLabels | None:
+        """The labels of all units of the substrate."""
+        names = self.unit_labels
+        return UnitLabels(names, range(len(names))) if names else None
+
     def _to_pandas(self) -> pd.DataFrame:
         n = len(self.samples)
         estimator = self.provenance.estimator or {}
         uncovered = self.coverage.uncovered_states
+        labels = self._labels()
+        subset, *complexes = (
+            unit_names(units, labels)
+            for units in (self.subset, *(self.complex_samples or [None] * n))
+        )
         return pd.DataFrame(
             {
                 "draw": range(n),
                 "phi": self.samples,
-                "complex": self.complex_samples or [None] * n,
+                "complex": complexes,
                 "complex_phi": (
                     math.nan
                     if self.complex_phi_samples is None
                     else self.complex_phi_samples
                 ),
                 "state": [self.state] * n,
-                "subset": [self.subset] * n,
+                "subset": [subset] * n,
                 "seed": self.seed,
                 "regime": self.regime,
                 "prior": estimator.get("prior"),
@@ -839,8 +850,8 @@ class PhiPosterior(
 
         - ``draw``: the number of the draw.
         - ``phi``: φₛ of the system, or ``NaN`` if the state cannot be reached.
-        - ``complex`` and ``complex_phi``: the units of the maximal complex and its φₛ.
-          Missing with ``find_complexes=False``.
+        - ``complex`` and ``complex_phi``: the labels of the maximal complex's units, and
+          its φₛ. Missing with ``find_complexes=False``.
 
         The others repeat how the values were obtained, so that tables from several
         analyses can be combined: ``state``, ``subset``, ``seed``, ``regime``,
@@ -860,11 +871,12 @@ class PhiPosterior(
         phi = system_phi_label(self.config)
         p = self.p_positive
         p_positive = "unknown" if math.isnan(p) else f"{p:.1%}"
-        all_units = range(len(self.state))
-        labels = UnitLabels(self.unit_labels, all_units) if self.unit_labels else None
         rows = [
             Row("Draws", n),
-            Row("System", fmt_units(self.subset or all_units, labels)),
+            Row(
+                "System",
+                fmt_units(self.subset or range(len(self.state)), self._labels()),
+            ),
             Row("State", self.state),
             Row("Regime", self.regime),
         ]

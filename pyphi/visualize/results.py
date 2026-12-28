@@ -25,7 +25,6 @@ from pyphi.visualize._labels import number
 from pyphi.visualize._labels import quantity_label
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._labels import system_phi_of
-from pyphi.visualize._labels import unit_labels_of
 from pyphi.visualize._plotly import NAMES
 from pyphi.visualize._plotly import finish
 from pyphi.visualize._plotly import fit_to_numbers
@@ -649,10 +648,8 @@ def _row_names(result: Any, columns: Iterable[str]) -> list[str]:
         if column == "state":
             names.append(state_labels(values))
         elif column == "subset":
-            systems = zip(values, result.results, strict=True)
-            names.append(
-                [fmt_units(units, unit_labels_of(item)) for units, item in systems]
-            )
+            systems = [UnitLabels(units, range(len(units))) for units in values]
+            names.append([labels.label_string(None) for labels in systems])
         else:
             names.append([str(value) for value in values])
     return [" | ".join(row) for row in zip(*names, strict=True)] or [""] * len(result.df)

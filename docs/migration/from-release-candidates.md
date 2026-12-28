@@ -292,10 +292,12 @@ different structures have the same Φ, and the one you get is only a representat
   `df["phi"].iloc[0]`. The `mechanism` of a distinction and the θ of a landscape are columns
   now, and `set_index("mechanism")` restores the old form.
 - **`SweepResult.df`** always starts with the columns `substrate`, `formalism`, `subset` and
-  `state`, where a sweep over several of them used to have a `MultiIndex`. `subset` contains
-  sorted unit indices. `subsets=("A", "B")` is one subset with two units. If you give a
-  subset or a version twice, it runs once, but a repeated state gives a row each time. The
-  result of your own `compute` function is in the column `value`.
+  `state`, where a sweep over several of them used to have a `MultiIndex`. `subsets=("A",
+  "B")` is one subset with two units. If you give a subset or a version twice, it runs once,
+  but a repeated state gives a row each time. The result of your own `compute` function is in
+  the column `value`.
+- **The column `subset`** has the labels of the units in every table, as in `("A", "B")`, and
+  no longer their indices. `SweepResult.skipped` gives them in the same way.
 - **States.** A purview's label shows the state that the mechanism specifies, where it was the
   current state. Under IIT 3.0, `sia.current_state` is the state of the system, where it was
   the state of the whole substrate.

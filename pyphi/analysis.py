@@ -47,6 +47,7 @@ from pyphi.models.diff import ResultDiff
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import reason_rows
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import unit_names
 from pyphi.models.partitions import concise_partition
 from pyphi.models.quality import structure_quality
 from pyphi.models.quality import system_quality
@@ -311,7 +312,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
     def _pandas_record(self) -> dict[str, Any]:
         return {
             "formalism": self.formalism,
-            "subset": tuple(int(i) for i in self.system.unit_indices),
+            "subset": unit_names(self.system.unit_indices, self.system.unit_labels),
             "state": tuple(int(x) for x in self.system.state),
             "current_state": tuple(int(x) for x in self.system.proper_state),
             **_structure_record(self.sia, self.ces),
@@ -326,7 +327,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         pandas.DataFrame
-            The columns include ``formalism``, ``subset`` (unit indices), ``state`` (of
+            The columns include ``formalism``, ``subset`` (unit labels), ``state`` (of
             the substrate), ``current_state`` (of the system), ``phi`` (φₛ),
             ``big_phi`` (Φ), ``n_distinctions``, ``sum_phi_d`` and ``sum_phi_r``. The
             names are the same as in the table of a :func:`pyphi.sweep`.
@@ -886,7 +887,7 @@ def analyze_trajectory(
         {
             "time": range(len(path)),
             "formalism": settings.formalism.iit.version,
-            "subset": [request.subset] * len(path),
+            "subset": [unit_names(request.subset, substrate.unit_labels)] * len(path),
             "state": list(path),
             "reachable": [state in analyzed for state in path],
         }

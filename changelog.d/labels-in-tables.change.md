@@ -1,0 +1,1 @@
+The column `subset` has the labels of the units in every table, for example `("A", "B")`, as the columns with mechanisms and purviews do. It had their indices. `SweepResult.skipped`, the column `complex` of a `phi_posterior`, and the notes of errors in a sweep give units in the same way. `unit_indices` still has the indices.

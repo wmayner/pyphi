@@ -52,9 +52,14 @@ class ToDictMixin:
 
 
 def unit_names(
-    units: Iterable[int], unit_labels: UnitLabels | None
-) -> tuple[int | str, ...]:
-    """Return the labels of some units, or their indices if they have no labels."""
+    units: Iterable[int] | None, unit_labels: UnitLabels | None
+) -> tuple[int | str, ...] | None:
+    """Return the labels of some units, or their indices if they have no labels.
+
+    Without units, this is None.
+    """
+    if units is None:
+        return None
     return tuple(units) if unit_labels is None else unit_labels.coerce_to_labels(units)
 
 
@@ -250,9 +255,9 @@ class ToPandasMixin:
         pandas.DataFrame
             One row for a single object, so that the tables of several can be
             joined with :func:`pandas.concat`. For a collection or a distribution,
-            one row for each element or state. Mechanisms and purviews are tuples
-            of labels. Systems, in the columns ``subset`` and ``unit_indices``,
-            are tuples of unit indices.
+            one row for each element or state. Mechanisms, purviews and systems
+            (``subset``) are tuples of unit labels. ``unit_indices`` has the
+            indices of the units instead.
         """
         return self._to_pandas()
 

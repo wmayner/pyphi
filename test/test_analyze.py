@@ -351,7 +351,7 @@ def test_analyze_to_pandas_identifies_the_analysis():
     row = result.to_pandas().iloc[0]
     sia_row = result.sia.to_pandas().iloc[0]
     assert row["formalism"] == "IIT_4_0_2026"
-    assert row["subset"] == sia_row["subset"] == (0, 1)
+    assert row["subset"] == sia_row["subset"] == ("A", "B")
     assert row["current_state"] == sia_row["current_state"]
 
 

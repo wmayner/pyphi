@@ -238,7 +238,7 @@ def test_single_results_are_one_row_frames(axis):
         assert isinstance(frame, pd.DataFrame)
         assert len(frame) == 1
     record = sia.to_pandas().iloc[0]
-    assert record["subset"] == (0, 1, 2)
+    assert record["subset"] == tuple(sia.unit_labels)
     assert record["phi"] == pytest.approx(float(sia.phi))
 
 
