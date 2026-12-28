@@ -179,7 +179,7 @@ uv run --no-sync pre-commit run --all-files
 uv run --no-sync pyright pyphi
 ```
 
-Update the Jupytext, Ruff and Towncrier hook revisions in
+Update the Jupytext and Ruff hook revisions in
 `.pre-commit-config.yaml` together with the corresponding `uv.lock`
 versions. Dependabot groups these tools separately. Run all hooks twice
 when changing them. Check the first diff, including paired notebook
