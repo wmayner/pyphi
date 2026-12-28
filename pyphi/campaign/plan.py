@@ -517,7 +517,6 @@ def plan_sweep(
     jobs: int | None = None,
     seconds_per_job: float | None = None,
     warn_above: float = 86_400,
-    strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
     """Plan a campaign that computes one result for each cell of a sweep.
@@ -565,8 +564,6 @@ def plan_sweep(
     warn_above : float, optional
         Warn about each cell that is estimated to take longer than this many seconds, or
         whose work could not be counted completely. Default 86,400, which is a day.
-    strict : bool, optional
-        If True, such a cell is an error instead of a warning. Default False.
     request_memory : str, optional
         The memory to request for each cluster job, in MB or GB. Default ``"4GB"``.
 
@@ -579,8 +576,7 @@ def plan_sweep(
     Raises
     ------
     ValueError
-        If an argument is invalid, no cells result from the axes, or ``strict`` is
-        True and a cell takes longer than ``warn_above`` or could not be counted.
+        If an argument is invalid, or no cells result from the axes.
     """
     jobs, seconds_per_job = check_packing(jobs, seconds_per_job)
     compute_name, compute_ref = compute_spec(compute)
@@ -604,8 +600,6 @@ def plan_sweep(
             message = _too_long(cell, seconds, warn_above, "a scope or fewer units")
         else:
             continue
-        if strict:
-            raise ValueError(message)
         notices.append(message)
         warnings.warn(message, PyPhiWarning, stacklevel=2)
 
@@ -665,7 +659,6 @@ def _cell_sia_specs(
     substrates: dict,
     notices: list[str],
     warn_above: float,
-    strict: bool,
 ) -> list:
     """Add the work caused by tied states to one cell's system-search tasks."""
     if not specs or not estimate.conditional_composition:
@@ -693,8 +686,6 @@ def _cell_sia_specs(
             warn_above,
             "fewer units",
         )
-        if strict:
-            raise ValueError(msg)
         notices.append(msg)
         warnings.warn(msg, PyPhiWarning, stacklevel=3)
     return specs
@@ -714,7 +705,6 @@ def plan_ces(
     sia: Any = None,
     resolution_state: Any = None,
     warn_above: float = 86_400,
-    strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
     """Plan a campaign that divides cause-effect analyses into several tasks.
@@ -773,8 +763,6 @@ def plan_ces(
     warn_above : float, optional
         Warn about each task that is estimated to take longer than this many seconds.
         Default 86,400, which is a day.
-    strict : bool, optional
-        If True, such a task is an error instead of a warning. Default False.
     request_memory : str, optional
         The least memory to request for a cluster job, in MB or GB. Tasks with
         larger purviews request more. Default ``"4GB"``.
@@ -788,8 +776,8 @@ def plan_ces(
     Raises
     ------
     ValueError
-        If an argument is invalid, the scope admits no mechanisms, no state is
-        reachable, or ``strict`` is True and a task takes longer than ``warn_above``.
+        If an argument is invalid, the scope admits no mechanisms, or no state is
+        reachable.
 
     Notes
     -----
@@ -876,8 +864,6 @@ def plan_ces(
                     warn_above,
                     "a shorter seconds_per_job, a scope or fewer units",
                 )
-                if strict:
-                    raise ValueError(msg)
                 notices.append(msg)
                 warnings.warn(msg, PyPhiWarning, stacklevel=2)
             groups[key] = CESGroupRecord(
@@ -898,14 +884,7 @@ def plan_ces(
         label, formalism_, subset, state = cell
         resolved, ces_specs, sia_specs, sia_est = group_parts[label, formalism_, subset]
         sia_specs = _cell_sia_specs(
-            sia_specs,
-            sia_est,
-            cell_index,
-            cell,
-            substrate_map,
-            notices,
-            warn_above,
-            strict,
+            sia_specs, sia_est, cell_index, cell, substrate_map, notices, warn_above
         )
         for spec in [*ces_specs, *sia_specs]:
             tasks.append(
@@ -983,7 +962,6 @@ def plan_map(
     jobs: int | None = None,
     seconds_per_job: float | None = None,
     warn_above: float = 86_400,
-    strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
     """Plan a campaign that calls a function on each of a list of items.
@@ -1018,8 +996,6 @@ def plan_map(
     warn_above : float, optional
         Warn about each item that takes longer than this many seconds, by ``weights``.
         Default 86,400, which is a day.
-    strict : bool, optional
-        If True, such an item is an error instead of a warning. Default False.
     request_memory : str, optional
         The memory to request for each cluster job, in MB or GB. Default ``"4GB"``.
 
@@ -1062,8 +1038,6 @@ def plan_map(
             msg = _too_long(
                 f"item {idx}", seconds, warn_above, "dividing it into several items"
             )
-            if strict:
-                raise ValueError(msg)
             notices.append(msg)
             warnings.warn(msg, PyPhiWarning, stacklevel=2)
 
