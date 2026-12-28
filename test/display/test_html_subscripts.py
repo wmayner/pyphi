@@ -72,20 +72,20 @@ NOT_SYMBOLS = (
 
 @pytest.mark.parametrize(("text", "expected"), list(LIBRARY_SYMBOLS.items()))
 def test_library_symbol_is_subscripted(text, expected):
-    assert html_backend._sub(escape(text)) == expected
+    assert html_backend.subscripts(escape(text)) == expected
     # The underscore spelling travels along as a plain-text hint.
     assert html_backend._sub_title(text) == f' title="{escape(text)}"'
 
 
 @pytest.mark.parametrize("text", NOT_SYMBOLS)
 def test_other_underscores_are_rendered_as_written(text):
-    assert html_backend._sub(escape(text)) == text
+    assert html_backend.subscripts(escape(text)) == text
     assert html_backend._sub_title(text) == ""
 
 
 def test_symbol_is_subscripted_next_to_user_text():
     text = "3 units · n_1, pre_synaptic, φ_s"
-    assert html_backend._sub(text) == "3 units · n_1, pre_synaptic, φ<sub>s</sub>"
+    assert html_backend.subscripts(text) == "3 units · n_1, pre_synaptic, φ<sub>s</sub>"
 
 
 def test_rendered_card_subscripts_only_symbols():
@@ -180,7 +180,7 @@ def test_substrate_card_shows_underscore_labels_verbatim():
 
 
 def _subscripted_texts(description):
-    """The texts of a description that the HTML backend passes to ``_sub``."""
+    """The texts of a description that the HTML backend passes to ``subscripts``."""
     yield description.title
     if description.subtitle:
         yield description.subtitle
@@ -204,5 +204,5 @@ def test_every_underscore_a_card_writes_is_a_known_symbol(verbosity):
     cards = _cards(examples.iit4_2023_fig1a_substrate())
     for name, obj in cards.items():
         for text in _subscripted_texts(obj._describe(verbosity)):
-            rendered = html_backend._sub(escape(str(text)))
+            rendered = html_backend.subscripts(escape(str(text)))
             assert "_" not in rendered, (name, text)

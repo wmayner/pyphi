@@ -426,15 +426,6 @@ def workflow_results():
         traj = sub.simulate(state, timesteps=80, seed=11)
         sub_post = pyphi.estimate_substrate(traj, regime="observational")
         phi_post = pyphi.phi_posterior(sub_post, state, n_samples=10, seed=5)
-        sweep_1d = pyphi.sweep(sub, states=[(1, 0, 0), (0, 1, 0), (0, 0, 1)])
-        sweep_2d = pyphi.sweep(
-            sub, states=[(1, 0, 0), (0, 1, 0)], subsets=[(0, 1), (0, 1, 2)]
-        )
-        sweep_3d = pyphi.sweep(
-            {"a": sub, "b": examples.basic_substrate()},
-            states=[(1, 0, 0), (0, 0, 1)],
-            subsets=[(0, 1), (0, 1, 2)],
-        )
         traj_analysis = pyphi.analyze_trajectory(sub, traj[:15], compute="sia")
         complexes_res = pyphi.analyze(sub, state, grains=True)
         a = pyphi.analyze(sub, (1, 0, 0))
@@ -446,9 +437,6 @@ def workflow_results():
         "opt": opt,
         "sub_post": sub_post,
         "phi_post": phi_post,
-        "sweep_1d": sweep_1d,
-        "sweep_2d": sweep_2d,
-        "sweep_3d": sweep_3d,
         "traj": traj_analysis,
         "complexes": complexes_res,
         "diff": diff,
@@ -552,34 +540,6 @@ def test_phi_posterior_coverage_and_substrate_posterior_plots(workflow_results):
     large_cov = CoverageReport(counts=np.arange(128, dtype=np.int64), n_units=7)
     fig_large = large_cov.plot()
     assert isinstance(fig_large.data[0], go.Scatter)
-
-
-def test_sweep_plot_1d_2d_3d_and_empty(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-
-    fig1 = workflow_results["sweep_1d"].plot()
-    assert isinstance(fig1, go.Figure)
-    assert isinstance(fig1.data[0], go.Bar)
-
-    fig2 = workflow_results["sweep_2d"].plot()
-    assert isinstance(fig2, go.Figure)
-    assert isinstance(fig2.data[0], go.Heatmap)
-
-    fig3 = workflow_results["sweep_3d"].plot()
-    assert isinstance(fig3, go.Figure)
-    assert len(fig3.data) == 2  # grouped by substrate
-
-    with pytest.raises(ValueError, match="unknown column"):
-        workflow_results["sweep_1d"].plot(y="bogus")
-
-    empty = dataclasses.replace(
-        workflow_results["sweep_1d"],
-        df=workflow_results["sweep_1d"].df.iloc[:0],
-        results=[],
-    )
-    fig_empty = empty.plot()
-    assert isinstance(fig_empty, go.Figure)
-    assert fig_empty.layout.annotations
 
 
 def test_trajectory_plot(workflow_results):

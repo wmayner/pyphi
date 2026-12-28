@@ -40,6 +40,13 @@ class Theme:
     cause_color, effect_color : str, optional
         Color of causes, and color of effects. Figures without causes and effects use
         these two as their main colors.
+    accent_color, highlight_color : str, optional
+        Third and fourth color of lines and bars. If there are more, all of them get
+        their colors from ``colorscale``.
+    warning_color : str, optional
+        Color of what needs attention, such as states that cannot be reached.
+    neutral_color : str, optional
+        Color of what is in the background, such as candidates that were not selected.
     face_colorscale : str, optional
         Color scale of the bars in the spectrum view.
     face_opacity : float, optional
@@ -78,6 +85,10 @@ class Theme:
     )
     cause_color: str = "#8D3D00"
     effect_color: str = "#006146"
+    accent_color: str = "#2f6fdb"
+    highlight_color: str = "#e6b422"
+    warning_color: str = "#d85a46"
+    neutral_color: str = "#b0b0b0"
     face_colorscale: str = "Blues"
     face_opacity: float = 0.2
     text_size: int = 12

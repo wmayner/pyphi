@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from collections.abc import Sequence
+from numbers import Real
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from pyphi import utils
+from pyphi.models.fmt import fmt_units
 from pyphi.visualize._deps import require_plotly
 from pyphi.visualize._deps import require_plotly_subplots
+from pyphi.visualize._labels import quantity_label
+from pyphi.visualize._labels import state_labels
+from pyphi.visualize._labels import unit_labels_of
+from pyphi.visualize._plotly import NAMES
+from pyphi.visualize._plotly import finish
+from pyphi.visualize._plotly import line
+from pyphi.visualize._plotly import panels
+from pyphi.visualize._plotly import series_colors
 from pyphi.visualize.theme import DEFAULT_THEME
 from pyphi.visualize.theme import Theme
 
@@ -104,6 +116,47 @@ def _select_numeric_column(
     raise ValueError(
         f"{caller}: no numeric column found to plot; pass y=<column> explicitly"
     )
+
+
+def _check_columns(df: Any, columns: Iterable[str], caller: str) -> None:
+    """Raise an error unless ``columns`` are columns of the table."""
+    for column in columns:
+        if column not in df.columns:
+            available = ", ".join(map(str, df.columns))
+            raise ValueError(
+                f"{caller}: unknown column {column!r}; available columns: {available}"
+            )
+
+
+def _columns_to_plot(
+    df: Any, y: str | Sequence[str] | None, caller: str, exclude: Iterable[str] = ()
+) -> dict[str, np.ndarray]:
+    """Return the values of the columns to plot, by the name of the column.
+
+    ``y`` is a column or several. Without it, the first of ``_PREFERRED_NUMERIC_COLS``
+    that the table has is used, or else its first column of numbers that isn't in
+    ``exclude``.
+    """
+    if y is None:
+        numeric = df.select_dtypes(include="number").columns.difference(
+            list(exclude), sort=False
+        )
+        candidates = [*_PREFERRED_NUMERIC_COLS, *numeric]
+        y = next((column for column in candidates if column in df.columns), None)
+        if y is None:
+            raise ValueError(
+                f"{caller}: no numeric column found to plot; pass y=<column> explicitly"
+            )
+    columns = [y] if isinstance(y, str) else list(y)
+    if not columns:
+        raise ValueError(f"{caller} requires at least one column name in y")
+    _check_columns(df, columns, caller)
+    try:
+        return {column: df[column].to_numpy(dtype=float) for column in columns}
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"{caller}: not all values of {', '.join(columns)} are numbers"
+        ) from None
 
 
 def _state_labels_for_alphabet(alphabet: tuple[int, ...]) -> list[str]:
@@ -863,13 +916,41 @@ def plot_edge_probability(
 # ---------------------------------------------------------------------------
 
 
+def _substrates_are_values(result: Any) -> bool:
+    """Whether a sweep labels its substrates with the values of a parameter.
+
+    The labels of substrates that were given as a sequence are numbers too, but these
+    are only positions: 0, 1, 2 and so on.
+    """
+    labels = {*result.df["substrate"], *(cell[0] for cell in result.skipped)}
+    return all(isinstance(label, Real) for label in labels) and labels != set(
+        range(len(labels))
+    )
+
+
+def _row_names(result: Any, columns: Iterable[str]) -> list[str]:
+    """Return, for each row of a sweep, its values in ``columns`` as one text."""
+    names = []
+    for column in columns:
+        values = result.df[column]
+        if column == "state":
+            names.append(state_labels(values))
+        elif column == "subset":
+            labels = {unit_labels_of(item) for item in result.results}
+            unit_labels = labels.pop() if len(labels) == 1 else None
+            names.append([fmt_units(units, unit_labels) for units in values])
+        else:
+            names.append([str(value) for value in values])
+    return [" | ".join(row) for row in zip(*names, strict=True)] or [""] * len(result.df)
+
+
 def plot_sweep(
     result: Any,
     *,
     y: str | None = None,
     x: str | None = None,
     color: str | None = None,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot one column of a sweep's table against what differs between its rows.
@@ -882,7 +963,14 @@ def plot_sweep(
     - Three or four: bars, in a different color for each value of the first. The others
       are combined in the labels of the horizontal axis.
 
-    Where there would be more than 32 bars of one color, a line is drawn instead.
+    Everything that differs is shown in one of these ways, so a bar never stands for
+    several combinations. A combination that was given more than once is drawn once. If
+    its values differ, because a function with a random result was used, their mean is
+    drawn.
+
+    If the substrates are labeled with the values of a parameter, these are the
+    horizontal axis, and lines are drawn instead of bars. Lines are also drawn where
+    there would be more than 32 bars of one color.
 
     Parameters
     ----------
@@ -896,11 +984,12 @@ def plot_sweep(
         none of them, the first column of numbers is used.
     x : str, optional
         The column on the horizontal axis. For a heatmap, choose one of the two columns
-        that vary; the default is the second. For bars, rows with the same value are
-        drawn at the same place, one over the other, unless ``color`` separates them.
+        that vary; the default is the second. For bars, the other columns that vary then
+        determine the color. If ``x`` is one of the results, such as ``"big_phi"``,
+        there is a point for each row.
     color : str, optional
-        The column that determines the color of the bars. If it is given, bars are drawn
-        instead of a heatmap.
+        The column that determines the color of the bars, lines or points. If it is
+        given, no heatmap is drawn.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -918,137 +1007,98 @@ def plot_sweep(
         table has no column of numbers.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
     df = result.df
     if not len(df):
-        _empty_annotation(figure, "Sweep result is empty", theme)
-        _apply_base_layout(figure, theme, title="Sweep result")
-        return figure
+        return finish(figure, theme, "Sweep", empty="The sweep has no results")
+    ((quantity, values),) = _columns_to_plot(df, y, "plot_sweep", _SWEEP_AXES).items()
+    _check_columns(df, [c for c in (x, color) if c is not None], "plot_sweep")
 
-    y_col = _select_numeric_column(
-        df, y, exclude=frozenset(_SWEEP_AXES), caller="plot_sweep"
+    axes = [axis for axis in _SWEEP_AXES if axis in df.columns]
+    varying = [axis for axis in axes if df[axis].nunique(dropna=False) > 1]
+    has_parameter = "substrate" in varying and _substrates_are_values(result)
+    if x is None and has_parameter and color != "substrate":
+        x = "substrate"
+    points = x is not None and x not in _SWEEP_AXES
+    # Every column that varies goes to the horizontal axis or to the color.
+    rest = [axis for axis in varying if axis not in (x, color)]
+    split = [] if color is None else [color]
+    if x is not None:
+        across, split = [x], split if points else split + rest
+    elif split or len(rest) < 2:
+        across = rest or axes[-1:]
+    else:
+        across, split = rest[1:], rest[:1]
+    numeric = points or (has_parameter and across == ["substrate"])
+
+    table = pd.DataFrame(
+        {
+            "color": _row_names(result, split),
+            "x": df[across[0]].to_numpy(dtype=float)
+            if numeric
+            else _row_names(result, across),
+            "row": _row_names(result, varying or axes[-1:]),
+            "y": values,
+        }
     )
-    present_axes = [a for a in _SWEEP_AXES if a in df.columns]
-    varying = [a for a in present_axes if df[a].nunique(dropna=False) > 1]
-    for opt_name, opt_val in (("x", x), ("color", color)):
-        if opt_val is not None and opt_val not in df.columns:
-            available = ", ".join(map(str, df.columns))
-            raise ValueError(
-                f"plot_sweep: unknown {opt_name} column {opt_val!r}; "
-                f"available columns: {available}"
-            )
+    groups = list(dict.fromkeys(table["color"]))
+    if not points:
+        # Rows with the same names repeat one combination.
+        table = (
+            table.groupby(["color", "x", "row"], sort=False)["y"].mean().reset_index()
+        )
+    if numeric:
+        table = table.sort_values("x", kind="stable")
 
-    y_label = _LANDSCAPE_Y_LABELS.get(y_col, y_col)
-
-    # 2-axis heatmap when two axes vary and the caller did not force a color split.
-    if len(varying) == 2 and color is None:
-        x_axis = x if x is not None else varying[1]
-        y_axis = varying[0] if x_axis == varying[1] else varying[1]
-        x_vals = list(dict.fromkeys(df[x_axis]))
-        y_vals = list(dict.fromkeys(df[y_axis]))
-        x_idx = {v: i for i, v in enumerate(x_vals)}
-        y_idx = {v: i for i, v in enumerate(y_vals)}
-        grid = np.full((len(y_vals), len(x_vals)), np.nan, dtype=float)
-        for row_x, row_y, val in zip(df[x_axis], df[y_axis], df[y_col], strict=True):
-            grid[y_idx[row_y], x_idx[row_x]] = float(val) if val is not None else np.nan
-        x_labels = [_format_cell(v) for v in x_vals]
-        y_labels = [_format_cell(v) for v in y_vals]
+    label = quantity_label(quantity, df)
+    title = f"Sweep: {label}"
+    if result.skipped:
+        title += f" ({len(result.skipped)} unreachable, not shown)"
+    x_title = quantity_label(across[0], df) if points else " × ".join(across)
+    figure.update_xaxes(title_text=x_title, **({} if numeric else NAMES))
+    if color is None and len(varying) == 2 and {*across, *split} == {*varying}:
+        # Not ``unstack(sort=False)``, which puts values into the wrong cells.
+        grid = table.pivot(index="color", columns="x", values="y")
+        grid = grid.loc[groups, list(dict.fromkeys(table["x"]))]
         figure.add_trace(
             go.Heatmap(
                 z=grid,
-                x=x_labels,
-                y=y_labels,
+                x=grid.columns,
+                y=grid.index,
                 colorscale=theme.colorscale,
-                colorbar={"title": y_label},
+                colorbar={"title": label},
                 hovertemplate=(
-                    f"{y_axis}: %{{y}}<br>{x_axis}: %{{x}}<br>"
-                    f"{y_label} = %{{z:.4g}}<extra></extra>"
+                    f"%{{y}} | %{{x}}<br>{label} = %{{z:.4g}}<extra></extra>"
                 ),
             )
         )
-        figure.update_xaxes(title_text=x_axis)
-        figure.update_yaxes(title_text=y_axis, autorange="reversed")
-        _apply_base_layout(
-            figure, theme, title=f"Sweep: {y_label} by {y_axis} × {x_axis}"
-        )
-        return figure
+        figure.update_yaxes(title_text=split[0], autorange="reversed", **NAMES)
+        return finish(figure, theme, title)
 
-    # 1-D or grouped bar/line plot.
-    if x is not None:
-        x_cols = [x]
-    elif len(varying) <= 1:
-        x_cols = varying or (present_axes[-1:] if present_axes else [])
-    else:
-        group_col = color if color is not None else varying[0]
-        x_cols = [a for a in varying if a != group_col]
-        if color is None:
-            color = group_col
-
-    def _x_label_row(sub_df: Any) -> list[str]:
-        if not x_cols:
-            return [str(i) for i in range(len(sub_df))]
-        if len(x_cols) == 1:
-            return [_format_cell(v) for v in sub_df[x_cols[0]]]
-        return [
-            " | ".join(_format_cell(v) for v in tup)
-            for tup in zip(*(sub_df[c] for c in x_cols), strict=True)
-        ]
-
-    palette = [theme.effect_color, theme.cause_color, "#2f6fdb", "#e6b422", "#d85a46"]
-    if color is not None:
-        groups = list(dict.fromkeys(df[color]))
-        for k, grp in enumerate(groups):
-            sub = df[df[color] == grp]
-            xs = _x_label_row(sub)
-            ys = sub[y_col].to_numpy(dtype=float)
-            c = palette[k % len(palette)]
-            if len(xs) > 32:
-                figure.add_trace(
-                    go.Scatter(
-                        x=xs,
-                        y=ys,
-                        mode="lines+markers",
-                        name=_format_cell(grp),
-                        line={"color": c},
-                    )
-                )
-            else:
-                figure.add_trace(
-                    go.Bar(
-                        x=xs,
-                        y=ys,
-                        name=_format_cell(grp),
-                        marker={"color": c},
-                    )
-                )
-        figure.update_layout(barmode="group")
-    else:
-        xs = _x_label_row(df)
-        ys = df[y_col].to_numpy(dtype=float)
-        if len(xs) > 32:
-            figure.add_trace(
-                go.Scatter(
-                    x=xs,
-                    y=ys,
-                    mode="lines+markers",
-                    line={"color": theme.effect_color, "width": theme.edge_width},
-                    showlegend=False,
-                )
-            )
+    for name, tint in zip(groups, series_colors(theme, len(groups)), strict=True):
+        rows = table[table["color"] == name]
+        x_line = f"{x_title} = %{{x:.4g}}<br>" if points else ""
+        options = {
+            "x": rows["x"],
+            "y": rows["y"],
+            "name": name,
+            "showlegend": bool(split),
+            "hovertext": rows["row"],
+            "hovertemplate": (
+                f"%{{hovertext}}<br>{x_line}{label} = %{{y:.4g}}<extra></extra>"
+            ),
+        }
+        if points:
+            trace = line(color=tint, theme=theme, mode="markers", **options)
+        elif numeric or len(rows) > 32:
+            trace = line(color=tint, theme=theme, **options)
         else:
-            figure.add_trace(
-                go.Bar(
-                    x=xs,
-                    y=ys,
-                    marker={"color": theme.effect_color},
-                    showlegend=False,
-                )
-            )
-
-    figure.update_xaxes(title_text=" × ".join(x_cols) if x_cols else "cell")
-    figure.update_yaxes(title_text=y_label)
-    _apply_base_layout(figure, theme, title=f"Sweep: {y_label} ({len(df)} cells)")
-    return figure
+            trace = go.Bar(marker={"color": tint}, **options)
+        figure.add_trace(trace)
+    figure.update_layout(legend_title_text=" × ".join(split))
+    figure.update_yaxes(title_text=label)
+    return finish(figure, theme, title)
 
 
 # ---------------------------------------------------------------------------
