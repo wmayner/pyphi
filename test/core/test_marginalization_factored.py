@@ -14,8 +14,8 @@ from pyphi.core.tpm.marginalization import effect_marginal
 def test_cause_marginal_factored_dispatch_matches_joint() -> None:
     rng = np.random.default_rng(2026)
     joint_arr = rng.uniform(size=(2, 2, 2, 3))
-    joint = JointTPM(joint_arr)
     factored = FactoredTPM.from_joint(joint_arr, state_space=((0, 1), (0, 1), (0, 1)))
+    joint = JointTPM(factored.to_joint())
     state = (0, 1, 0)
     unit_indices = (0, 1, 2)
 
@@ -32,8 +32,8 @@ def test_cause_marginal_factored_dispatch_matches_joint() -> None:
 def test_effect_marginal_factored_dispatch_matches_joint() -> None:
     rng = np.random.default_rng(99)
     joint_arr = rng.uniform(size=(2, 2, 2, 3))
-    joint = JointTPM(joint_arr)
     factored = FactoredTPM.from_joint(joint_arr, state_space=((0, 1), (0, 1), (0, 1)))
+    joint = JointTPM(factored.to_joint())
     background = {0: 1}
 
     via_joint = effect_marginal(joint, background)
@@ -41,7 +41,7 @@ def test_effect_marginal_factored_dispatch_matches_joint() -> None:
     assert isinstance(via_factored, FactoredTPM)
     # Extract P(on) slices from the factored result and compare to the SBN
     # joint result which stores P(node_i=1 | s_t) in the last axis.
-    joint_sbn = via_joint.to_array()  # shape: (1, 2, 2, 3)
+    joint_sbn = via_joint.to_array()[..., 1]  # shape: (1, 2, 2, 3)
     for i in range(factored.n_units):
         p_on_factored = via_factored.factor(i)[..., 1]  # shape: (1, 2, 2)
         np.testing.assert_allclose(
@@ -65,7 +65,7 @@ def test_cause_marginal_returns_cause_marginals_for_jointtpm_input() -> None:
     """cause_marginal returns a CauseMarginals for JointTPM input."""
     rng = np.random.default_rng(2026)
     joint_arr = rng.uniform(size=(2, 2, 2, 3))
-    joint = JointTPM(joint_arr)
+    joint = JointTPM(FactoredTPM.from_joint(joint_arr).to_joint())
     result = cause_marginal(joint, state=(0, 1, 0), unit_indices=(0, 1, 2))
     assert isinstance(result, CauseMarginals)
 

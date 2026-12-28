@@ -6,6 +6,7 @@ import pytest
 from pyphi import examples
 from pyphi.core.tpm import TPM
 from pyphi.core.tpm.joint import JointTPM
+from pyphi.exceptions import InvalidTPM
 
 
 def _joint(sub):
@@ -140,3 +141,24 @@ def test_view_to_xarray_binary():
     da = JointTPM(joint).to_xarray()
     assert da.dims == ("u0", "u1", "u2", "unit", "out")
     np.testing.assert_allclose(np.asarray(da), joint)
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [(8, 3), (8, 8), (2, 2, 2, 3), (2, 2, 2), (4,), (2, 3, 2, 2), (2, 2, 3, 2)],
+)
+def test_other_forms_of_a_tpm_are_refused(shape):
+    """A state-by-unit table of three units would pass for one of two units."""
+    with pytest.raises(InvalidTPM, match=r"\(\*alphabet_sizes, n_units, max"):
+        JointTPM(np.zeros(shape))
+
+
+def test_given_alphabet_sizes_must_match_the_array():
+    joint = _joint(examples.basic_substrate())
+    held = joint[:1]
+    assert JointTPM(held, alphabet_sizes=(2, 2, 2)).shape == (1, 2, 2, 3, 2)
+    for sizes in [(2, 2), (2, 2, 3), (3, 2, 2)]:
+        with pytest.raises(InvalidTPM):
+            JointTPM(held, alphabet_sizes=sizes)
+    with pytest.raises(InvalidTPM, match="2 entries; n_units=3"):
+        JointTPM(joint, unit_labels=("A", "B"))

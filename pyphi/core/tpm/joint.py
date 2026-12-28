@@ -21,6 +21,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.exceptions import InvalidTPM
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.utils import all_states
 from pyphi.utils import np_hash
@@ -45,13 +46,20 @@ class JointTPM(Displayable, ToPandasMixin):
         The probabilities, with shape
         ``(*alphabet_sizes, n_units, max(alphabet_sizes))``. Entries past a
         unit's own number of states are 0. The data is copied, and its values
-        are not checked.
+        are not checked. For other forms of a TPM, use
+        ``pyphi.Substrate(tpm).joint_tpm()``.
     unit_labels : sequence of str, optional
         One display label per unit.
     alphabet_sizes : sequence of int, optional
         The number of states of each unit. ``None`` reads them from the sizes of
         the first ``n_units`` axes of ``data``. Give them when some of those
         axes have size 1 because a unit is held in one state.
+
+    Raises
+    ------
+    pyphi.exceptions.InvalidTPM
+        If ``data`` has another shape, or the number of labels is not the number of
+        units.
 
     Notes
     -----
@@ -88,12 +96,27 @@ class JointTPM(Displayable, ToPandasMixin):
         self._array = np.array(data, dtype=np.float64)  # copy = eager snapshot
         self._array.setflags(write=False)  # read-only value type
         self._unit_labels = tuple(unit_labels) if unit_labels is not None else None
-        if alphabet_sizes is None:
-            # Unconditioned layout: the leading input axes give the per-unit
-            # alphabets. (On conditioned arrays the fixed axes are singletons,
-            # so pass the true sizes explicitly.)
-            alphabet_sizes = self._array.shape[: self.n_units]
-        self._alphabet_sizes = tuple(int(s) for s in alphabet_sizes)
+        shape: tuple[int, ...] = self._array.shape
+        n = shape[-2] if len(shape) > 1 else 0
+        axes = shape[:n]
+        sizes = axes if alphabet_sizes is None else tuple(map(int, alphabet_sizes))
+        # An axis has size 1 if its unit is held in one state.
+        if (
+            shape[n:] != (n, max(sizes, default=0))
+            or len(sizes) != n
+            or any(axis not in (1, size) for axis, size in zip(axes, sizes, strict=True))
+        ):
+            given = "" if alphabet_sizes is None else f" and alphabet_sizes={sizes}"
+            raise InvalidTPM(
+                "a JointTPM needs an array of shape (*alphabet_sizes, n_units, "
+                f"max(alphabet_sizes)); got shape {shape}{given}. For other forms of a "
+                "TPM, use pyphi.Substrate(tpm).joint_tpm()."
+            )
+        if self._unit_labels is not None and len(self._unit_labels) != n:
+            raise InvalidTPM(
+                f"unit_labels has {len(self._unit_labels)} entries; n_units={n}"
+            )
+        self._alphabet_sizes = sizes
 
     @property
     def shape(self) -> tuple[int, ...]:
