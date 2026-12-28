@@ -13,9 +13,9 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
-from pyphi.formalism._partition_ranges import combine_ranges
-from pyphi.formalism._partition_ranges import evaluate_range
-from pyphi.formalism.iit4 import _kernels
+from pyphi.formalism._partition_search import combine_ranges
+from pyphi.formalism._partition_search import evaluate_range
+from pyphi.formalism.iit4 import _tables
 from pyphi.partition import mechanism_partitions
 from pyphi.system import System
 from test.formalism.search_results import assert_same_mip
@@ -53,7 +53,7 @@ def test_mechanism(
     version, name, state, mechanism, direction, purview, starts, shortcircuit
 ):
     settings = {**PIN, "shortcircuit_sia": shortcircuit}
-    with config.override(**presets.by_name[version], **settings), _kernels.disabled():
+    with config.override(**presets.by_name[version], **settings), _tables.disabled():
         query = partial(
             _queries.find_mip, _example(name, state), direction, mechanism, purview
         )
@@ -80,7 +80,7 @@ def test_system(name, state, scheme, starts, shortcircuit):
         config.override(
             **presets.by_name["IIT_4_0_2026"], system_partition_scheme=scheme, **settings
         ),
-        _kernels.disabled(),
+        _tables.disabled(),
     ):
         query = partial(_queries.sia, _example(name, state))
         found, expected = divided(query, "system", *starts), query()
@@ -101,7 +101,7 @@ def test_generated_systems(data, version, ties, shortcircuit):
         settings["mip_tie_resolution"] = ties
         if version != "IIT_3_0":
             settings["sia_tie_resolution"] = ties
-    with config.override(**presets.by_name[version], **settings), _kernels.disabled():
+    with config.override(**presets.by_name[version], **settings), _tables.disabled():
         system = data.draw(small_system(levels=POSITIVE_LEVELS))
         starts = data.draw(st.lists(st.integers(0, 25), max_size=4))
         mechanism, purview = data.draw(mechanism_purview_pair(system))
@@ -119,7 +119,7 @@ def test_tied_partitions_keep_their_order():
     settings = {**PIN, "mip_tie_resolution": ("NORMALIZED_PHI",)}
     with (
         config.override(**presets.by_name["IIT_4_0_2026"], **settings),
-        _kernels.disabled(),
+        _tables.disabled(),
     ):
         system = _example("basic", (1, 0, 0))
         units = (0, 1, 2)
@@ -137,7 +137,7 @@ def test_search_that_ends_where_a_range_ends():
     """After a partition with φ = 0, the later ranges don't count."""
     with (
         config.override(**presets.by_name["IIT_4_0_2026"], **PIN),
-        _kernels.disabled(),
+        _tables.disabled(),
     ):
         system = _example("basic", (0, 0, 0))
         mechanism, purview = (0, 1, 2), (1, 2)
@@ -169,7 +169,7 @@ def test_few_partitions_are_evaluated_twice(monkeypatch):
         config.override(
             **presets.by_name["IIT_4_0_2026"], **PIN, shortcircuit_sia=False
         ),
-        _kernels.disabled(),
+        _tables.disabled(),
     ):
         units = (0, 1, 2)
         system = _example("basic", (1, 0, 0))
@@ -205,7 +205,7 @@ def test_tied_states_are_searched_in_the_same_process():
                 "chunksize": 1,
             },
         ),
-        _kernels.disabled(),
+        _tables.disabled(),
     ):
         units = (0, 1, 2)
         query = partial(

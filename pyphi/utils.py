@@ -297,37 +297,7 @@ def assume_integer(x: float) -> int:
 
 
 NO_DEFAULT = object()
-"""The absence of a default in :func:`iter_with_default`. ``None`` is a valid default."""
-
-
-def iter_with_default(seq: Iterable[Any], default: object) -> Generator[Any]:
-    """Iterate over a sequence, or over a single default value if it is empty.
-
-    Parameters
-    ----------
-    seq : iterable
-        The sequence.
-    default : object
-        The value for an empty sequence. :data:`NO_DEFAULT` raises an error instead.
-
-    Yields
-    ------
-    object
-        Each element, or ``default``.
-
-    Raises
-    ------
-    ValueError
-        If the sequence is empty and ``default`` is :data:`NO_DEFAULT`.
-    """
-    yielded = False
-    for item in seq:
-        yield item
-        yielded = True
-    if not yielded:
-        if default is NO_DEFAULT:
-            raise ValueError("Cannot iterate over empty sequence without default")
-        yield default
+"""Stands for an argument that was not given, where ``None`` is a valid value."""
 
 
 def missing_attribute(

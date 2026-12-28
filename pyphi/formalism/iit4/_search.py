@@ -46,10 +46,11 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi.formalism._ranking import tie_width
+
 from ._phi_terms import UNIT_ROUNDOFF
 from ._phi_terms import PartitionPhi
 from ._phi_terms import PhiTerms
-from ._ranking import tie_width
 
 MAX_LISTED = 1 << 16
 """Largest number of partitions that a search lists."""
@@ -858,8 +859,9 @@ def _up_to_runner_up(
         else:
             before = evaluate.least
             if largest:
-                width = evaluate.tie_width(before)
-                _end_with_finest(partitions, evaluate, rows, normalized, width)
+                _end_with_finest(
+                    partitions, evaluate, rows, normalized, evaluate.tie_width(before)
+                )
             if evaluate.least >= before:
                 raise TooManyPartitions
             start, distance = evaluate.following or before, 0.0

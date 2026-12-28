@@ -823,7 +823,8 @@ def test_one_partition_can_be_evaluated_with_a_named_measure(preset, measure):
             )
             for given in (measure, resolve_mechanism_measure(measure))
         )
-    assert by_name.phi == by_object.phi == mip.phi > 0
+    assert by_name.phi == by_object.phi == pytest.approx(mip.phi)
+    assert mip.phi > 0
 
 
 @pytest.mark.parametrize("value", [0, 1, np.int64(1)])

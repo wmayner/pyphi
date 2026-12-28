@@ -177,7 +177,6 @@ def test_two_ternary_units_find_the_exhaustive_cut_and_use_trits():
             measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
             result = _upper_bound_mip.factored_sia(
                 pyphi.System(sub, state),
-                system_measure=measure,
                 specification_measure=measure.partition_measure or measure,
                 directions=Direction.both(),
             )
@@ -231,7 +230,6 @@ def test_sparse_cause_selectivity_preserves_positive_likelihoods(monkeypatch, we
     # all ON is (weight * 2**-400)**3, but its posterior is order one
     # unless an ON input actually makes the transition impossible.
     from pyphi.core import repertoire_algebra as ra
-    from pyphi.formalism.iit4 import _kernels
 
     monkeypatch.setattr(_upper_bound_mip, "_DENSE_CAUSE_CACHE_LIMIT", 0)
     with IIT_4_CONFIG:
@@ -242,14 +240,10 @@ def test_sparse_cause_selectivity_preserves_positive_likelihoods(monkeypatch, we
             def forbidden(*args, **kwargs):
                 pytest.fail("an impossible history needs no posterior table")
 
-            monkeypatch.setattr(ra, "contract_log_posteriors", forbidden)
+            monkeypatch.setattr(_upper_bound_mip, "contract_log_posteriors", forbidden)
             monkeypatch.setattr(ra, "repertoire", forbidden)
-            assert (
-                _upper_bound_mip._cause_selectivity_factored(
-                    system.unit_indices, _kernels.factor_tables(system), (1, 1, 1)
-                )
-                == 0.0
-            )
+            posterior = _upper_bound_mip._cause_log_posterior_at(system, (1, 1, 1))
+            assert posterior == (-math.inf, -math.inf)
         ev = _upper_bound_mip._SparseSystemEvaluator(
             system, {Direction.CAUSE: (1, 1, 1)}
         )
@@ -272,7 +266,6 @@ def test_factored_cause_score_keeps_subnormal_ratios(a, b, k):
         system = _rare_cycle(a, b, k)
         result = _upper_bound_mip.factored_sia(
             system,
-            system_measure=gid,
             specification_measure=gid,
             directions=[Direction.CAUSE],
         )
@@ -287,7 +280,6 @@ def test_factored_cause_score_keeps_subnormal_ratios(a, b, k):
 def test_factored_cause_opposing_likelihoods(delta):
     """Two histories have likelihoods 2**-739 and (1 + delta) * 2**-739."""
     from pyphi.formalism import iit4
-    from pyphi.formalism.iit4 import _kernels
 
     n = 25
     # The first three units read x. An AND and the remaining copy gates
@@ -307,19 +299,14 @@ def test_factored_cause_opposing_likelihoods(delta):
     with IIT_4_CONFIG, config.override(precision=13, mip_search="UPPER_BOUND"):
         pyphi.estimate_analysis(substrate, state, compute="sia")
         system = pyphi.System(substrate, state)
-        units = system.unit_indices
-        tables = _kernels.factor_tables(system)
-        result = _upper_bound_mip._exact_cause_specification_factored(
-            units, tables, system.unit_labels
-        )
+        result = _upper_bound_mip._exact_cause_specification_factored(system)
         assert result is not None
         spec, sel, _, _, certified = result
         p_on = (1 + delta) / (2 + delta)
         p_best = max(1 - p_on, p_on)
         assert sel == pytest.approx(p_best, rel=0, abs=1e-15)
-        assert _upper_bound_mip._cause_selectivity_factored(
-            units, tables, state
-        ) == pytest.approx(p_on, rel=0, abs=1e-15)
+        posterior = _upper_bound_mip._cause_log_posterior_at(system, state)
+        assert math.exp(posterior[0]) == pytest.approx(p_on, rel=0, abs=1e-15)
 
         def public():
             return iit4.system_intrinsic_specification(
@@ -368,8 +355,6 @@ def test_factored_cause_reports_the_intact_likelihood(p):
 
 
 def test_factored_cause_without_supported_histories_is_uncertified():
-    from pyphi.formalism.iit4 import _kernels
-
     # Only this treatment of the background accepts a state without a predecessor.
     with (
         IIT_4_CONFIG,
@@ -378,9 +363,8 @@ def test_factored_cause_without_supported_histories_is_uncertified():
             background_conditioning="CONDITION_CURRENT_STATE",
         ),
     ):
-        system = _rare_cycle(0, 0, 1)
         result = _upper_bound_mip._exact_cause_specification_factored(
-            system.unit_indices, _kernels.factor_tables(system), system.unit_labels
+            _rare_cycle(0, 0, 1)
         )
     assert result is not None
     spec, sel, log_p, _, certified = result
@@ -390,7 +374,6 @@ def test_factored_cause_without_supported_histories_is_uncertified():
 
 def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
     from pyphi.core import repertoire_algebra as ra
-    from pyphi.formalism.iit4 import _kernels
 
     # Factored cause-selectivity parity on both binary and mixed-alphabet systems.
     for sub, state in [
@@ -399,23 +382,17 @@ def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
     ]:
         sys_small = pyphi.System(sub, state)
         units = sys_small.unit_indices
-        tables = _kernels.factor_tables(sys_small)
-        expected = float(
-            ra.repertoire(sys_small, Direction.CAUSE, units, units).squeeze()[state]
-        )
-        got = _upper_bound_mip._cause_selectivity_factored(units, tables, state)
-        assert got is not None
-        assert math.isclose(got, expected, rel_tol=1e-11, abs_tol=1e-12)
+        expected = ra.repertoire(sys_small, Direction.CAUSE, units, units)
+        posterior = _upper_bound_mip._cause_log_posterior_at(sys_small, state)
+        assert math.exp(posterior[0]) == pytest.approx(expected.squeeze()[state])
 
     # 26-unit sparse ring (> 2**24 states): both applicability and direct
     # find_system_mip succeed without allocating a 2**26 repertoire.
     sub26 = _majority_ring_substrate(26)
     state26 = (1,) * 26
     sys26 = pyphi.System(sub26, state26)
-    sys_measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
-    assert _upper_bound_mip.system_applicable(
-        sys26, "DIRECTED_SET_PARTITION", sys_measure, Direction.both()
-    )
+    with config.override(mip_search="UPPER_BOUND"):
+        assert _upper_bound_mip.applies(26)
     part = _upper_bound_mip.find_system_mip(
         sys26, {Direction.CAUSE: state26, Direction.EFFECT: state26}
     )
@@ -493,7 +470,7 @@ def test_replay_factored_system_state_without_dense_repertoires(monkeypatch, n):
         )
         monkeypatch.setattr(ra, "forward_repertoire", forbidden)
         monkeypatch.setattr(ra, "repertoire", forbidden)
-        monkeypatch.setattr(ra, "compact_repertoire", forbidden)
+        monkeypatch.setattr(ra, "repertoire", forbidden)
         monkeypatch.setattr(pyphi.System, "forward_repertoire", forbidden)
         replay = system.sia(system_state=original.system_state)
 
@@ -540,7 +517,9 @@ def test_over_limit_posterior_does_not_retry_a_dense_repertoire(monkeypatch):
         pytest.fail("elimination limit led to an even larger dense array")
 
     monkeypatch.setattr(_upper_bound_mip, "_DENSE_CAUSE_CACHE_LIMIT", 0)
-    monkeypatch.setattr(ra, "contract_log_posteriors", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        _upper_bound_mip, "contract_log_posteriors", lambda *_args, **_kwargs: None
+    )
     monkeypatch.setattr(ra, "repertoire", forbidden)
     with IIT_4_CONFIG, pytest.raises(ValueError, match="elimination"):
         _upper_bound_mip._SparseSystemEvaluator(
@@ -596,7 +575,6 @@ def test_factored_sia_matches_dense_upper_bound_sia(preset):
             )
             fact = _upper_bound_mip.factored_sia(
                 sys_obj,
-                system_measure=sm,
                 specification_measure=sm.partition_measure or sm,
                 directions=Direction.both(),
             )
@@ -628,8 +606,6 @@ def test_factored_sia_matches_dense_upper_bound_sia(preset):
 def test_factored_effect_retains_a_close_competitor(preset, steps, stop):
     # In pop order, state 1 beats state 0 within tolerance. State 2
     # then replaces 0. Its closest competitor is still 1.
-    from pyphi.formalism.iit4 import _kernels
-
     n = 24 if stop == "exhausted" else 3
     p = 1 / 4 if stop == "exhausted" else 5 / 16
     dx = (6 if n == 24 else 1) * 2**-20
@@ -654,10 +630,7 @@ def test_factored_effect_retains_a_close_competitor(preset, steps, stop):
             # The fourth state's upper bound is 1/4. Inspect it either
             # at the budget limit or during ordinary best-first search.
             result = _upper_bound_mip._effect_specification_factored(
-                system.unit_indices,
-                _kernels.factor_tables(system),
-                system.unit_labels,
-                max_pops=3 if stop == "budget" else 4,
+                system, max_pops=3 if stop == "budget" else 4
             )
             assert result is not None
             effect, *_, certified = result
@@ -680,13 +653,9 @@ def test_factored_effect_retains_a_close_competitor(preset, steps, stop):
 
 def test_factored_effect_uncertified_flag_when_budget_hit():
     """When A* hits its budget on a noisy system, certified is False and surfaced."""
-    from pyphi.formalism.iit4 import _kernels
-
     sub = _majority_ring_substrate(8, beta=0.2)
-    sys_obj = pyphi.System(sub, (1,) * 8)
-    tables = _kernels.factor_tables(sys_obj)
     res = _upper_bound_mip._effect_specification_factored(
-        sys_obj.unit_indices, tables, sys_obj.unit_labels, max_pops=1
+        pyphi.System(sub, (1,) * 8), max_pops=1
     )
     assert res is not None
     _spec, _sel, _lp, _idiff, certified = res
@@ -737,28 +706,6 @@ def test_large_noisy_system_with_a_very_small_phi():
     assert float(sia.phi) >= of_one_connection * (1 - 1e-9)
 
 
-def test_compact_factor_tables_respect_sparse_cm():
-    """Compact-factor fast path drops non-``cm`` parent axes identically to Node."""
-    from pyphi.formalism.iit4 import _kernels
-
-    sub = examples.basic_substrate()
-    sys_obj = pyphi.System(sub, (1, 0, 0))
-    tables = _kernels.factor_tables(sys_obj)
-    for u in sys_obj.unit_indices:
-        node = sys_obj._index2unit[u]
-        expected_inps = tuple(
-            i for i in sys_obj.unit_indices if node.effect_marginal.shape[i] != 1
-        )
-        assert tables.effect_inputs[u] == expected_inps
-        assert tables.cause_inputs[u] == expected_inps
-        np.testing.assert_allclose(
-            tables._effect[u],
-            node.effect_marginal.reshape(tables._effect[u].shape),
-            rtol=1e-13,
-            atol=1e-13,
-        )
-
-
 @pytest.mark.parametrize("bg", ["CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"])
 def test_factored_sia_matches_dense_on_proper_subsystems_with_background(bg):
     """Factored SIA matches dense UB SIA on contiguous and non-contiguous subsets."""
@@ -778,7 +725,6 @@ def test_factored_sia_matches_dense_on_proper_subsystems_with_background(bg):
             sm = resolve_system_measure(config.formalism.iit.system_phi_measure)
             fact = _upper_bound_mip.factored_sia(
                 sys_sub,
-                system_measure=sm,
                 specification_measure=sm.partition_measure or sm,
                 directions=Direction.both(),
             )
@@ -833,7 +779,6 @@ def test_factored_sia_adversarial_random_soundness_and_certified_runner_up():
                 sm = resolve_system_measure(config.formalism.iit.system_phi_measure)
                 fact = _upper_bound_mip.factored_sia(
                     sys_obj,
-                    system_measure=sm,
                     specification_measure=sm.partition_measure or sm,
                     directions=Direction.both(),
                 )

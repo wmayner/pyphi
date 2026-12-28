@@ -128,7 +128,6 @@ def plan_ces_shards(
         workloads = mechanism_workloads(
             system.substrate, subset=system.unit_indices, scope=scope, limit=limit
         )
-    fast_mech = _mechanism_mip.config_uses_fast_mechanism_kernel()
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     whole: list[MechanismsShardSpec] = []
     specs: list[CESShardSpec] = []
@@ -156,12 +155,7 @@ def plan_ces_shards(
             triples = [
                 (
                     p,
-                    pair_work_units(
-                        len(mechanism),
-                        len(p),
-                        direction,
-                        fast_kernel_enabled=fast_mech,
-                    ),
+                    pair_work_units(len(mechanism), len(p), direction),
                     _memory_class(
                         math.prod(int(alphabet[u]) for u in p), memory_floor_bytes
                     ),
@@ -171,11 +165,8 @@ def plan_ces_shards(
             undivided = []
             for purview, weight, memory in triples:
                 parts = 1
-                enumerated = not fast_mech or (
-                    _mechanism_mip.solver(len(mechanism), len(purview), direction)
-                    == "enumerated"
-                )
-                if weight > units_per_job and enumerated:
+                solver = _mechanism_mip.solver(len(mechanism), len(purview), direction)
+                if weight > units_per_job and solver == "enumerated":
                     # Rung 3: divide the partitions of this purview.
                     count = partition_sweep_count(len(mechanism), len(purview))
                     parts = min(math.ceil(weight / units_per_job), count)

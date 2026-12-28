@@ -60,7 +60,7 @@ def by_purview(
     # list of purviews often needs only a small part of the table.
     entries = 3 ** len(sources)
     if (
-        entries > min(_MAX_ENTRIES, ra._MAX_FORWARD_ARRAY_ENTRIES)
+        entries > _MAX_ENTRIES
         or entries > 2 * sum(1 << len(p) for p in purviews)
         or any(sizes[u] != 2 for u in sources)
     ):

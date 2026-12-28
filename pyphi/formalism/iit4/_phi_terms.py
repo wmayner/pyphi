@@ -26,12 +26,19 @@ fraction is one.
 
 from __future__ import annotations
 
+import functools
 import math
+from collections.abc import Collection
 from collections.abc import Sequence
+from typing import Any
 from typing import Protocol
 
 import numpy as np
 from numpy.typing import NDArray
+
+from pyphi import numerics
+from pyphi import utils
+from pyphi.direction import Direction
 
 UNIT_ROUNDOFF = 2.0**-53
 """Largest relative error of one floating-point operation."""
@@ -64,6 +71,139 @@ class ExactRatio(Protocol):
 def _certain(target: int, kept: int) -> tuple[int, int]:  # noqa: ARG001
     """Return the exact ratio of a probability to itself, for every target."""
     return 1, 1
+
+
+class TargetFactors:
+    """The probability of each target's state, by the sources that it keeps.
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        The system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism, purview : tuple[int, ...]
+        The mechanism and the purview, ascending. For the whole system, both are its
+        units.
+    state : tuple[int, ...]
+        The specified state of the purview.
+
+    Notes
+    -----
+    Every input that a target doesn't keep is averaged over, whether or not it is one of
+    the sources.
+    """
+
+    def __init__(
+        self,
+        system: Any,
+        direction: Direction,
+        mechanism: tuple[int, ...],
+        purview: tuple[int, ...],
+        state: tuple[int, ...],
+    ) -> None:
+        current = utils.state_of(mechanism, system.state)
+        sources, targets = direction.order(mechanism, purview)
+        given, own = direction.order(current, state)
+        self._tables = system._unit_tables(direction)
+        self._sources = tuple(zip(sources, given, strict=True))
+        self._targets = tuple(zip(targets, own, strict=True))
+
+    @property
+    def roundings(self) -> int:
+        """The largest number of rounded operations behind an entry of :meth:`table`."""
+        return self._tables.roundings
+
+    def table(self) -> NDArray[np.float64]:
+        """Return the probabilities, rounded, for every set of sources.
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape ``(targets, 2**sources)``. Entry ``[i, kept]`` is the probability of
+            target i's state when it keeps its connections from the sources in the
+            bitmask ``kept``. The product of one entry per target is the partitioned
+            probability of Albantakis et al. (2023), Eqs. 17, 18 and 39.
+        """
+        given = dict(self._sources)
+        table = np.empty((len(self._targets), *(2,) * len(given)))
+        for row, (unit, state) in zip(table, self._targets, strict=True):
+            cells, inputs = self._tables.subsets(unit, state, given)
+            # A source that is not an input makes no difference. The last axis stands for
+            # the least significant bit.
+            row[...] = cells.reshape([2 if s in inputs else 1 for s in reversed(given)])
+        return table.reshape(len(table), -1)
+
+    def ratio(self, target: int, kept: int) -> tuple[int, int]:
+        """Return the exact ratio of the entries for all sources and for ``kept``.
+
+        This is an :class:`ExactRatio`.
+        """
+        unit, state = self._targets[target]
+        whole = self._tables.fraction(unit, state, dict(self._sources))
+        left = [pair for i, pair in enumerate(self._sources) if kept >> i & 1]
+        part = self._tables.fraction(unit, state, dict(left))
+        return whole[0] * part[1], whole[1] * part[0]
+
+
+def log2_ratio(numerator: int, denominator: int) -> float:
+    """Return the binary logarithm of a ratio of integers, correct to the last digits."""
+    change = numerator - denominator
+    if 2 * abs(change) < denominator:
+        return math.log1p(change / denominator) / math.log(2)
+    if abs(numerator.bit_length() - denominator.bit_length()) < 1000:
+        return math.log2(numerator / denominator)
+    # The quotient could be out of range.
+    return math.log2(numerator) - math.log2(denominator)
+
+
+def _phi_of_ratio(numerator: int, denominator: int, selectivity: float) -> float:
+    """Return φ if a partition divides the probability by a ratio of integers.
+
+    It is zero only if the probability stays the same, even if φ is too small for a
+    float.
+    """
+    change = numerator - denominator
+    if not change:
+        return 0.0
+    phi = selectivity * log2_ratio(numerator, denominator)
+    return phi or math.copysign(math.ulp(0.0), change)
+
+
+def exact_phi(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    state: tuple[int, ...],
+    selectivity: float,
+    severed: Collection[tuple[int, int]],
+) -> float:
+    """Return φ over one partition, before a negative value is set to zero.
+
+    Parameters
+    ----------
+    system, direction, mechanism, purview, state
+        As for :class:`TargetFactors`.
+    selectivity : float
+        The probability of ``state`` in the cause or effect repertoire. If it is zero,
+        so is φ.
+    severed : collection of tuple[int, int]
+        The connections that the partition severs, each as its source and its target.
+    """
+    if not selectivity:
+        return 0.0
+    factors = TargetFactors(system, direction, mechanism, purview, state)
+    sources, targets = direction.order(mechanism, purview)
+    intact = cut = 1
+    for number, target in enumerate(targets):
+        kept = sum(
+            1 << i for i, source in enumerate(sources) if (source, target) not in severed
+        )
+        numerator, denominator = factors.ratio(number, kept)
+        intact *= numerator
+        cut *= denominator
+    return _phi_of_ratio(intact, cut, selectivity)
 
 
 def _distinct_rows(
@@ -133,7 +273,7 @@ class PhiTerms:
         factors : numpy.ndarray
             Shape ``(targets, 2**sources)``. Entry ``[i, kept]`` is the probability
             of target i's state when it keeps its connections from ``kept``. All of
-            them must be positive.
+            them are positive, but they can be too small for a float.
         selectivity : float
             The selectivity π.
         n_roundings : int
@@ -141,7 +281,14 @@ class PhiTerms:
         exact_ratio : ExactRatio
             Computes the ratio of a target's factors without rounding.
         """
-        table = selectivity * np.log2(factors[:, -1:] / factors)
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            bits = np.log2(factors[:, -1:] / factors)
+        # Floats below the smallest normal one have fewer digits.
+        small = factors.min(axis=1) < numerics.SMALLEST_NORMAL
+        for target in np.flatnonzero(small).tolist():
+            ratios = (exact_ratio(target, kept) for kept in range(factors.shape[1]))
+            bits[target] = [log2_ratio(*ratio) for ratio in ratios]
+        table = selectivity * bits
         # A ratio has the roundings of two averages and of the division. The logarithm,
         # the product and the sum are off by a few times the last digit of their values.
         n = len(factors)
@@ -198,18 +345,53 @@ class PhiTerms:
         """Return φ if the probability changes by the product of these ratios."""
         intact = math.prod([self._ratios[number - 1][0] for number in numbers])
         cut = math.prod([self._ratios[number - 1][1] for number in numbers])
-        change = intact - cut
-        if not change:
-            return 0.0
-        if 2 * abs(change) < cut:
-            bits = math.log1p(change / cut) / math.log(2)
-        elif abs(intact.bit_length() - cut.bit_length()) < 1000:
-            bits = math.log2(intact / cut)
-        else:
-            # The quotient could be out of range.
-            bits = math.log2(intact) - math.log2(cut)
-        # A φ that is too small for a float must not become zero.
-        return self.selectivity * bits or math.copysign(math.ulp(0.0), change)
+        return _phi_of_ratio(intact, cut, self.selectivity)
+
+
+def phi_terms(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    state: tuple[int, ...],
+    selectivity: float,
+) -> PhiTerms:
+    """Return the terms of φ in one direction, for one specified state.
+
+    Parameters
+    ----------
+    system, direction, mechanism, purview, state
+        As for :class:`TargetFactors`.
+    selectivity : float
+        The probability of ``state`` in the cause or effect repertoire.
+    """
+    if not selectivity:
+        # An impossible state makes φ zero over every partition.
+        sources, targets = direction.order(mechanism, purview)
+        return PhiTerms.zero(len(targets), 2 ** len(sources))
+    factors = TargetFactors(system, direction, mechanism, purview, state)
+    return PhiTerms.from_factors(
+        factors.table(), selectivity, factors.roundings, factors.ratio
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def severed_weight(alphabet_sizes: tuple[int, ...]) -> NDArray[np.float64]:
+    """Return what a target adds to the maximum possible φ for each set it keeps.
+
+    This is the sum of log₂ of the number of states over the sources that it loses
+    (Albantakis et al. 2023, Eqs. 23 and 43), which for binary sources is their number.
+
+    Parameters
+    ----------
+    alphabet_sizes : tuple[int, ...]
+        The number of states of each source.
+    """
+    weight = np.zeros(1)
+    for size in alphabet_sizes:
+        weight = np.concatenate([weight + math.log2(size), weight])
+    weight.setflags(write=False)
+    return weight
 
 
 class PartitionPhi:
@@ -259,10 +441,35 @@ class PartitionPhi:
             np.minimum(values, terms.exact_phi(rows), out=values)
         return values
 
+    def by_direction(
+        self, rows: NDArray[np.integer], *, exact: bool
+    ) -> NDArray[np.float64]:
+        """Return φ in each direction, one row for each, over each partition.
+
+        ``exact`` is whether to compute it as :meth:`exact_phi` does.
+        """
+        return np.array(
+            [
+                terms.exact_phi(rows) if exact else terms.phi(rows)
+                for terms in self.directions
+            ]
+        )
+
     @property
     def uncertain_below(self) -> float:
         """The φ below which :meth:`phi` isn't accurate enough."""
         return max(self.rounding, EXACT_BELOW * self.selectivity)
 
 
-__all__ = ["EXACT_BELOW", "UNIT_ROUNDOFF", "ExactRatio", "PartitionPhi", "PhiTerms"]
+__all__ = [
+    "EXACT_BELOW",
+    "UNIT_ROUNDOFF",
+    "ExactRatio",
+    "PartitionPhi",
+    "PhiTerms",
+    "TargetFactors",
+    "exact_phi",
+    "log2_ratio",
+    "phi_terms",
+    "severed_weight",
+]

@@ -1,0 +1,1 @@
+The analysis of a system or a mechanism has no `runner_up` partition if φ is 0, because any partition over which φ is 0 shows that. It has none either if the first of the rules in `sia_tie_resolution` or `mip_tie_resolution` doesn't compare φ. The runner-up is the closest partition by the first rule; before, some searches ranked it by other values.

@@ -181,8 +181,8 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
                 assert np.isfinite(ub_res.phi)
                 assert len(ub_res.partition.indices) == 33
         elif n >= 64:
-            # Whole-substrate exact SIA fails early with the 63-unit guard.
-            with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+            # The whole system has too many states.
+            with pytest.raises(ValueError, match=rf"over {n} units.* is infeasible"):
                 System(sub, state).sia()
 
 

@@ -270,9 +270,10 @@ max-statements = 100
 source_paths = ["pyphi"]
 only_mutate = [
     "pyphi/numerics.py",
-    "pyphi/formalism/iit4/_kernels.py",
+    "pyphi/core/tpm/_unit_ops.py",
+    "pyphi/formalism/_ranking.py",
+    "pyphi/formalism/iit4/_minimum.py",
     "pyphi/formalism/iit4/_phi_terms.py",
-    "pyphi/formalism/iit4/_ranking.py",
     "pyphi/formalism/iit4/_search.py",
     "pyphi/distribution.py",
     "pyphi/relations.py",
@@ -282,7 +283,7 @@ also_copy = [".gitignore", "conftest.py", "pyphi_config.yml"]
 pytest_add_cli_args = ["-o", "addopts=", "--hypothesis-profile=ci"]
 pytest_add_cli_args_test_selection = [
     "test/test_numerics.py",
-    "test/test_resolve_ties_precision.py::TestMixedIntegerAndFloatKeys",
+    "test/test_resolve_ties.py",
     "test/formalism/test_phi_terms.py",
     "test/formalism/test_ranking.py",
     "test/formalism/test_scientific_mutations.py",

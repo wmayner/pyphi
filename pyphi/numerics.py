@@ -10,8 +10,8 @@ and ``>`` to compare values that were computed in different ways.
 
 Notes
 -----
-When an IIT 4.0 search compares the partitions of a given state, it decides close
-cases from the probabilities themselves, whatever the precision is.
+A search over partitions in IIT 4.0 compares φ more strictly, whatever the precision is
+(:mod:`pyphi.formalism._ranking`).
 """
 
 import math
@@ -26,20 +26,6 @@ SMALLEST_NORMAL = sys.float_info.min
 
 Smaller floats have fewer significant digits, so the logarithm of a product or a ratio
 that falls below this value can be far off.
-"""
-
-GUARD = 1e-13
-"""The difference up to which two IIT 4.0 scores are compared by their probabilities.
-
-It is absolute, or relative to scores above 1, and exceeds the rounding error of a score.
-Scores further apart are in the right order. Closer ones are not necessarily equal.
-"""
-
-REL_TIE_TOL = 1e-14
-"""How far apart two nonzero IIT 4.0 scores can be, relative to the smaller, and tie.
-
-Probabilities such as 0.1 have no exact float. This allows for the difference that it
-makes to the scores of equivalent partitions.
 """
 
 

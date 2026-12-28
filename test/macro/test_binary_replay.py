@@ -1,4 +1,10 @@
-"""One binary transition law for very small micro and macro probabilities."""
+"""Very small transition probabilities of micro and macro units.
+
+The probabilities of a unit's two states are stored as two floats, whose sum can differ
+from 1 by a rounding error. The TPM of a micro system uses each of them as it is. That of
+macro units takes the larger one as 1 minus the smaller, so that no probability is lost
+over several updates.
+"""
 
 from fractions import Fraction
 
@@ -21,16 +27,16 @@ D = 2.0**-1074
 T = 2.0**-1022
 
 
-def _identity(sub, obs, column, expected):
-    """Compare one-bit reductions, including at widths above the axis limit."""
+def _check_one_unit(sub, obs, column, *, micro, macro):
+    """Check a probability of unit 0 as a system, and as a system of one macro unit."""
     marginals = marginalization.cause_marginal(sub.factored_tpm, obs, (0,))
-    assert marginals.compact_factor(0)[column] == expected
+    assert marginals.compact_factor(0)[column] == micro
     system = System(sub, obs, subset=(0,))
-    assert system.proper_cause_marginal.factor(0)[0, column] == expected
-    if len(obs) >= 64:
+    assert system.proper_cause_marginal.factor(0)[0, column] == micro
+    if len(obs) >= 64:  # an array has at most 64 axes
         return
     cause, _ = macro_tpms(sub, (micro_unit(0),), (obs,))
-    np.testing.assert_array_equal(cause.factor(0)[:, column], [expected] * 2)
+    np.testing.assert_array_equal(cause.factor(0)[:, column], [macro] * 2)
 
 
 @pytest.mark.parametrize("cap", [4096, 4])
@@ -66,10 +72,10 @@ def test_larger_column_is_the_exact_complement_of_the_smaller(flip):
 
 
 @pytest.mark.parametrize("n,cap", [(3, 4096), (3, 2), (12, 4096), (36, 4096), (100, 2)])
-def test_posterior_uses_both_columns(monkeypatch, n, cap):
-    # The two stored majority probabilities coincide, yet complementing
-    # the two minority probabilities exactly favors X=0 on observation.
-    # This moves D times the posterior mass from the midpoint to above it.
+def test_likelihood_of_the_more_probable_state(monkeypatch, n, cap):
+    # The probabilities of the observed state are both stored as 0.9, so the average
+    # over X is exactly D / 2, which rounds to 0. Those of the other state differ, so
+    # their complements favor X = 0 slightly, and the average rounds to D.
     rows = [
         np.array([[1.0, D], [1.0, 0.0]]),
         np.array([[0.9, 1 - 0.9], [0.9, 0.1]]),
@@ -78,13 +84,14 @@ def test_posterior_uses_both_columns(monkeypatch, n, cap):
     sub = Substrate.from_factors(rows, [(2,), (2,)] + [()] * (n - 2))
     monkeypatch.setattr(_dyadic, "_MAX_CELLS", cap)
     with config.override(**presets.iit4_2026):
-        _identity(sub, (0,) * n, 1, D)
+        _check_one_unit(sub, (0,) * n, 1, micro=0.0, macro=D)
 
 
 @pytest.mark.parametrize("n,cap", [(4, 4096), (4, 2), (12, 4096), (36, 4096), (100, 2)])
-def test_forward_column_uses_the_same_law_as_observation(monkeypatch, n, cap):
-    # X has posterior odds 2D to 3. The forward column is above 3/4 by
-    # 2**-55 when reconstructed. Multiplication by literal .75 loses D.
+def test_probability_of_the_more_probable_state(monkeypatch, n, cap):
+    # X has posterior odds 2D to 3, and unit 0 turns on with the stored probability 0.75
+    # if X = 0. The average is just below D / 2, which rounds to 0. The complement of
+    # the other state's probability is larger by 2**-55, and the average rounds to D.
     e = 2.0**-53
     rows = [
         np.array([[(1 - e) / 4, 0.75], [1.0, 0.0]]),
@@ -95,7 +102,7 @@ def test_forward_column_uses_the_same_law_as_observation(monkeypatch, n, cap):
     sub = Substrate.from_factors(rows, [(3,)] * 3 + [()] * (n - 3))
     monkeypatch.setattr(_dyadic, "_MAX_CELLS", cap)
     with config.override(**presets.iit4_2026):
-        _identity(sub, (0, 1, 1) + (0,) * (n - 3), 1, D)
+        _check_one_unit(sub, (0, 1, 1) + (0,) * (n - 3), 1, micro=0.0, macro=D)
 
 
 def test_normal_results_are_checked_even_without_underflow():
@@ -113,7 +120,7 @@ def test_normal_results_are_checked_even_without_underflow():
     sub = Substrate.from_factors(rows, [(1,)] * len(rows))
 
     with config.override(**presets.iit4_2026):
-        _identity(sub, (0,) * len(rows), 1, expected)
+        _check_one_unit(sub, (0,) * len(rows), 1, micro=expected, macro=expected)
 
 
 @pytest.mark.parametrize("tau", [6, 7])
@@ -154,7 +161,7 @@ def test_too_many_exact_integers_are_refused(monkeypatch):
         ):
             marginalization.cause_marginal(sub.factored_tpm, state, (0,))
         monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 4)
-        _identity(sub, state, 1, D)
+        _check_one_unit(sub, state, 1, micro=D, macro=D)
 
 
 @pytest.mark.parametrize("declare", [False, True])

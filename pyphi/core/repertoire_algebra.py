@@ -93,8 +93,6 @@ from pyphi import utils as _utils
 from pyphi import validate as _validate
 from pyphi.cache.content import ContentCache
 from pyphi.conf import config
-from pyphi.core import _elimination
-from pyphi.core import _unit_factors
 from pyphi.core._mean_product import mean_product
 from pyphi.core._unit_tables import Scaled
 from pyphi.direction import Direction
@@ -279,9 +277,8 @@ def _validate_array_size(entries: int, what: str, over: tuple[int, ...]) -> None
     """Raise an error if a calculation needs too large an array."""
     if entries > MAX_FORWARD_ARRAY_ENTRIES:
         raise ValueError(
-            f"{what} over {over} is infeasible at this size: it needs an "
-            f"array of {entries:,} entries (limit "
-            f"{MAX_FORWARD_ARRAY_ENTRIES:,})"
+            f"{what} over {len(over)} units, which have {entries:,} states, is "
+            f"infeasible (limit {MAX_FORWARD_ARRAY_ENTRIES:,})"
         )
 
 
@@ -1844,30 +1841,3 @@ def indices2units(cs: Any, indices: tuple[int, ...]) -> Any:
         raise ValueError("`indices` must be a subset of the System's indices.")
     by_index = {unit.index: unit for unit in cs.units}
     return tuple(by_index[n] for n in indices)
-
-
-# ---- what the searches of IIT 4.0 read ----
-
-
-def compact_cause_repertoire_bundle(
-    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
-) -> tuple[Any, Any, Any]:
-    """Return the forward, the cause and the unconstrained forward cause repertoire."""
-    return (
-        forward_cause_repertoire(cs, mechanism, purview),
-        cause_repertoire(cs, mechanism, purview),
-        unconstrained_forward_cause_repertoire(cs, mechanism, purview),
-    )
-
-
-compact_repertoire = repertoire
-compact_effect_repertoire = effect_repertoire
-compact_unconstrained_forward_effect_repertoire = unconstrained_forward_effect_repertoire
-_MAX_REPERTOIRE_SUBSTRATE_SIZE = MAX_REPERTOIRE_SUBSTRATE_SIZE
-_MAX_FORWARD_ARRAY_ENTRIES = MAX_FORWARD_ARRAY_ENTRIES
-_cause_tail = _unit_factors.cause_tail
-compact_unit_factors = _unit_factors.compact_unit_factors
-compact_directional_unit_factors = _unit_factors.compact_directional_unit_factors
-elimination_work_entries = _elimination.elimination_work_entries
-contract_log_posteriors = _elimination.contract_log_posteriors
-contract_log_sum_exp = _elimination.contract_log_sum_exp

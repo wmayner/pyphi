@@ -28,6 +28,7 @@ from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
+from operator import itemgetter
 from typing import Any
 from typing import cast
 
@@ -40,6 +41,8 @@ from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
+from pyphi.formalism._queries import best_purviews
+from pyphi.formalism._queries import find_mip
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.protocols import CompositeMeasure
@@ -50,24 +53,18 @@ from pyphi.models.state_specification import StateSpecification
 from . import _cause_purviews
 from . import _dependence
 from . import _effect_purviews
-from . import _kernels
 from . import _mechanism_mip
 from ._mechanism_mip import BelowCutoff
-from ._mechanism_mip import MinimumPartition
-from ._ranking import PARTITION_RULES
+from ._minimum import PARTITION_RULES
+from ._minimum import MinimumPartition
 
 _RULES = PARTITION_RULES | {"PURVIEW_SIZE", "NEGATIVE_PURVIEW_SIZE"}
 """The rules for ties that can be applied before purviews are evaluated in full."""
 
 
-def rules(strategy: str | Sequence[str]) -> tuple[str, ...]:
-    """Return the rules of a strategy for ties, which can be a single name."""
-    return (strategy,) if isinstance(strategy, str) else tuple(strategy)
-
-
 def ranks_purviews() -> bool:
     """Whether the configured rule for ties between purviews can be applied here."""
-    names = rules(config.formalism.iit.purview_tie_resolution)
+    names = resolve_ties.rules(config.formalism.iit.purview_tie_resolution)
     return names[0] in resolve_ties.POSITIVE_BEATS_ZERO and _RULES.issuperset(names)
 
 
@@ -138,49 +135,33 @@ def _repertoires(
     *,
     composite: CompositeMeasure | None,
     effect_pair: _effect_purviews.EffectPair | None,
-    use_compact: bool,
-    cause_forward: _cause_purviews.ForwardCause | None = None,
-) -> tuple[Any, Any, Any | None]:
-    """Return selectivity, forward and unconstrained arrays for a purview."""
-    fwd: Any = None
-    ue: Any = None
-    if composite is not None and direction == Direction.EFFECT:
+    cause_forward: _cause_purviews.ForwardCause | None,
+) -> tuple[Any, Any | None, Any | None]:
+    """Return the repertoire, forward and unconstrained probabilities over a purview.
+
+    The last two are ``None`` if the specification measure doesn't compare them, or if
+    they are too small for a float.
+    """
+    if composite is None:
+        return ra.repertoire(system, direction, mechanism, purview), None, None
+    if direction == Direction.EFFECT:
         if effect_pair is not None:
-            rep, ue = effect_pair(purview)
-        elif use_compact:
-            rep = ra.compact_effect_repertoire(system, mechanism, purview)
-            ue = ra.compact_unconstrained_forward_effect_repertoire(
+            effect, unconstrained = effect_pair(purview)
+        else:
+            effect = ra.effect_repertoire(system, mechanism, purview)
+            unconstrained = ra.unconstrained_forward_effect_repertoire(
                 system, mechanism, purview
             )
-        else:
-            rep = ra.effect_repertoire(system, mechanism, purview)
-            ue = ra.unconstrained_forward_effect_repertoire(system, mechanism, purview)
-        fwd = rep
-    elif composite is not None and direction == Direction.CAUSE:
-        if use_compact:
-            fwd, rep, ue = ra.compact_cause_repertoire_bundle(system, mechanism, purview)
-            if np.all(rep == 0):
-                ue = None
-        else:
-            fwd = (
-                cause_forward(purview)
-                if cause_forward is not None
-                else ra.forward_cause_repertoire(system, mechanism, purview, None)
-            )
-            total = float(fwd.sum())
-            if total >= numerics.SMALLEST_NORMAL * fwd.size:
-                rep = ra._freeze(fwd / total)
-                ue = ra._freeze(np.full(fwd.shape, total / fwd.size))
-            else:
-                rep = ra.cause_repertoire(system, mechanism, purview)
-                fwd = None
+        return effect, effect, unconstrained
+    if cause_forward is not None:
+        forward = cause_forward(purview)
     else:
-        rep = (
-            ra.compact_repertoire(system, direction, mechanism, purview)
-            if use_compact
-            else ra.repertoire(system, direction, mechanism, purview)
-        )
-    return rep, fwd, ue
+        forward = ra.forward_cause_repertoire(system, mechanism, purview)
+    total = float(forward.sum())
+    if total < numerics.SMALLEST_NORMAL * forward.size:
+        return ra.cause_repertoire(system, mechanism, purview), None, None
+    unconstrained = np.full(forward.shape, total / forward.size)
+    return ra._freeze(forward / total), forward, ra._freeze(unconstrained)
 
 
 # The measure compares arrays entry by entry. Small purviews are compared in groups, with
@@ -253,9 +234,8 @@ def _specified_states(
         if satisfies_composite_measure(specification_measure)
         else None
     )
-    use_compact = system.substrate.size > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
     effect_pair = cause_forward = None
-    if composite is not None and not use_compact and len(purviews) > 1:
+    if composite is not None and len(purviews) > 1:
         if direction == Direction.EFFECT:
             effect_pair = _effect_purviews.by_purview(system, mechanism, purviews)
         else:
@@ -271,10 +251,9 @@ def _specified_states(
             purview,
             composite=composite,
             effect_pair=effect_pair,
-            use_compact=use_compact,
             cause_forward=cause_forward,
         )
-        if composite is not None and ue is not None:
+        if composite is not None and fwd is not None and ue is not None:
             if (
                 composite is not generalized_intrinsic_difference
                 or not rep.shape == fwd.shape == ue.shape
@@ -324,8 +303,8 @@ class _Bounds:
         self, system: Any, direction: Direction, mechanism: tuple[int, ...]
     ) -> None:
         self._direction = direction
-        self._tables = _kernels.factor_tables(system)
-        self._cause = math.prod(map(self._tables.unconstrained_cause, mechanism))
+        self._tables = system._unit_tables(direction)
+        self._mechanism = tuple((unit, system.state[unit]) for unit in mechanism)
 
     def __call__(self, purview: tuple[int, ...], states: _SpecifiedStates) -> float:
         """Return the largest bound among the specified states.
@@ -337,11 +316,15 @@ class _Bounds:
         if states.forward is None:
             return math.inf
         probability = states.forward.squeeze()[states.places]
-        severed = np.full_like(probability, self._cause)
-        if self._direction == Direction.EFFECT:
-            severed[:] = 1.0
-            for unit, place in zip(purview, states.places, strict=True):
-                severed *= self._tables.unconstrained_effect(unit)[place]
+        # What each target's probability becomes without any input.
+        targets = (
+            self._mechanism
+            if self._direction == Direction.CAUSE
+            else zip(purview, states.places, strict=True)
+        )
+        severed = np.ones_like(probability)
+        for unit, state in targets:
+            severed *= self._tables.distribution(unit, {})[state]
         selectivity = states.selectivities()
         possible = probability > 0
         if not possible.all():
@@ -438,7 +421,7 @@ class _ScoredState(_Scored):
 class _ScoredPurview(_Scored):
     """φ over one purview, which is that of its best state.
 
-    ``states`` are the ones that could be the best when φ is evaluated in full.
+    ``states`` are all the states that tie as the best.
     """
 
     purview: tuple[int, ...]
@@ -467,15 +450,13 @@ class _Search:
         self.direction = direction
         self.mechanism = mechanism
         self.mechanism_measure = mechanism_measure
-        self.state_rules = rules(config.formalism.iit.state_tie_resolution)
+        self.state_rules = resolve_ties.rules(config.formalism.iit.state_tie_resolution)
         # For purviews whose units are all linked with the mechanism: at most how large φ
         # is for each specified state, divided by the selectivity.
         self._ratios: dict[tuple[int, ...], dict[tuple[int, ...], float]] = {}
 
     def _general(self, purview: tuple[int, ...]) -> Any:
         """Evaluate a purview with the general search."""
-        from pyphi.formalism._queries import find_mip
-
         return find_mip(self.system, self.direction, self.mechanism, purview)
 
     def _unreachable(self, purview: tuple[int, ...]) -> Any:
@@ -525,15 +506,8 @@ class _Search:
         scored = self._scored_states(candidate, cutoff)
         if not scored:
             return None if scored is not None else self._general(purview)
-        best = tuple(resolve_ties.states(scored))
-        contenders = _contenders(scored, best, self.state_rules)
-        result = _ScoredPurview(
-            purview, states.repertoire, tuple(contenders), best[0].minimum
-        )
-        if len(contenders) > len(best):
-            # Which states tie depends on rounding, and φ can depend on that.
-            return self.evaluate(result)
-        return result
+        best = resolve_ties.states(scored)
+        return _ScoredPurview(purview, states.repertoire, best, best[0].minimum)
 
     def _scored_states(
         self, candidate: _Candidate, cutoff: float
@@ -588,44 +562,19 @@ class _Search:
         return scored
 
     def evaluate(self, purview: _ScoredPurview) -> Any:
-        """Build the full analysis of a purview that could win."""
-        analyses = []
-        for state in purview.states:
-            analysis = _mechanism_mip.analysis(
+        """Build the full analysis of a purview."""
+        ties = tuple(
+            _mechanism_mip.analysis(
                 state.minimum,
                 state.specified_state,
                 purview.repertoire,
                 self.mechanism_measure,
             )
-            if analysis is None:
-                return self._general(purview.purview)
-            analyses.append(analysis)
-        ties = tuple(resolve_ties.states(analyses))
+            for state in purview.states
+        )
         for tie in ties:
             tie.set_state_ties(ties)
         return ties[0]
-
-
-def _contenders(
-    entries: Sequence[Any], survivors: Iterable[Any], names: Sequence[str]
-) -> list[Any]:
-    """Return the entries that could win when φ is evaluated in full.
-
-    These are the ones that win now, and any others within rounding of the best by the
-    first rule.
-    """
-    if names[0] not in resolve_ties.POSITIVE_BEATS_ZERO:
-        return list(entries)
-    value_of = resolve_ties.phi_object_tie_resolution_strategies[names[0]]
-    values = [float(value_of(entry)) for entry in entries]
-    best = max(values)
-    least = best - _allowance(best)
-    winners = set(map(id, survivors))
-    return [
-        entry
-        for entry, value in zip(entries, values, strict=True)
-        if value >= least or id(entry) in winners
-    ]
 
 
 def find_mice(
@@ -634,9 +583,8 @@ def find_mice(
     mechanism: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
     *,
-    no_purviews: Any,
+    left_out: Iterable[float] = (),
     show_progress: bool = False,
-    skipped_zeros: bool = False,
 ) -> tuple[tuple[Any, ...], float | None] | None:
     """Find the candidate purviews with the largest φ.
 
@@ -650,28 +598,25 @@ def find_mice(
         The mechanism.
     purviews : Sequence[tuple[int, ...]]
         The candidate purviews, in the order of the general search.
-    no_purviews : object
-        The result if no purview is selected.
+    left_out : Iterable[float], optional
+        φ over purviews that are not in ``purviews``. They count in the purview margin.
     show_progress : bool, optional
         Whether to show a progress bar.
-    skipped_zeros : bool, optional
-        Whether purviews that are certain to have φ = 0 were left out of ``purviews``.
-        They still count as rivals in the purview margin.
 
     Returns
     -------
     tuple or None
         The analyses of the purviews that tie, beginning with the one to use, and the
-        purview margin. ``None`` if the configuration or the system is not one that the
-        tables support. The caller then runs the general search.
+        purview margin. ``None`` if the configuration doesn't allow this search. The
+        caller then runs the general one.
     """
     iit = config.formalism.iit
-    if not (iit.version.startswith("IIT_4_0") and ranks_purviews()):
-        return None
     measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
-    if not _mechanism_mip.supports(system, mechanism, measure):
-        return None
-    if not set(rules(iit.state_tie_resolution)) <= _RULES:
+    if not (
+        _mechanism_mip.applies(measure)
+        and ranks_purviews()
+        and _RULES.issuperset(resolve_ties.rules(iit.state_tie_resolution))
+    ):
         return None
 
     search = _Search(system, direction, mechanism, measure)
@@ -682,10 +627,9 @@ def find_mice(
         purviews,
         resolve_mechanism_measure(iit.specification_measure),
     )
-    names = rules(iit.purview_tie_resolution)
     # φ over the complete cut is a bound only if these compare φ or normalized φ.
-    bounded = names[0] == "PHI" and not resolve_ties.POSITIVE_BEATS_ZERO.isdisjoint(
-        _mechanism_mip.partition_rules()[:1]
+    bounded = resolve_ties.rules(iit.purview_tie_resolution)[0] == "PHI" and (
+        _mechanism_mip.partition_rules()[0] in resolve_ties.POSITIVE_BEATS_ZERO
     )
     if bounded:
         candidates.sort(key=lambda candidate: candidate.bound, reverse=True)
@@ -705,21 +649,9 @@ def find_mice(
             # numerics: exact — the cutoff allows for rounding.
             largest = sorted((*largest, float(entry.phi)), reverse=True)[:2]
     # Ties are resolved in the order of the purviews.
-    entries = [entry for _, entry in sorted(scored, key=lambda pair: pair[0])]
-
-    winners = list(resolve_ties.purviews(entries, default=no_purviews))
-    evaluated = {
-        id(entry): search.evaluate(entry) if isinstance(entry, _ScoredPurview) else entry
-        for entry in (_contenders(entries, winners, names) if winners[0] else winners)
-    }
-    ties = tuple(resolve_ties.purviews(evaluated.values(), default=no_purviews))
-    winner, margin = ties[0], None
-    if len(purviews) > 1 or skipped_zeros:
-        rivals = (evaluated.get(id(entry), entry) for entry in entries)
-        # numerics: exact — a difference between two values of φ.
-        rival = max(
-            (float(entry.phi) for entry in rivals if entry is not winner), default=0.0
-        )
-        # numerics: exact — a distance is not negative.
-        margin = max(0.0, float(winner.phi) - rival)
-    return ties, margin
+    entries = [entry for _, entry in sorted(scored, key=itemgetter(0))]
+    ties, margin = best_purviews(entries, left_out)
+    return tuple(
+        search.evaluate(entry) if isinstance(entry, _ScoredPurview) else entry
+        for entry in ties
+    ), margin

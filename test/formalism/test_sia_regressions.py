@@ -185,7 +185,7 @@ def test_replay_factored_residual_tie_observes_the_dense_limit(monkeypatch):
         original = system.sia()
         assert len(original.ties) == 2
         monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 1)
-        monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 1)
+        monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 1)
         with pytest.raises(ValueError, match="tied specified states"):
             system.sia(system_state=original.system_state)
 

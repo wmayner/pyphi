@@ -427,7 +427,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     @cached_property
     def _effective_cm(self) -> ConnectivityMatrix:
         """The connections of :attr:`cm` on which the probabilities depend."""
-        return utils.np_immutable(self._cm * self._factored_tpm._effective_cm_array())
+        return utils.np_immutable(self._cm * self._factored_tpm.infer_cm())
 
     @cached_property
     def _cm_fingerprint(self) -> bytes:
@@ -444,13 +444,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         It does not include any labels.
         """
-        ftpm = self._factored_tpm
+        ftpm = self._factored_tpm._essential()
         h = hashlib.blake2b(digest_size=32)
-        h.update(repr(ftpm.alphabet_sizes).encode())
-        ess_parents, reduced = ftpm._essential_factors()
-        h.update(repr(ess_parents).encode())
-        for table in reduced:
-            h.update(np.ascontiguousarray(table + 0.0).tobytes())
+        h.update(repr((ftpm.alphabet_sizes, ftpm._parents)).encode())
+        h.update((ftpm._flat + 0.0).tobytes())
         h.update(self._cm_fingerprint)
         return h.digest()
 
@@ -865,7 +862,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return (
             isinstance(other, Substrate)
             and np.array_equal(self.cm, other.cm)
-            and self._factored_tpm._same_dynamics(other._factored_tpm)
+            and self._factored_tpm._essential() == other._factored_tpm._essential()
         )
 
     def __getstate__(self) -> dict[str, Any]:
@@ -880,9 +877,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def __hash__(self) -> int:
         if self._hash is None:
-            self._hash = hash(
-                (self._factored_tpm._canonical_dynamics_hash(), self._cm_hash)
-            )
+            self._hash = hash((self._factored_tpm._essential(), self._cm_hash))
         return self._hash
 
     def to_networkx(self, connectivity: str = "inferred") -> Any:

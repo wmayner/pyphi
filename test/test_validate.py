@@ -119,9 +119,7 @@ def test_validate_state_background_past_differs_from_present():
     sub = Substrate(tpm)
     state = (1, 0)
     system = System(sub, state, subset=(0,), background_conditioning=MARGINALIZED)
-    np.testing.assert_array_equal(
-        system.cause_marginal.factor(0).squeeze(), [[0.0, 1.0], [0.0, 1.0]]
-    )
+    np.testing.assert_array_equal(system.cause_marginal.compact_factor(0), [0.0, 1.0])
     with pytest.raises(exceptions.StateUnreachableForwardsError):
         System(sub, state, subset=(0,), background_conditioning=FIXED)
 

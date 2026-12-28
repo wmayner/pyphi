@@ -8,11 +8,11 @@ import pytest
 import pyphi
 from pyphi import actual
 from pyphi import numerics
-from pyphi._selection import AlphaTies
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.examples import actual_causation_substrate
 from pyphi.formalism.actual_causation import compute
+from pyphi.formalism.actual_causation._ties import AlphaTies
 from pyphi.models import AcSystemIrreducibilityAnalysis
 from test.conftest import IIT_4_CONFIG
 

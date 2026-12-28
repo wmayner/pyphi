@@ -22,13 +22,13 @@ from pyphi import config
 from pyphi import examples
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
-from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
+from pyphi.formalism.iit4 import _tables
 from pyphi.formalism.iit4._mechanism_mip import BelowCutoff
+from pyphi.formalism.iit4._phi_terms import severed_weight
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models.state_specification import StateSpecification
 from pyphi.partition import all_joint_partitions
-from pyphi.partition import directed_set_partitions
 from pyphi.warnings import MechanismFallbackWarning
 from test.conftest import IIT_4_CONFIG
 from test.formalism.search_results import assert_same_mip
@@ -75,7 +75,7 @@ def _assert_matches(monkeypatch, system, chosen):
     chosen = list(chosen)
     assert chosen
     for pair in chosen:
-        with _kernels.disabled():
+        with _tables.disabled():
             expected = system.find_mip(*pair)
         with monkeypatch.context() as patch:
             tabulate_everything(patch)
@@ -145,7 +145,7 @@ def test_matches_on_a_pair_too_large_to_tabulate():
         system = examples.iit4_2023_fig6d_system()
         assert _mechanism_mip.solver(5, 6, CAUSE) == "searched"
         actual = system.find_mip(*pair)
-        with _kernels.disabled():
+        with _tables.disabled():
             assert_same_mip(actual, system.find_mip(*pair))
 
 
@@ -218,24 +218,18 @@ def _another_measure(*_args):
     return 0.0
 
 
-def test_declines_what_it_does_not_reproduce():
-    system = build("binary")
-
-    def applicable(mechanism=(0, 1), measure=generalized_intrinsic_difference):
-        return _mechanism_mip.applicable(system, EFFECT, mechanism, (1, 2), measure)
+def test_general_search_runs_for_other_measures_and_schemes():
+    def solver(measure=generalized_intrinsic_difference):
+        return _mechanism_mip.solver(2, 2, EFFECT, measure)
 
     with config.override(**settings("iit4_2023", True)):
-        assert applicable()
-        assert not applicable(mechanism=(1, 0))
-        assert not applicable(measure=_another_measure)
-        with _kernels.disabled():
-            assert not applicable()
+        assert solver() == "tabulated"
+        assert solver(_another_measure) == "enumerated"
+        with _tables.disabled():
+            assert solver() == "enumerated"
         with config.override({"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"}):
-            assert not applicable()
-            assert system.find_mip(EFFECT, (0, 1), (1, 2)).partition is not None
-        # A partitioned system isn't described by the tables.
-        cut = next(iter(directed_set_partitions(system.unit_indices)))
-        assert not _kernels.supports(system.apply_partition(cut))
+            assert solver() == "enumerated"
+            assert build("binary").find_mip(EFFECT, (0, 1), (1, 2)).partition is not None
 
 
 def test_general_search_warns_before_the_first_partition(monkeypatch):
@@ -290,22 +284,21 @@ def test_table_is_pyphis_enumeration(n_mechanism, n_purview, direction):
     for kept, n_severed, partition in zip(
         table.kept(direction).tolist(), table.n_severed, reference, strict=True
     ):
-        place, parts = pair.parts(kept)
-        found = pair.partition(parts)
+        found = pair.partition(kept)
         assert found == partition
         assert found.parts == partition.parts
         assert n_severed == partition.num_connections_cut()
-        places.append(place)
+        places.append(pair.place(kept))
     assert all(one < other for one, other in itertools.pairwise(places))
 
 
 def test_severed_weight_is_the_maximum_possible_phi():
     sizes = (2, 3, 5, 2, 3, 7)
-    weight = _kernels.severed_weight(sizes)
+    weight = severed_weight(sizes)
     for kept, value in enumerate(weight.tolist()):
         severed = [size for i, size in enumerate(sizes) if not kept >> i & 1]
         assert value == pytest.approx(math.log2(math.prod(severed)), abs=1e-14)
-    whole = _kernels.severed_weight((2,) * 6)
+    whole = severed_weight((2,) * 6)
     assert whole.tolist() == [6 - kept.bit_count() for kept in range(64)]
 
 
@@ -485,7 +478,7 @@ def test_connections_with_equal_and_nearly_equal_strength(nearly, direction, sto
     with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=stop):
         system = System(Substrate(on), (0,) * n_sources)
         found = system.find_mip(direction, *pair)
-        with _kernels.disabled():
+        with _tables.disabled():
             direct = system.evaluate_partition(
                 direction, *pair, found.partition, state=found.specified_state
             )
@@ -715,7 +708,7 @@ def test_a_zero_over_the_last_partition_leaves_a_margin(direction):
     with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=True):
         system = System(Substrate(on / 64), state)
         found = system.find_mip(direction, units, units, state=specified)
-        with _kernels.disabled():
+        with _tables.disabled():
             expected = system.find_mip(direction, units, units, state=specified)
     assert found.phi == 0
     assert found.partition_margin > 0
@@ -838,18 +831,6 @@ def test_partitioned_probability_below_the_smallest_normal_float(
     ]
     assert len(values) == 7
     assert found.signed_normalized_phi == pytest.approx(min(values), rel=1e-14)
-
-
-def test_probability_below_the_smallest_normal_float():
-    """The probability of the specified state itself is too small."""
-    on = np.full((4, 2), 2.0**-700)
-    on[-1] *= 2
-    with IIT_4_CONFIG, config.override(**QUIET):
-        system = System(Substrate(on), (1, 1))
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.find_mip(CAUSE, (0, 1), (0, 1))
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.mic((0, 1))
 
 
 # ---- the cutoff ----

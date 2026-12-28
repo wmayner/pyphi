@@ -139,7 +139,8 @@ class StateSpecification(
     runner_up_state: tuple[int, ...] | None = field(default=None, compare=False)
     runner_up_intrinsic_specification: float | None = field(default=None, compare=False)
     unit_labels: UnitLabels | None = field(default=None, compare=False)
-    _ties: tuple[StateSpecification, ...] = field(default=(), compare=False)
+    # None if no other state ties with this one, and empty if it isn't known.
+    _ties: tuple[StateSpecification, ...] | None = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         state, value = self.runner_up_state, self.runner_up_intrinsic_specification
@@ -159,7 +160,9 @@ class StateSpecification(
         ties : Iterable[StateSpecification]
             All the tied states, including this one.
         """
-        set_fields(self, _ties=tuple(ties))
+        ties = tuple(ties)
+        # An object that refers to itself would stay in memory for longer.
+        set_fields(self, _ties=None if ties == (self,) else ties)
 
     def set_unit_labels(self, labels: UnitLabels) -> None:
         """Give labels to the units of this state and of the states tied with it.
@@ -171,7 +174,7 @@ class StateSpecification(
         labels : UnitLabels
             The labels of the units.
         """
-        for tie in (self, *self._ties):
+        for tie in (self, *self.ties):
             if tie.unit_labels is None:
                 set_fields(tie, unit_labels=labels)
 
@@ -192,7 +195,7 @@ class StateSpecification(
         A state stays in this list even if a later rule, such as comparing φₛ,
         chose between them. It is empty for a specification created by hand.
         """
-        return self._ties
+        return (self,) if self._ties is None else self._ties
 
     @property
     def state_margin(self) -> float | None:

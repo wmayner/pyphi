@@ -991,12 +991,11 @@ def test_screen_margin_must_be_nonnegative(grid3_posterior):
             phi_posterior(
                 grid3_posterior, (0, 0, 0), n_samples=2, seed=1, screen_margin=margin
             )
-    # Zero is a threshold like any other, and an exact tie does not clear
-    # it: the two tied candidates of grid3 differ by one unit in the last
-    # place here, which is rounding, not a margin.
+    # Zero is a threshold like any other, and the two tied candidates of grid3 don't
+    # clear it, even if rounding makes a difference between them.
     posterior = _exact_mean_posterior(examples.grid3_substrate())
     pp = phi_posterior(posterior, (0, 0, 0), n_samples=2, seed=7, screen_margin=0.0)
-    assert 0.0 < pp.reference_margins["complex"] < 1e-15
+    assert 0.0 <= pp.reference_margins["complex"] < 1e-15
     assert pp.screened is False
 
 

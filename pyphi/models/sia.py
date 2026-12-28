@@ -41,6 +41,7 @@ from .explanation import Finding
 from .explanation import phi_for_display
 from .explanation import reasons_section
 from .pandas import ToPandasMixin
+from .partitions import SystemPartition
 from .partitions import _cut_grid
 from .partitions import concise_partition
 
@@ -51,8 +52,6 @@ if TYPE_CHECKING:
 
     from .explanation import NullResultReason
     from .explanation import RunnerUp
-    from .partitions import DirectedBipartition
-    from .partitions import NullCut
 
 # PyPhi 1.x attributes of the IIT 3.0 result that 2.0 renamed.
 _RENAMED_ATTRIBUTES = {
@@ -130,7 +129,7 @@ class IIT3SystemIrreducibilityAnalysis(
     phi: float = field(hash=False)
     distinctions: Distinctions | None = None
     partitioned_distinctions: Distinctions = field(default_factory=_null_ces)
-    partition: DirectedBipartition | NullCut
+    partition: SystemPartition
     unit_indices: tuple[int, ...]
     unit_labels: UnitLabels | None = field(default=None, compare=False)
     current_state: tuple[int, ...]

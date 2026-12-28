@@ -22,7 +22,6 @@ import numpy as np
 from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
-from pyphi._selection import AlphaTies
 from pyphi._units import NonemptySubsets
 from pyphi.conf import config
 from pyphi.direction import Direction
@@ -45,6 +44,7 @@ from pyphi.partition import partition_types
 from pyphi.registry import Registry
 
 from . import _probability
+from ._ties import AlphaTies
 
 if TYPE_CHECKING:
     from pyphi.actual import Transition

@@ -163,6 +163,7 @@ _MODULES = {name: module for module, names in CLASSES.items() for name in names.
 _CACHES = {
     "Distinctions": {"_by_mechanism_cache", "_sum_phi"},
     "EdgeCut": {"_hash"},
+    "FactoredTPM": {"_essential_tpm", "_is_essential"},
     "JointPartition": {"_mechanism", "_purview"},
 }
 """Attributes that are not saved, because they follow from the others.

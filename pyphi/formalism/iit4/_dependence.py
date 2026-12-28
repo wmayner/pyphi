@@ -48,13 +48,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import connectivity as _connectivity
-from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
-from pyphi.core.tpm import _dyadic
 from pyphi.direction import Direction
 from pyphi.types import Purview
-
-from . import _kernels
 
 MAX_UNITS = 62
 """Largest system to test. Its subsets fit in a signed 64-bit mask."""
@@ -86,38 +82,12 @@ def applies(system: Any) -> bool:
     from . import _mechanism_mip
     from . import _purview_search
 
-    iit = config.formalism.iit
-    leaders = resolve_ties.POSITIVE_BEATS_ZERO
     return (
         len(system.unit_indices) <= MAX_UNITS
-        and _mechanism_mip.config_uses_fast_mechanism_kernel()
-        and not leaders.isdisjoint(_mechanism_mip.partition_rules()[:1])
+        and _mechanism_mip.applies()
+        and _mechanism_mip.partition_rules()[0] in resolve_ties.POSITIVE_BEATS_ZERO
         and _purview_search.ranks_purviews()
-        and not leaders.isdisjoint(_purview_search.rules(iit.purview_tie_resolution)[:1])
-        and _kernels.supports(system)
     )
-
-
-def _likelihoods(
-    system: Any, tables: _kernels.FactorTables, unit: int, direction: Direction
-) -> list[NDArray[np.object_]]:
-    """Return the likelihood of each state of a target in integers.
-
-    A cause has only the current state. The integers have one axis for each input, with a
-    single entry if the likelihood doesn't change along it.
-    """
-    effect = direction == Direction.EFFECT
-    inputs = (tables.effect_inputs if effect else tables.cause_inputs)[unit]
-    laws: list[NDArray[np.object_]] = []
-    for state in range(tables.alphabet_sizes[unit]) if effect else [None]:
-        cells, _ = _kernels.exact_likelihood(system, direction, unit, state)
-        if cells.dtype != object:
-            varies = [np.any(cells != cells.take([0], i)) for i in range(cells.ndim)]
-            cells = cells[tuple(slice(None if varied else 1) for varied in varies)]
-            cells, _ = _dyadic.integers(cells)
-        others = tuple(range(len(inputs), cells.ndim))
-        laws.append(np.asarray(cells.sum(axis=others), dtype=object))
-    return laws
 
 
 def _interactions(likelihood: NDArray[np.object_]) -> NDArray[np.bool_]:
@@ -135,20 +105,21 @@ def _interactions(likelihood: NDArray[np.object_]) -> NDArray[np.bool_]:
     return present
 
 
-def _compute_reads(
-    system: Any, tables: _kernels.FactorTables, unit: int, direction: Direction
-) -> Reads:
-    inputs = (
-        tables.effect_inputs if direction == Direction.EFFECT else tables.cause_inputs
-    )[unit]
-    slot = {u: i for i, u in enumerate(tables.units)}
+def _compute_reads(system: Any, direction: Direction, unit: int) -> Reads:
+    tables = system._unit_tables(direction)
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    slot = {u: i for i, u in enumerate(system.unit_indices)}
+    inputs = tuple(sorted(tables.inputs(unit).intersection(slot)))
     # Check the size before converting any cell to a Python integer. Treating
     # all inputs as active can only make the test less selective.
-    if math.prod(tables.alphabet_sizes[u] for u in inputs) > MAX_CELLS:
+    if math.prod(sizes[u] for u in inputs) > MAX_CELLS:
         return tuple(slot[u] for u in inputs), None
-    laws = _likelihoods(system, tables, unit, direction)
-    # Drop the inputs that change nothing whatever the others do. A dense
-    # declaration of a sparse rule then costs no more than the rule.
+    # A purview unit has a likelihood for each state that it could be specified in, and a
+    # mechanism unit only for its current one.
+    effect = direction == Direction.EFFECT
+    states = range(sizes[unit]) if effect else [system.state[unit]]
+    laws = [tables.exact_average(unit, state, inputs)[0] for state in states]
+    # Drop the inputs that change nothing whatever the others do.
     active = [
         axis
         for axis in range(len(inputs))
@@ -172,20 +143,13 @@ def _compute_reads(
     return positions, reads
 
 
-def _links(
-    system: Any,
-    unit: int,
-    direction: Direction,
-    retained: _Masks,
-    tables: _kernels.FactorTables,
-) -> _Masks:
+def _links(system: Any, direction: Direction, unit: int, retained: _Masks) -> _Masks:
     """Return the sources that a target depends on for each retained set."""
-    key = direction, unit
-    found = tables.dependence.get(key)
-    if found is None:
-        found = _compute_reads(system, tables, unit, direction)
-        tables.dependence[key] = found
-    positions, reads = found
+    known = system._unit_tables(direction).derived
+    key = "reads", unit
+    if key not in known:
+        known[key] = _compute_reads(system, direction, unit)
+    positions, reads = known[key]
     if reads is None:
         return retained & sum(1 << p for p in positions)
     index = np.zeros_like(retained)
@@ -215,19 +179,18 @@ def linked_positions(
     everything = [tuple(range(len(purview))) for purview in purviews]
     if not purviews or len(system.unit_indices) > MAX_UNITS:
         return everything
-    tables = _kernels.factor_tables(system)
-    bits = {unit: 1 << i for i, unit in enumerate(tables.units)}
+    bits = {unit: 1 << i for i, unit in enumerate(system.unit_indices)}
     masks = np.array([sum(map(bits.__getitem__, z)) for z in purviews], dtype=np.int64)
     if direction == Direction.EFFECT:
         whole = np.array([sum(map(bits.__getitem__, mechanism))], dtype=np.int64)
         units = {unit for purview in purviews for unit in purview}
         linked = masks & sum(
-            bits[u] for u in units if _links(system, u, direction, whole, tables)[0]
+            bits[u] for u in units if _links(system, direction, u, whole)[0]
         )
     else:
         linked = np.zeros_like(masks)
         for unit in mechanism:
-            linked |= _links(system, unit, direction, masks, tables)
+            linked |= _links(system, direction, unit, masks)
     return [
         positions
         if mask == some
@@ -262,24 +225,19 @@ def certain_zeros(
     numpy.ndarray
         True where φ is certainly zero. False decides nothing.
     """
-    tables = _kernels.factor_tables(system)
-    units = tables.units
+    units: tuple[int, ...] = tuple(system.unit_indices)
     slot = {u: i for i, u in enumerate(units)}
     mech_mask = sum(1 << slot[u] for u in mechanism)
     whole = np.array([mech_mask], dtype=np.int64)
     if direction == Direction.EFFECT:
         spanned = int(np.bitwise_or.reduce(purviews, initial=0))
         links = [
-            np.where(
-                (purviews >> i) & 1 == 1,
-                _links(system, u, direction, whole, tables),
-                0,
-            )
+            np.where((purviews >> i) & 1 == 1, _links(system, direction, u, whole), 0)
             for i, u in enumerate(units)
             if (spanned >> i) & 1
         ]
     else:
-        links = [_links(system, u, direction, purviews, tables) for u in mechanism]
+        links = [_links(system, direction, u, purviews) for u in mechanism]
     linked = np.zeros_like(purviews)
     for link in links:
         linked |= link

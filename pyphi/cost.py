@@ -389,7 +389,6 @@ def pair_work_units(
     direction: Any = None,
     *,
     raw_sweeps: int | None = None,
-    fast_kernel_enabled: bool | None = None,
 ) -> int:
     """Estimate the work of evaluating a mechanism over one purview in one direction.
 
@@ -405,8 +404,6 @@ def pair_work_units(
         the larger of the two is returned.
     raw_sweeps : int, optional
         The number of mechanism partitions, if already counted.
-    fast_kernel_enabled : bool, optional
-        Whether the configuration allows the vectorized methods, if already known.
 
     Returns
     -------
@@ -420,13 +417,7 @@ def pair_work_units(
     if raw_sweeps <= 0:
         return PURVIEW_EVALUATION_UNITS
 
-    if fast_kernel_enabled is None:
-        fast_kernel_enabled = _mechanism_mip.config_uses_fast_mechanism_kernel()
-    solver = (
-        _mechanism_mip.solver(mechanism_size, purview_size, direction)
-        if fast_kernel_enabled
-        else "enumerated"
-    )
+    solver = _mechanism_mip.solver(mechanism_size, purview_size, direction)
     units = raw_sweeps
     if solver == "tabulated":
         further = max(0, raw_sweeps - _TABULATED_PAIR_EXACT_CUTOFF)
@@ -871,26 +862,22 @@ def _classify_system_solver(
     """Return ``(system_solver, factored_spec_entries)`` for active IIT config."""
     from pyphi.conf import config
     from pyphi.formalism.iit4 import _system_mip
-    from pyphi.formalism.iit4._upper_bound_mip import DENSE_STATE_LIMIT
-    from pyphi.formalism.iit4._upper_bound_mip import config_uses_upper_bound
-    from pyphi.formalism.iit4._upper_bound_mip import estimate_factored_spec_entries
+    from pyphi.formalism.iit4 import _upper_bound_mip
 
     if config.formalism.iit.version == "IIT_3_0":
         return "iit3", None
     m = len(indices)
-    if config_uses_upper_bound(m):
+    if _upper_bound_mip.applies(m):
         factored_entries = (
-            estimate_factored_spec_entries(substrate, indices)
-            if state_space_size > DENSE_STATE_LIMIT
+            _upper_bound_mip.estimate_factored_spec_entries(substrate, indices)
+            if state_space_size > _upper_bound_mip.DENSE_STATE_LIMIT
             else None
         )
         solver = (
             "upper_bound_factored" if factored_entries is not None else "upper_bound"
         )
         return solver, factored_entries
-    if _system_mip.config_uses_fast_system_kernel():
-        return _system_mip.solver(m), None
-    return "enumerated", None
+    return _system_mip.solver(m), None
 
 
 def _walk(
@@ -1002,8 +989,6 @@ def _count_distinctions(
     Returns the number of purview evaluations, the number of mechanism partitions, the
     work units, and whether counting stopped at the limit.
     """
-    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
-
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
     # Evaluations with the same sizes, direction and number of partitions cost the same.
@@ -1035,19 +1020,11 @@ def _count_distinctions(
             m, p = inputs, outputs
             evaluations[m, Direction.EFFECT, p, formula(m, p)] += count
             evaluations[p, Direction.CAUSE, m, formula(p, m)] += count
-    fast_mech = config_uses_fast_mechanism_kernel()
     return (
         evaluations.total(),
         sum(count * partitions for (_, _, _, partitions), count in evaluations.items()),
         sum(
-            count
-            * pair_work_units(
-                m,
-                p,
-                direction,
-                raw_sweeps=partitions,
-                fast_kernel_enabled=fast_mech,
-            )
+            count * pair_work_units(m, p, direction, raw_sweeps=partitions)
             for (m, direction, p, partitions), count in evaluations.items()
         ),
         capped,
@@ -1058,7 +1035,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     """Count the workload of one analysis under the active configuration."""
     from pyphi.conf import config
     from pyphi.formalism._zero_phi import reason_for_zero_phi
-    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
+    from pyphi.formalism.iit4 import _mechanism_mip
 
     substrate, indices = request.substrate, request.subset
     m = len(indices)
@@ -1088,9 +1065,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
 
     mechanism_solver: str | None = None
     if counts_distinctions:
-        mechanism_solver = (
-            "fast" if config_uses_fast_mechanism_kernel() else "enumerated"
-        )
+        mechanism_solver = "fast" if _mechanism_mip.applies() else "enumerated"
 
     # The distinctions of a structure need the system state even without a partition
     # search. That path can use elimination independently of mip_search.
@@ -1263,8 +1238,6 @@ def mechanism_workloads(
         If counting needs more than ``limit`` steps. Raise the limit or narrow the
         scope.
     """
-    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
-
     indices = (
         substrate.unit_indices
         if subset is None
@@ -1278,11 +1251,7 @@ def mechanism_workloads(
     counter = _Counter(limit)
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
-    units_of = functools.cache(
-        functools.partial(
-            pair_work_units, fast_kernel_enabled=config_uses_fast_mechanism_kernel()
-        )
-    )
+    units_of = functools.cache(pair_work_units)
     units = dict.fromkeys(listed, 0)
     cells = dict(units)
     try:

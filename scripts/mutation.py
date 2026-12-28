@@ -14,9 +14,10 @@ from pytest import ExitCode
 from scripts.mutation_survey import evaluate
 
 FUNCTIONS = {
-    "pyphi.formalism.iit4._kernels": ("subset_table",),
+    "pyphi.core.tpm._unit_ops": ("subset_table",),
+    "pyphi.formalism._ranking": ("tie_width", "ties"),
+    "pyphi.formalism.iit4._minimum": ("prefers_largest_phi",),
     "pyphi.formalism.iit4._phi_terms": ("_distinct_rows",),
-    "pyphi.formalism.iit4._ranking": ("prefers_largest_phi", "tie_width", "ties"),
     "pyphi.formalism.iit4._search": (
         "_subset_minima",
         "_superset_minima",
@@ -59,8 +60,8 @@ TERNARY = (
 FAULTS = {
     "normalize ternary cuts as bits": Fault(
         UPPER_BOUND,
-        "None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes",
-        "None if all(s != 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes",
+        "self.is_binary: bool = all(size == 2 for size in sizes)",
+        "self.is_binary: bool = all(size != 2 for size in sizes)",
         TERNARY,
     ),
     "multiply the precision exponent by ten": Fault(
@@ -70,8 +71,8 @@ FAULTS = {
         TERNARY,
     ),
     "rank nearly tied partitions by rounded values": Fault(
-        "formalism/iit4/_ranking.py",
-        'self._refine(close, signed=rule == "SIGNED_NORMALIZED_PHI")',
+        "formalism/iit4/_minimum.py",
+        "self._refine(uncertain)",
         "pass",
         "test/formalism/test_selection_margins.py::"
         "test_partitions_that_differ_by_less_than_rounding_are_ranked",
@@ -102,16 +103,15 @@ FAULTS = {
     ),
     "round a very small φ to zero": Fault(
         PHI_TERMS,
-        "return self.selectivity * bits or math.copysign(math.ulp(0.0), change)",
-        "return self.selectivity * bits",
+        "return phi or math.copysign(math.ulp(0.0), change)",
+        "return phi",
         "test/formalism/test_ranking.py::test_tiny_phi_is_not_zero",
     ),
     "exclude a float tie at integer zero": Fault(
         "resolve_ties.py",
         "if _is_inexact(extremum) or any(_is_inexact(k) for k in keys):",
         "if _is_inexact(extremum):",
-        "test/test_resolve_ties_precision.py::TestMixedIntegerAndFloatKeys"
-        "::test_integer_extremum_ties_float_keys_within_tolerance",
+        "test/test_resolve_ties.py::TestTiedKeys::test_which_objects_tie",
     ),
     "compare rounded values of possible ties": Fault(
         SEARCH,

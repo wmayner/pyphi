@@ -48,19 +48,22 @@ from pyphi import numerics
 from pyphi import utils
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
+from pyphi.core._elimination import contract_log_posteriors
+from pyphi.core._elimination import contract_log_sum_exp
+from pyphi.core._elimination import elimination_work_entries
+from pyphi.core._unit_tables import Scaled
+from pyphi.core._unit_tables import UnitTables
 from pyphi.direction import Direction
-from pyphi.measures.distribution import generalized_intrinsic_difference
-from pyphi.measures.distribution import pointwise_mutual_information_vector
+from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models import StateSpecification
 from pyphi.models import SystemStateSpecification
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import TotalCut
-from pyphi.partition import directed_set_partitions
-from pyphi.partition import system_partition_types
 
-from . import _kernels
+from . import _tables
+from ._phi_terms import log2_ratio
 
 # Part-direction codes for directed set partitions (Albantakis et al. 2023, Eq. 16).
 _CAUSE_DIR = 0
@@ -105,52 +108,23 @@ def _strictly_better(cand: _CutKey, incumbent: _CutKey, tol: float) -> bool:
 # ============================================================================
 
 
-def system_applicable(
-    system: Any,
-    partition_scheme: str,
-    system_measure: Any,
-    directions: Sequence[Direction],
-) -> bool:
-    """Whether :func:`find_system_mip` can be used for this system and these options."""
-    if not (_kernels.enabled() and _kernels.supports(system)):
-        return False
-    if partition_scheme != "DIRECTED_SET_PARTITION":
-        return False
-    if system_partition_types["DIRECTED_SET_PARTITION"] is not directed_set_partitions:
-        return False
-    partition_distance = getattr(system_measure, "partition_measure", None)
-    if (partition_distance or system_measure) is not generalized_intrinsic_difference:
-        return False
-    if len(system.unit_indices) < 2:
-        return False
-    return bool(directions) and set(directions) <= set(Direction.both())
+def applies(n_units: int, scheme: str | None = None, measure: Any = None) -> bool:
+    """Whether the configuration asks for this search, and it can be used.
 
-
-def config_uses_upper_bound(n_units: int) -> bool:
-    """Whether a system of ``n_units`` units is searched heuristically.
-
-    The answer depends on the active configuration alone, with the same conditions
-    as :func:`system_applicable`. :mod:`pyphi.cost` uses it to estimate the work
-    without constructing a :class:`~pyphi.system.System`.
+    Parameters
+    ----------
+    n_units : int
+        The number of units in the system.
+    scheme : str, optional
+        The partition scheme. By default, the configured one.
+    measure : callable, optional
+        The measure of φₛ. By default, the configured one.
     """
-    from pyphi.measures.distribution import composite_measures
-    from pyphi.measures.distribution import state_aware_measures
-
-    iit = config.formalism.iit
-    if not (
-        n_units >= 2
-        and iit.version.startswith("IIT_4_0")
-        and iit.mip_search == "UPPER_BOUND"
-        and _kernels.enabled()
-        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
-        and system_partition_types.get("DIRECTED_SET_PARTITION")
-        is directed_set_partitions
-    ):
-        return False
-    name = iit.system_phi_measure
-    measure = composite_measures.get(name) or state_aware_measures.get(name)
-    partition_measure = getattr(measure, "partition_measure", None)
-    return (partition_measure or measure) is generalized_intrinsic_difference
+    return (
+        config.formalism.iit.mip_search == "UPPER_BOUND"
+        and n_units >= 2
+        and _tables.cover_system_partitions(scheme, measure)
+    )
 
 
 def estimate_factored_spec_entries(
@@ -175,31 +149,21 @@ def estimate_factored_spec_entries(
         ``None`` if every order found needs a table above the size limit, or if the
         configuration does not support this method.
     """
-    from pyphi.measures.distribution import composite_measures
-    from pyphi.measures.distribution import state_aware_measures
-
-    if not _kernels.enabled():
-        return None
-    spec_name = config.formalism.iit.specification_measure
-    spec_measure = composite_measures.get(spec_name) or state_aware_measures.get(
-        spec_name
-    )
-    spec_dist = getattr(spec_measure, "partition_measure", None)
-    if (spec_dist or spec_measure) is not generalized_intrinsic_difference:
+    measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
+    if not (_tables.enabled() and _tables.compares_by_gid(measure)):
         return None
 
-    ftpm = substrate.factored_tpm
+    ftpm = substrate.factored_tpm._essential()
     index_set = frozenset(indices)
     alphabet = ftpm.alphabet_sizes
     sizes: dict[Any, int] = {("m", u): int(alphabet[u]) for u in indices}
     scopes = [
         tuple(("m", p) for p in ftpm.parents(u) if p in index_set) for u in indices
     ]
-    return ra.elimination_work_entries(scopes, sizes, ra.MAX_FORWARD_ARRAY_ENTRIES)
+    return elimination_work_entries(scopes, sizes, ra.MAX_FORWARD_ARRAY_ENTRIES)
 
 
 _LN2 = math.log(2.0)
-_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 
 DENSE_STATE_LIMIT = 2**24
 """Number of system states above which no array over all states is stored.
@@ -218,25 +182,24 @@ improved by changing one unit at a time.
 """
 
 
-type _Likelihood = NDArray[np.float64] | tuple[NDArray[np.float64], NDArray[np.int64]]
+type _Factor = tuple[Scaled, tuple[Any, ...]]
 
 
-def _cause_factors(
-    units: tuple[int, ...],
-    tables: _kernels.FactorTables,
-) -> tuple[list[tuple[_Likelihood, tuple[Any, ...]]], dict[Any, int]]:
-    """Collect likelihoods of the observed letters and label their inputs."""
-    sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
-    factors: list[tuple[_Likelihood, tuple[Any, ...]]] = [
-        (
-            tables.cause_tails[unit]
-            if unit in tables.cause_tails
-            else tables.cause_likelihood(unit),
-            tuple(("m", u) for u in tables.cause_inputs[unit]),
-        )
-        for unit in units
-    ]
-    return factors, sizes
+def _sizes(system: Any) -> dict[Any, int]:
+    """Return the number of states of each unit of a system, by its variable."""
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    return {("m", unit): sizes[unit] for unit in system.unit_indices}
+
+
+def _cause_factors(system: Any) -> list[_Factor]:
+    """Return the probability of each unit's current state, and the variables it has."""
+    tables = system._unit_tables(Direction.CAUSE)
+    factors: list[_Factor] = []
+    for unit in system.unit_indices:
+        inputs = tuple(sorted(tables.inputs(unit).intersection(system.unit_indices)))
+        likelihood = tables.scaled_likelihood(unit, system.state[unit], inputs)
+        factors.append((likelihood, tuple(("m", i) for i in inputs)))
+    return factors
 
 
 _ELIMINATION_LIMIT = (
@@ -245,55 +208,71 @@ _ELIMINATION_LIMIT = (
 )
 
 
-def _cause_log_likelihood(
-    factors: Sequence[tuple[_Likelihood, tuple[Any, ...]]], at: dict[Any, int]
-) -> float:
+def _cause_log_likelihood(factors: Sequence[_Factor], at: dict[Any, int]) -> float:
     """Return the log probability of the current state given a selected cause state.
 
     Adding the log posterior to the log normalizer can turn a certain
     outcome into a probability above or below one. The cells used for elimination
-    are read instead, including any separately stored exponents.
+    are read instead.
     """
     terms: list[float] = []
-    for cells, axes in factors:
+    for (mantissas, exponents), axes in factors:
         index = tuple(at[v] for v in axes)
-        if isinstance(cells, tuple):
-            value = float(cells[0][index])
-            exponent = int(cells[1][index])
-        else:
-            value = float(cells[index])
-            exponent = 0
-        if value == 0:
+        if not mantissas[index]:
             return -math.inf
-        terms.append(math.log(value) + exponent * _LN2)
+        terms.append(math.log(mantissas[index]) + int(exponents[index]) * _LN2)
     return math.fsum(terms)
 
 
 def _cause_log_posterior_at(
-    units: tuple[int, ...],
-    tables: _kernels.FactorTables,
-    state: tuple[int, ...],
+    system: Any, state: tuple[int, ...]
 ) -> tuple[float, float] | None:
     """Return the log posterior and log likelihood of a given cause state."""
-    factors, sizes = _cause_factors(units, tables)
+    factors, sizes = _cause_factors(system), _sizes(system)
     at = dict(zip(sizes, state, strict=True))
     log_prob = _cause_log_likelihood(factors, at)
     if log_prob == -math.inf:
         return -math.inf, -math.inf
-    result = ra.contract_log_posteriors(factors, sizes, at=at)
+    result = contract_log_posteriors(factors, sizes, at=at)
     if result is None:
         return None
     return result[0], log_prob
 
 
-def _cause_selectivity_factored(
-    units: tuple[int, ...],
-    tables: _kernels.FactorTables,
-    state: tuple[int, ...],
-) -> float | None:
-    """Compute the posterior probability of a given cause state by elimination."""
-    result = _cause_log_posterior_at(units, tables, state)
-    return None if result is None else math.exp(result[0])
+def _unit_terms(
+    tables: UnitTables, unit: int, state: int, given: dict[int, int]
+) -> tuple[NDArray[np.float64], NDArray[np.float64], tuple[int, ...]]:
+    """Return what every cut of a unit's inputs does to the probability of its state.
+
+    Returns
+    -------
+    losses : numpy.ndarray
+        For each set of severed inputs, as a bitmask, log₂ of the ratio of the
+        unpartitioned to the partitioned probability. All zero if the state is
+        impossible without a cut.
+    log_probabilities : numpy.ndarray
+        The natural logarithms of the partitioned probabilities.
+    inputs : tuple of int
+        The inputs, in the order of the bits.
+    """
+    probabilities, inputs = tables.subsets(unit, state, given)
+    # These are ordered by the inputs that are kept.
+    probabilities = probabilities[::-1]
+    if probabilities.min() >= numerics.SMALLEST_NORMAL:
+        losses = np.log2(probabilities[0] / probabilities)
+        return losses, np.log(probabilities), inputs
+    # Compute logarithms of numbers that are too small for a float from fractions.
+    losses = np.zeros(len(probabilities))
+    logs = np.full(len(probabilities), -np.inf)
+    whole = tables.fraction(unit, state, given)
+    for severed in range(len(probabilities)):
+        left = {i: given[i] for bit, i in enumerate(inputs) if not severed >> bit & 1}
+        part = tables.fraction(unit, state, left)
+        if part[0]:
+            logs[severed] = log2_ratio(*part) * _LN2
+        if whole[0]:
+            losses[severed] = log2_ratio(whole[0] * part[1], whole[1] * part[0])
+    return losses, logs, inputs
 
 
 class _SparseDirection(NamedTuple):
@@ -418,20 +397,16 @@ class _SparseSystemEvaluator:
         system: Any,
         specified_states: dict[Direction, tuple[int, ...]],
         *,
-        tables: _kernels.FactorTables | None = None,
         precomputed: dict[Direction, tuple[float, float]] | None = None,
     ) -> None:
         self.units: tuple[int, ...] = tuple(system.unit_indices)
         self.n: int = len(self.units)
         self.full_mask: int = (1 << self.n) - 1
         pos = {u: i for i, u in enumerate(self.units)}
-        tables = _kernels.factor_tables(system) if tables is None else tables
-        all_sizes = tables.alphabet_sizes
-        n_states = math.prod(int(all_sizes[u]) for u in self.units)
-        self.is_binary: bool = all(int(all_sizes[u]) == 2 for u in self.units)
-        self.unit_bits: tuple[float, ...] = tuple(
-            1.0 if self.is_binary else math.log2(int(all_sizes[u])) for u in self.units
-        )
+        sizes = _sizes(system).values()
+        n_states = math.prod(sizes)
+        self.is_binary: bool = all(size == 2 for size in sizes)
+        self.unit_bits: tuple[float, ...] = tuple(math.log2(size) for size in sizes)
         self.total_bits: float = sum(self.unit_bits)
         self.directions: dict[Direction, _SparseDirection] = {}
         out_sets: list[set[int]] = [set() for _ in range(self.n)]
@@ -440,53 +415,13 @@ class _SparseSystemEvaluator:
             losses: list[NDArray[np.float64]] = []
             log_tables: list[NDArray[np.float64]] = []
             unit_in_bits: list[tuple[int, ...]] = []
-            log_prob = 0.0
-            for idx_u, u in enumerate(self.units):
-                powers = None
-                if direction == Direction.EFFECT:
-                    tbl = tables.effect_table(u)[:, state[idx_u]]
-                    inps = tables.effect_inputs[u]
-                else:
-                    kept = tuple(state[pos[inp]] for inp in tables.cause_inputs[u])
-                    if u in tables.cause_tails:
-                        tbl, powers = tables.cause_subset_powers(u, kept)
-                    else:
-                        tbl = tables.cause_table(u, kept)
-                    inps = tables.cause_inputs[u]
-                arr = np.ascontiguousarray(tbl, dtype=np.float64)
-                p0 = float(arr[0])
-                shift = 0
-                if p0 > 0.0 and float(arr.min()) < _SMALLEST_NORMAL:
-                    # Every mean includes the positive intact cell. Scale
-                    # before averaging, then undo the shift in log space.
-                    # Even the least subnormal times 2**512 stays normal
-                    # after division by the size of any input array.
-                    shift = 512
-                    if direction == Direction.EFFECT:
-                        raw = tables.effect_likelihood(u, state[idx_u])
-                        kept = tuple(tables.state[i] for i in inps)
-                    else:
-                        raw = tables.cause_likelihood(u)
-                        kept = tuple(state[pos[i]] for i in inps)
-                    arr = _kernels.subset_table(np.ldexp(raw, shift), kept)
-                if p0 > 0.0:
-                    log_arr = np.log(arr)
-                    loss = pointwise_mutual_information_vector(float(arr[0]), arr)
-                    if powers is not None:
-                        log_arr += powers * _LN2
-                        loss = loss + (powers[0] - powers)
-                    elif shift:
-                        log_arr -= shift * _LN2
-                else:
-                    with np.errstate(divide="ignore"):
-                        log_arr = np.log(arr)
-                    if powers is not None:
-                        log_arr += powers * _LN2
-                    loss = np.zeros_like(arr)
+            tables = system._unit_tables(direction)
+            # The state of each unit as an input, and as the unit that has the inputs.
+            before, after = direction.order(system.proper_state, state)
+            given = dict(zip(self.units, before, strict=True))
+            for idx_u, (u, own) in enumerate(zip(self.units, after, strict=True)):
+                loss, log_arr, inps = _unit_terms(tables, u, own, given)
                 in_bits = tuple(pos[inp] for inp in inps)
-                # A positive intact cell occurs in every averaged slice.
-                # Compute the finite ratio before summing across units,
-                # avoiding cancellation between large negative logarithms.
                 losses.append(loss)
                 log_tables.append(log_arr)
                 unit_in_bits.append(in_bits)
@@ -494,9 +429,7 @@ class _SparseSystemEvaluator:
                     out_sets[src_pos].add(idx_u)
                     adj_masks[src_pos] |= 1 << idx_u
                     adj_masks[idx_u] |= 1 << src_pos
-                log_prob = -math.inf if p0 <= 0.0 else log_prob + math.log(p0)
-                if powers is not None:
-                    log_prob += int(powers[0]) * _LN2
+            log_prob = math.fsum(float(logs[0]) for logs in log_tables)
 
             if precomputed is not None and direction in precomputed:
                 sel, log_prob = precomputed[direction]
@@ -504,19 +437,13 @@ class _SparseSystemEvaluator:
                 # An impossible history needs neither elimination nor a dense fallback.
                 sel = math.exp(log_prob)
             elif n_states <= _DENSE_CAUSE_CACHE_LIMIT:
-                sel_rep = (
-                    ra.compact_repertoire(system, direction, self.units, self.units)
-                    if len(tables.alphabet_sizes) > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
-                    else ra.repertoire(
-                        system, direction, self.units, self.units
-                    ).squeeze()
-                )
-                sel = float(sel_rep[state])
+                posterior = ra.repertoire(system, direction, self.units, self.units)
+                sel = float(posterior.squeeze()[state])
             else:
-                factored_sel = _cause_selectivity_factored(self.units, tables, state)
-                if factored_sel is None:
+                posterior = _cause_log_posterior_at(system, state)
+                if posterior is None:
                     raise ValueError(_ELIMINATION_LIMIT)
-                sel = factored_sel
+                sel = math.exp(posterior[0])
             self.directions[direction] = _SparseDirection(
                 sel,
                 log_prob,
@@ -1368,9 +1295,7 @@ def _iter_top_product_states(
 
 
 def _exact_cause_specification_factored(
-    units: tuple[int, ...],
-    tables: _kernels.FactorTables,
-    unit_labels: Any,
+    system: Any,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
     """Find the specified cause state by variable elimination.
 
@@ -1378,15 +1303,16 @@ def _exact_cause_specification_factored(
     nonnegative, so the state with the largest posterior is specified, and the
     second-largest posterior gives the margin.
     """
-    factors, sizes = _cause_factors(units, tables)
-    result = ra.contract_log_posteriors(factors, sizes)
+    units = tuple(system.unit_indices)
+    factors, sizes = _cause_factors(system), _sizes(system)
+    result = contract_log_posteriors(factors, sizes)
     if result is None:
         return None
     log_sel_1, log_sel_2, assign, log_z = result
     log_top1 = _cause_log_likelihood(factors, assign)
     state_c = tuple(assign[("m", u)] for u in units)
 
-    log_omega = math.fsum(math.log(int(tables.alphabet_sizes[u])) for u in units)
+    log_omega = math.fsum(map(math.log, sizes.values()))
     log2_omega = log_omega / _LN2
 
     if not math.isfinite(log_z) or not math.isfinite(log_top1):
@@ -1426,7 +1352,7 @@ def _exact_cause_specification_factored(
         repertoire=rep_scalar,
         unconstrained_repertoire=uc_scalar,
         runner_up_intrinsic_specification=reported_runner_up,
-        unit_labels=unit_labels,
+        unit_labels=system.unit_labels,
     )
     if certified:
         spec.set_ties((spec,))
@@ -1434,33 +1360,25 @@ def _exact_cause_specification_factored(
 
 
 def _eval_effect_unconstrained_log(
-    units: tuple[int, ...],
-    tables: _kernels.FactorTables,
-    sizes: dict[Any, int],
-    log_omega: float,
-    candidate: Sequence[int],
+    system: Any, sizes: dict[Any, int], log_omega: float, candidate: Sequence[int]
 ) -> float | None:
     """Return the log unconstrained probability of an effect state by elimination."""
-    with np.errstate(divide="ignore"):
-        log_factors: list[tuple[Any, tuple[Any, ...]]] = [
-            (
-                np.log(tables.effect_likelihood(u, int(candidate[idx]))),
-                tuple(("m", inp) for inp in tables.effect_inputs[u]),
-            )
-            for idx, u in enumerate(units)
-        ]
-    log_sum = ra.contract_log_sum_exp(log_factors, sizes)
+    tables = system._unit_tables(Direction.EFFECT)
+    units = system.unit_indices
+    log_factors: list[tuple[Any, tuple[Any, ...]]] = []
+    for unit, state in zip(units, candidate, strict=True):
+        probabilities, inputs = tables.average(unit, units)
+        with np.errstate(divide="ignore"):
+            logs = np.log(probabilities[..., state])
+        log_factors.append((logs, tuple(("m", i) for i in inputs)))
+    log_sum = contract_log_sum_exp(log_factors, sizes)
     if log_sum is None:
         return None
     return log_sum - log_omega
 
 
 def _effect_specification_factored(
-    units: tuple[int, ...],
-    tables: _kernels.FactorTables,
-    unit_labels: Any,
-    *,
-    max_pops: int = _MAX_EFFECT_ASTAR_POPS,
+    system: Any, *, max_pops: int = _MAX_EFFECT_ASTAR_POPS
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
     """Find the specified effect state by evaluating states in order of probability.
 
@@ -1469,15 +1387,15 @@ def _effect_specification_factored(
     found. Otherwise the best state after ``max_pops`` evaluations is improved one
     unit at a time, and it is not certified.
     """
-    sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
-    log_omega = sum(math.log(int(tables.alphabet_sizes[u])) for u in units)
+    units = tuple(system.unit_indices)
+    tables = system._unit_tables(Direction.EFFECT)
+    current = dict(zip(units, system.proper_state, strict=True))
+    sizes = _sizes(system)
+    log_omega = math.fsum(map(math.log, sizes.values()))
     log2_omega = log_omega / _LN2
 
     with np.errstate(divide="ignore"):
-        log_qs = [
-            np.log(np.asarray(tables.effect_table(u)[0], dtype=np.float64))
-            for u in units
-        ]
+        log_qs = [np.log(tables.distribution(unit, current)) for unit in units]
     has_zero_prob = any(not math.isfinite(float(x)) for lq in log_qs for x in lq)
 
     best_score = -math.inf
@@ -1500,7 +1418,7 @@ def _effect_specification_factored(
             last_unvisited_ub = cand_ub
             break
 
-        lpu = _eval_effect_unconstrained_log(units, tables, sizes, log_omega, cand)
+        lpu = _eval_effect_unconstrained_log(system, sizes, log_omega, cand)
         if lpu is None:
             return None
 
@@ -1553,9 +1471,7 @@ def _effect_specification_factored(
                 if not math.isfinite(cand_lp):
                     continue
                 cur[j] = val
-                lpu = _eval_effect_unconstrained_log(
-                    units, tables, sizes, log_omega, cur
-                )
+                lpu = _eval_effect_unconstrained_log(system, sizes, log_omega, cur)
                 if lpu is None:
                     cur[j] = orig
                     break
@@ -1593,7 +1509,7 @@ def _effect_specification_factored(
         unconstrained_repertoire=uc_scalar,
         runner_up_state=runner_state if runner_certified else None,
         runner_up_intrinsic_specification=runner_score if runner_certified else None,
-        unit_labels=unit_labels,
+        unit_labels=system.unit_labels,
     )
     if certified:
         spec.set_ties((spec,))
@@ -1630,21 +1546,15 @@ def factored_system_intrinsic_specification(
         at the configured precision. ``None`` if an elimination table would exceed
         the size limit, or if the system or measure is not supported.
     """
-    spec_dist = getattr(specification_measure, "partition_measure", None)
-    if (spec_dist or specification_measure) is not generalized_intrinsic_difference:
+    if not (_tables.enabled() and _tables.compares_by_gid(specification_measure)):
         return None
-    if not (_kernels.enabled() and _kernels.supports(system)):
-        return None
-    units = tuple(system.unit_indices)
-    tables = _kernels.factor_tables(system)
-    unit_labels = system.unit_labels
     specs: dict[Direction, StateSpecification] = {}
     all_certified = True
     for direction in directions:
         if direction == Direction.CAUSE:
-            res = _exact_cause_specification_factored(units, tables, unit_labels)
+            res = _exact_cause_specification_factored(system)
         else:
-            res = _effect_specification_factored(units, tables, unit_labels)
+            res = _effect_specification_factored(system)
         if res is None:
             return None
         spec, _, _, _, cert = res
@@ -1657,24 +1567,9 @@ def factored_system_intrinsic_specification(
     return system_state, all_certified
 
 
-def factored_sia_applicable(
-    system: Any,
-    partition_scheme: str,
-    system_measure: Any,
-    specification_measure: Any,
-    directions: Sequence[Direction],
-) -> bool:
-    """Whether :func:`factored_sia` can be used for this system and these options."""
-    if not system_applicable(system, partition_scheme, system_measure, directions):
-        return False
-    spec_dist = getattr(specification_measure, "partition_measure", None)
-    return (spec_dist or specification_measure) is generalized_intrinsic_difference
-
-
 def factored_sia(
     system: Any,
     *,
-    system_measure: Any,
     specification_measure: Any,
     directions: Sequence[Direction],
 ) -> Any | None:
@@ -1688,8 +1583,8 @@ def factored_sia(
     ----------
     system : pyphi.system.System
         The system.
-    system_measure, specification_measure : callable
-        The measures of integrated and of intrinsic information.
+    specification_measure : callable
+        The measure of intrinsic information.
     directions : Sequence[Direction]
         The directions to evaluate.
 
@@ -1699,24 +1594,14 @@ def factored_sia(
         The analysis over the best partition found. Its
         ``specified_state_certified`` says whether the specified states are proved
         to be the unique maxima; nothing is proved about the partition. ``None`` if
-        an elimination table would exceed the size limit, or if the system or the
-        options are not supported.
+        an elimination table would exceed the size limit, or if the measure is not
+        supported.
     """
     from . import NullSystemIrreducibilityAnalysis
     from . import _has_no_cause_or_effect  # pyright: ignore[reportPrivateUsage]
 
-    if not factored_sia_applicable(
-        system,
-        config.formalism.iit.system_partition_scheme,
-        system_measure,
-        specification_measure,
-        directions,
-    ):
+    if not _tables.compares_by_gid(specification_measure):
         return None
-
-    units = tuple(system.unit_indices)
-    tables = _kernels.factor_tables(system)
-    unit_labels = system.unit_labels
 
     specs: dict[Direction, StateSpecification] = {}
     precomputed: dict[Direction, tuple[float, float]] = {}
@@ -1725,9 +1610,9 @@ def factored_sia(
 
     for direction in directions:
         if direction == Direction.CAUSE:
-            res = _exact_cause_specification_factored(units, tables, unit_labels)
+            res = _exact_cause_specification_factored(system)
         else:
-            res = _effect_specification_factored(units, tables, unit_labels)
+            res = _effect_specification_factored(system)
         if res is None:
             return None
         spec, sel, log_prob, diff_val, cert = res
@@ -1746,17 +1631,15 @@ def factored_sia(
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
             current_state=system.proper_state,
-            unit_indices=units,
-            unit_labels=unit_labels,
+            unit_indices=tuple(system.unit_indices),
+            unit_labels=system.unit_labels,
             reasons=reasons,
             specified_state_certified=all_certified,
         )
 
     specified_states = {d: tuple(specs[d].state) for d in directions}
-    ev = _SparseSystemEvaluator(
-        system, specified_states, tables=tables, precomputed=precomputed
-    )
-    return _factored_cut_result(system, system_state, tables, ev, i_diff, all_certified)
+    ev = _SparseSystemEvaluator(system, specified_states, precomputed=precomputed)
+    return _factored_cut_result(system, system_state, ev, i_diff, all_certified)
 
 
 def factored_mip_at_state(
@@ -1769,47 +1652,41 @@ def factored_mip_at_state(
     ``specified_state_certified`` is ``None`` in the result, because the state is
     not compared with others.
     """
-    tables = _kernels.factor_tables(system)
-    units = tuple(system.unit_indices)
     specified = {d: tuple(system_state.require(d).state) for d in directions}
     precomputed: dict[Direction, tuple[float, float]] = {}
     i_diff: dict[Direction, float] = {}
     if Direction.CAUSE in specified:
-        result = _cause_log_posterior_at(units, tables, specified[Direction.CAUSE])
+        result = _cause_log_posterior_at(system, specified[Direction.CAUSE])
         if result is None:
             raise ValueError(_ELIMINATION_LIMIT)
         log_sel, log_prob = result
         precomputed[Direction.CAUSE] = math.exp(log_sel), log_prob
         i_diff[Direction.CAUSE] = -log_sel / _LN2 if math.isfinite(log_sel) else 0.0
-    ev = _SparseSystemEvaluator(
-        system, specified, tables=tables, precomputed=precomputed
-    )
+    ev = _SparseSystemEvaluator(system, specified, precomputed=precomputed)
     if Direction.EFFECT in specified:
         log_sel = ev.directions[Direction.EFFECT].log_prob
         i_diff[Direction.EFFECT] = -log_sel / _LN2 if math.isfinite(log_sel) else 0.0
     # This call established no optimality certificate for the supplied state.
-    return _factored_cut_result(system, system_state, tables, ev, i_diff, None)
+    return _factored_cut_result(system, system_state, ev, i_diff, None)
 
 
 def _factored_cut_result(
     system: Any,
     system_state: SystemStateSpecification,
-    tables: _kernels.FactorTables,
     ev: _SparseSystemEvaluator,
     i_diff: dict[Direction, float],
     certified: bool | None,
 ) -> Any:
     """Search for a partition and build the analysis from the same unit ratios."""
     from . import SystemIrreducibilityAnalysis
+    from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
     from . import normalization_factor
     from .formalism import signed_normalized_phi
 
     units = ev.units
     unit_labels = system.unit_labels
     winner_part, severed = _find_system_mip_with_evaluator(system, ev)
-    alphabet_sizes = (
-        None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes
-    )
+    alphabet_sizes = _alphabet_sizes_unless_binary(system)
     norm = normalization_factor(winner_part, alphabet_sizes)
 
     integration: dict[Direction, RepertoireIrreducibilityAnalysis] = {}
@@ -1858,6 +1735,6 @@ def _factored_cut_result(
 
 
 __all__ = [
+    "applies",
     "find_system_mip",
-    "system_applicable",
 ]

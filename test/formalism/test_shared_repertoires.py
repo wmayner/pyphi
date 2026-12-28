@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import itertools
+import math
+
 import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.formalism.iit4 import _cause_purviews
 from pyphi.formalism.iit4 import _effect_purviews
-from pyphi.formalism.iit4 import _kernels
 from pyphi.utils import powerset
 from test.conftest import IIT_4_CONFIG
 from test.formalism.search_systems import SEED
@@ -35,50 +38,49 @@ class Spy:
         monkeypatch.setattr(module, name, wrapper)
 
 
-@pytest.mark.parametrize("inputs", [7, 8])
-def test_cause_table_key_with_ternary_input_and_background(inputs):
-    """Letters zero and one agree, but the third letter changes the output."""
-    shapes = (3,) + (2,) * inputs
-    law = np.full((*shapes, 2), 0.5)
+def test_probabilities_for_each_subset_of_the_inputs():
+    """The first two states of the ternary input have the same effect, the last another.
+
+    A seventh or eighth input has none.
+    """
+    law = np.full((3,) + (2,) * 6 + (2,), 0.5)
     law[2, ..., 0] = 0.25
     law[2, ..., 1] = 0.75
     sub = Substrate.from_factors(
-        [np.full(3, 1 / 3), law, *[np.full(2, 0.5) for _ in range(inputs - 1)]],
-        parents=[(), tuple(range(inputs + 1)), *[() for _ in range(inputs - 1)]],
+        [np.full(3, 1 / 3), law, *[np.full(2, 0.5) for _ in range(5)]],
+        parents=[(), tuple(range(7)), *[() for _ in range(5)]],
     )
-    with (
-        IIT_4_CONFIG,
-        config.override(background_conditioning="CONDITION_CURRENT_STATE"),
-    ):
-        system = System(sub, (0,) * (inputs + 1), subset=tuple(range(inputs)))
-        tables = _kernels.factor_tables(system)
-        assert len(tables.cause_inputs[1]) == inputs
-        a = tables.cause_table(1, (0,) * inputs)
-        b = tables.cause_table(1, (2,) + (0,) * (inputs - 1))
-        assert (a[0], b[0]) == (0.5, 0.25)
-        assert a[-1] == b[-1]
+    with IIT_4_CONFIG:
+        tables = System(sub, (0,) * 7)._unit_tables(Direction.CAUSE)
+    average = (0.5 + 0.5 + 0.25) / 3
+    for state, given_state in enumerate([0.5, 0.5, 0.25]):
+        cells, inputs = tables.subsets(1, 0, {0: state, **dict.fromkeys(range(1, 7), 0)})
+        assert inputs == (0,)
+        np.testing.assert_allclose(cells, [average, given_state], rtol=1e-15)
 
 
-def test_cause_tables_share_only_bitwise_invariant_inputs():
-    """Declared edges remain in the masks even when a column ignores them."""
+def test_a_small_dependence_is_not_dropped():
+    """An input is left out only if it doesn't change any probability at all."""
     bits = (np.arange(256)[:, None] >> np.arange(8)) & 1
     on = np.where(bits[:, 0] ^ bits[:, 4], 0.75, 0.25)
     table = np.broadcast_to(on[:, None], (256, 8)).copy()
     table[-1, 1] = np.nextafter(table[-1, 1], 1.0)
     with IIT_4_CONFIG:
-        system = System(Substrate(table), (1,) * 8)
-        tables = _kernels.factor_tables(system)
-        assert tables.cause_inputs[0] == tuple(range(8))
-        seen = set()
-        for state in map(tuple, bits.tolist()):
-            actual = tables.cause_table(0, state)
-            expected = _kernels.subset_table(tables.cause_likelihood(0), state)
-            np.testing.assert_array_equal(actual, expected)
-            seen.add(id(actual))
-        assert len(seen) == 4
-        first = tables.cause_table(1, (1,) * 8)
-        second = tables.cause_table(1, (1,) * 7 + (0,))
-        assert first[0] != second[0]
+        tables = System(Substrate(table), (1,) * 8)._unit_tables(Direction.CAUSE)
+    assert tables.inputs(0) == {0, 4}
+    assert tables.inputs(1) == set(range(8))
+    for unit, state in itertools.product((0, 1), map(tuple, bits.tolist())):
+        cells, inputs = tables.subsets(unit, 1, dict(enumerate(state)))
+        by_state = table[:, unit].reshape((2,) * 8, order="F")
+        for kept in range(1 << len(inputs)):
+            index = [slice(None)] * 8
+            for position, i in enumerate(inputs):
+                if kept >> position & 1:
+                    index[i] = state[i]
+            expected = (
+                math.fsum(by_state[tuple(index)].flat) / by_state[tuple(index)].size
+            )
+            assert cells[kept] == pytest.approx(expected, rel=1e-15)
 
 
 def test_shared_cause_likelihoods_match_direct_repertoires():

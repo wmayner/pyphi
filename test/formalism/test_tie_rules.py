@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 import pytest
@@ -24,14 +25,16 @@ import pytest
 from pyphi import Substrate
 from pyphi import System
 from pyphi import examples
+from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.formalism import IITConfig
 from pyphi.formalism import iit3
+from pyphi.formalism._ranking import Criterion
+from pyphi.formalism._ranking import Evaluated
+from pyphi.formalism._ranking import ties
 from test import example_substrates as es
-from test.conftest import IIT_4_CONFIG
 
 NEW_DEFAULT = (
     "NORMALIZED_PHI",
@@ -85,54 +88,40 @@ class _Analysis:
         return self.key
 
 
+def _chosen(candidates, rules):
+    """The partition that the rules of IIT 4.0 choose, in every order of the partitions."""
+    criterion = Criterion(rules, partial(ties, selectivity=1.0))
+    chosen = {
+        Evaluated(order, criterion).ties for order in itertools.permutations(candidates)
+    }
+    ((only,),) = chosen
+    return only
+
+
 class TestSignedNormalizedPhiStrategy:
     def test_separates_partitions_tied_at_a_clamped_zero(self) -> None:
-        # Both clamp to zero. The lexicographic fallback would pick ``a``;
-        # the value before the clamp picks ``b``.
+        # φ over both is negative and reported as 0. The value before that decides.
         a = _Analysis(0.0, -0.1, 0.0, b"\x01")
         b = _Analysis(0.0, -0.3, 0.0, b"\x02")
-        for candidates in ([a, b], [b, a]):
-            assert list(resolve_ties.sias(candidates, strategy=list(NEW_DEFAULT))) == [b]
-            assert list(
-                resolve_ties.sias(candidates, strategy=list(WITHOUT_SIGNED_LEVEL))
-            ) == [a]
+        assert _chosen([a, b], NEW_DEFAULT) == b
+        assert _chosen([a, b], WITHOUT_SIGNED_LEVEL) == a
 
     def test_does_not_separate_partitions_with_positive_normalized_phi(self) -> None:
-        # With a positive clamped value the signed value is the same number,
-        # so the level decides nothing and the later levels do.
+        # The two values are the same, so the later rules decide.
         a = _Analysis(0.2, 0.2, 0.4, b"\x02")
         b = _Analysis(0.2, 0.2, 0.6, b"\x01")
-        for candidates in ([a, b], [b, a]):
-            assert list(resolve_ties.sias(candidates, strategy=list(NEW_DEFAULT))) == [b]
-            assert list(
-                resolve_ties.sias(candidates, strategy=list(WITHOUT_SIGNED_LEVEL))
-            ) == [b]
+        assert _chosen([a, b], NEW_DEFAULT) == b
+        assert _chosen([a, b], WITHOUT_SIGNED_LEVEL) == b
 
-    def test_distinct_signed_values_precede_lexical_order(self) -> None:
-        # Outside REL_TIE_TOL (rel 3e-13 > 1e-14): smaller signed score wins.
+    def test_which_signed_values_tie(self) -> None:
         a = _Analysis(0.0, -0.1, 0.0, b"\x02")
-        b = _Analysis(0.0, -0.1 + 3e-14, 0.0, b"\x01")
-        for candidates in ([a, b], [b, a]):
-            with IIT_4_CONFIG:
-                assert list(
-                    resolve_ties.sias(candidates, strategy=list(NEW_DEFAULT))
-                ) == [a]
-        # Inside REL_TIE_TOL (rel 3e-15 <= 1e-14): signed scores tie, so
-        # lexical order breaks the tie.
-        b_tie = _Analysis(0.0, -0.1 + 3e-16, 0.0, b"\x01")
-        for candidates in ([a, b_tie], [b_tie, a]):
-            with IIT_4_CONFIG:
-                assert list(
-                    resolve_ties.sias(candidates, strategy=list(NEW_DEFAULT))
-                ) == [b_tie]
-        # Exact zero never ties a negative signed score.
-        neg = _Analysis(0.0, -3e-16, 0.0, b"\x02")
+        for difference, a_wins in [(3e-14, True), (3e-16, False)]:
+            b = _Analysis(0.0, -0.1 + difference, 0.0, b"\x01")
+            assert _chosen([a, b], NEW_DEFAULT) == (a if a_wins else b)
+        # A very small negative value isn't zero.
+        negative = _Analysis(0.0, -3e-16, 0.0, b"\x02")
         zero = _Analysis(0.0, 0.0, 0.0, b"\x01")
-        for candidates in ([neg, zero], [zero, neg]):
-            with IIT_4_CONFIG:
-                assert list(
-                    resolve_ties.sias(candidates, strategy=list(NEW_DEFAULT))
-                ) == [neg]
+        assert _chosen([negative, zero], NEW_DEFAULT) == negative
 
     def test_missing_signed_value_falls_back_to_normalized_phi(self) -> None:
         a = _Analysis(0.25, None, 0.5, b"\x01")
@@ -198,7 +187,7 @@ def test_equal_signed_normalized_scores_pick_same_cut_across_unit_orders(preset:
     # (3/4)^3 (17/16)^w. All other cuts give less for their weight. Canonical
     # PARTITION_LEX selects the same physical cut (and signed_phi) across all
     # six unit orders, both with fast kernels and with kernels disabled.
-    from pyphi.formalism.iit4 import _kernels
+    from pyphi.formalism.iit4 import _tables
 
     numerators = np.array(
         [
@@ -235,7 +224,7 @@ def test_equal_signed_normalized_scores_pick_same_cut_across_unit_orders(preset:
             assert sia.signed_phi == pytest.approx(
                 ref_weight * signed_per_link, abs=1e-13
             )
-        with _kernels.disabled():
+        with _tables.disabled():
             slow_sia = es.permuted_system(system, (1, 0, 2)).sia()
             slow_edges = frozenset(
                 ((1, 0, 2)[a], (1, 0, 2)[b])
@@ -249,7 +238,7 @@ def test_canonical_partition_lex_is_unit_order_invariant_for_tied_positive_cuts(
     tie numerically display the same physical cut under every unit permutation
     (for both system and mechanism MIPs)."""
     from pyphi.direction import Direction
-    from pyphi.formalism.iit4 import _kernels
+    from pyphi.formalism.iit4 import _tables
 
     # Two identical noisy-copy units in asymmetric state (1, 0): unit 0 (ON)
     # and unit 1 (OFF) are distinguishable, yet single-link cuts tie at φₛ > 0
@@ -278,7 +267,7 @@ def test_canonical_partition_lex_is_unit_order_invariant_for_tied_positive_cuts(
         )
         assert mapped == ref_edges
 
-        with _kernels.disabled():
+        with _tables.disabled():
             slow0 = sys0.sia()
             slow1 = sys1.sia()
         assert slow0.partition.removed_edges() == ref_edges
@@ -322,7 +311,7 @@ def test_canonical_partition_lex_is_unit_order_invariant_for_tied_positive_cuts(
                 (order[a], order[b]) for a, b in mip_p.partition.removed_edges()
             )
             assert mapped == m_edges0
-        with _kernels.disabled():
+        with _tables.disabled():
             slow_m0 = soft0.find_mip(Direction.EFFECT, (0, 1), (2,))
             soft_swapped = es.permuted_system(soft0, (1, 0, 2))
             slow_m1 = soft_swapped.find_mip(Direction.EFFECT, (0, 1), (2,))
@@ -507,10 +496,13 @@ class TestIit3PartitionSelection:
     def _selected(*values: float) -> set[float]:
         """The Φ that is selected, for every order of the partitions."""
         analyses = [_Iit3Analysis(v, bytes([i])) for i, v in enumerate(values)]
-        select = iit3_system_partition_fold(strategy=("PARTITION_LEX",))
         with config.override(**presets.iit3):
+            criterion = Criterion(
+                (iit3._absolute_phi, "PARTITION_LEX"), numerics.eq_mask, margin_rule=None
+            )
             return {
-                select(order).ties[0].phi for order in itertools.permutations(analyses)
+                Evaluated(order, criterion).ties[0].phi
+                for order in itertools.permutations(analyses)
             }
 
     def test_smallest_absolute_phi(self) -> None:

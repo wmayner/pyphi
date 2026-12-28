@@ -306,9 +306,9 @@ def test_analyze_compute_distinctions_is_resolved_under_iit3():
 
 
 def test_analyze_compute_distinctions_enumerates_no_system_partition(monkeypatch):
-    """The saving is the partition sweep itself, which for a sparse substrate
-    is the whole cost of a cause-effect structure."""
+    """The partitions can take most of the time of a cause-effect structure."""
     from pyphi import partition
+    from pyphi.formalism.iit4 import _tables
 
     calls = []
     original = partition.system_partitions
@@ -320,7 +320,8 @@ def test_analyze_compute_distinctions_enumerates_no_system_partition(monkeypatch
     monkeypatch.setattr(partition, "system_partitions", spy)
     monkeypatch.setattr(iit4, "system_partitions", spy)
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2026):
+    # Without the tables, every partition is listed.
+    with config.override(**presets.iit4_2026), _tables.disabled():
         analyze(substrate, (1, 0, 0), compute="distinctions")
         assert not calls
         analyze(substrate, (1, 0, 0), compute="ces")

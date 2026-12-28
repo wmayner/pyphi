@@ -133,6 +133,23 @@ def integers(values: Likelihood) -> tuple[NDArray[np.object_], int]:
     return result.reshape(values.shape), divisor
 
 
+def scaled(
+    numerators: NDArray[np.object_], divisor: int
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Return fractions with a common divisor as mantissas and binary exponents.
+
+    Unlike floats, these can hold any fraction, however small, to full precision.
+    """
+    shifts = [int(x).bit_length() - divisor.bit_length() for x in numerators.flat]
+    quotients = [
+        (int(x) << max(-shift, 0)) / (divisor << max(shift, 0))
+        for x, shift in zip(numerators.flat, shifts, strict=True)
+    ]
+    mantissas, exponents = np.frexp(np.reshape(quotients, numerators.shape))
+    exponents = exponents + np.reshape(np.array(shifts, np.int64), numerators.shape)
+    return np.asarray(mantissas), np.asarray(exponents)
+
+
 def exact_sum(values: NDArray[np.float64]) -> tuple[int, int]:
     """Return the sum of numbers between -1 and 1 without rounding.
 

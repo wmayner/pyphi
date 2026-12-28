@@ -20,9 +20,12 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm._unit_ops import marginalize_out
+from pyphi.core.tpm._unit_ops import subset_table
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import CauseMarginals
+from pyphi.core.tpm.marginalization import ExactTable
 
 type Scaled = tuple[NDArray[np.float64], NDArray[np.int64]]
 """Numbers as mantissas and binary exponents, which can be too small for floats."""
@@ -33,6 +36,9 @@ _CUT = -1
 # Keep at most 32,768 results with at most 256 entries each (64 MiB).
 _MAX_CACHED = 2**15
 _MAX_CACHED_ENTRIES = 2**8
+
+# The number of exact averages to keep.
+_MAX_FRACTIONS = 2**16
 
 # A product of probabilities above this bound can be divided by the number of
 # states of a repertoire, at most 2**24, and still be a normal float.
@@ -52,9 +58,23 @@ class UnitTables:
         The connectivity matrix of the substrate, without the connections that are cut.
     cache : dict
         Where to keep results. Systems that differ only in their partition can share it.
+
+    Attributes
+    ----------
+    derived : dict
+        What other modules find out from these tables and keep for later. It is not
+        shared.
     """
 
-    __slots__ = ("_cache", "_exact", "_inputs", "_source")
+    __slots__ = (
+        "_cache",
+        "_exact",
+        "_fractions",
+        "_inputs",
+        "_roundings",
+        "_source",
+        "derived",
+    )
 
     def __init__(
         self,
@@ -66,6 +86,9 @@ class UnitTables:
         self._source = source
         self._exact = source.exact if isinstance(source, CauseMarginals) else {}
         self._cache = cache
+        self._fractions: dict[Any, tuple[int, int]] = cache.setdefault("fractions", {})
+        self._roundings: int | None = None
+        self.derived: dict[Any, Any] = {}
         self._inputs = {
             i: tuple(p if cm[p, i] else _CUT for p in source.parents(i)) for i in units
         }
@@ -109,6 +132,96 @@ class UnitTables:
             self._keep(key, table)
         return table, left
 
+    @property
+    def roundings(self) -> int:
+        """How many rounded operations are behind a probability averaged over inputs.
+
+        This is an upper bound for all units and any of their inputs.
+        """
+        if self._roundings is None:
+            source = self._source
+            background = source.roundings if isinstance(source, CauseMarginals) else 0
+            # Each input is averaged over at most once. Halving a sum of two is exact.
+            shapes = [source.compact_factor(unit).shape[:-1] for unit in self._inputs]
+            self._roundings = background + max(
+                (sum(1 if size == 2 else size for size in shape) for shape in shapes),
+                default=0,
+            )
+        return self._roundings
+
+    def subsets(
+        self, unit: int, state: int, given: Mapping[int, int]
+    ) -> tuple[NDArray[np.float64], tuple[int, ...]]:
+        """Return the probability of a unit's state for every subset of some inputs.
+
+        These are its inputs in ``given``, in ascending order. They are the second
+        result. In entry ``kept`` of the table, those whose bits are set in ``kept`` are
+        in the states that ``given`` holds. All other inputs are averaged over.
+        """
+        inputs = self._inputs[unit]
+        states = tuple(map(given.get, inputs))
+        key = "subsets", unit, state, states
+        table = self._cache.get(key)
+        if table is None:
+            table = self._source.compact_factor(unit)[..., state]
+            others = tuple(axis for axis, s in enumerate(states) if s is None)
+            table = marginalize_out(table, others).squeeze(others)
+            table = subset_table(table, [s for s in states if s is not None])
+            self._keep(key, table)
+        return table, tuple(p for p in inputs if p in given)
+
+    def exact_average(
+        self, unit: int, state: int, kept: Collection[int]
+    ) -> tuple[NDArray[np.object_], int]:
+        """Return the probability of a unit's state given some of its inputs, exactly.
+
+        The table has one axis per input in ``kept``, in ascending order. It holds
+        integers, and the second result is the number to divide them by. The other
+        inputs are averaged over.
+        """
+        table, divisor = self._exact_table(unit, state)
+        if table.dtype != object:
+            table, divisor = _dyadic.integers(table)
+        outside = tuple(self._outside(unit, kept))
+        divisor *= math.prod(table.shape[axis] for axis in outside)
+        return np.asarray(table.sum(axis=outside), dtype=object), divisor
+
+    def fraction(
+        self, unit: int, state: int, given: Mapping[int, int]
+    ) -> tuple[int, int]:
+        """Return a probability of :meth:`distribution` before any rounding.
+
+        The result is a numerator and a denominator, which can have common factors.
+        """
+        states = tuple(map(given.get, self._inputs[unit]))
+        key = unit, state, states
+        fraction = self._fractions.get(key)
+        if fraction is None:
+            table, divisor = self._exact_table(unit, state)
+            index = tuple(slice(None) if s is None else s for s in states)
+            cells = np.asarray(table[index], dtype=table.dtype)
+            if cells.dtype == object:
+                fraction = int(cells.sum()), divisor * cells.size
+            else:
+                total, bits = _dyadic.exact_sum(cells)
+                fraction = total, cells.size << bits
+            if len(self._fractions) >= _MAX_FRACTIONS:
+                self._fractions.clear()
+            self._fractions[key] = fraction
+        return fraction
+
+    def _exact_table(self, unit: int, state: int) -> ExactTable:
+        """Return the probability of a unit's state given all inputs, before rounding.
+
+        These are floats, with the divisor 1, unless they are averages themselves.
+        """
+        source = self._source
+        if isinstance(source, CauseMarginals):
+            table, divisor = source.exact_factor(unit)
+        else:
+            table, divisor = source.compact_factor(unit), 1
+        return table[..., state], divisor
+
     def averages(
         self, units: Sequence[int], given: Collection[int]
     ) -> list[tuple[NDArray[np.float64], tuple[int, ...]]]:
@@ -144,27 +257,25 @@ class UnitTables:
     def scaled_likelihood(
         self, unit: int, state: int, purview: tuple[int, ...]
     ) -> Scaled:
-        """Return a multiple of :meth:`likelihood` that no rounding can turn into 0.
-
-        The inputs outside the purview are summed over instead of averaged over.
-        """
-        outside = self._outside(unit, purview)
-        if unit not in self._exact:
+        """Return :meth:`likelihood` in a form that cannot round a probability to 0."""
+        inputs = self._inputs[unit]
+        within = [p if p in purview else _CUT for p in inputs]
+        sizes = dict(zip(within, self._source.compact_factor(unit).shape, strict=False))
+        shape = [sizes.get(p, 1) for p in purview]
+        if unit in self._exact:
+            mantissas, exponents = _dyadic.scaled(
+                *self.exact_average(unit, state, purview)
+            )
+        else:
             table = self._source.compact_factor(unit)[..., state]
+            outside = self._outside(unit, purview)
+            count = math.prod(table.shape[axis] for axis in outside)
             for axis in outside:
                 table = table.sum(axis=axis, keepdims=True)
-            mantissa, exponent = np.frexp(self._align(table, unit, purview))
-            return mantissa, exponent.astype(np.int64)
-        numerators = self._exact[unit][0][..., state]
-        for axis in outside:
-            numerators = numerators.sum(axis=axis, keepdims=True)
-        numerators = self._align(np.asarray(numerators, object), unit, purview)
-        sizes = [int(x).bit_length() for x in numerators.flat]
-        parts = [
-            int(x) / (1 << size) for x, size in zip(numerators.flat, sizes, strict=True)
-        ]
-        shape = numerators.shape
-        return np.array(parts).reshape(shape), np.array(sizes, np.int64).reshape(shape)
+            mantissas, exponents = np.frexp(table)
+            mantissas, shifts = np.frexp(mantissas / count)
+            exponents = np.add(exponents, shifts, dtype=np.int64)
+        return mantissas.reshape(shape), exponents.reshape(shape)
 
     def possible(self, unit: int, state: int, given: Mapping[int, int]) -> bool:
         """Return whether the probability of a state is positive before any rounding."""
@@ -193,7 +304,7 @@ class UnitTables:
             self._cache[key] = bound
         return bound
 
-    def _outside(self, unit: int, purview: tuple[int, ...]) -> list[int]:
+    def _outside(self, unit: int, purview: Collection[int]) -> list[int]:
         """Return the axes of the inputs to average over."""
         return [a for a, p in enumerate(self._inputs[unit]) if p not in purview]
 

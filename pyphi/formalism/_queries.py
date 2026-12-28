@@ -20,13 +20,10 @@ from typing import NamedTuple
 import numpy as np
 
 from pyphi import conf
+from pyphi import resolve_ties
 from pyphi import utils
 from pyphi import validate
-from pyphi._selection import ReplaySpec
-from pyphi._selection import mechanism_partition_fold
-from pyphi._selection import purview_selection_fold
 from pyphi._units import unit_groups
-from pyphi.automorphism import canonical_partition_key_fn
 from pyphi.conf import config
 from pyphi.conf.constraints import incompatibility
 from pyphi.core import repertoire_algebra as ra
@@ -40,14 +37,15 @@ from pyphi.models import _null_ria
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.state_specification import StateSpecification
 from pyphi.parallel import get_num_processes
-from pyphi.parallel import map_fold
+from pyphi.parallel import map_reduce
 from pyphi.parallel._workers import in_worker
 from pyphi.partition import mechanism_partitions
 from pyphi.provenance import stamp_wall_time
 from pyphi.types import Mechanism
 from pyphi.types import Purview
 
-from ._partition_ranges import search_partitions
+from ._partition_search import search_partitions
+from ._ranking import mechanism_criterion
 from .base import FORMALISM_REGISTRY
 from .base import MeasureNotCompatibleError
 
@@ -151,7 +149,7 @@ def find_mip_by_enumeration(
     Under IIT 4.0 this is done for one specified state of the purview. IIT 3.0 has no
     specified states.
 
-    Only the partitions that tie for the minimum are kept, so memory does not grow with
+    Analyses are kept only while they can affect the result, so memory does not grow with
     the number of partitions. If ``shortcircuit_sia`` is on, the search stops at a
     partition with φ = 0, and the partitions after it are not even constructed.
     """
@@ -161,53 +159,40 @@ def find_mip_by_enumeration(
         total = partition_sweep_count(len(mechanism), len(purview))
     elif isinstance(partitions, Sequence):
         total = len(partitions)
-
-    iit = config.formalism.iit
-    replay_spec = None
-    if specified_state and mechanism_measure is generalized_intrinsic_difference:
-        # What a worker needs to compare nearly tied partitions exactly.
-        replay_spec = ReplaySpec(
-            system=system,
-            states={direction: specified_state.state},
-            pair=(mechanism, purview),
-            selectivity=float(repertoire.squeeze()[specified_state.state]),
-        )
-    strategy = iit.mip_tie_resolution
-    lex_key = None
-    if "PARTITION_LEX" in ((strategy,) if isinstance(strategy, str) else strategy):
-        lex_key = canonical_partition_key_fn(
-            system,
-            mechanism=mechanism,
-            purview=purview,
-            specified_state=specified_state,
-        )
-    selection = search_partitions(
+    state = selectivity = None
+    if specified_state is not None:
+        state = specified_state.state
+        if mechanism_measure is generalized_intrinsic_difference:
+            selectivity = float(repertoire.squeeze()[state])
+    found = search_partitions(
         "mechanism",
         partial(evaluate_partition, system, direction, mechanism, purview),
         partitions,
-        folder=mechanism_partition_fold(
-            strategy=strategy,
-            exact_partition=iit.version != "IIT_3_0",
-            replay=None if replay_spec is None else replay_spec.build(),
-            replay_spec=replay_spec,
-            default=null_analysis(
-                system, direction, mechanism, purview, specified_state=specified_state
-            ),
-            lex_key=lex_key,
-        ),
+        criterion=mechanism_criterion(system, mechanism, purview, state, selectivity),
         map_kwargs={
             "repertoire": repertoire,
             "state": specified_state,
             "mechanism_measure": mechanism_measure,
         },
         total=total,
-        shortcircuit_func=utils.is_falsy if iit.shortcircuit_sia else None,
+        shortcircuit_func=(
+            utils.is_falsy if config.formalism.iit.shortcircuit_sia else None
+        ),
         desc="Evaluating mechanism partitions",
         **parallel_kwargs,
     )
-    ties = selection.ties
+    if not len(found):
+        return null_analysis(
+            system,
+            direction,
+            mechanism,
+            purview,
+            reason=NullResultReason.NO_PARTITIONS,
+            specified_state=specified_state,
+        )
+    ties, margin = found.ties, found.margin
     for tie in ties:
-        tie.set_partition_ties(ties, selection.margin)
+        tie.set_partition_ties(ties, margin)
     return ties[0]
 
 
@@ -228,8 +213,9 @@ def find_mip(
 ) -> RepertoireIrreducibilityAnalysis:
     """Return the irreducibility analysis of a mechanism over a purview.
 
-    See :meth:`System.find_mip() <pyphi.system.System.find_mip>`. φ is 0 if the purview
-    is empty, or if no state of a cause purview can lead to the state of the mechanism.
+    See :meth:`System.find_mip() <pyphi.system.System.find_mip>`. φ is 0 if the mechanism
+    or the purview is empty, or if no state of a cause purview can lead to the state of
+    the mechanism.
     """
     mechanism, purview = system._coerce_pair(mechanism, purview)
     formalism: Any = FORMALISM_REGISTRY[config.formalism.iit.version]
@@ -253,6 +239,8 @@ def find_mip(
     )
     if not purview:
         return null(reason=NullResultReason.EMPTY_PURVIEW)
+    if not mechanism:
+        return null(reason=NullResultReason.NO_PARTITIONS)
     repertoire = ra.repertoire(system, direction, mechanism, purview)
     if direction == Direction.CAUSE and np.all(repertoire == 0):
         return null(reason=NullResultReason.UNREACHABLE_STATE)
@@ -303,7 +291,7 @@ def _candidate_purviews(
     """
     from pyphi.formalism.iit4 import _dependence
 
-    if config.formalism.iit.version != "IIT_3_0" and _dependence.applies(system):
+    if _dependence.applies(system):
         candidates, skipped_zeros = _dependence.candidate_purviews(
             system, direction, mechanism, purviews
         )
@@ -322,6 +310,35 @@ def _candidate_purviews(
 def _purview_cost(purview: Purview) -> int:
     """Estimate the work for a purview by its number of states, for binary units."""
     return 1 << len(purview)
+
+
+def best_purviews(
+    candidates: Iterable[Any], left_out: Iterable[float] = ()
+) -> tuple[tuple[Any, ...], float | None]:
+    """Choose the purview of the cause or effect of a mechanism.
+
+    Parameters
+    ----------
+    candidates : Iterable
+        The analysis over each purview, in the order of the purviews.
+    left_out : Iterable[float], optional
+        φ over other purviews, for which there is no analysis.
+
+    Returns
+    -------
+    ties : tuple
+        The best analyses, beginning with the one to use. There are several if they tie.
+    margin : float or None
+        How much larger its φ is than that over the closest other purview. ``None`` if
+        there is no other.
+    """
+    candidates = tuple(candidates)
+    ties = resolve_ties.purviews(candidates)
+    others = [*left_out]
+    others += [float(other.phi) for other in candidates if other is not ties[0]]
+    # numerics: exact — a distance. The rules for ties can choose a smaller φ.
+    margin = max(0.0, float(ties[0].phi) - max(others)) if others else None
+    return ties, margin
 
 
 def find_mice(
@@ -350,9 +367,10 @@ def find_mice(
         purviews = _candidate_purviews(system, direction, mechanism, purviews)
     candidates, skipped_zeros, reason = purviews
     result_type = _RESULT_TYPES[direction]
-    null = null_analysis(system, direction, mechanism, reason=reason)
     if not candidates:
-        return result_type.from_analysis(null)
+        return result_type.from_analysis(
+            null_analysis(system, direction, mechanism, reason=reason)
+        )
 
     options = conf.parallel_kwargs(
         config.infrastructure.parallel_purview_evaluation,
@@ -367,6 +385,7 @@ def find_mice(
         and len(candidates) >= options["sequential_threshold"]
         and get_num_processes() > 1
     )
+    left_out = (0.0,) if skipped_zeros else ()
     found = None
     large = system.substrate.size > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
     if large or not options["parallel"]:
@@ -375,30 +394,19 @@ def find_mice(
             direction,
             mechanism,
             candidates,
-            no_purviews=null,
+            left_out=left_out,
             show_progress=options["progress"],
-            skipped_zeros=skipped_zeros,
         )
     if found is None:
-        iit = config.formalism.iit
-        selection = map_fold(
+        analyses = map_reduce(
             partial(find_mip, system, direction, mechanism),
             candidates,
-            folder=purview_selection_fold(
-                strategy=iit.purview_tie_resolution,
-                default=null,
-                positive_beats_zero=iit.version != "IIT_3_0",
-            ),
             desc="Evaluating purviews",
             size_func=_purview_cost,
             **options,
         )
-        ties, margin = selection.ties, selection.margin
-        if margin is None and skipped_zeros:
-            # numerics: exact — the only rivals have φ = 0.
-            margin = max(0.0, float(ties[0].phi))
-    else:
-        ties, margin = found
+        found = best_purviews(analyses, left_out)
+    ties, margin = found
     best = result_type.from_analysis(ties[0], ties, margin)
     if config.infrastructure.validate_phi_bounds and best.purview:
         _check_bounds(best, system)
@@ -503,6 +511,12 @@ def sia(system: System, **options: Any) -> Any:
 
     ``options`` are those of ``evaluate_system`` of the version of IIT.
     """
+    if system.is_partitioned:
+        raise ValueError(
+            "the system integrated information compares a system with each of its "
+            "partitions, so it isn't defined for a system that is already partitioned; "
+            "`system.apply_partition(None)` restores its connections"
+        )
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     start = time.perf_counter()
     result = formalism.evaluate_system(system, **options)
