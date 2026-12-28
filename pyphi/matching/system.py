@@ -364,7 +364,9 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
 
         The paper defines perceptual richness P(x, y) for a stimulus x and the
         response y that occurred (Eq. 13). Taking the most probable response for y is
-        a choice made here.
+        a choice made here. If several responses are equally probable, it is the first
+        in little-endian order, and the card of the perception shows how many others
+        there are.
         """
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         items = [(stimulus, ttpm.argmax_state(stimulus)) for stimulus in ttpm.stimuli]

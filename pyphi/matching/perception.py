@@ -79,6 +79,11 @@ class Perception(Displayable, ToPandasMixin, Serializable):
                 f"triggered by stimulus {self.stimulus} ({expected})"
             )
 
+    @property
+    def _n_tied_responses(self) -> int:
+        """How many other responses to the stimulus are as probable as this one."""
+        return len(self.triggered_tpm.argmax_states(self.stimulus)) - 1
+
     @cached_property
     def triggering_coefficients(self) -> dict:
         """The triggering coefficient of each distinction, keyed by its mechanism."""
@@ -274,8 +279,10 @@ class Perception(Displayable, ToPandasMixin, Serializable):
             Row("Stimulus", self.stimulus),
             Row("System units", fmt.fmt_units(sia.unit_indices, sia.unit_labels)),
             Row("System state", sia.current_state),
-            Row("Distinctions", n_dist),
         ]
+        if self._n_tied_responses:
+            rows.append(Row("Tied responses", self._n_tied_responses))
+        rows.append(Row("Distinctions", n_dist))
         richness_val: float | None = None
         if hasattr(self.ces, "relations"):
             richness_val = self.richness

@@ -857,13 +857,16 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         n_stimuli = len(self.perceptions)
         support = sum(1 for p in self.world_distribution.values() if p > 0)
-        rows = (
+        rows = [
             Row("Stimuli", n_stimuli),
             Row("World support", f"{support} / {n_stimuli}"),
-        )
+        ]
+        tied = sum(p._n_tied_responses > 0 for p in self.perceptions.values())
+        if tied:
+            rows.append(Row("Stimuli with tied responses", tied))
         return Description(
             title="MatchingAnalysis",
-            sections=(Section(rows=rows),),
+            sections=(Section(rows=tuple(rows)),),
             compact=f"MatchingAnalysis({n_stimuli} stimuli, world support={support})",
         )
 
@@ -954,6 +957,10 @@ def exact_matching(
 
     There is no sampling error, and the cost does not depend on ``k``. Use
     :func:`matching` instead for the values of individual sequences.
+
+    Each stimulus counts with its perception in ``perceptions``, which is that of
+    the most probable response. The paper also averages over the other responses
+    that the system can give. The two differ more, the noisier the system is.
 
     Parameters
     ----------

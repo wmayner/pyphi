@@ -182,6 +182,26 @@ def test_interface_check_follows_the_tpm_not_the_declared_connectivity():
     PerceptualSystem(substrate, system_indices=(1,), sensory_indices=(0,))
 
 
+# --- Tied responses -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(("tau", "tied"), [(1, 1), (2, 0)])
+def test_the_cards_show_tied_responses(tau, tied):
+    """B reads only A, so after one update B doesn't depend on the stimulus yet."""
+    system = PerceptualSystem(
+        _fed_back_pair({"mechanism": _always(0.5), "inputs": ()}),
+        system_indices=("A", "B"),
+        sensory_indices=("X",),
+    )
+    with pyphi.config.override(**presets.iit4_2026):
+        perceptions = system.perceptions(tau=tau, tau_clamp=tau, parallel=False)
+    analysis = MatchingAnalysis(perceptions, {(0,): 0.5, (1,): 0.5})
+    for stimulus, perception in perceptions.items():
+        assert len(perception.triggered_tpm.argmax_states(stimulus)) == tied + 1
+        assert ("Tied responses" in str(perception)) == bool(tied)
+    assert ("Stimuli with tied responses" in str(analysis)) == bool(tied)
+
+
 # --- Stimuli that the environment would not produce by itself -----------------
 
 
