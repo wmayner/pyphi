@@ -16,7 +16,6 @@ import tempfile
 import time
 from pathlib import Path
 
-import anyio
 import numpy as np
 import pandas as pd
 import pytest
@@ -24,6 +23,8 @@ import pytest
 import pyphi
 
 pytest.importorskip("mcp")
+
+import anyio
 
 from pyphi import examples
 from pyphi.analysis import AnalysisRequest
