@@ -328,9 +328,8 @@ def find_mice(
     system: System,
     direction: Direction,
     mechanism: Any,
-    *,
     purviews: Any = None,
-    analyses: Mapping[Purview, RepertoireIrreducibilityAnalysis] | None = None,
+    *,
     parallel: bool | None = None,
     progress: bool | None = None,
     chunksize: int | None = None,
@@ -342,9 +341,6 @@ def find_mice(
     effect over the purview with the largest φ. If purviews tie,
     ``purview_tie_resolution`` determines which one is selected. If φ is 0 over every
     purview, only one is reported.
-
-    ``analyses`` has the analysis over each purview if they were computed before, for
-    example by the tasks of a campaign. The result is the same.
     """
     from pyphi.formalism.iit4 import _purview_search
 
@@ -367,14 +363,13 @@ def find_mice(
     )
     options["parallel"] = (
         options["parallel"]
-        and analyses is None
         and not in_worker.get()
         and len(candidates) >= options["sequential_threshold"]
         and get_num_processes() > 1
     )
     found = None
     large = system.substrate.size > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
-    if analyses is None and (large or not options["parallel"]):
+    if large or not options["parallel"]:
         found = _purview_search.find_mice(
             system,
             direction,
@@ -387,9 +382,7 @@ def find_mice(
     if found is None:
         iit = config.formalism.iit
         selection = map_fold(
-            partial(find_mip, system, direction, mechanism)
-            if analyses is None
-            else analyses.__getitem__,
+            partial(find_mip, system, direction, mechanism),
             candidates,
             folder=purview_selection_fold(
                 strategy=iit.purview_tie_resolution,

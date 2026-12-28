@@ -163,12 +163,15 @@ def _run_ces_shard(
                 )
 
             return _outcomes(run_mechanism, spec.mechanisms)
-        find_mip = partial(
-            _queries.find_mip, system, Direction[spec.direction], spec.mechanism
+        find_mice = partial(
+            _queries.find_mice, system, Direction[spec.direction], spec.mechanism
         )
         if isinstance(spec, PurviewRangeShardSpec):
-            return _outcomes(find_mip, spec.purviews)
-        query = partial(find_mip, spec.purview)
+            # Each process of the task searches some of the purviews.
+            workers = config.infrastructure.parallel_workers
+            shares = [spec.purviews[i::workers] for i in range(workers)]
+            return _outcomes(find_mice, [share for share in shares if share])
+        query = partial(find_mice, [spec.purview])
         return _outcomes(partial(evaluate_range, query, "mechanism"), [spec.partitions])
 
 

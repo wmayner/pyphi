@@ -67,7 +67,7 @@ class MechanismsShardSpec:
 
 @dataclass(frozen=True)
 class PurviewRangeShardSpec:
-    """A task that evaluates some of the purviews of one mechanism."""
+    """A task that finds the best of some of the purviews of one mechanism."""
 
     kind: ClassVar = "purview_range"
 

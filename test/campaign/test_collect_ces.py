@@ -1,11 +1,13 @@
 import json
 import math
+from itertools import product
 
 import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
 from pyphi.campaign import CESGroupRecord
+from pyphi.campaign.collector import _best_purview
 from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -19,6 +21,7 @@ from pyphi.serialize import load
 from pyphi.serialize import save
 from pyphi.sweeps import SweepResult
 from pyphi.system import System
+from pyphi.utils import powerset
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
@@ -342,19 +345,28 @@ def test_partial_collect_needs_every_range_of_partitions(tmp_path):
     assert task.spec.mechanism not in partial.scope.mechanisms.explicit
 
 
-def test_purviews_are_compared_as_in_an_undivided_search(tmp_path):
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        system = System(examples.basic_substrate(), BASIC_STATE)
-        direction, mechanism = Direction.EFFECT, (0, 1)
-        purviews = list(system.potential_purviews(direction, mechanism))
-        analyses = {p: system.find_mip(direction, mechanism, p) for p in purviews}
-        found = _queries.find_mice(
-            system, direction, mechanism, purviews=purviews, analyses=analyses
-        )
-        expected = system.find_mice(direction, mechanism)
-    assert found.phi == expected.phi
-    assert found.purview == expected.purview
-    assert found.purview_margin == expected.purview_margin
+@pytest.mark.parametrize("version", ["IIT_3_0", "IIT_4_0_2026"])
+@pytest.mark.parametrize("example", ["basic", "rule110"])
+def test_best_purview_among_those_of_several_tasks(example, version):
+    """It has the ties and the margin of one search over all the purviews."""
+    system = getattr(examples, f"{example}_system")()
+    with config.override(**presets.by_name[version], **PIN):
+        for direction, mechanism in product(Direction.both(), powerset(range(3))):
+            purviews = system.potential_purviews(direction, mechanism)
+            expected = system.find_mice(direction, mechanism)
+            for tasks in range(1, len(purviews) + 1):
+                found = [
+                    system.find_mice(direction, mechanism, purviews=purviews[i::tasks])
+                    for i in range(tasks)
+                ]
+                best = _best_purview(found, purviews)
+                assert best == expected
+                assert [tie.purview for tie in best.purview_ties] == [
+                    tie.purview for tie in expected.purview_ties
+                ]
+                assert best.purview_margin == pytest.approx(
+                    expected.purview_margin, abs=1e-14
+                )
 
 
 def test_partial_structure_has_the_distinctions_of_failed_tasks(tmp_path, monkeypatch):

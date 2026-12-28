@@ -14,8 +14,6 @@ from pyphi.campaign.runner import run_task
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.cost import mechanism_workloads
-from pyphi.direction import Direction
-from pyphi.formalism import _queries
 from pyphi.scope import CESScope
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
@@ -295,33 +293,6 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
     # Must NOT certify sum_phi_r_lower when SIA came from UPPER_BOUND search!
     assert report.sum_phi_r_lower is None
     assert not report.missing_groups
-
-
-# ---- validate_phi_bounds in shard merges + distributed provenance.wall_time ----
-
-
-def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):
-    from pyphi.formalism.iit4 import bounds
-
-    called_mech = []
-    orig_check = bounds.check_phi_bound
-
-    def spy_mech(value, *args, **kwargs):
-        called_mech.append(value)
-        return orig_check(value, *args, **kwargs)
-
-    monkeypatch.setattr(bounds, "check_phi_bound", spy_mech)
-
-    with config.override(
-        **presets.by_name["IIT_4_0_2026"], validate_phi_bounds=True, **PIN
-    ):
-        system = System(examples.basic_substrate(), (1, 0, 0))
-        purviews = list(system.potential_purviews(Direction.EFFECT, (0, 1)))
-        pair = Direction.EFFECT, (0, 1)
-        analyses = {p: system.find_mip(*pair, p) for p in purviews}
-        called_mech.clear()
-        _queries.find_mice(system, *pair, purviews=purviews, analyses=analyses)
-    assert called_mech
 
 
 # ---- Sweep full parity & CES unfiltered distinctions ----

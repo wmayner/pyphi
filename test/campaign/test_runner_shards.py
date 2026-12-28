@@ -39,10 +39,11 @@ def test_shard_outputs_align_with_items(tmp_path, formalism, budget, expected):
         seen.add(row["kind"])
         if row["kind"] == "mechanisms":
             assert len(out.entries) == len(task.spec.mechanisms)
-        elif row["kind"] == "purview_range":
-            assert len(out.entries) == len(task.spec.purviews)
         else:
             assert len(out.entries) == 1
+        if row["kind"] == "purview_range":
+            # There is no purview if φ is certain to be 0 over all of them.
+            assert out.entries[0].result.purview in {*task.spec.purviews, ()}
     assert seen == expected | {"whole_sia"}
 
 
