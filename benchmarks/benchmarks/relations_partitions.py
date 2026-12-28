@@ -45,7 +45,7 @@ class _Candidate:
 
 
 class Combinatorics:
-    """Enumeration and counts of overlapping sets, and sums of minima over subsets."""
+    """Counts of overlapping sets, and sums of minima over subsets."""
 
     def setup(self) -> None:
         rng = random.Random(42)
@@ -58,11 +58,6 @@ class Combinatorics:
         self.values200 = [
             combinatorics.to_integer(rng.uniform(0.01, 2.0)) for _ in range(200)
         ]
-
-    def time_combinations_with_nonempty_intersection_18(self) -> None:
-        sum(
-            1 for _ in combinatorics.combinations_with_nonempty_intersection(self.sets18)
-        )
 
     def time_num_intersecting_combinations_18(self) -> None:
         combinatorics.num_intersecting_combinations(self.sets18)

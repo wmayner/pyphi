@@ -22,6 +22,7 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from test.conftest import IIT_4_CONFIG
 from test.relations.oracle import Oracle
+from test.relations.oracle import enumerate_relations
 from test.relations.oracle import make_distinctions
 from test.relations.oracle import mechanisms
 from test.relations.oracle import random_specs
@@ -42,10 +43,6 @@ def synthetic_sets(seed, count, phis=uniform_phi):
     for _ in range(count):
         specs = random_specs(rng, rng.randint(0, 7), rng.randint(2, 4), phis)
         yield make_distinctions(specs)
-
-
-def concrete(distinctions):
-    return R.ConcreteRelations(R.all_relations(distinctions))
 
 
 def assert_scaled(pair):
@@ -107,7 +104,7 @@ def test_sum_phi_scaled_matches_enumeration():
         # Enumerated relations carry one float φ_r each (overlap size times
         # density, rounded); their exact sum, rounded once, is what both the
         # scaled and the float totals return.
-        enumerated = concrete(distinctions)
+        enumerated = enumerate_relations(distinctions)
         assert enumerated.num_relations() == oracle.num_relations()
         scaled = enumerated.sum_phi_scaled()
         assert_scaled(scaled)
@@ -175,7 +172,7 @@ def real_structure(request):
                 config.formalism.iit.specification_measure
             ),
         ).distinctions
-        enumerated = concrete(distinctions)
+        enumerated = enumerate_relations(distinctions)
     assert enumerated.num_relations() > 0, f"{request.param}: no relations"
     return distinctions, enumerated
 
@@ -278,7 +275,10 @@ def test_phi_mean_std_matches_enumeration():
     for distinctions in synthetic_sets(SEED + 3, 120):
         oracle = Oracle(distinctions)
         count = oracle.num_relations()
-        for backend in (R.AnalyticalRelations(distinctions), concrete(distinctions)):
+        for backend in (
+            R.AnalyticalRelations(distinctions),
+            enumerate_relations(distinctions),
+        ):
             if count == 0:
                 with pytest.raises(ValueError, match="no relations"):
                     backend.phi_mean_std()
@@ -301,7 +301,7 @@ def test_equal_relations_have_no_spread(m):
     distinctions = one_atom(m, phi=0.7)
     assert R.AnalyticalRelations(distinctions).phi_mean_std() == (0.7, 0.0)
     if m < 10:
-        assert concrete(distinctions).phi_mean_std() == (0.7, 0.0)
+        assert enumerate_relations(distinctions).phi_mean_std() == (0.7, 0.0)
 
 
 def test_spread_of_relations_that_differ_little():
@@ -310,7 +310,10 @@ def test_spread_of_relations_that_differ_little():
     distinctions = make_distinctions(specs)
     phis = [Fraction(phi) for _, phi, _, _ in specs]
     expected = float(phis[1] - phis[0]) / 2
-    for backend in (R.AnalyticalRelations(distinctions), concrete(distinctions)):
+    for backend in (
+        R.AnalyticalRelations(distinctions),
+        enumerate_relations(distinctions),
+    ):
         mean, std = backend.phi_mean_std()
         assert mean == float(sum(phis) / 2)
         assert math.isclose(std, expected, rel_tol=1e-6)

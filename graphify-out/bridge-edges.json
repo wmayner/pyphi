@@ -1676,7 +1676,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "pyphi_relations_all_relations",
+      "source": "pyphi_relations_concrete_relations",
       "source_file": "pyphi/relations.py",
       "target": "papers_shared_relation",
       "weight": 1.0
@@ -1748,7 +1748,7 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "pyphi_relations_combinations_with_nonempty_congruent_overlap",
+      "source": "pyphi_relations_strongest_from_bitmasks",
       "source_file": "pyphi/relations.py",
       "target": "papers_2023_iit_4_0_s3_relation_overlap",
       "weight": 1.0
@@ -4272,9 +4272,9 @@
       "_origin": "ast",
       "community": 10,
       "file_type": "code",
-      "id": "pyphi_relations_all_relations",
-      "label": "all_relations()",
-      "norm_label": "all_relations()",
+      "id": "pyphi_relations_concrete_relations",
+      "label": "concrete_relations()",
+      "norm_label": "concrete_relations()",
       "source_file": "pyphi/relations.py"
     },
     {
@@ -4328,9 +4328,9 @@
       "_origin": "ast",
       "community": 150,
       "file_type": "code",
-      "id": "pyphi_relations_combinations_with_nonempty_congruent_overlap",
-      "label": "_combinations_with_nonempty_congruent_overlap()",
-      "norm_label": "_combinations_with_nonempty_congruent_overlap()",
+      "id": "pyphi_relations_strongest_from_bitmasks",
+      "label": "_strongest_from_bitmasks()",
+      "norm_label": "_strongest_from_bitmasks()",
       "source_file": "pyphi/relations.py"
     },
     {

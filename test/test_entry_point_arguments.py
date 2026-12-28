@@ -16,7 +16,6 @@ from pyphi.formalism import iit3
 from pyphi.formalism import iit4
 from pyphi.landscape import landscape_section
 from pyphi.provenance import save_data
-from pyphi.relations import all_relations
 from pyphi.relations import relations
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import create_substrate
@@ -209,8 +208,6 @@ def test_functions_for_relations_reject_unknown_options():
     assert (pairs.num_relations(), relations(distinctions).num_relations()) == (6, 11)
     with pytest.raises(TypeError, match="max_degre"):
         relations(distinctions, "CONCRETE", max_degre=2)
-    with pytest.raises(TypeError, match="max_degre"):
-        all_relations(distinctions, max_degre=2)
 
 
 def test_complexes_honors_formalism():

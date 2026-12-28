@@ -15,6 +15,7 @@ from pyphi import examples
 from pyphi import numerics
 from pyphi import relations
 from pyphi.exceptions import WorkLimitExceeded
+from test.relations.oracle import enumerate_relations
 from test.relations.oracle import make_distinctions
 
 NETWORKS = ["xor", "basic", "rule110", "iit3_2014_fig4", "grid3"]
@@ -32,7 +33,7 @@ def structures(request):
     with IIT_4_CONFIG, config.override(parallel=False):
         system = getattr(examples, f"{name}_system")()
         distinctions = system.ces().distinctions
-        concrete = relations.ConcreteRelations(relations.all_relations(distinctions))
+        concrete = enumerate_relations(distinctions)
         analytical = relations.AnalyticalRelations(distinctions)
     # Non-vacuity: each fixture must actually exercise the parity comparisons.
     # A fixture with no relations (or no maximal relations) makes the whole
@@ -368,6 +369,14 @@ def test_materialize_lists_only_the_relations_at_or_above_min_phi():
 def _same_purview(n):
     """Return ``n`` distinctions that are all related: they have 2ⁿ − 1 relations."""
     return make_distinctions([((i,), 1.0, {0: 0}, {0: 0}) for i in range(n)], n_units=n)
+
+
+def test_listed_relations_are_those_of_every_set_of_distinctions(structures):
+    _, distinctions, concrete, _ = structures
+    assert relations.concrete_relations(distinctions) == concrete
+    for degree in range(4):
+        listed = relations.concrete_relations(distinctions, max_degree=degree)
+        assert listed == {r for r in concrete if len(r) <= degree}
 
 
 def test_too_many_relations_are_not_listed():

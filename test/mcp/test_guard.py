@@ -165,7 +165,7 @@ def test_the_number_of_listed_relations_is_limited(monkeypatch):
         pytest.fail("listed too many relations")
 
     monkeypatch.setattr(_guard, "RELATION_LIMIT", 0)
-    monkeypatch.setattr(relations, "all_relations", no_relations)
+    monkeypatch.setattr(relations.AnalyticalRelations, "materialize", no_relations)
     handle = srv.load_example("iit4_2023_fig1a")["handle"]
     with (
         pyphi.config.override(relation_computation="CONCRETE"),
