@@ -38,7 +38,8 @@ import numpy as np
 
 from pyphi import exceptions
 from pyphi import numerics
-from pyphi import validate
+from pyphi.condensation import Candidate
+from pyphi.condensation import find_complexes
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -914,7 +915,6 @@ def _f(
     memo,
     system_cache,
     ceilings,
-    gates,
     mode,
 ):
     """``f(U^J, W^J, τ_J)``: competitor entries ``(system, φₛ)`` (Eq. 17).
@@ -943,9 +943,7 @@ def _f(
         ):
             if system not in ceilings:
                 ceilings[system] = _certified_ceiling(system, floor_phi=phi_V)
-            ceiling = ceilings[system][0]
-            if _strictly_below(ceiling, phi_V):
-                gates[system] = ceiling
+            if _strictly_below(ceilings[system][0], phi_V):
                 entries.append((system, None))
                 continue
         _, phi = _phi(substrate, system.macro_units, micro_history, memo, system_cache)
@@ -989,7 +987,6 @@ def _judge(
     memo,
     system_cache,
     ceilings,
-    gates,
     mode,
 ):
     _, phi = _phi(substrate, V, micro_history, memo, system_cache)
@@ -1005,7 +1002,6 @@ def _judge(
         memo,
         system_cache,
         ceilings,
-        gates,
         mode,
     )
     competitors = [(s, p) for s, p in entries if p is not None]
@@ -1164,7 +1160,6 @@ def _derive_units(
     proper=False,
     parallel_kwargs=None,
     ceilings=None,
-    gates=None,
     mode="off",
 ):
     """Find the intrinsic units within ``bounds``, level by level.
@@ -1185,8 +1180,6 @@ def _derive_units(
     """
     if ceilings is None:
         ceilings = {}
-    if gates is None:
-        gates = {}
     n = substrate.size
     indices = tuple(range(n)) if within is None else tuple(sorted(within))
     pool: list[MacroUnit] = [micro_unit(i) for i in indices]
@@ -1270,7 +1263,6 @@ def _derive_units(
                         memo,
                         system_cache,
                         ceilings,
-                        gates,
                         mode,
                     )
                     verdicts.append(
@@ -1303,7 +1295,6 @@ def _f_for_unit(
     memo,
     system_cache,
     ceilings,
-    gates,
     mode,
     parallel_kwargs=None,
     *,
@@ -1326,7 +1317,6 @@ def _f_for_unit(
             proper=True,
             parallel_kwargs=parallel_kwargs,
             ceilings=ceilings,
-            gates=gates,
             mode=mode,
         )
     members = _competitor_members(
@@ -1375,7 +1365,6 @@ def _f_for_unit(
         memo,
         system_cache,
         ceilings,
-        gates,
         mode,
     )
 
@@ -1464,7 +1453,6 @@ def competing_systems(
     memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
-    gates: dict = {}
     V = canonical_units(_canonical_labels(_as_unit(c)) for c in unit.constituents)
     _, entries = _f_for_unit(
         substrate,
@@ -1475,7 +1463,6 @@ def competing_systems(
         memo,
         system_cache,
         ceilings,
-        gates,
         mode,
         parallel_kwargs,
     )
@@ -1551,7 +1538,6 @@ def is_intrinsic_unit(
     memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
-    gates: dict = {}
     if _is_micro(unit):
         _, phi = _phi(substrate, (unit,), history, memo, system_cache)
         return _trivial_verdict(phi)
@@ -1568,7 +1554,6 @@ def is_intrinsic_unit(
             memo,
             system_cache,
             ceilings,
-            gates,
             mode,
             parallel_kwargs,
             pool=pool,
@@ -1741,7 +1726,6 @@ def intrinsic_units(
     memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
-    gates: dict = {}
     units, verdicts = _derive_units(
         substrate,
         history,
@@ -1750,7 +1734,6 @@ def intrinsic_units(
         system_cache,
         parallel_kwargs=parallel_kwargs,
         ceilings=ceilings,
-        gates=gates,
         mode=mode,
     )
     _warn_dropped(system_cache)
@@ -1852,7 +1835,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         ``macro_units`` of each one are its units, and its ``excluded`` are the
         candidates that overlap it.
     records : tuple[EvaluationRecord, ...]
-        All the candidate systems. Those whose φₛ was not computed come last.
+        All the candidate systems.
     ties : tuple[tuple[MacroSystem, ...], ...]
         Groups of overlapping candidates that have the same φₛ and also the same Φ, so
         that none of them is a complex.
@@ -2102,17 +2085,11 @@ def complexes(
     """
     parallel_kwargs = _parallel_options(parallel, progress)
     _require_macro_formalism()
-    from pyphi.condensation import Candidate
-    from pyphi.condensation import exclusion_cascade
-    from pyphi.condensation import exclusion_records
-    from pyphi.models.complex import Complex
-
     mode = _resolve_prune(prune)
     history = _normalized_history(substrate, micro_history, bounds.max_micro_grain)
     memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
-    gates: dict = {}
     units, _ = _derive_units(
         substrate,
         history,
@@ -2121,176 +2098,42 @@ def complexes(
         system_cache,
         parallel_kwargs=parallel_kwargs,
         ceilings=ceilings,
-        gates=gates,
         mode=mode,
     )
-    sweep_systems = _systems_of(units, substrate, history, bounds, system_cache)
+    systems = _systems_of(units, substrate, history, bounds, system_cache)
     if mode == "certified":
-        from pyphi.condensation import PendingCandidate
-        from pyphi.condensation import gated_exclusion_cascade
+        _compute_ceilings(systems, ceilings, parallel_kwargs)
 
-        _compute_ceilings(sweep_systems, ceilings, parallel_kwargs)
-        pending = [
-            PendingCandidate(
-                footprint=frozenset(_system_micro_indices(system.macro_units)),
-                ceiling=ceilings[system][0],
-                payload=system,
-            )
-            for system in sweep_systems
-        ]
-        candidates: list[Candidate] = []
-        by_candidate: dict = {}
-
-        def _evaluate_band(band):
-            _evaluate_systems(
-                [p.payload for p in band],
-                memo,
-                parallel_kwargs,
-                system_states={p.payload: ceilings[p.payload][1] for p in band},
-            )
-            batch = []
-            for p in band:
-                candidate = Candidate(
-                    footprint=p.footprint,
-                    phi=memo[p.payload],
-                    sia_provider=lambda system=p.payload: system.sia(),
-                    system_provider=lambda system=p.payload: system,
-                    macro_units=p.payload.macro_units,
-                )
-                candidates.append(candidate)
-                by_candidate[candidate] = p.payload
-                batch.append(candidate)
-            return batch
-
-        outcome, gated = gated_exclusion_cascade(pending, _evaluate_band)
-        # A candidate the cascade gated may already have been evaluated while
-        # deriving the units; its exact φₛ makes it an ordinary rival.
-        sweep_gated = []
-        for p in gated:
-            if p.payload in memo:
-                candidate = Candidate(
-                    footprint=p.footprint,
-                    phi=memo[p.payload],
-                    sia_provider=lambda system=p.payload: system.sia(),
-                    system_provider=lambda system=p.payload: system,
-                    macro_units=p.payload.macro_units,
-                )
-                candidates.append(candidate)
-                by_candidate[candidate] = p.payload
-            else:
-                sweep_gated.append(p)
-                gates.setdefault(p.payload, p.ceiling)
-        # A complex's exclusion margin is set by its best overlapping rival
-        # at or below its φₛ. Evaluate the gated rivals that could be that
-        # rival, highest ceiling first, until no remaining ceiling exceeds the
-        # best rival found; the rest cannot change the margin.
-        from pyphi import numerics as _numerics
-
-        for accepted_candidate in outcome.accepted:
-            phi = accepted_candidate.phi
-
-            def _best_rival(accepted_candidate=accepted_candidate, phi=phi):
-                # numerics: exact — the reported margin's rival, not a selection.
-                return max(
-                    (
-                        c.phi
-                        for c in candidates
-                        if c is not accepted_candidate
-                        and c.footprint & accepted_candidate.footprint
-                        # numerics: exact — composed with eq into a tolerant ≤
-                        and (c.phi < phi or _numerics.eq(c.phi, phi))
-                    ),
-                    default=0.0,
-                )
-
-            overlapping = sorted(
-                (
-                    p
-                    for p in sweep_gated
-                    if p.footprint & accepted_candidate.footprint
-                    and _numerics.strictly_positive(p.ceiling)
-                ),
-                key=lambda p: -p.ceiling,
-            )
-            for p in overlapping:
-                best = _best_rival()
-                # numerics: exact — composed with eq into a tolerant ≤
-                if p.ceiling < best or _numerics.eq(p.ceiling, best):
-                    break
-                _evaluate_band([p])
-                sweep_gated.remove(p)
-        # List rivals in the sweep's order, as a full evaluation does.
-        position = {system: i for i, system in enumerate(sweep_systems)}
-        candidates.sort(key=lambda c: position[by_candidate[c]])
-    else:
-        _evaluate_systems(sweep_systems, memo, parallel_kwargs)
-        evaluated: list[tuple[MacroSystem, float]] = [
-            (system, memo[system]) for system in sweep_systems
-        ]
-        candidates = [
-            Candidate(
-                footprint=frozenset(_system_micro_indices(system.macro_units)),
-                phi=phi,
-                sia_provider=lambda system=system: system.sia(),
-                system_provider=lambda system=system: system,
-                macro_units=system.macro_units,
-            )
-            for system, phi in evaluated
-        ]
-        by_candidate = dict(zip(candidates, (s for s, _ in evaluated), strict=True))
-        outcome = exclusion_cascade(candidates)
-        sweep_gated = []
-    records_map = exclusion_records(outcome.accepted, candidates)
-    if sweep_gated:
-        from pyphi import numerics as _numerics
-        from pyphi.models.complex import ExcludedCandidate
-
-        # A ceiling of 0 certifies φₛ = 0: the candidate is reducible and is
-        # not a rival of any complex.
-        for accepted_candidate in outcome.accepted:
-            key = tuple(sorted(accepted_candidate.footprint))
-            extra = tuple(
-                ExcludedCandidate(
-                    tuple(sorted(p.footprint)),
-                    None,
-                    macro_units=p.payload.macro_units,
-                    ii_ceiling=p.ceiling,
-                    gated=True,
-                )
-                for p in sweep_gated
-                if accepted_candidate.footprint & p.footprint
-                and _numerics.strictly_positive(p.ceiling)
-            )
-            records_map[key] = records_map[key] + extra
-    winners = tuple(
-        Complex(
-            sia=cand.sia_provider(),
-            substrate=substrate,
-            is_maximal=(i == 0),
-            excluded=records_map[tuple(sorted(cand.footprint))],
-            macro_units=cand.macro_units,
-            unit_indices=tuple(sorted(cand.footprint)),
+    def candidate(system):
+        ceiling, _ = ceilings.get(system, (math.inf, None))
+        return Candidate(
+            footprint=frozenset(_system_micro_indices(system.macro_units)),
+            phi=memo.get(system, None if ceiling else 0.0),
+            sia_provider=system.sia,
+            system_provider=lambda: system,
+            macro_units=system.macro_units,
+            ceiling=ceiling,
         )
-        for i, cand in enumerate(outcome.accepted)
-    )
-    ties = tuple(
-        tuple(by_candidate[c] for c in clique) for clique in outcome.failed_cliques
-    )
-    # Checking the units may have evaluated systems that are the same as one of these.
-    listed = set(sweep_systems)
-    records = tuple(
-        EvaluationRecord(
-            system=system,
-            phi=phi,
-            ii_ceiling=(ceilings[system][0] if system in ceilings else None),
-        )
-        for system, phi in memo.items()
-        if system in listed
-    ) + tuple(
-        EvaluationRecord(system=system, phi=None, ii_ceiling=ceiling, gated=True)
-        for system, ceiling in gates.items()
-        if system in listed and system not in memo
-    )
-    validate.non_overlapping(winners)
+
+    def evaluate(candidates):
+        batch = [candidate.system_provider() for candidate in candidates]
+        states = {system: ceilings[system][1] for system in batch if system in ceilings}
+        _evaluate_systems(batch, memo, parallel_kwargs, system_states=states)
+        return [memo[system] for system in batch]
+
+    candidates = [candidate(system) for system in systems]
+    found, ties = find_complexes(substrate, candidates, evaluate)
     _warn_dropped(system_cache)
-    return ComplexesResult(complexes=winners, records=records, ties=ties)
+    return ComplexesResult(
+        complexes=found,
+        records=tuple(
+            EvaluationRecord(
+                system=system,
+                phi=candidate.phi,
+                ii_ceiling=candidate.ceiling if system in ceilings else None,
+                gated=candidate.phi is None,
+            )
+            for candidate, system in zip(candidates, systems, strict=True)
+        ),
+        ties=tuple(tuple(c.system_provider() for c in tied) for tied in ties),
+    )

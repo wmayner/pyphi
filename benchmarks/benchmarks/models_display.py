@@ -7,9 +7,9 @@ import numpy as np
 import pyphi
 from pyphi import examples
 from pyphi.condensation import Candidate
-from pyphi.condensation import _find_overlap_cliques
+from pyphi.condensation import _excluded_by
+from pyphi.condensation import _overlapping_groups
 from pyphi.condensation import exclusion_cascade
-from pyphi.condensation import exclusion_records
 from pyphi.direction import Direction
 from pyphi.display.numbers import format_column
 from pyphi.models import cmp
@@ -21,7 +21,7 @@ from pyphi.models.state_specification import StateSpecification
 
 
 class Condensation:
-    """Overlap-clique finding, cascade walking, and exclusion record building."""
+    """Finding overlapping candidates, the complexes, and what they exclude."""
 
     def setup(self) -> None:
         self.cands200 = [
@@ -53,14 +53,15 @@ class Condensation:
             for i in range(300)
         ]
 
-    def time_find_overlap_cliques_200(self) -> None:
-        _find_overlap_cliques(self.cands200)
+    def time_overlapping_groups_200(self) -> None:
+        _overlapping_groups(self.cands200)
 
     def time_exclusion_cascade_200(self) -> None:
         exclusion_cascade(self.cands200)
 
-    def time_exclusion_records_10x300(self) -> None:
-        exclusion_records(self.acc10, self.pool300)
+    def time_excluded_by_10x300(self) -> None:
+        for accepted in self.acc10:
+            _excluded_by(accepted, self.pool300)
 
 
 class Partitions:

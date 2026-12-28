@@ -82,10 +82,9 @@ class _ReadOnlyMapping(Mapping[str, Any]):
 #      (``ces_measure="SUM_SMALL_PHI"``). The strategy listed here then
 #      breaks ties among the partitions of minimal |Φ|: raw φ argmin
 #      with lex tie-break.
-#   4. Cross-subsystem complex selection — hard-coded via
-#      ``condensation.iit3_exclusion_cascade`` (no config knob).
-#      Multi-candidate cliques are exclusion-postulate failures;
-#      IIT 3.0 has no further postulate for escalation.
+#   4. Selection of complexes (``condensation.exclusion_cascade``). No
+#      setting affects it: if overlapping systems tie, none of them is a
+#      complex, because IIT 3.0 has no rule for choosing between them.
 #
 # Knobs that have no effect on the IIT 3.0 code path:
 # ``system_phi_measure``, ``specification_measure``,
