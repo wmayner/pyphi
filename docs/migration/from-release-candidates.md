@@ -377,8 +377,8 @@ different structures have the same Φ, and the one you get is only a representat
 - **`pyphi.measures.distribution.intrinsic_differentiation`** with the state of a purview. The
   state is an index into the repertoire, so it needs one entry for each unit of the network,
   with 0 for the units outside the purview.
-- **A misspelled option** of `pyphi.relations.all_relations`, such as `max_degre=2`. It was
-  ignored.
+- **A misspelled option** of `pyphi.relations.relations` or `concrete_relations`, such as
+  `max_degre=2`. It was ignored.
 
 ### Calls that rc1 to rc3 accepted
 
@@ -512,6 +512,10 @@ different structures have the same Φ, and the one you get is only a representat
 | `distinctions.purview_inclusion()`, `purview_inclusion_of_intersection()`; `mechanism_multiplicities()`, `state_multiplicities()` | `[d for d in distinctions if unit in d.purview_union]` for a unit in a given state; loop over the distinctions |
 | `Distinctions(concepts=...)`, `.concepts` | `Distinctions(distinctions=...)`; the object is a sequence of distinctions, so iterate or index it (since rc4) |
 | `relations.faces_by_degree` | `relation.faces` for each relation. The degree of a face is `len(face)` |
+| `pyphi.relations.all_relations(distinctions, min_degree=..., max_degree=...)` | `pyphi.relations.concrete_relations(distinctions, max_degree=...)`, which returns a set. The degree of a relation is `len(relation)` |
+| `relations.sum_phi_moment(k)` | `sum(number * phi**k for phi, number in relations.phi_histogram().items())` |
+| `relations.apportioned_sum_phi()`, and `share_weighted_sum_phi()` of the relations of a Φ-fold | `sum(total / degree for degree, (_, total) in relations.degree_spectrum().items())`, and `fold.sum_phi_relations_contribution` |
+| `relations.maximal_relations_by_distinction(distinctions)` | `[r for r in relations.maximal_relations() if distinction in r]` for a distinction |
 | `analysis.ces` under IIT 3.0 was a `ResolvedDistinctions` (`len(analysis.ces)`, `analysis.ces.phis`) | always a `CauseEffectStructure`; the distinctions are `analysis.ces.distinctions` (since rc4) |
 | `sia.print()` under IIT 3.0 | `print(sia)` |
 | `pyphi.models.Concept`, `System.null_concept`, and the short `pyphi.convert` names (`b2l`, `sbn2sbs`, ...), which rc3 kept as aliases | removed. {doc}`migration-2.0` has the new names (since rc4) |
@@ -614,7 +618,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `parallel_backend = "process"` | `"local"`, which did the same |
 | The options `cache_repertoires` and `cache_macro_construction` | removed. With `memory_ceiling_percentage=0`, PyPhi keeps no intermediate results in memory |
 | The option `clear_system_caches_after_computing_sia` | removed. Call `system.clear_caches()` if you keep many systems |
-| The option `parallel_relation_evaluation`; `parallel=`, `progress=`, `chunksize=` and `sequential_threshold=` of `pyphi.relations.all_relations` | removed, because it took longer to list relations in parallel |
+| The option `parallel_relation_evaluation`; `parallel=`, `progress=`, `chunksize=` and `sequential_threshold=` of `pyphi.relations.concrete_relations` | removed, because it took longer to list relations in parallel |
 | The option `single_micro_nodes_with_selfloops_have_phi` | `single_micro_units_with_selfloops_have_phi` |
 | `label_separator = ""`, the default | the default is `None`: commas separate the labels only if one of them is longer than a letter |
 | Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
