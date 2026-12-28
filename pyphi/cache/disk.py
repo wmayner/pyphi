@@ -11,9 +11,10 @@ the format of the file. In some cases there is no such checksum, and the result
 is computed without the cache, with a warning in the log:
 
 - PyPhi runs from a repository with uncommitted changes.
-- The settings select a measure or a partition scheme that is not part of PyPhi.
-  A function can be given a ``__pyphi_cache_id__``, a string that must change
-  when the function does, so that its results can be cached.
+- The settings name a function or object that is not part of PyPhi, such as a
+  measure, a partition scheme, a rule for ties or a version of IIT that you
+  registered. Give it a ``__pyphi_cache_id__``, a string that must change
+  whenever the function does, so that its results can be cached.
 - The analysis is called with arguments other than ``partition_scheme``,
   ``parallel`` and ``progress``.
 
@@ -35,6 +36,8 @@ from typing import Any
 from pyphi import constants
 from pyphi.cache.cache_utils import _CacheInfo
 from pyphi.cache.registry import register as _register_policy
+from pyphi.conf.registered import is_part_of_pyphi
+from pyphi.conf.registered import registered_entries
 from pyphi.provenance import _git_info
 from pyphi.provenance import _pyphi_version
 
@@ -190,155 +193,45 @@ def _config_digest(snapshot: Any) -> bytes:
     ).encode()
 
 
-def _partition_identities(iit: Any, system_scheme: str | None) -> tuple[str, ...] | None:
-    """Return names that identify the partition schemes and their versions.
+def _identity(entry: Any) -> str | None:
+    """Return what identifies a registered function or object and its version.
 
-    A scheme that is part of PyPhi changes only with the version of PyPhi. Any
-    other needs a ``__pyphi_cache_id__``, which its author has to change
-    whenever the scheme gives different partitions. Returns ``None`` if it does
-    not have one.
+    What is part of PyPhi changes only with the version of PyPhi. Anything else
+    needs a ``__pyphi_cache_id__``. Returns ``None`` if it does not have one.
     """
-    from pyphi import partition
+    if is_part_of_pyphi(entry):
+        definition = entry if hasattr(entry, "__qualname__") else type(entry)
+        # The line tells functions of the same name apart.
+        line = getattr(getattr(entry, "__code__", None), "co_firstlineno", None)
+        return f"{definition.__module__}.{definition.__qualname__}:{line}"
+    identity = getattr(entry, "__pyphi_cache_id__", None)
+    return f"extension:{identity}" if isinstance(identity, str) and identity else None
 
+
+def _identities(formalism: Any) -> list[str] | None:
+    """Return what identifies the functions that the settings name.
+
+    Returns ``None`` if one of them has no identity.
+    """
     identities = []
-    for registry, name in (
-        (partition.partition_types, iit.mechanism_partition_scheme),
-        (partition.system_partition_types, system_scheme or iit.system_partition_scheme),
-    ):
-        generator = registry[name]
-        # Check identity against the module binding. Decorators can copy a
-        # built-in's name and qualname onto an unrelated replacement.
-        builtin = next(
-            (key for key, obj in vars(partition).items() if obj is generator), None
-        )
-        if builtin is not None and getattr(generator, "__globals__", None) is vars(
-            partition
-        ):
-            identities.append(f"pyphi.partition.{builtin}")
-        else:
-            identity = getattr(generator, "__pyphi_cache_id__", None)
-            if not isinstance(identity, str) or not identity:
+    for option, _, name, entry in registered_entries(formalism):
+        if not option.startswith("iit."):
+            continue
+        for function in (entry, getattr(entry, "partition_measure", None)):
+            if function is None:
+                continue
+            identity = _identity(function)
+            if identity is None:
                 _warn_bypass(
-                    f"partition scheme {name!r} has no persistent implementation ID"
+                    f"formalism.{option}={name!r} is not part of PyPhi and has no "
+                    "__pyphi_cache_id__"
                 )
                 return None
-            identities.append(f"extension:{identity}")
-    return tuple(identities)
+            identities.append(f"{option}={identity}")
+    return identities
 
 
-def _registry_callable_identity(
-    obj: Any, module: Any, *, kind: str, name: str
-) -> str | None:
-    """Return a name that identifies a measure or similar function and its version.
-
-    Returns ``None`` for a function that is not part of PyPhi and has no
-    ``__pyphi_cache_id__``.
-    """
-    target = getattr(obj, "func", obj)
-    while hasattr(target, "__wrapped__"):
-        target = target.__wrapped__
-    if (
-        getattr(target, "__globals__", None) is vars(module)
-        and getattr(target, "__module__", None) == module.__name__
-    ):
-        qual = getattr(target, "__qualname__", getattr(target, "__name__", name))
-        return f"{module.__name__}.{qual}:{name}"
-    identity = getattr(obj, "__pyphi_cache_id__", None) or getattr(
-        target, "__pyphi_cache_id__", None
-    )
-    if not isinstance(identity, str) or not identity:
-        _warn_bypass(f"{kind} {name!r} has no persistent implementation ID")
-        return None
-    return f"extension:{identity}"
-
-
-def _lookup_distribution_measure(name: str, dist_mod: Any) -> Any:
-    for registry in (
-        dist_mod.composite_measures,
-        dist_mod.state_aware_measures,
-        dist_mod.stateful_distribution_measures,
-        dist_mod.distribution_measures,
-    ):
-        if name in registry:
-            return registry[name]
-    return None
-
-
-def _measure_identities(iit: Any) -> tuple[str, ...] | None:
-    """Return names that identify the measures and similar functions in the settings.
-
-    Returns ``None`` if one of them has no such name.
-    """
-    import pyphi.relations as rel_mod
-    from pyphi.measures import ces as ces_mod
-    from pyphi.measures import distribution as dist_mod
-    from pyphi.models import state_specification as spec_mod
-    from pyphi.relations import relation_computations
-
-    identities: list[str] = []
-    dist_checks = [
-        ("mechanism measure", iit.mechanism_phi_measure),
-        ("system measure", iit.system_phi_measure),
-        ("specification measure", iit.specification_measure),
-    ]
-    for kind_label, name in dist_checks:
-        entry = _lookup_distribution_measure(name, dist_mod)
-        if entry is None:
-            continue
-        sub_objects = [
-            obj
-            for obj in (
-                getattr(entry, "partition_measure", None),
-                getattr(entry, "differentiation_measure", None),
-            )
-            if obj is not None
-        ]
-        if sub_objects:
-            sub_ids = []
-            for sub in sub_objects:
-                sub_id = _registry_callable_identity(
-                    sub, dist_mod, kind=kind_label, name=name
-                )
-                if sub_id is None:
-                    return None
-                sub_ids.append(sub_id)
-            identities.append(f"{kind_label}:{'+'.join(sub_ids)}")
-            continue
-        ident = _registry_callable_identity(entry, dist_mod, kind=kind_label, name=name)
-        if ident is None:
-            return None
-        identities.append(f"{kind_label}:{ident}")
-
-    other_checks = [
-        ("CES measure", iit.ces_measure, ces_mod.measures, ces_mod),
-        (
-            "phi normalization",
-            iit.distinction_phi_normalization,
-            spec_mod.distinction_phi_normalizations,
-            spec_mod,
-        ),
-        (
-            "relation computation",
-            iit.relation_computation,
-            relation_computations,
-            rel_mod,
-        ),
-    ]
-    for kind_label, name, registry, module in other_checks:
-        if name not in registry:
-            continue
-        ident = _registry_callable_identity(
-            registry[name], module, kind=kind_label, name=name
-        )
-        if ident is None:
-            return None
-        identities.append(f"{kind_label}:{ident}")
-    return tuple(identities)
-
-
-def result_cache_key(
-    system: Any, kind: str, snapshot: Any, *, partition_scheme: str | None = None
-) -> str | None:
+def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
     """Return the name of the file for a result, or ``None`` if it cannot be cached.
 
     Parameters
@@ -349,9 +242,6 @@ def result_cache_key(
         The kind of result, ``"sia"`` or ``"ces"``.
     snapshot : ConfigSnapshot
         The settings.
-    partition_scheme : str, optional
-        The partition scheme for the system, if it is not the one in the
-        settings.
 
     Returns
     -------
@@ -362,22 +252,15 @@ def result_cache_key(
     if dirty:
         _warn_bypass("modified PyPhi working tree")
         return None
-    identities = _partition_identities(snapshot.formalism.iit, partition_scheme)
+    identities = _identities(snapshot.formalism)
     if identities is None:
         return None
-    measure_ids = _measure_identities(snapshot.formalism.iit)
-    if measure_ids is None:
-        return None
-    if sha is not None:
-        version = f"git:{sha}"
-    else:
-        version = f"v:{_pyphi_version()}"
+    version = f"git:{sha}" if sha is not None else f"v:{_pyphi_version()}"
     h = hashlib.blake2b(digest_size=32)
     h.update(system._fingerprint)
     h.update(kind.encode())
     h.update(_config_digest(snapshot))
     h.update(repr(identities).encode())
-    h.update(repr(measure_ids).encode())
     h.update(version.encode())
     # A readable older document can lack alternatives available on a fresh
     # computation. Such entries must miss even under the same package version.
@@ -417,8 +300,7 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
     if unsupported:
         _warn_bypass("result-affecting arguments: " + ", ".join(sorted(unsupported)))
         return compute()
-    options = {k: v for k, v in user_kwargs.items() if k == "partition_scheme"}
-    key = result_cache_key(system, kind, config.snapshot(), **options)
+    key = result_cache_key(system, kind, config.snapshot())
     if key is None:
         return compute()
     hit = _RESULT_DISK_CACHE.get(key)

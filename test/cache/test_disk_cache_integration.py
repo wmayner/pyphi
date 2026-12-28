@@ -276,7 +276,7 @@ def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, 
         original = system.sia()
         monkeypatch.setitem(registry, "W2A", custom)
         assert disk.result_cache_key(system, "sia", config.snapshot()) is None
-        assert "persistent implementation ID" in caplog.text
+        assert "__pyphi_cache_id__" in caplog.text
         replacement = system.sia()
         assert replacement.phi != original.phi
         with config.override(disk_cache_results=False):
