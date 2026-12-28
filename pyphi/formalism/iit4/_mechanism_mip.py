@@ -149,10 +149,8 @@ def _solver(n_mechanism: int, n_purview: int, direction: Direction | None) -> st
     else:
         n_sources, n_targets = direction.order(n_mechanism, n_purview)
     count = combinatorics.joint_partition_count(n_mechanism, n_purview)
-    if n_sources <= MAX_SOURCES and partition_rules()[:1] in (
-        ("NORMALIZED_PHI",),
-        ("SIGNED_NORMALIZED_PHI",),
-    ):
+    # The search is for normalized φ.
+    if n_sources <= MAX_SOURCES and partition_rules()[0] != "PHI":
         return "tabulated" if count * n_targets <= MAX_TABULATED_ENTRIES else "searched"
     return "tabulated" if count <= MAX_TABULATED_PARTITIONS else "enumerated"
 

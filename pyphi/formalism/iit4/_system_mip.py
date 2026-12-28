@@ -110,10 +110,8 @@ def solver(n_units: int, scheme: str | None = None, measure: Any = None) -> str:
 
 def _solver(n_units: int) -> str:
     """Name the method for a system, given that this module applies."""
-    if (
-        MIN_SEARCHED_UNITS <= n_units <= MAX_UNITS
-        and partition_rules()[0] == "NORMALIZED_PHI"
-    ):
+    # The search is for normalized φ.
+    if MIN_SEARCHED_UNITS <= n_units <= MAX_UNITS and partition_rules()[0] != "PHI":
         return "searched"
     return "tabulated" if n_units <= MAX_TABULATED_UNITS else "enumerated"
 

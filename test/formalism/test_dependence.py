@@ -682,7 +682,6 @@ def test_distinction_without_an_effect_purview(shortcircuit):
     [
         {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
         {"distinction_phi_normalization": "NONE"},
-        {"mip_tie_resolution": ["NEGATIVE_PHI", "PARTITION_LEX"]},
         {"purview_tie_resolution": ["PURVIEW_SIZE", "PHI"]},
         {"purview_tie_resolution": ["NEGATIVE_PHI"]},
         {"purview_tie_resolution": ["SIGNED_NORMALIZED_PHI"]},

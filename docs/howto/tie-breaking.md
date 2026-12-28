@@ -265,8 +265,10 @@ or a list of names that are applied in order:
 | `mip_tie_resolution` | Partitions of a mechanism | smallest | `("NORMALIZED_PHI", "NEGATIVE_PHI")` |
 | `sia_tie_resolution` | Partitions of a system | smallest | `("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")` |
 
-The rules for ties between the states of a system, and between overlapping systems, can't be
-changed ({doc}`../theory/ties`).
+The $\varphi$ of a mechanism or a system is that over the partition with the smallest value.
+So the first rule for partitions has to be `NORMALIZED_PHI`, `SIGNED_NORMALIZED_PHI` or
+`PHI`. The rules for ties between the states of a system, and between overlapping systems,
+can't be changed ({doc}`../theory/ties`).
 
 As an example, the unit C of this network has two effects that are equally strong. A second
 rule, which is used only if the first one is tied, decides which of them it specifies:
@@ -313,7 +315,7 @@ listed <too-many-ties>`.
 | `NORMALIZED_PHI` | $\varphi$ divided by the {ref}`capacity of the partition <partition-capacity>` |
 | `NEGATIVE_NORMALIZED_PHI` | The same, with the sign reversed |
 | `SIGNED_NORMALIZED_PHI` | Normalized $\varphi$ before negative values are set to zero |
-| `PURVIEW_SIZE` | The number of units in the purview |
+| `PURVIEW_SIZE` | The number of units in the purview (not for the partitions of a system) |
 | `NEGATIVE_PURVIEW_SIZE` | The same, with the sign reversed |
 | `PARTITION_LEX` | The connections that the partitions cut, in a fixed order |
 

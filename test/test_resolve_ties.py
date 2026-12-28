@@ -220,51 +220,18 @@ def test_iit3_default_sia_tie_resolution_is_phi_partition_lex():
     assert presets.iit3["iit"].sia_tie_resolution == ("PHI", "PARTITION_LEX")
 
 
-def test_iit3_find_mip_consults_mip_tie_resolution():
-    """The IIT 3.0 mechanism MIP selection routes through
-    resolve_ties.partitions and consults
-    config.formalism.iit.mip_tie_resolution.
-
-    Unregistered names are now rejected eagerly at configuration time, so
-    the probe registers a temporary strategy that raises a distinctive
-    error when invoked; the config validates, and the error proves the
-    selection consulted the configured strategy. The default preset value
-    is ["PHI", "PARTITION_LEX"] which selects argmin raw phi
-    (paper-canonical IIT 3.0 mechanism MIP).
-
-    The probed mechanism/purview must yield more than one candidate
-    partition. resolve() short-circuits before consulting the strategy
-    when only a single candidate survives (there is no tie to break),
-    so a single-candidate probe would never invoke the strategy.
-    """
-    from dataclasses import replace
-
+def test_iit3_mechanism_consults_mip_tie_resolution():
+    """Several partitions of this mechanism and purview tie, so the rule is looked up."""
     from pyphi import examples
     from pyphi.conf import presets
     from pyphi.direction import Direction
-    from pyphi.resolve_ties import phi_object_tie_resolution_strategies
-    from pyphi.system import System
 
-    class ProbeConsulted(Exception):
-        pass
-
-    @phi_object_tie_resolution_strategies.register("___MIP_PROBE")
-    def _probe(m):
-        raise ProbeConsulted
-
-    try:
-        probed = {**presets.iit3}
-        probed["iit"] = replace(probed["iit"], mip_tie_resolution=["___MIP_PROBE"])
-        with config.override(**probed):
-            sys = System(
-                substrate := examples.basic_substrate(),
-                (1, 0, 0),
-                subset=substrate.unit_indices,
-            )
-            with pytest.raises(ProbeConsulted):
-                sys.find_mip(Direction.CAUSE, (0,), (1, 2))
-    finally:
-        phi_object_tie_resolution_strategies.store.pop("___MIP_PROBE", None)
+    with (
+        config.override(**presets.iit3),
+        config.override(mip_tie_resolution=["NOT_A_RULE"], validate_config=False),
+        pytest.raises(KeyError, match="NOT_A_RULE"),
+    ):
+        examples.basic_system().find_mip(Direction.CAUSE, (0,), (1, 2))
 
 
 def test_unregistered_mip_tie_resolution_rejected_eagerly():

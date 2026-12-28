@@ -108,6 +108,7 @@ def test_matches_with_a_background_in_its_current_state(name, monkeypatch):
         ["NORMALIZED_PHI", "PHI"],
         ["NORMALIZED_PHI", "PARTITION_LEX"],
         ["NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"],
+        ["SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI"],
         ["PHI", "PARTITION_LEX"],
     ],
     ids=str,

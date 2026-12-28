@@ -501,8 +501,9 @@ def test_table_is_pyphis_enumeration(n_units):
 # ---- when the methods are used ----
 
 
-def test_choice_of_method():
-    with config.override(**settings("iit4_2026", True)):
+@pytest.mark.parametrize("first", ["NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"])
+def test_choice_of_method(first):
+    with config.override(**settings("iit4_2026", True, sia_tie_resolution=first)):
         methods = {n: _system_mip.solver(n) for n in (1, 7, 8, 20, 21)}
     assert methods == {
         1: "tabulated",
@@ -511,6 +512,9 @@ def test_choice_of_method():
         20: "searched",
         21: "enumerated",
     }
+
+
+def test_choice_of_method_without_normalization():
     with config.override(**settings("iit4_2026", True, sia_tie_resolution="PHI")):
         assert _system_mip.solver(8) == "tabulated"
         assert _system_mip.solver(9) == "enumerated"

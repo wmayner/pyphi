@@ -632,11 +632,9 @@ def find_mice(
         purviews,
         resolve_mechanism_measure(iit.specification_measure),
     )
-    # φ over the complete cut is a bound only if these compare φ or normalized φ.
+    # The bounds are for φ, not for normalized φ.
     first_rule = resolve_ties.rules(iit.purview_tie_resolution)[0]
-    bounded = first_rule == "PHI" and (
-        _mechanism_mip.partition_rules()[0] in resolve_ties.POSITIVE_BEATS_ZERO
-    )
+    bounded = first_rule == "PHI"
     if bounded:
         candidates.sort(key=lambda candidate: candidate.bound, reverse=True)
     scored: list[tuple[int, Any]] = []

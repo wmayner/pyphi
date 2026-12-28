@@ -49,7 +49,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import connectivity as _connectivity
-from pyphi import resolve_ties
 from pyphi.core import repertoire_algebra as ra
 from pyphi.core._unit_tables import UnitTables
 from pyphi.direction import Direction
@@ -77,9 +76,8 @@ def applies(system: Any) -> bool:
     """Whether the configuration lets purviews with certain φ = 0 be left out.
 
     A partition that changes nothing proves that φ is zero if all joint partitions are
-    compared by the generalized intrinsic difference, and the minimum partition is chosen
-    by φ or normalized φ. The purviews must be ranked by one of these too, so that a
-    purview with φ = 0 never displaces one with positive φ.
+    compared by the generalized intrinsic difference. The purviews must be ranked by φ or
+    normalized φ, so that a purview with φ = 0 never displaces one with positive φ.
     """
 
     from . import _mechanism_mip
@@ -88,7 +86,6 @@ def applies(system: Any) -> bool:
     return (
         len(system.unit_indices) <= MAX_UNITS
         and _mechanism_mip.applies()
-        and _mechanism_mip.partition_rules()[0] in resolve_ties.POSITIVE_BEATS_ZERO
         and _purview_search.ranks_purviews()
     )
 

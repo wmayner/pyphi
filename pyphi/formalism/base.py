@@ -59,7 +59,8 @@ class PhiFormalism(Protocol):
     - ``compatible_specification_measures`` limits ``specification_measure``;
     - ``compatible_ces_measures`` limits ``ces_measure``;
     - ``compatible_mip_searches`` limits ``mip_search``;
-    - ``compatible_sia_tie_strategies`` limits ``sia_tie_resolution``;
+    - ``compatible_sia_tie_strategies`` limits which of PyPhi's rules can be in
+      ``sia_tie_resolution``;
     - ``compatible_background_conditioning`` limits ``background_conditioning``.
 
     ``applies_intrinsic_information_requirement`` says whether φₛ is subject to the
