@@ -103,7 +103,7 @@ from .conf import iit4_2023
 from .conf import iit4_2026
 
 if TYPE_CHECKING:
-    from .actual import Transition
+    from .actual import Transition as Transition
     from .analysis import Analysis as Analysis
     from .analysis import TrajectoryAnalysis as TrajectoryAnalysis
     from .analysis import analyze as analyze
@@ -113,7 +113,7 @@ if TYPE_CHECKING:
     from .core.unit import Unit as Unit
     from .cost import AnalysisEstimate as AnalysisEstimate
     from .cost import estimate_analysis as estimate_analysis
-    from .direction import Direction
+    from .direction import Direction as Direction
     from .estimate import CoverageReport as CoverageReport
     from .estimate import PhiPosterior as PhiPosterior
     from .estimate import SubstratePosterior as SubstratePosterior
@@ -132,14 +132,15 @@ if TYPE_CHECKING:
     from .optimization import weight_axes as weight_axes
     from .scope import AxisScope as AxisScope
     from .scope import CESScope as CESScope
-    from .serialize import load
-    from .serialize import save
-    from .substrate import Substrate
+    from .serialize import load as load
+    from .serialize import save as save
+    from .substrate import Substrate as Substrate
     from .sweeps import SweepResult as SweepResult
     from .sweeps import sweep as sweep
-    from .system import System
+    from .system import System as System
 
-# Import each public object from its defining module on first use.
+# Import each public object from its defining module on first use. Type checkers see
+# the imports above instead.
 _EXPORT_MODULES = {
     "Transition": ".actual",
     "Analysis": ".analysis",
@@ -247,50 +248,11 @@ _RENAMED = {
 # importable as attributes but are left out, so ``from pyphi import *`` does
 # not rebind common names in the caller's namespace. Submodules that need
 # optional dependencies at import time (``visualize``, ``mcp``) are left out
-# so the star import works on a base install. Most submodules listed here are
-# imported lazily by ``__getattr__``, which static checkers cannot see.
+# so the star import works on a base install. Pyright can't evaluate the list, nor
+# see the submodules, which are imported on first use.
 # pyright: reportUnsupportedDunderAll=false
-__all__ = [
-    "Analysis",
-    "AnalysisEstimate",
-    "AxisScope",
-    "CESScope",
-    "CoverageReport",
-    "Direction",
-    "FactoredTPM",
-    "JointTPM",
-    "LandscapeSection",
-    "OptimizationResult",
-    "Perturbation",
-    "PhiPosterior",
-    "Substrate",
-    "SubstratePosterior",
-    "SweepResult",
-    "System",
-    "TrajectoryAnalysis",
-    "Transition",
-    "Unit",
-    "UnitLabels",
-    "UnitState",
-    "analyze",
-    "analyze_trajectory",
-    "config",
-    "enable_logging",
-    "estimate_analysis",
-    "estimate_substrate",
-    "iit3",
-    "iit4_2023",
-    "iit4_2026",
-    "landscape_section",
-    "load",
-    "optimize",
-    "perturb",
-    "phi_posterior",
-    "save",
-    "sweep",
-    "weight_axes",
-    "weight_axis",
-]
+__all__ = list(_EXPORT_MODULES)
+__all__ += ["config", "iit3", "iit4_2023", "iit4_2026"]
 __all__ += [
     "actual",
     "analysis",
