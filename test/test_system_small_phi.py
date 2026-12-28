@@ -270,7 +270,7 @@ def test_find_mip(direction, system, cut, mechanism, purview, expected):
                 purview=purview,
                 repertoire=expected["repertoire"],
                 partitioned_repertoire=expected_partitioned_repertoire,
-                phi=expected["phi"],
+                signed_phi=expected["phi"],
             )
             for expected_partition, expected_partitioned_repertoire in expected[
                 "partitions"

@@ -28,16 +28,20 @@ Order
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import math
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
+from operator import attrgetter
 from typing import Any
 from typing import ClassVar
 from typing import TypeVar
 
 import numpy as np
+
+from pyphi import numerics
 
 # Rich comparison (ordering) helpers
 # =============================================================================
@@ -269,3 +273,44 @@ def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
         except (TypeError, ValueError):
             return False
     return a == b
+
+
+@functools.cache
+def _content(cls: type) -> tuple[Callable[[Any], Any], tuple[str, ...]]:
+    """Return what is compared between two objects of a data class.
+
+    This is a function that gets the values that must be identical, and the names of
+    the fields that are compared within a tolerance.
+    """
+    compared = [f for f in dataclasses.fields(cls) if f.compare]
+    exact = attrgetter(*(f.name for f in compared if f.hash is not False))
+    return exact, tuple(f.name for f in compared if f.hash is False)
+
+
+class EqualByFields:
+    """Base class of data classes that are equal when their fields are.
+
+    A subclass is declared with ``@dataclass(eq=False)``. A field that is not part
+    of the content, such as a label, is declared with ``compare=False``.
+
+    Numbers and arrays are declared with ``hash=False``. Two equal ones can differ by
+    a rounding error, so they are not part of the hash. Numbers are compared at the
+    configured precision, and arrays within :data:`EQUALITY_TOLERANCE`.
+    """
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        exact, within_tolerance = _content(type(self))
+        if exact(self) != exact(other):
+            return False
+        for name in within_tolerance:
+            a, b = getattr(self, name), getattr(other, name)
+            same = numerics.same if isinstance(a, float) else numpy_aware_eq
+            if not same(a, b):
+                return False
+        return True
+
+    def __hash__(self) -> int:
+        exact, _ = _content(type(self))
+        return hash(exact(self))

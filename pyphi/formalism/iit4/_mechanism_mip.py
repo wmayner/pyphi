@@ -1463,16 +1463,15 @@ def _evaluate_selection(
                 stacklevel=2,
             )
             return None
-    for tie in ties:
-        tie.set_partition_ties(ties)
     winner = ties[0]
+    margin = None
     if selection.zero_margin or (
         selection.complete
         and len(selection.ties) > 1
         and _strategy()[0] == "NORMALIZED_PHI"
     ):
         # A second surviving minimum already proves the margin is zero.
-        winner.partition_margin = 0.0
+        margin = 0.0
     elif selection.nearest and winner.normalized_phi is not None:
         # All selected ties have already been evaluated and checked.
         replay = scores.Replay(
@@ -1481,9 +1480,9 @@ def _evaluate_selection(
             pair=(mechanism, purview),
             selectivity=winner.selectivity,
         )
-        winner.partition_margin = replay.margin(
-            winner, (evaluate(p) for p in selection.nearest)
-        )
+        margin = replay.margin(winner, (evaluate(p) for p in selection.nearest))
+    for tie in ties:
+        tie.set_partition_ties(ties, margin)
     return winner
 
 

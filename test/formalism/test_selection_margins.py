@@ -394,6 +394,13 @@ def test_ria_partition_margin_none_without_competitor(basic_mice_effect):
     assert ria.partition_margin is None
 
 
+def test_tied_partitions_have_the_same_margin():
+    with pyphi.config.override(**pyphi.iit4_2026):
+        ties = examples.xor_system().mic((0, 1)).ria.partition_ties
+    assert len(ties) > 1
+    assert [tie.partition_margin for tie in ties] == [0.0] * len(ties)
+
+
 def test_mice_purview_margin_zero_on_purview_tie(basic_mice_effect):
     # Purviews (1,) and (0, 1) tie at φ = 1, so the winner's best competitor
     # matches it exactly.

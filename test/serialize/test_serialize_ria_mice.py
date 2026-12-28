@@ -10,6 +10,7 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.frozen import set_fields
 from pyphi.models.mice import MaximallyIrreducibleCause
 from pyphi.models.mice import MaximallyIrreducibleEffect
 from pyphi.models.partitions import JointPartition
@@ -29,7 +30,8 @@ def round_trip(obj, fmt):
 
 def make_ria(direction=Direction.CAUSE, phi=0.3):
     return RepertoireIrreducibilityAnalysis(
-        phi=phi,
+        signed_phi=phi,
+        signed_normalized_phi=phi / 2,
         direction=direction,
         mechanism=(0,),
         purview=(1,),
@@ -54,8 +56,8 @@ def test_ria_preserves_partition_tie_peers(fmt):
     a = make_ria(phi=0.3)
     b = make_ria(phi=0.3)
     tied = (a, b)
-    a._partition_ties = tied
-    b._partition_ties = tied
+    a.set_partition_ties(tied)
+    b.set_partition_ties(tied)
     restored = round_trip(a, fmt)
     assert restored == a
     peers = [t for t in restored._partition_ties if t is not restored]
@@ -68,8 +70,8 @@ def test_ria_preserves_state_tie_peers(fmt):
     a = make_ria(phi=0.3)
     b = make_ria(phi=0.3)
     tied = (a, b)
-    a._state_ties = tied
-    b._state_ties = tied
+    a.set_state_ties(tied)
+    b.set_state_ties(tied)
     restored = round_trip(a, fmt)
     assert restored == a
     peers = [t for t in restored._state_ties if t is not restored]
@@ -79,9 +81,10 @@ def test_ria_preserves_state_tie_peers(fmt):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_ria_overlapping_groups_keep_order_and_identity(fmt):
     a, b, c, d = (make_ria() for _ in range(4))
-    a._state_ties = b._state_ties = c._state_ties = d._state_ties = (b, a)
-    a._partition_ties = c._partition_ties = (c, a)
-    b._partition_ties = d._partition_ties = (d, b)
+    states = (b, a)
+    for group in ((c, a), (d, b)):
+        for tie in group:
+            set_fields(tie, _state_ties=states, _partition_ties=group)
     restored = round_trip(a, fmt)
     other, owner = restored.state_ties
     assert owner is restored
@@ -164,7 +167,7 @@ def test_ria_preserves_negative_signed_phi(fmt):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_ria_preserves_selectivity_and_reasons(fmt):
     obj = RepertoireIrreducibilityAnalysis(
-        phi=0.3,
+        signed_phi=0.3,
         direction=Direction.CAUSE,
         mechanism=(0,),
         purview=(1,),
@@ -333,48 +336,6 @@ def test_mice_loads_without_tie_field_as_not_computed():
     restored = serialize.loads(json.dumps(data).encode(), format="json")
     assert restored._purview_ties is None
     assert np.isnan(restored.num_purview_ties)
-
-
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_ria_normalized_phi_survives_cross_formalism_reload(fmt):
-    """normalized_phi is stored, not recomputed from the ambient config.
-
-    The RIA constructor derives normalized phi from the live
-    ``distinction_phi_normalization`` option, so deserializing under a
-    different formalism used to silently change the value (e.g. an IIT 3.0
-    result reloaded under the 2026 default: 0.5 -> 0.1667).
-    """
-    from pyphi.conf import config
-    from pyphi.conf import presets
-
-    def make_discriminating_ria():
-        # A partition cutting 2 connections, so NUM_CONNECTIONS_CUT (the
-        # 2026 scheme) yields factor 1/2 while NONE (the IIT 3.0 scheme)
-        # yields 1 -- the two schemes must disagree for this test to have
-        # power against the recompute-from-ambient-config behavior.
-        return RepertoireIrreducibilityAnalysis(
-            phi=0.3,
-            direction=Direction.CAUSE,
-            mechanism=(0, 1),
-            purview=(1, 2),
-            partition=JointPartition(Part((0,), (1, 2)), Part((1,), ())),
-            repertoire=np.ones((1, 2, 2)) / 4,
-            partitioned_repertoire=np.ones((1, 2, 2)) / 4,
-            mechanism_state=(1, 0),
-            current_state=(0, 1),
-        )
-
-    with config.override(**presets.iit3):
-        obj = make_discriminating_ria()
-        original = obj.normalized_phi
-        blob = serialize.dumps(obj, format=fmt)
-    with config.override(**presets.iit4_2026):
-        # The schemes disagree on this fixture; without the stored value the
-        # reload under the 2026 scheme would recompute a different number.
-        assert make_discriminating_ria().normalized_phi != original
-        restored = serialize.loads(blob, format=fmt)
-    assert restored.normalized_phi == original
-    assert restored.signed_normalized_phi == obj.signed_normalized_phi
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

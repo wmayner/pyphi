@@ -224,6 +224,7 @@ class IIT3Formalism:
         from pyphi.measures.protocols import satisfies_stateful_distribution_measure
         from pyphi.models import RepertoireIrreducibilityAnalysis
         from pyphi.models.state_specification import StateSpecification
+        from pyphi.models.state_specification import normalization_factor
         from pyphi.utils import state_of
 
         # A search checks the system once for all its partitions, and gives the
@@ -270,7 +271,8 @@ class IIT3Formalism:
             **kwargs,
         )
         return RepertoireIrreducibilityAnalysis(
-            phi=phi,
+            signed_phi=phi,
+            signed_normalized_phi=float(phi) * normalization_factor(partition),
             direction=direction,
             mechanism=mechanism,
             purview=purview,
@@ -282,7 +284,6 @@ class IIT3Formalism:
             # The distance's index is not a specified state in IIT 3.0.
             specified_state=state if isinstance(state, StateSpecification) else None,
             unit_labels=system.unit_labels,
-            selectivity=None,
         )
 
     def evaluate_system(self, system: Any, **kwargs: Any) -> Any:

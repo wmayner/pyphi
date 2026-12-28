@@ -21,7 +21,7 @@ OTHER = UnitLabels(("X", "Y"), (0, 1))
 
 def make_labeled_ria(unit_labels: UnitLabels | None = LABELS, phi=0.3):
     return RepertoireIrreducibilityAnalysis(
-        phi=phi,
+        signed_phi=phi,
         direction=Direction.CAUSE,
         mechanism=(0,),
         purview=(1,),
@@ -73,8 +73,8 @@ def test_heterogeneous_labels_survive_as_overrides():
     a = make_labeled_ria(unit_labels=LABELS)
     b = make_labeled_ria(unit_labels=OTHER)
     tied = (a, b)
-    a._partition_ties = tied
-    b._partition_ties = tied
+    a.set_partition_ties(tied)
+    b.set_partition_ties(tied)
     restored = serialize.loads(serialize.dumps(a))
     assert tuple(restored.unit_labels) == tuple(LABELS)
     peer = next(t for t in restored._partition_ties if t is not restored)
@@ -94,8 +94,8 @@ def test_unlabeled_object_keeps_none_within_labeled_document(fmt):
     a = make_labeled_ria(unit_labels=LABELS)
     b = make_labeled_ria(unit_labels=None)
     tied = (a, b)
-    a._partition_ties = tied
-    b._partition_ties = tied
+    a.set_partition_ties(tied)
+    b.set_partition_ties(tied)
     restored = serialize.loads(serialize.dumps(a, format=fmt), format=fmt)
     assert tuple(restored.unit_labels) == tuple(LABELS)
     peer = next(t for t in restored._partition_ties if t is not restored)

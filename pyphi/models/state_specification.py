@@ -375,36 +375,31 @@ distinction_phi_normalizations = DistinctionPhiNormalizationRegistry()
 
 
 @distinction_phi_normalizations.register("NONE")
-def _(partition: _PartitionBase | None) -> int:  # noqa: ARG001
+def _(partition: _PartitionBase) -> float:  # noqa: ARG001
     return 1
 
 
 @distinction_phi_normalizations.register("NUM_CONNECTIONS_CUT")
-def _(partition: _PartitionBase | None) -> int | float | None:
-    # A null/unconstrained analysis carries no partition; there is nothing to
-    # normalize against, so normalization is undefined (None).
-    if partition is None:
-        return None
+def _(partition: _PartitionBase) -> float:
     num = partition.num_connections_cut()
     # A partition that severs no connections has no normalization scale.
     return 1 / num if num else 1
 
 
-def normalization_factor(partition: _PartitionBase | None) -> int | float | None:
+def normalization_factor(partition: _PartitionBase) -> float:
     """Return the number by which φ is multiplied when partitions are compared.
 
     Parameters
     ----------
-    partition : JointPartition or None
+    partition : JointPartition
         A partition of a mechanism and purview.
 
     Returns
     -------
-    float or None
+    float
         1 divided by the number of connections cut under
         ``"NUM_CONNECTIONS_CUT"``, or 1 under ``"NONE"``; see
-        ``config.formalism.iit.distinction_phi_normalization``. ``None`` if
-        there is no partition to count connections in.
+        ``config.formalism.iit.distinction_phi_normalization``.
 
     Notes
     -----

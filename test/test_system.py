@@ -204,7 +204,7 @@ def test_null_concept(s):
     cause = MaximallyIrreducibleCause(
         RepertoireIrreducibilityAnalysis(
             repertoire=s.unconstrained_cause_repertoire(()),
-            phi=0,
+            signed_phi=0,
             direction=Direction.CAUSE,
             mechanism=(),
             purview=(),
@@ -215,7 +215,7 @@ def test_null_concept(s):
     effect = MaximallyIrreducibleEffect(
         RepertoireIrreducibilityAnalysis(
             repertoire=s.unconstrained_effect_repertoire(()),
-            phi=0,
+            signed_phi=0,
             direction=Direction.EFFECT,
             mechanism=(),
             purview=(),

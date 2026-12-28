@@ -5,8 +5,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from collections.abc import Mapping
+from dataclasses import fields
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import ClassVar
 
 import numpy as np
 
@@ -38,17 +40,23 @@ class ToDictFromExplicitAttrsMixin:
 
 
 class ToDictMixin:
-    """Base class that adds ``to_dict()``, for all public instance attributes."""
+    """Base class that adds ``to_dict()`` to a data class.
+
+    The dictionary has the public fields and the properties that are listed in
+    ``_dict_properties``.
+    """
+
+    _dict_properties: ClassVar[tuple[str, ...]] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the public attributes of the object as a dictionary.
+        """Return the attributes of the object as a dictionary.
 
         Attributes that have a ``to_dict()`` method are converted too.
         """
+        names = [f.name for f in fields(self) if not f.name.startswith("_")]  # pyright: ignore[reportArgumentType]
         return {
-            attr: try_to_dict(value)
-            for attr, value in self.__dict__.items()
-            if not attr.startswith("_")
+            name: try_to_dict(getattr(self, name))
+            for name in (*names, *self._dict_properties)
         }
 
 

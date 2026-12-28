@@ -219,7 +219,6 @@ def relabel_ria(ria, mapping, unit_labels=None):
     mechanism, mechanism_order = _argsorted_map(ria.mechanism, mapping)
     purview, purview_order = _argsorted_map(ria.purview, mapping)
     return RepertoireIrreducibilityAnalysis(
-        phi=ria.signed_phi,
         direction=ria.direction,
         mechanism=mechanism,
         purview=purview,
@@ -240,7 +239,6 @@ def relabel_ria(ria, mapping, unit_labels=None):
         partition_margin=ria.partition_margin,
         signed_normalized_phi=ria.signed_normalized_phi,
         precision=ria.precision,
-        _derive_normalization=False,
     )
 
 

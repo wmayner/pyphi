@@ -31,15 +31,12 @@ from pyphi.models.explanation import Finding
 from pyphi.serializable import Serializable
 
 from . import cmp
-from .pandas import ToDictFromExplicitAttrsMixin
 from .pandas import ToPandasMixin
-from .ria import _ria_dict_attrs
 
 
 class MaximallyIrreducibleCauseOrEffect(
     Displayable,
     cmp.Orderable,
-    ToDictFromExplicitAttrsMixin,
     ToPandasMixin,
     Serializable,
 ):
@@ -82,8 +79,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def signed_phi(self):
         """φ before negative values are set to 0.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.signed_phi
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.signed_phi>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self._ria.signed_phi
 
@@ -91,8 +87,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def normalized_phi(self):
         """φ divided by the capacity of the connections that the partition cuts.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.normalized_phi
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.normalized_phi>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self._ria.normalized_phi
 
@@ -161,8 +156,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def repertoire(self):
         """The unpartitioned probabilities that φ is computed from.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.repertoire
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.repertoire>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self._ria.repertoire
 
@@ -240,8 +234,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def partition_margin(self):
         """How far the nearest competing partition was from being chosen instead.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.partition_margin
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.partition_margin>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self.ria.partition_margin
 
@@ -456,20 +449,15 @@ class MaximallyIrreducibleCauseOrEffect(
         """A MICE is ``True`` if φ > 0."""
         return bool(self.ria)
 
-    _dict_attrs = _ria_dict_attrs
-
     def to_dict(self):
-        """Return the main properties of the cause or effect as a dictionary.
+        """Return the attributes of the cause or effect as a dictionary.
 
         Returns
         -------
         dict[str, Any]
-            Property names and values, with ``"is_mice"`` set to True to
-            distinguish it from the analysis of an arbitrary purview.
+            The attributes of :attr:`ria` and the :attr:`purview_margin`.
         """
-        dct = super().to_dict()
-        dct["is_mice"] = True
-        return dct
+        return {**self.ria.to_dict(), "purview_margin": self.purview_margin}
 
     def _pandas_record(self):
         record = self.ria._pandas_record()

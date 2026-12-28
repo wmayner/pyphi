@@ -57,6 +57,7 @@ TRUSTED = (
     tuple,
     frozenset,
     enum.Enum,
+    type,
     FunctionType,
     np.dtype,
 )
@@ -271,6 +272,7 @@ def _functools_workload():
     for run in WORKLOADS.values():
         run()
     substrate = examples.basic_substrate()
+    hash(System(substrate, (1, 0, 0)).find_mip(Direction.CAUSE, (0,), (1,)))
     substrate_canonical_form(substrate)
     state_by_state2state_by_unit(np.eye(32))
     _lagrangian_mip._base_splits(2)

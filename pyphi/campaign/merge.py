@@ -224,8 +224,7 @@ def merge_stride_rias(
                 indexed, ties[0], min_scores, all_scores_present, replay
             )
         for tie in ties:
-            tie.set_partition_ties(ties)
-        ties[0].partition_margin = margin
+            tie.set_partition_ties(ties, margin)
         pin_winners.append(ties[0])
 
     state_ties = tuple(resolve_ties.states(pin_winners))

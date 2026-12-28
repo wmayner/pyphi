@@ -255,6 +255,40 @@ def test_distinction_derived_values_still_compute(analysis):
     assert distinction.to_dict()["mechanism"] == distinction.mechanism
 
 
+def test_analysis_of_a_mechanism_is_frozen(analysis):
+    ria = analysis.ces.distinctions[0].cause.ria
+    before = hash(ria)
+    for field in dataclasses.fields(ria):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(ria, field.name, getattr(ria, field.name))
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ria.not_an_attribute = 1
+    for array in (ria.repertoire, ria.partitioned_repertoire):
+        with pytest.raises(ValueError, match="read-only"):
+            array[...] = 0
+    assert hash(ria) == before
+    for duplicate in (copy.deepcopy(ria), pickle.loads(pickle.dumps(ria))):
+        assert duplicate == ria
+        assert hash(duplicate) == before
+
+
+def test_analysis_of_a_mechanism_does_not_share_the_array_it_is_given(analysis):
+    given = np.array([0.4, 0.6])
+    ria = dataclasses.replace(analysis.ces.distinctions[0].cause.ria, repertoire=given)
+    given[0] = 1.0
+    assert ria.repertoire.tolist() == [0.4, 0.6]
+
+
+def test_dictionary_of_an_analysis_has_its_fields_and_labels(analysis):
+    ria = analysis.ces.distinctions[0].cause.ria
+    names = {f.name for f in dataclasses.fields(ria) if not f.name.startswith("_")}
+    dictionary = ria.to_dict()
+    assert set(dictionary) == names | {"mechanism_label", "purview_label"}
+    assert dictionary["phi"] == ria.phi
+    assert dictionary["purview_label"] == ria.purview_label
+    assert dictionary["specified_state"] == ria.specified_state.to_dict()
+
+
 def _specification(analysis):
     return analysis.sia.system_state.cause
 
