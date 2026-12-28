@@ -103,7 +103,7 @@ FAULTS = {
     ),
     "round a very small φ to zero": Fault(
         PHI_TERMS,
-        "return phi or math.copysign(math.ulp(0.0), change)",
+        "return max(phi, numerics.SMALLEST_NORMAL)",
         "return phi",
         "test/formalism/test_ranking.py::test_tiny_phi_is_not_zero",
     ),
