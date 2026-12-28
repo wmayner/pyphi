@@ -8,6 +8,7 @@ import pytest
 from pyphi import Substrate
 from pyphi import examples
 from pyphi.campaign import Campaign
+from pyphi.campaign import SlurmBackend
 from pyphi.conf import config
 from pyphi.exceptions import ConfigurationError
 from pyphi.partition import directed_bipartitions
@@ -60,6 +61,20 @@ def test_prepare_refuses_existing_directory(tmp_path):
     directory.mkdir()
     with pytest.raises(FileExistsError):
         Campaign.sweep(examples.basic_substrate(), **AXES).write(directory)
+
+
+@pytest.mark.parametrize(
+    ("backend", "error"),
+    [
+        ("slrum", ValueError),
+        (SlurmBackend(code_files=["missing.py"]), FileNotFoundError),
+    ],
+)
+def test_a_failed_write_can_be_repeated(tmp_path, backend, error):
+    plan = Campaign.map(abs, [-1, -2])
+    with pytest.raises(error):
+        plan.write(tmp_path / "camp", backend=backend)
+    assert plan.write(tmp_path / "camp", backend="slurm").status().pending == (0, 1)
 
 
 def test_a_campaign_stays_in_its_folder(tmp_path, monkeypatch):

@@ -9,6 +9,7 @@ campaign directory. They are available as :meth:`.Campaign.sweep`,
 from __future__ import annotations
 
 import math
+import shutil
 import warnings
 from collections import Counter
 from collections.abc import Iterable
@@ -439,16 +440,23 @@ class CampaignPlan(Displayable, ToPandasMixin):
         FileExistsError
             If ``directory`` exists.
         """
-        from pyphi.campaign.campaign import Campaign
-
         directory = Path(directory)
         if directory.exists():
             raise FileExistsError(
                 f"campaign directory {directory} already exists; "
                 "campaign directories are never overwritten"
             )
-
         directory.mkdir(parents=True)
+        try:
+            return self._write_files(directory, backend)
+        except BaseException:
+            shutil.rmtree(directory)  # You can then repeat the call.
+            raise
+
+    def _write_files(self, directory: Path, backend: Any) -> Campaign:
+        """Fill the directory of a new campaign, as :meth:`write` describes."""
+        from pyphi.campaign.campaign import Campaign
+
         for name in ("outputs", "logs", "tasks"):
             (directory / name).mkdir()
         if self._substrates:
@@ -485,8 +493,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
 
         camp = Campaign(directory)
         if backend is not None:
-            resolved_backend = resolve_backend(backend)
-            resolved_backend.stage(camp)
+            resolve_backend(backend).stage(camp)
         return camp
 
 
