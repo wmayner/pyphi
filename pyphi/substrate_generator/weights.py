@@ -224,22 +224,6 @@ def pareto(size, alpha=1.0, periodic=False):
     return W
 
 
-def potentiate_self(W, node_indicator, amount=0.0):
-    """Return ``W`` with ``amount`` added to the self-weights of the indicated units.
-
-    Parameters
-    ----------
-    W : numpy.ndarray
-        Weight matrix.
-    node_indicator : Sequence[int]
-        One entry per unit: 1 for a unit to change, 0 for any other.
-    amount : float, optional
-        What to add. Default 0.
-    """
-    potentiation = np.eye(len(W)) * node_indicator * amount
-    return W + potentiation
-
-
 def potentiate_laterals(W, node_indicator, amount=0.0):
     """Return ``W`` with ``amount`` added to every weight between two groups of units.
 
@@ -260,29 +244,6 @@ def potentiate_laterals(W, node_indicator, amount=0.0):
     mask = ind[:, None] != ind[None, :]
     W[mask] += amount
     return W
-
-
-def lateral_indices_from(W):
-    """Return the row and column indices of the off-diagonal entries of ``W``.
-
-    ``W[lateral_indices_from(W)]`` is the list of weights between different units, row
-    by row.
-
-    Parameters
-    ----------
-    W : numpy.ndarray
-        Weight matrix. Only its size matters.
-
-    Returns
-    -------
-    tuple[numpy.ndarray, numpy.ndarray]
-        The row indices and the column indices.
-    """
-    n = len(W)
-    idx = list(range(n))
-    rows = np.repeat(idx, n - 1)
-    cols = np.concatenate([idx[:i] + idx[i + 1 :] for i in idx])
-    return rows, cols
 
 
 def get_laterals(W):
@@ -335,27 +296,6 @@ def on_weights(W, node_indicator):
     ix = np.ix_(nodes, nodes)
     weights[ix] = W[ix]
     return weights
-
-
-def get_cross_laterals(W, node_indicator):
-    """Split the weights between different units into those within and between groups.
-
-    This is :func:`separate_weights` without the self-weights.
-
-    Parameters
-    ----------
-    W : numpy.ndarray
-        Weight matrix.
-    node_indicator : Sequence[int]
-        The group of each unit; units with the same entry are in the same group.
-
-    Returns
-    -------
-    tuple[numpy.ndarray, numpy.ndarray]
-        The weights within groups, with 0 on the diagonal, and the weights between
-        groups.
-    """
-    return separate_weights(get_laterals(W), node_indicator)
 
 
 def symmetric_triu(W):

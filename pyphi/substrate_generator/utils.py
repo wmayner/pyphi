@@ -24,10 +24,12 @@ def weighted_inputs(element, weights, state):
     return weights * state
 
 
-def inputs(element, weights, state, ordering="topological", layers=None):
+def inputs(element, weights, state):
     """Return the weights and the states of the unit's inputs.
 
-    Only inputs with a nonzero weight are included.
+    Only inputs with a nonzero weight are included. They are listed by index, starting
+    from the unit's own index and continuing from 0 after the last unit. For unit 1 of
+    three units, with inputs 0 and 2, unit 2 comes first.
 
     Parameters
     ----------
@@ -38,75 +40,16 @@ def inputs(element, weights, state, ordering="topological", layers=None):
         ``j``.
     state : Sequence[int]
         Current state of every unit in the substrate, 0 or 1.
-    ordering : str, optional
-        With ``"topological"`` (the default), inputs are listed by index starting
-        from the unit's own index and continuing from 0 after the last unit. For
-        unit 1 of three units, with inputs 0 and 2, unit 2 comes first. Any other
-        value lists them in index order.
-    layers : Sequence[Sequence[int]], optional
-        Groups of units to order in this way one after another, for
-        ``"topological"``; see :func:`to_topological_ordering`. By default, all
-        units are one group.
 
     Returns
     -------
     tuple[numpy.ndarray, numpy.ndarray]
         The weights and the states.
     """
-    state = np.array(state)
-    _input_weights = input_weights(element, weights)
-    if layers is None:
-        layers = [list(range(weights.shape[0]))]
-    if ordering == "topological":
-        _input_weights, state = to_topological_ordering(
-            element, _input_weights, state, layers
-        )
-    idx = np.nonzero(_input_weights)
-    return _input_weights[idx], state[idx]
-
-
-def to_topological_ordering(element, weights, state, layers):
-    """Reorder a unit's input weights and states to start from the unit's position.
-
-    Each layer is rotated so that its entry number ``element`` comes first and the
-    entries before it follow the last one. The layers are then put one after another.
-
-    Parameters
-    ----------
-    element : int
-        Index of the unit, taken modulo the size of a layer.
-    weights : numpy.ndarray
-        The unit's input weights, one per unit in the substrate.
-    state : numpy.ndarray
-        Current state of every unit in the substrate.
-    layers : Sequence[Sequence[int]]
-        The indices of the units in each layer.
-
-    Returns
-    -------
-    tuple[numpy.ndarray, numpy.ndarray]
-        The reordered weights and states.
-
-    Raises
-    ------
-    NotImplementedError
-        If the layers do not all have the same size.
-    """
-    topo_input_weights = []
-    topo_state = []
-    layer_sizes = set()
-    for layer in layers:
-        layer_sizes.add(len(layer))
-        if len(layer_sizes) > 1:
-            raise NotImplementedError(
-                "cannot use topological ordering with different layer sizes"
-            )
-        sorted_layer = sorted(layer)
-        layer_input_weights = weights[sorted_layer]
-        layer_state = state[sorted_layer]
-        topo_input_weights.extend(np.roll(layer_input_weights, -element))
-        topo_state.extend(np.roll(layer_state, -element))
-    return np.array(topo_input_weights), np.array(topo_state)
+    weights = np.roll(input_weights(element, weights), -element)
+    state = np.roll(state, -element)
+    present = np.nonzero(weights)
+    return weights[present], state[present]
 
 
 def total_weighted_input(element, weights, state):
@@ -123,20 +66,6 @@ def total_weighted_input(element, weights, state):
         Current state of every unit in the substrate, 0 or 1 (or −1 and +1).
     """
     return np.dot(state, weights[:, element])
-
-
-def total_input_weight(element, weights):
-    """Return the sum of the unit's input weights.
-
-    Parameters
-    ----------
-    element : int
-        Index of the unit.
-    weights : numpy.ndarray
-        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
-        ``j``.
-    """
-    return np.sum(weights[:, element])
 
 
 def input_weights(element, weights):
