@@ -248,12 +248,6 @@ class TestSubstrateMethodsIIT40:
         with IIT_4_CONFIG:
             yield
 
-    @staticmethod
-    def _indices(sia):
-        from pyphi.condensation import _sia_unit_indices
-
-        return _sia_unit_indices(sia)
-
     def test_substrate_complexes_invariants(self, s):
         """``substrate.complexes(state)`` returns non-overlapping local maxima.
 
@@ -270,9 +264,7 @@ class TestSubstrateMethodsIIT40:
         # Pairwise-disjoint node indices.
         seen: set[int] = set()
         for c in cx:
-            indices = self._indices(c)
-            assert indices is not None
-            nodes = set(indices)
+            nodes = set(c.unit_indices)
             assert nodes.isdisjoint(seen)
             seen.update(nodes)
 
@@ -281,7 +273,7 @@ class TestSubstrateMethodsIIT40:
         cx = s.substrate.complexes(s.state)
         maximal = s.substrate.maximal_complex(s.state)
         if cx:
-            assert self._indices(maximal) == self._indices(cx[0])
+            assert maximal.unit_indices == cx[0].unit_indices
             assert float(maximal.phi) == pytest.approx(float(cx[0].phi), rel=1e-9)
 
     def test_dual_and_xor_substrate_exclusion_cascade(self):
@@ -317,13 +309,8 @@ class TestSubstrateMethodsIIT40:
         all_ = s.substrate.all_sias(s.state)
         irr = s.substrate.irreducible_sias(s.state)
 
-        def _key(c):
-            indices = self._indices(c)
-            assert indices is not None
-            return tuple(indices)
-
-        all_nodes = {_key(c) for c in all_}
-        irr_nodes = {_key(c) for c in irr}
+        all_nodes = {c.unit_indices for c in all_}
+        irr_nodes = {c.unit_indices for c in irr}
         assert irr_nodes.issubset(all_nodes)
         # Irreducible ones have phi > 0.
         for c in irr:

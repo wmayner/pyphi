@@ -957,9 +957,7 @@ def _distinction_record(distinction, mapping, state_mapping=None):
 
 def _structure_unit_indices(ces):
     """Return the indices of the units of the system that specifies a structure."""
-    from pyphi.condensation import _sia_unit_indices
-
-    indices = _sia_unit_indices(ces.sia)
+    indices = getattr(ces.sia, "unit_indices", None)
     if indices is None:
         raise ValueError("the sia of the structure does not say which units it is for")
     return indices

@@ -575,8 +575,6 @@ def relabel_ces(
         structure, such as a Φ-fold. Renumber the whole structure first, and then
         take the part again.
     """
-    from pyphi.condensation import _sia_unit_indices
-
     if isinstance(ces, StructureView):
         raise ValueError(
             "cannot relabel a structure view; relabel the parent structure "
@@ -596,7 +594,7 @@ def relabel_ces(
             unit_labels = source._unit_labels()
     else:
         source = ces.distinctions
-        indices = _sia_unit_indices(ces.sia)
+        indices = getattr(ces.sia, "unit_indices", None)
         if indices is None:
             raise ValueError("structure's SIA carries no unit indices")
         if unit_labels is None:

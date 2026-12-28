@@ -17,7 +17,6 @@ from . import utils
 from . import validate
 from ._units import is_sequence
 from .condensation import Candidate
-from .condensation import _sia_unit_indices  # pyright: ignore[reportPrivateUsage]
 from .condensation import composition_score
 from .condensation import find_complexes
 from .types import UnitIndices
@@ -305,7 +304,7 @@ def complexes(
         )
 
         def _as_candidate(sia: Any) -> Candidate:
-            indices = tuple(_sia_unit_indices(sia) or ())
+            indices = tuple(sia.unit_indices or ())
             supplied = explicit.get(indices)
 
             def system() -> System:

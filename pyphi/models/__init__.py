@@ -55,7 +55,6 @@ from .distinction import Distinction
 from .distinctions import Distinctions
 from .distinctions import ResolvedDistinctions
 from .distinctions import UnresolvedDistinctions
-from .distinctions import _null_ces as _null_ces
 from .explanation import Explanation
 from .explanation import Finding
 from .explanation import NullResultReason

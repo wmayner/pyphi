@@ -35,7 +35,7 @@ from .diff import ResultDiff
 from .diff import _diff_common
 from .diff import _distinction_changes
 from .distinctions import Distinctions
-from .distinctions import _null_ces
+from .distinctions import ResolvedDistinctions
 from .explanation import Explanation
 from .explanation import Finding
 from .explanation import phi_for_display
@@ -130,7 +130,7 @@ class IIT3SystemIrreducibilityAnalysis(
 
     phi: float = field(hash=False)
     distinctions: Distinctions | None = None
-    partitioned_distinctions: Distinctions = field(default_factory=_null_ces)
+    partitioned_distinctions: Distinctions = field(default_factory=ResolvedDistinctions)
     partition: DirectedBipartition | NullCut
     unit_indices: tuple[int, ...]
     unit_labels: UnitLabels | None = field(default=None, compare=False)

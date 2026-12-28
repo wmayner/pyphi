@@ -920,8 +920,3 @@ class ResolvedDistinctions(Distinctions):
         See :doc:`/howto/tie-breaking`.
         """
         return self._resolution_method
-
-
-def _null_ces(system=None) -> ResolvedDistinctions:  # noqa: ARG001 - retained for backward-compatible signature
-    """Return an empty :class:`ResolvedDistinctions`."""
-    return ResolvedDistinctions(())
