@@ -406,7 +406,12 @@ _IMPORT_MARKER = re.compile(r"<!--\s*pyphi:import\b.*?-->")
 
 def _read(path: Path) -> str:
     """Return the text of a file with its line endings unchanged."""
-    return path.read_text(encoding="utf-8", newline="") if path.exists() else ""
+    if not path.exists():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", newline="")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path} is not UTF-8, and was not changed ({error})") from None
 
 
 def _newline(text: str) -> str:
@@ -477,8 +482,7 @@ def write_block(path: Path) -> bool:
     written = block().replace("\n", newline)
     span = _locate_block(text, path)
     if span is None:
-        gap = newline * (0 if not text else 1 if text.endswith("\n") else 2)
-        body = f"{text}{gap}{written}{newline}"
+        body = f"{text}{newline if text else ''}{written}{newline}"
     else:
         body = f"{text[: span[0]]}{written}{text[span[1] :]}"
     if body == text:
@@ -516,9 +520,8 @@ def remove_block(path: Path) -> bool:
         return False
     before, after = text[: span[0]], text[span[1] :]
     newline = _newline(text)
-    if not before or before.endswith(newline * 2):
-        # The blank line above the block and the line ending below it were added
-        # with the block.
+    if not before or before.endswith(newline * 2) or after == newline:
+        # A line ending above the block and one below it were added with the block.
         before, after = before.removesuffix(newline), after.removeprefix(newline)
     remainder = before + after
     if remainder.strip():
@@ -865,6 +868,8 @@ def run(args: argparse.Namespace) -> int:
     -------
     int
         The exit status: 0 for success, or 1 if a step failed. Its message is printed.
+        If the user interrupts a step with Ctrl-C, the others are left out, and the
+        status is 130.
     """
     if args.command == "install" and args.print_only:
         steps = [lambda: ["\n\n".join(_plan(args))]]
@@ -876,6 +881,9 @@ def run(args: argparse.Namespace) -> int:
     for step in steps:
         try:
             lines = step()
+        except KeyboardInterrupt:
+            print("\nstopped")
+            return 130
         except (OSError, RuntimeError, ValueError) as error:
             lines, status = [str(error)], 1
         for line in lines:

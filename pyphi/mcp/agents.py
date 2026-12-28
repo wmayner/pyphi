@@ -90,6 +90,12 @@ PLUGIN_REGISTRY: dict[str, str] = {
     "codex": "config.toml",
 }
 
+#: Why nothing was installed, although the user asked for it.
+_NOBODY = (
+    "found no folder of Claude Code, Codex or Cursor. Name the one to install for with "
+    "`--agent`"
+)
+
 #: Cursor installs plugins from its settings rather than a command line.
 CURSOR_STEPS = (
     f"in Cursor, open Customize > From GitHub Repository and enter {PLUGIN_REPOSITORY}"
@@ -439,6 +445,12 @@ def install_step(
     -------
     list of str
         What was done, one line for each step.
+
+    Raises
+    ------
+    RuntimeError
+        If the skills could not be written everywhere, or if there is nobody to install
+        them for although ``skills`` is True. The message also has what was done.
     """
     resolved = resolve(names, paths, home=home)
     # A retired skill goes whether or not new skills are accepted, so an
@@ -449,6 +461,8 @@ def install_step(
         if (removed := _remove_marked(target.path, sorted(RETIRED)))
     ]
     targets, covered = _split_cursor(resolved, explicit=bool(names or paths), home=home)
+    if skills and not targets:
+        raise RuntimeError(f"did not install {_skills(skill_names())}: {_NOBODY}")
     if not targets or skills is False:
         return retired
     if skills is None:
@@ -462,11 +476,12 @@ def install_step(
             return retired
     installed = _skills(skill_names())
     actions = retired
-    delivered = False
+    delivered = failed = False
     for target in targets:
         try:
             deliver(target)
         except OSError as error:
+            failed = True
             actions.append(f"could not write skills to {target.path}: {error}")
         else:
             delivered = delivered or target.name in CURSOR_READS
@@ -477,6 +492,8 @@ def install_step(
             f"left {covered.display} out: it reads the skills written for "
             "the other agents"
         )
+    if failed:
+        raise RuntimeError("\n".join(actions))
     return actions
 
 
@@ -567,10 +584,20 @@ def plugin_step(
     Returns
     -------
     list of str
-        One line for each agent. If a command is missing or fails, no error is raised,
-        and the line has the commands for the user to run.
+        One line for each agent.
+
+    Raises
+    ------
+    RuntimeError
+        If the program of an agent is missing or fails, or if there is no agent although
+        ``plugin`` is True. The message has the commands for the user to run, and what
+        was done for the other agents.
     """
     targets = _agents(names, paths, home)
+    if plugin and not targets:
+        raise RuntimeError(
+            f"did not install the IIT Expert plugin: {_NOBODY}, or see {INSTALL_PAGE}"
+        )
     if not targets or plugin is False:
         return []
     # An agent without a plugin command line gets steps to follow, which
@@ -593,6 +620,7 @@ def plugin_step(
         ):
             return manual
     actions: list[str] = []
+    failed = False
     for target in runnable:
         commands = PLUGIN_COMMANDS[target.name]
         print(f"installing the IIT Expert plugin in {target.display}...", flush=True)
@@ -600,12 +628,15 @@ def plugin_step(
             for command in commands:
                 execute(command)
         except (FileNotFoundError, RuntimeError) as error:
+            failed = True
             actions.append(
                 f"could not install the IIT Expert plugin in "
                 f"{target.display} ({error}); run: {_shown(commands)}"
             )
         else:
             actions.append(f"installed the IIT Expert plugin in {target.display}")
+    if failed:
+        raise RuntimeError("\n".join(actions + manual))
     return actions + manual
 
 

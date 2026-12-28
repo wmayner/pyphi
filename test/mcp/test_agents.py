@@ -15,6 +15,13 @@ from pyphi.mcp import agents as mod
 from pyphi.mcp.agents import execute as real_execute
 
 
+def error_of(step, **options):
+    """Return the lines of the error that a step of the installation raises."""
+    with pytest.raises(RuntimeError) as error:
+        step(**options)
+    return str(error.value).splitlines()
+
+
 class TestDetection:
     def test_nothing_detected_in_an_empty_home(self, tmp_path):
         assert mod.detect(tmp_path) == []
@@ -145,9 +152,11 @@ class TestSkillsOfTheUser:
             mine.rename(destination)
         (tmp_path / ".codex").mkdir()
 
-        actions = mod.install_step(skills=True, names=[], paths=[], home=tmp_path)
+        lines = error_of(
+            mod.install_step, skills=True, names=[], paths=[], home=tmp_path
+        )
 
-        assert any(str(destination) in line and "rename" in line for line in actions)
+        assert any(str(destination) in line and "rename" in line for line in lines)
         assert (tmp_path / ".codex" / "skills" / "pyphi" / "SKILL.md").is_file()
         mod.remove_step(names=[], paths=[], home=tmp_path)
         assert destination.is_symlink() == linked
@@ -211,8 +220,13 @@ class TestFlow:
         (tmp_path / ".claude").mkdir()
         return tmp_path
 
-    def test_no_agents_means_no_report_and_no_writes(self, tmp_path):
-        assert mod.install_step(skills=True, names=[], paths=[], home=tmp_path) == []
+    def test_no_agents_means_no_question_and_no_writes(self, tmp_path):
+        assert mod.install_step(skills=None, names=[], paths=[], home=tmp_path) == []
+        (line,) = error_of(
+            mod.install_step, skills=True, names=[], paths=[], home=tmp_path
+        )
+        assert "did not install the pyphi skill" in line
+        assert list(tmp_path.iterdir()) == []
 
     def test_declining_writes_nothing(self, tmp_path):
         home = self._home(tmp_path)
@@ -270,9 +284,9 @@ class TestFlow:
             real(target)
 
         monkeypatch.setattr(mod, "deliver", failing)
-        actions = mod.install_step(skills=True, names=[], paths=[], home=home)
+        lines = error_of(mod.install_step, skills=True, names=[], paths=[], home=home)
         assert (home / ".codex" / "skills" / "pyphi").is_dir()
-        assert any("could not" in line for line in actions)
+        assert ["could not" in line for line in lines] == [True, False]
 
     @pytest.mark.parametrize("interactive", [True, False])
     def test_a_retired_skill_is_removed_even_when_skills_are_declined(
@@ -347,7 +361,7 @@ class TestCursorDeduplication:
             raise OSError("read-only")
 
         monkeypatch.setattr(mod, "deliver", failing)
-        mod.install_step(skills=True, names=[], paths=[], home=tmp_path)
+        error_of(mod.install_step, skills=True, names=[], paths=[], home=tmp_path)
         assert (cursor / "pyphi" / "SKILL.md").is_file()
 
     def test_an_old_cursor_copy_survives_a_write_cursor_cannot_read(
@@ -365,7 +379,8 @@ class TestCursorDeduplication:
             deliver(target)
 
         monkeypatch.setattr(mod, "deliver", failing_for_claude)
-        mod.install_step(
+        error_of(
+            mod.install_step,
             skills=True,
             names=["claude-code"],
             paths=[tmp_path / "elsewhere"],
@@ -440,7 +455,11 @@ class TestPluginStep:
 
     def test_no_agents_means_nothing(self, tmp_path, monkeypatch):
         ran = self._record(monkeypatch)
-        assert mod.plugin_step(plugin=True, names=[], paths=[], home=tmp_path) == []
+        assert mod.plugin_step(plugin=None, names=[], paths=[], home=tmp_path) == []
+        (line,) = error_of(
+            mod.plugin_step, plugin=True, names=[], paths=[], home=tmp_path
+        )
+        assert "did not install the IIT Expert plugin" in line
         assert ran == []
 
     def test_declining_runs_nothing(self, tmp_path, monkeypatch):
@@ -494,10 +513,10 @@ class TestPluginStep:
         first = mod.PLUGIN_COMMANDS["claude-code"][0]
         ran = self._record(monkeypatch, fail_on=first, error=error)
         home = self._home(tmp_path, ".claude", ".codex")
-        actions = mod.plugin_step(plugin=True, names=[], paths=[], home=home)
+        lines = error_of(mod.plugin_step, plugin=True, names=[], paths=[], home=home)
         assert mod.PLUGIN_COMMANDS["claude-code"][1] not in ran
         assert mod.PLUGIN_COMMANDS["codex"][1] in ran
-        failure = next(line for line in actions if "could not" in line)
+        failure = next(line for line in lines if "could not" in line)
         assert "claude plugin install iit-expert@iit-expert" in failure
 
     def test_cursor_gets_instructions_not_commands(self, tmp_path, monkeypatch):
@@ -510,7 +529,7 @@ class TestPluginStep:
 
     def test_an_explicit_skills_directory_is_not_an_agent(self, tmp_path, monkeypatch):
         ran = self._record(monkeypatch)
-        result = mod.plugin_step(plugin=True, names=[], paths=[tmp_path], home=tmp_path)
+        result = mod.plugin_step(plugin=None, names=[], paths=[tmp_path], home=tmp_path)
         assert result == []
         assert ran == []
 
