@@ -43,7 +43,7 @@ current state. The units that its cause or its effect is about are the *purview*
 | **Distinction table** | Each mechanism with its $\varphi_d$, its cause and its effect. `analysis.distinctions.to_pandas()` |
 | **Units, current state** | The system that was analyzed, and its state. `analysis.system` |
 | **Specified cause and effect state** | The past and the next state that the system as a whole {term}`specifies <specify>`. `analysis.sia.system_state` |
-| **MIP** | The minimum information partition: of all ways to divide the system, the one that makes the least difference. (Each difference is first divided by the largest one that this way of dividing could make.) Commas separate the parts, and *cut* gives the connections that are cut. `analysis.sia.partition` |
+| **MIP** | The minimum information partition: of all ways to divide the system, the one that makes the least difference. (Each difference is first divided by the largest one that this way of dividing could make.) Vertical bars separate the parts, and *cut* gives the connections that are cut. `analysis.sia.partition` |
 | **ii(s)** | Intrinsic information: how strongly the system picks out the two specified states, or how much of an alternative it has to them, whichever is smaller. $\varphi_s$ can't exceed it. `analysis.sia.intrinsic_information` |
 | **Requirement binds** | Shown when ii(s) is what limits $\varphi_s$. It says which part of ii(s) is the lowest: the *differentiation* (the alternatives) or the *specification* (how strongly the states are picked out), of the cause or of the effect. `analysis.explain()` |
 ```
@@ -70,6 +70,10 @@ one part to the other, even if the network doesn't have it.
   ({doc}`large-systems`).
 - **Pre-specificity φₛ**: the value before it was set to zero because the
   system does not specify a unique state ({ref}`specificity-zero`).
+- **System state** "tied at φₛ = 0": several cause or effect states are equally
+  good, and $\varphi_s$ is zero for each of them. Nothing decides between them
+  then, and Φ belongs to the one that PyPhi uses ({ref}`what-to-report`).
+  `explain()` shows this as **Diagnostic Φ**.
 
 A table with more than 50 rows is shortened. To see more, set
 `pyphi.config.repr_max_table_rows` to a larger number, or use `to_pandas()`.
@@ -185,9 +189,9 @@ sia.explain()
 :::{dropdown} The rows of the explanation
 | Row | What it tells you |
 | --- | --- |
-| **Runner-up partition** and gap | The next best partition, and how much higher its normalized $\varphi$ is. Partitions that tie with the minimum are passed over. |
+| **Runner-up partition** and gap | The next best partition, and how much higher its normalized $\varphi$ is. If partitions tie with the minimum, they are passed over, and the label says *after the tie*. |
 | **Selection margins** | How far another partition or state was from being chosen instead. Zero means a tie, and a small margin that a slightly different model could give another answer ({doc}`tie-breaking`). |
-| **Selection effectively tied** | Whether one of these margins is zero. |
+| **Selection effectively tied** | Whether one of these margins is zero. For the cause or effect of a mechanism, this includes the margin of the purview. |
 | **Binding direction** | The direction with the smaller integration: `CAUSE` for $\varphi_c$, `EFFECT` for $\varphi_e$. It says nothing about ii(s). |
 | **Intrinsic-information requirement binds** | Shown when ii(s) determines $\varphi_s$. `differentiation` means that the system has few alternatives, and `specification` that it hardly picks out a state. |
 :::

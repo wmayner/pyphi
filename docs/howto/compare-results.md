@@ -43,14 +43,20 @@ structure.
 
 "MIP changed" says whether the system now divides most easily in a different
 place. It stays `False` when the new partition was already tied for the minimum
-before. The rows under "Changes" compare the structures piece by piece:
+before, or when $\varphi_s$ is zero in both results. The rows under "Changes" compare
+the specified states and the structures piece by piece:
 
 | Change | What it means |
 | --- | --- |
+| `specified_state_changed` | The system specifies another cause state (`CAUSE`) or effect state (`EFFECT`). |
 | `distinction_gained`, `distinction_lost` | A mechanism specifies a distinction in only one of the two results. |
 | `distinction_changed` | The mechanism specifies one in both, with a different φ, purview or state. |
 | `relation_count`, `relation_sum_phi` | How many relations there are, and the sum of their φ. |
 | `relation_degree` | The same two numbers, `(count, sum)`, for relations among that many distinctions. |
+
+You can also compare two distinctions, causes or effects. The changes are then
+`purview_changed`, `specified_state_changed` (another state of the same purview)
+or `repertoire_changed` (other probabilities for the same purview and state).
 
 Mechanisms are matched by unit index. For the values in code, use
 `delta.delta_phi` ($\varphi_s$), `delta.delta_big_phi` ($\Phi$), and
