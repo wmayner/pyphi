@@ -17,6 +17,7 @@ import pyphi
 from pyphi import combinatorics
 from pyphi.conf import presets
 from pyphi.display.numbers import format_value
+from pyphi.exceptions import WorkLimitExceeded
 from pyphi.matching import Differentiation
 from pyphi.matching import ExactMatchingResult
 from pyphi.matching import MatchingAnalysis
@@ -213,14 +214,53 @@ def test_structures_that_share_nothing_sum_their_richness():
     assert d.perceptual_differentiation_bounds == (total, total)
 
 
-def test_the_same_structure_twice_counts_once(overlapping):
+def _fail_to_list(*_args):
+    raise AssertionError("the common relations were listed")
+
+
+def test_the_same_structure_twice_counts_once(overlapping, monkeypatch):
+    monkeypatch.setattr(_overlap, "relation_value_blocks", _fail_to_list)
     p = next(iter(overlapping.values()))
-    twin = Perception(ces=p.ces, triggered_tpm=p.triggered_tpm, stimulus=p.stimulus)
     assert Differentiation((p, p)).perceptual_differentiation == p.richness
-    # Two objects for one structure share every component, value for value.
-    assert Differentiation((p, twin)).perceptual_differentiation == pytest.approx(
-        p.richness, rel=1e-13
+    assert Differentiation((p, replace(p))).perceptual_differentiation == p.richness
+
+
+def test_equal_bounds_are_the_perceptual_differentiation(overlapping, monkeypatch):
+    # The first structure has the larger coefficient for every distinction.
+    pair = (overlapping[(1, 0)], overlapping[(0, 0)])
+    listed = Differentiation(pair).perceptual_differentiation
+    monkeypatch.setattr("pyphi.matching.differentiation.FEW_ROWS", 0)
+    monkeypatch.setattr(_overlap, "relation_value_blocks", _fail_to_list)
+    assert Differentiation(pair).perceptual_differentiation == pytest.approx(
+        listed, rel=1e-13
     )
+
+
+def test_too_many_common_relations_raise_an_error(monkeypatch):
+    """Two stimuli trigger one structure, each with some larger coefficients."""
+    substrate, sensory, system = hierarchy_substrate(15)
+    perceptions = triggered_perceptions(
+        substrate, sensory, system, fixed_background=True
+    )
+    pair = (perceptions[(0, 1)], perceptions[(1, 1)])
+    exact = Differentiation(pair).perceptual_differentiation
+
+    monkeypatch.setattr("pyphi.matching.differentiation.FEW_ROWS", 0)
+    monkeypatch.setattr(_overlap, "MAX_ROWS", 30)
+    d = Differentiation(pair)
+    with pytest.raises(WorkLimitExceeded, match="differentiation_bounds") as error:
+        _ = d.perceptual_differentiation
+    # One purview unit is common to all 5 distinctions, another to 3 of them and a
+    # third to 2 of them: 26 + 4 + 1 terms.
+    assert (error.value.required, error.value.limit) == (31, 30)
+    lower, upper = d.perceptual_differentiation_bounds
+    assert lower < exact < upper
+
+    analysis = MatchingAnalysis(perceptions, dict.fromkeys(perceptions, 0.25))
+    with pytest.raises(WorkLimitExceeded):
+        analysis.exact_matching(k=2)
+    with pytest.raises(WorkLimitExceeded):
+        analysis.matching(seed=0, n_trials=8, k=4, parallel=False)
 
 
 def test_perceptual_differentiation_does_not_depend_on_structure_order(overlapping):
@@ -295,6 +335,7 @@ def test_relation_value_blocks_list_every_shared_subset_once(limit, monkeypatch)
             ]
         )
         assert len(rows) == len(expected)
+        assert _overlap.count_shared_relations(arrays[0]) == len(expected)
         reference = np.array(list(expected.values())).reshape(-1, n_structures)
         order = np.lexsort(rows.T)
         assert rows[order] == pytest.approx(
@@ -688,12 +729,15 @@ def test_exact_matching_arguments(perceptions, world):
     )
 
 
-def test_one_structure_listed_under_two_stimuli(perceptions):
+@pytest.mark.parametrize("again", ["the same object", "an equal object"])
+def test_one_structure_listed_under_two_stimuli(perceptions, again, monkeypatch):
     """The stimuli of a shared structure pool their probability."""
+    monkeypatch.setattr(_overlap, "relation_value_blocks", _fail_to_list)
     stimuli = sorted(perceptions)
     first, second = perceptions[stimuli[0]], perceptions[stimuli[1]]
+    third = second if again == "the same object" else replace(second)
     pooled = MatchingAnalysis(
-        perceptions={(0,): first, (1,): second, (2,): second},
+        perceptions={(0,): first, (1,): second, (2,): third},
         world_distribution={(0,): 0.5, (1,): 0.2, (2,): 0.3},
     ).exact_matching(k=3)
     direct = expected_differentiation(

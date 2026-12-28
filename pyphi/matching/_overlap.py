@@ -34,8 +34,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from pyphi import numerics
 from pyphi.combinatorics import ScaledSum
 from pyphi.combinatorics import scaled_to_float
+from pyphi.exceptions import WorkLimitExceeded
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -47,6 +49,13 @@ if TYPE_CHECKING:
 
 #: Upper limit on the number of array elements one block of subsets holds.
 _BLOCK_ELEMENTS = 2**18
+
+#: Listing this many rows takes about a second. For more, the bounds are tried first.
+FEW_ROWS = 2**20
+
+#: The largest number of rows that are listed. That many take about a quarter of an hour
+#: for D_p, and up to a few hours for the expected values of matching.
+MAX_ROWS = 2**30
 
 #: A block of perception values: the structure index of each column (one
 #: row for all components, or one row per component), the value of each
@@ -196,6 +205,32 @@ def relation_value_blocks(
                 return
 
     yield from expand(empty, 0, True)
+
+
+def count_shared_relations(present: np.ndarray) -> int:
+    """Return the number of rows that :func:`relation_value_blocks` yields.
+
+    Parameters
+    ----------
+    present : numpy.ndarray
+        As for :func:`relation_value_blocks`.
+
+    Notes
+    -----
+    No subset is listed. A table maps each combination of two or more structures to
+    the number of subsets of the distinctions taken so far that exactly these
+    structures hold whole.
+    """
+    # Every structure holds the empty subset.
+    table = {-1: 1}
+    for row in present:
+        holders = sum(1 << column for column in np.flatnonzero(row).tolist())
+        for other, number in list(table.items()):
+            common = other & holders
+            if common.bit_count() > 1:
+                table[common] = table.get(common, 0) + number
+    # A relation has at least two distinctions.
+    return sum(table.values()) - 1 - int((present.sum(axis=1) > 1).sum())
 
 
 def _inverse_sizes(largest: int) -> np.ndarray:
@@ -352,26 +387,50 @@ class PooledStructures:
 
     It is true if two or more structures have a component in common.
 
+    Perceptions with the same distinctions and equal triggering coefficients have the
+    same perception values, so they count as one structure.
+
     Parameters
     ----------
     perceptions : Sequence[Perception]
-        The structures, each holding every relation among its distinctions.
+        The perceptions. The structure of each holds every relation among its
+        distinctions.
     key : Callable
         Maps a distinction to its component identity: distinctions of
         different structures with equal keys are one component.
 
     Attributes
     ----------
-    perceptions : tuple of Perception
-        The structures, in the order the blocks index them.
+    column : dict[int, int]
+        The column of the blocks that holds the values of a perception, by the
+        :func:`id` of the perception.
     """
 
     def __init__(self, perceptions: Sequence[Perception], key: Callable):
-        self.perceptions = tuple(perceptions)
+        self.column: dict[int, int] = {}
+        self._structures: list[Perception] = []
         by_key: dict[object, dict[int, DistinctionInstance]] = {}
-        for index, perception in enumerate(perceptions):
-            for instance in perception._instances:
-                by_key.setdefault(key(instance.distinction), {})[index] = instance
+        # The structures that have the same distinctions.
+        alike: dict[frozenset, list[tuple[int, dict[object, DistinctionInstance]]]] = {}
+        for perception in perceptions:
+            instances = {key(i.distinction): i for i in perception._instances}
+            candidates = alike.setdefault(frozenset(instances), [])
+            new = len(self._structures)
+            equal = (
+                column
+                for column, other in candidates
+                if all(
+                    numerics.eq(instance.triggering, other[k].triggering)
+                    for k, instance in instances.items()
+                )
+            )
+            column = next(equal, new)
+            if column == new:
+                self._structures.append(perception)
+                candidates.append((column, instances))
+                for k, instance in instances.items():
+                    by_key.setdefault(k, {})[column] = instance
+            self.column[id(perception)] = column
         #: For each distinction, its instance in each structure that holds it.
         self._distinctions = list(by_key.values())
         self._shared = [holders for holders in self._distinctions if len(holders) > 1]
@@ -382,7 +441,7 @@ class PooledStructures:
     @cached_property
     def richness(self) -> tuple[float, ...]:
         """The perceptual richness of each structure."""
-        return tuple(float(perception.richness) for perception in self.perceptions)
+        return tuple(float(structure.richness) for structure in self._structures)
 
     def differentiation(self) -> float:
         """Return the summed φ of all components, each counted once.
@@ -400,7 +459,7 @@ class PooledStructures:
                 on_unit.setdefault(atom, []).append((instance.density, mask))
         total = ScaledSum()
         total.add(phis)
-        full = (1 << len(self.perceptions)) - 1
+        full = (1 << len(self._structures)) - 1
         for members in on_unit.values():
             densities, masks = zip(*members, strict=True)
             accumulate_union_relation_sum(total, densities, masks, full)
@@ -443,10 +502,11 @@ class PooledStructures:
                     1,
                 )
 
-    def _unit_groups(self) -> Iterator[tuple[np.ndarray, tuple[np.ndarray, ...], int]]:
-        """Yield the shared distinctions on each purview unit, as arrays.
+    @cached_property
+    def _unit_groups(self) -> list[tuple[np.ndarray, tuple[np.ndarray, ...], int]]:
+        """The shared distinctions on each purview unit, as arrays.
 
-        Yields ``(columns, (present, density, triggering), multiplicity)``:
+        Each entry is ``(columns, (present, density, triggering), multiplicity)``:
         the structures involved, the three ``(distinctions, structures)``
         arrays of :func:`relation_value_blocks`, and the number of purview
         units that carry exactly these distinctions.
@@ -458,6 +518,7 @@ class PooledStructures:
             for atom in next(iter(holders.values())).atoms:
                 on_unit.setdefault(atom, []).append(serial)
         groups = Counter(tuple(members) for members in on_unit.values())
+        result = []
         for members, multiplicity in groups.items():
             if len(members) < 2:
                 continue
@@ -473,7 +534,18 @@ class PooledStructures:
                     present[row, column] = True
                     density[row, column] = instance.density
                     triggering[row, column] = instance.triggering
-            yield np.array(columns), (present, density, triggering), multiplicity
+            result.append(
+                (np.array(columns), (present, density, triggering), multiplicity)
+            )
+        return result
+
+    @cached_property
+    def n_rows(self) -> int:
+        """The number of rows that :meth:`relation_blocks` yields."""
+        return sum(
+            count_shared_relations(present)
+            for _columns, (present, _density, _triggering), _ in self._unit_groups
+        )
 
     def relation_blocks(self) -> Iterator[ValueBlock]:
         """Yield the values of every relation that two or more structures hold.
@@ -482,12 +554,27 @@ class PooledStructures:
         unit, each time with the value one unit contributes, so the rows of
         a relation add up to its perception values.
         """
-        for columns, arrays, multiplicity in self._unit_groups():
+        for columns, arrays, multiplicity in self._unit_groups:
             for values in relation_value_blocks(*arrays):
                 yield columns, values, multiplicity
 
     def blocks(self) -> Iterator[ValueBlock]:
-        """Yield the perception values of every shared component."""
+        """Yield the perception values of every shared component.
+
+        Raises
+        ------
+        WorkLimitExceeded
+            If the relations have more than ``MAX_ROWS`` rows.
+        """
+        if self.n_rows > MAX_ROWS:
+            raise WorkLimitExceeded(
+                "terms for the relations that several structures have in common",
+                self.n_rows,
+                MAX_ROWS,
+                "Differentiation.perceptual_differentiation_bounds bounds D_p without "
+                "them. For exact values, compute smaller structures, for example with "
+                "scope=CESScope.up_to_order(2) in PerceptualSystem.perceptions.",
+            )
         yield from self.distinction_blocks()
         yield from self.relation_blocks()
 
@@ -513,7 +600,7 @@ class PooledStructures:
             for _columns, values, _multiplicity in self.distinction_blocks()
         )
         totals, lowers, uppers = [], [], []
-        for _columns, arrays, multiplicity in self._unit_groups():
+        for _columns, arrays, multiplicity in self._unit_groups:
             total, lower, upper = relation_class_sums(*arrays)
             totals.append(multiplicity * total)
             lowers.append(multiplicity * lower)

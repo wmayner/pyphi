@@ -21,6 +21,7 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.serializable import Serializable
 
+from ._overlap import FEW_ROWS
 from ._overlap import PooledStructures
 from .perception import Perception
 
@@ -155,9 +156,8 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
             for perception in self.perceptions
         ):
             return None
-        # One entry per structure, in the order of the stimuli.
-        unique = {id(perception): perception for perception in self.perceptions}
-        ordered = sorted(unique.values(), key=lambda perception: perception.stimulus)
+        # Rounding errors then don't depend on the order of the perceptions.
+        ordered = sorted(self.perceptions, key=lambda perception: perception.stimulus)
         return PooledStructures(ordered, self._identity.key)
 
     @cached_property
@@ -259,18 +259,30 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
         it has for any of the stimuli (Mayner, Juel & Tononi 2024, Eq. 19). D_p is at
         most D.
 
+        Raises
+        ------
+        WorkLimitExceeded
+            If the structures have more than about a billion relations in common and
+            :attr:`perceptual_differentiation_bounds` are not equal.
+
         Notes
         -----
         With ``relation_computation="ANALYTICAL"``, the default, D_p is the sum of the
         perceptual richness of the structures, less what is counted more than once.
         Only the relations that two or more structures have in common are enumerated
-        for that, so structures without a common distinction cost almost nothing. The
-        number of common relations can double with each distinction that the
-        structures share. :attr:`perceptual_differentiation_bounds` avoids that cost.
+        for that. Structures without a common distinction, or with the same distinctions
+        and triggering coefficients, cost almost nothing. Otherwise the number of common
+        relations can double with each distinction that the structures share. If there
+        are many, the bounds are computed first, and no relation is enumerated if they
+        are equal.
         """
         pooled = self._pooled
         if pooled is None:
             return math.fsum(entry[2] for entry in self._components.values())
+        if pooled.n_rows > FEW_ROWS:
+            lower, upper = self.perceptual_differentiation_bounds
+            if numerics.eq(lower, upper):
+                return lower
         return math.fsum(pooled.richness) - pooled.excess()
 
     @cached_property
@@ -315,23 +327,24 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     def _value_blocks(
         self,
-    ) -> tuple[tuple[Perception, ...], tuple[float, ...], Iterator[ValueBlock]]:
+    ) -> tuple[list[int], tuple[float, ...], Iterator[ValueBlock]]:
         """The structures, their richness, and the shared components' values.
 
         Returns
         -------
         tuple
-            The structures in the order the other two entries index them;
-            the perceptual richness of each; and an iterator over blocks
-            ``(columns, values, multiplicity)`` that together list every
-            component held by two or more structures: ``values[r, c]`` is
+            The structure of each perception, as an index into the other two
+            entries; the perceptual richness of each structure; and an iterator
+            over blocks ``(columns, values, multiplicity)`` that together list
+            every component held by two or more structures: ``values[r, c]`` is
             the perception value of component ``r`` in the structure
             ``columns[c]`` (or ``columns[r, c]``), and each row counts
             ``multiplicity`` times.
         """
         pooled = self._pooled
         if pooled is not None:
-            return pooled.perceptions, pooled.richness, pooled.blocks()
+            structures = [pooled.column[id(p)] for p in self.perceptions]
+            return structures, pooled.richness, pooled.blocks()
         richness = [[] for _ in self.perceptions]
         rows: dict[int, list[dict[int, float]]] = {}
         for entry in self._components.values():
@@ -349,7 +362,7 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
             for group in rows.values()
         )
         return (
-            self.perceptions,
+            list(range(len(self.perceptions))),
             tuple(math.fsum(values) for values in richness),
             blocks,
         )
