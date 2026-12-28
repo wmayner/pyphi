@@ -1774,7 +1774,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             state of the substrate, would not fit in the available memory.
         ValueError
             If a unit has the name of a dimension, as ``A_now`` does next to ``A``.
-        ImportError
+        ~pyphi.exceptions.MissingOptionalDependenciesError
             If ``xarray`` is not installed.
         """
         xr = _display.require_xarray()

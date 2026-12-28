@@ -27,6 +27,7 @@ import cloudpickle
 from pyphi.conf import config
 from pyphi.conf.registered import entries_to_send
 from pyphi.conf.registered import install_entries
+from pyphi.exceptions import MissingOptionalDependenciesError
 
 from . import _resources
 from ._pool import process_pool
@@ -264,8 +265,8 @@ def _dask_workers() -> DaskWorkers | None:
     """Return the workers of the Dask cluster, or ``None`` inside one of its tasks."""
     try:
         import distributed
-    except ImportError as error:
-        raise ImportError(
+    except ModuleNotFoundError as error:
+        raise MissingOptionalDependenciesError(
             'The "dask" parallel backend requires the distributed package; '
             'install it with `pip install "pyphi[cluster]"`.'
         ) from error
