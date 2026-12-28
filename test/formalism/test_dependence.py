@@ -106,7 +106,7 @@ def masks(system, purviews):
 
 def exact_links(system, direction, mechanism, purview):
     """Which sources change each target's mean, from the substrate's own rows."""
-    tpm = system.substrate.factored_tpm
+    tpm = system.substrate.tpm
     sources, targets = (
         (mechanism, purview) if direction == EFFECT else (purview, mechanism)
     )

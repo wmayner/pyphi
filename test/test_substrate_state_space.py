@@ -89,7 +89,7 @@ def test_substrate_alphabet_sizes_kwarg_removed() -> None:
 def test_substrate_state_space_delegates_to_factored_tpm() -> None:
     """Substrate.state_space is a delegated property."""
     sub = pyphi.Substrate(marginals=_k3_marginals(), state_space=("L", "M", "H"))
-    assert sub.state_space == sub.factored_tpm.state_space
+    assert sub.state_space == sub.tpm.state_space
 
 
 def test_system_state_as_labels_resolves_to_indices() -> None:

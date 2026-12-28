@@ -13,6 +13,8 @@ from pyphi import utils
 from pyphi._optional import matplotlib_colors
 from pyphi._optional import nx
 from pyphi._optional import plt
+from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.substrate import Substrate
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._matplotlib import colormap
 from pyphi.visualize._matplotlib import css_color
@@ -205,7 +207,7 @@ def state_by_state(tpm: Any, max_states: int | None = MAX_TPM_STATES) -> np.ndar
     product of one probability per unit. Time and memory are proportional to the number
     of entries, the square of the number of states.
     """
-    factored = getattr(tpm, "factored_tpm", tpm)
+    factored = tpm.tpm if isinstance(tpm, Substrate) else tpm
     sizes = tuple(int(k) for k in factored.alphabet_sizes)
     n = len(sizes)
     num_states = math.prod(sizes)
@@ -227,7 +229,7 @@ def state_by_state(tpm: Any, max_states: int | None = MAX_TPM_STATES) -> np.ndar
 
 def _tpm_matrix(tpm: Any, states: Any, max_states: int | None) -> tuple[np.ndarray, Any]:
     """Return the 2-D array that ``plot_tpm`` draws, and the labels of its states."""
-    if hasattr(tpm, "alphabet_sizes") or hasattr(tpm, "factored_tpm"):
+    if isinstance(tpm, (Substrate, FactoredTPM)):
         matrix = state_by_state(tpm, max_states=max_states)
         if states is None:
             space = tpm.state_space

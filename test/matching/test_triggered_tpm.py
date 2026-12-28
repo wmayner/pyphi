@@ -316,7 +316,7 @@ def _state_by_node_triggered_tpm(substrate, sensory, system, tau, tau_clamp):
     from pyphi import convert
 
     n = len(substrate.unit_indices)
-    on = np.asarray(substrate.tpm.to_array())[..., 1]
+    on = np.asarray(substrate.tpm.to_joint())[..., 1]
 
     def full(x, y):
         state = [0] * n
@@ -589,7 +589,7 @@ def test_nearly_deterministic_units_have_a_response():
     """The stimulus X = OFF makes four units ON with a probability below 1e-500."""
     weights = np.diag([1.0] * 4, k=1)  # X → A → B → C → D
     substrate = build_substrate("sigmoid", weights, determinism=300.0)
-    on = float(substrate.factored_tpm.compact_factor(1)[0, 1])
+    on = float(substrate.tpm.compact_factor(1)[0, 1])
     assert on > 0
     assert on**4 == 0
     ttpm = build_triggered_tpm(

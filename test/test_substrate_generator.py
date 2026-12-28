@@ -149,7 +149,7 @@ def test_ising_constant_log_odds_survives_input_cancellation():
         assert ising.probability(0, weights, on, constant_log_odds=True) == expected
         assert build_tpm("ising", weights, constant_log_odds=True)[on][0] == expected
         sub = build_substrate("ising", weights, constant_log_odds=True)
-        assert sub.factored_tpm.factors[0][*on, 1] == expected
+        assert sub.tpm.factors[0][*on, 1] == expected
 
 
 def test_a_name_means_the_same_in_both_builders():
@@ -225,9 +225,9 @@ def test_random_substrate_is_seed_reproducible():
     b = random_substrate(3, seed=42)
     c = random_substrate(3, seed=43)
     assert a == b
-    assert not np.allclose(a.tpm.to_array(), c.tpm.to_array())
+    assert not np.allclose(a.tpm.to_joint(), c.tpm.to_joint())
     banded = random_substrate(2, seed=1, epsilon=0.1)
-    arr = banded.tpm.to_array()
+    arr = banded.tpm.to_joint()
     assert arr.min() >= 0.1 and arr.max() <= 0.9
 
 
@@ -371,14 +371,14 @@ def test_random_substrate_sparse_cm_and_validation():
     assert np.array_equal(np.asarray(sub5.cm), ring5)
     assert sub5 == random_substrate(5, seed=7, epsilon=0.1, cm=ring5)
     for u in range(5):
-        factor = sub5.factored_tpm.compact_factor(u)
+        factor = sub5.tpm.compact_factor(u)
         assert factor.min() >= 0.1 and factor.max() <= 0.9
 
     # Scales to large sparse substrates without materializing 2**n states.
     ring40 = np.roll(np.eye(40, dtype=int), 1, axis=1)
     sub40 = random_substrate(40, seed=0, cm=ring40)
     assert sub40.size == 40
-    assert all(len(sub40.factored_tpm.parents(u)) == 1 for u in range(40))
+    assert all(len(sub40.tpm.parents(u)) == 1 for u in range(40))
 
     with pytest.raises(ValueError, match="n must be"):
         random_substrate(0, seed=0)
@@ -394,13 +394,13 @@ def test_partial_ising_uses_sparse_factored_path_and_matches_dense():
     sub_partial = build_substrate(units, w4)
     sub_named = build_substrate("ising", w4, temperature=0.8)
     assert np.array_equal(sub_partial.joint_tpm(), sub_named.joint_tpm())
-    assert all(len(sub_partial.factored_tpm.parents(u)) == 2 for u in range(4))
+    assert all(len(sub_partial.tpm.parents(u)) == 2 for u in range(4))
 
     # 14-unit sparse ring stays compact rather than building 2**14 states.
     w14 = np.roll(np.eye(14), 1, axis=1)
     sub14 = build_substrate([partial(ising.probability, temperature=1.0)] * 14, w14)
     assert sub14.size == 14
-    assert all(len(sub14.factored_tpm.parents(u)) == 1 for u in range(14))
+    assert all(len(sub14.tpm.parents(u)) == 1 for u in range(14))
 
 
 @pytest.mark.parametrize(

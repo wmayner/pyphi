@@ -205,7 +205,7 @@ def _bbx_macro_substrate():
     the authors' computed TPM to ~1e-16)."""
     ones = (1,) * 8
     _, effect = macro_tpms(bbx_substrate(), BBX_UNITS, (ones, ones))
-    return Substrate.from_factored(effect, unit_labels=("a", "b"))
+    return Substrate(effect, unit_labels=("a", "b"))
 
 
 class TestMacroNetworkGoldens:
@@ -296,7 +296,7 @@ class TestFormalismCandidateGoldens:
         substrate = Substrate(CG_TPM, unit_labels=tuple("ABCD"))
         with config.override(**presets.iit4_2023):
             _, effect = macro_tpms(substrate, CG_UNITS, (state,))
-            exact = Substrate.from_factored(effect, unit_labels=("a", "b"))
+            exact = Substrate(effect, unit_labels=("a", "b"))
             assert System(exact, (0, 0), subset=(0,)).sia().phi == pytest.approx(
                 0.013601643567390003, abs=1e-13
             )

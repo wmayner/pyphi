@@ -690,9 +690,7 @@ class _Search:
             substrate, micro_history, bounds.max_micro_grain
         )
         first = self.micro_history[0]
-        if bounds.max_micro_grain == 1 and not has_predecessor(
-            substrate.factored_tpm, first
-        ):
+        if bounds.max_micro_grain == 1 and not has_predecessor(substrate.tpm, first):
             # Every candidate would be left out, as if none were irreducible.
             raise exceptions.StateUnreachableForwardsError(first)
         self.bounds = bounds

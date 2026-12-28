@@ -52,7 +52,7 @@ def _partitions(mechanism, purview, direction):
 
 
 def _states(system, units):
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     return itertools.product(*(range(sizes[unit]) for unit in units))
 
 

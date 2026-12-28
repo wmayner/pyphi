@@ -37,7 +37,7 @@ def _ground_truth_pon(substrate):
     """State-by-node P(unit = ON | current state), little-endian row order."""
     import itertools
 
-    ft = substrate.factored_tpm
+    ft = substrate.tpm
     n = ft.n_units
     pon = np.zeros((2**n, n))
     for state in itertools.product((0, 1), repeat=n):
@@ -127,12 +127,12 @@ def test_sample_seed_discipline():
     a = posterior.sample(seed=3)
     b = posterior.sample(seed=3)
     np.testing.assert_array_equal(
-        np.asarray(a.factored_tpm.factor(0)), np.asarray(b.factored_tpm.factor(0))
+        np.asarray(a.tpm.factor(0)), np.asarray(b.tpm.factor(0))
     )
     rng = np.random.default_rng(3)
     c = posterior.sample(rng=rng)
     np.testing.assert_array_equal(
-        np.asarray(a.factored_tpm.factor(0)), np.asarray(c.factored_tpm.factor(0))
+        np.asarray(a.tpm.factor(0)), np.asarray(c.tpm.factor(0))
     )
 
 
@@ -411,7 +411,7 @@ def test_infer_cm_saturates_on_estimated_tpm(grid3_posterior):
     any continuously-estimated TPM: sampling noise exceeds 10^-precision on
     every axis. This documents the defect edge_probability replaces."""
     sample = grid3_posterior.sample(seed=0)
-    inferred = sample.factored_tpm.infer_cm()
+    inferred = sample.tpm.infer_cm()
     assert inferred.all()  # including the truly absent edges 0->2 and 2->0
 
 
@@ -857,7 +857,7 @@ def test_all_draws_unreachable_gives_nan_summaries():
     posterior = estimate_substrate(
         (states, np.zeros_like(states)), regime="perturbational", prior=1e-5
     )
-    assert posterior.sample(seed=2).factored_tpm.factor(0)[..., 1].max() == 0.0
+    assert posterior.sample(seed=2).tpm.factor(0)[..., 1].max() == 0.0
     pp = phi_posterior(posterior, (1, 1), n_samples=3, seed=2)
     assert np.isnan(pp.samples).all()
     assert pp.p_unreachable == 1.0
@@ -1460,7 +1460,7 @@ def _distributions(substrate, alphabet):
     """Each unit's next-state distributions in ``substrate``, as
     ``(*alphabet, k_i)`` arrays indexed by the current state."""
     return [
-        np.broadcast_to(np.asarray(substrate.factored_tpm.factor(i)), (*alphabet, size))
+        np.broadcast_to(np.asarray(substrate.tpm.factor(i)), (*alphabet, size))
         for i, size in enumerate(alphabet)
     ]
 
@@ -1550,12 +1550,12 @@ def test_an_explicit_binary_alphabet_is_the_default(alphabet):
 
 def _assert_same_factors(first, second):
     """Both substrates hold the same next-state probabilities, to the bit."""
-    n = first.factored_tpm.n_units
-    assert n == second.factored_tpm.n_units
+    n = first.tpm.n_units
+    assert n == second.tpm.n_units
     for i in range(n):
         np.testing.assert_array_equal(
-            np.asarray(first.factored_tpm.factor(i)),
-            np.asarray(second.factored_tpm.factor(i)),
+            np.asarray(first.tpm.factor(i)),
+            np.asarray(second.tpm.factor(i)),
         )
 
 

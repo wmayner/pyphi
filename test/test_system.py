@@ -384,7 +384,7 @@ def test_proper_effect_marginal_binary_matches_legacy_on_probability(s) -> None:
     proper = s.proper_effect_marginal
     assert isinstance(proper, FactoredTPM)
     assert proper.n_units == len(s.unit_indices)
-    forward = s.substrate.factored_tpm
+    forward = s.substrate.tpm
     for slot, node in enumerate(s.unit_indices):
         proper_on = np.squeeze(proper.factor(slot)[..., 1])
         forward_on = np.squeeze(forward.factor(node)[..., 1])
@@ -415,7 +415,7 @@ def test_proper_marginals_condition_on_external_indices_overlap() -> None:
     proper = sys_.proper_effect_marginal
     # Expected: condition on the external units {1: 0, 2: 1}, then drop only
     # the non-system external axis {2}.
-    expected = substrate.factored_tpm.condition({1: 0, 2: 1})
+    expected = substrate.tpm.condition({1: 0, 2: 1})
     for slot, node in enumerate(sys_.unit_indices):
         e = np.squeeze(expected.factor(node), axis=(2,))
         assert proper.factor(slot).shape == e.shape
@@ -455,7 +455,7 @@ def test_proper_marginals_empty_external_no_crash() -> None:
             assert factored.factor(slot).shape == (2, 2, 2)
     # With no external conditioning, the non-system unit is marginalized
     # uniformly — not clamped at its observed state.
-    forward = substrate.factored_tpm
+    forward = substrate.tpm
     for slot, node in enumerate(sys_.unit_indices):
         expected = forward.factor(node).mean(axis=2)
         assert np.allclose(proper_effect.factor(slot), expected)

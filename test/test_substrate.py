@@ -384,7 +384,7 @@ def _construction_routes(substrate):
 
     n = substrate.size
     factors = _tables(substrate)
-    space = tuple(tuple(s) for s in substrate.factored_tpm.state_space)
+    space = tuple(tuple(s) for s in substrate.tpm.state_space)
     cm = np.asarray(substrate.cm)
     states = _little_endian_states(n)
     by_node = np.array([[factors[j][s][1] for j in range(n)] for s in states])
@@ -404,7 +404,7 @@ def _construction_routes(substrate):
         "marginals_alphabet_per_unit": Substrate(
             marginals=factors, alphabet=[2] * n, cm=cm
         ),
-        "from_factored": Substrate.from_factored(
+        "factored_tpm": Substrate(
             FactoredTPM(factors=factors, state_space=space), cm=cm
         ),
     }
@@ -562,7 +562,6 @@ def test_nonbinary_cm_fails_before_conversion(value):
     "route",
     [
         Substrate,
-        Substrate.from_factored,
         lambda tpm, **kw: Substrate(marginals=tpm, **kw),
     ],
 )

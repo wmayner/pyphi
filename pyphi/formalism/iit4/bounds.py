@@ -727,7 +727,7 @@ def _effect_perturbation_min_sender_sum(system: Any) -> Fraction | None:
     """
     units = tuple(system.unit_indices)
     m = len(units)
-    ftpm = system.substrate.factored_tpm
+    ftpm = system.substrate.tpm
     sizes = ftpm.alphabet_sizes
     if (
         m == 0
@@ -1749,7 +1749,7 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
     if (n is None) == (substrate is None):
         raise ValueError("provide exactly one of n or substrate")
     if substrate is not None:
-        alphabet_sizes = substrate.factored_tpm.alphabet_sizes
+        alphabet_sizes = substrate.tpm.alphabet_sizes
         if not all(size == 2 for size in alphabet_sizes):
             raise ValueError(
                 f"bounds assume binary units; alphabet sizes are {alphabet_sizes}"
@@ -1813,7 +1813,7 @@ def _bounds_apply_to(system: Any) -> bool:
     except ImportError:
         pass
     try:
-        sizes = system.substrate.factored_tpm.alphabet_sizes
+        sizes = system.substrate.tpm.alphabet_sizes
     except AttributeError:
         return False
     return all(int(size) == 2 for size in sizes)

@@ -171,7 +171,7 @@ def test_grid_average_that_rounds_to_intact_is_strictly_smaller():
     # fixes A=1 and C=0. For both, C's contribution is unchanged.
     with IIT_4_CONFIG, config.override(precision=6, parallel=False, progress_bars=False):
         system = System(examples.grid3_substrate(), (1, 0, 0))
-        cells = system.substrate.factored_tpm.compact_factor(1)[..., 1]
+        cells = system.substrate.tpm.compact_factor(1)[..., 1]
         intact = sum(map(Fraction, cells[1, :, 0].tolist())) / 2
         noised = sum(map(Fraction, cells.ravel().tolist())) / 8
         assert float(noised) == float(intact) == 0.5

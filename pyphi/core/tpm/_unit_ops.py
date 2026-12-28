@@ -1,5 +1,5 @@
 # pyright: strict
-"""Conditioning and marginalization of one unit's transition probabilities.
+"""Averages of one unit's transition probabilities, and checks of units and states.
 
 The functions work on a plain array that holds one unit's transition
 probabilities: its leading axes index the current state of the substrate's units
@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
-from itertools import chain
 from typing import Any
 
 import numpy as np
@@ -208,29 +207,3 @@ def resolve_fixed_map(
             )
         checked[index] = state
     return checked
-
-
-def condition(
-    array: NDArray[np.float64], fixed: Mapping[int, int]
-) -> NDArray[np.float64]:
-    """Return one unit's transition probabilities with some of its inputs held fixed.
-
-    Parameters
-    ----------
-    array : numpy.ndarray
-        One unit's transition probabilities, whose leading axes index the input
-        state.
-    fixed : mapping of int to int
-        The input axes to fix, each with the state to fix it at.
-
-    Returns
-    -------
-    numpy.ndarray
-        ``array`` with each of those axes reduced to size 1, at its fixed state.
-        An axis that already has size 1 is left as it is.
-    """
-    selectors: list[Any] = [[slice(None)]] * (array.ndim - 1)
-    for i, state_i in fixed.items():
-        if array.shape[i] != 1:
-            selectors[i] = [state_i, np.newaxis]
-    return array[tuple(chain.from_iterable(selectors))]

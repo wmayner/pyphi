@@ -2087,15 +2087,6 @@
       "weight": 1.0
     },
     {
-      "confidence": "INFERRED",
-      "confidence_score": 0.65,
-      "relation": "implements",
-      "source": "tpm_joint_jointtpm_condition",
-      "source_file": "pyphi/core/tpm/joint.py",
-      "target": "papers_2023_iit_4_0_s2_background_conditions",
-      "weight": 1.0
-    },
-    {
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
@@ -4752,16 +4743,6 @@
       "norm_label": ".to_joint()",
       "source_file": "pyphi/core/tpm/factored.py",
       "symbol": "FactoredTPM.to_joint"
-    },
-    {
-      "_origin": "ast",
-      "community": 58,
-      "file_type": "code",
-      "id": "tpm_joint_jointtpm_condition",
-      "label": ".condition()",
-      "norm_label": ".condition()",
-      "source_file": "pyphi/core/tpm/joint.py",
-      "symbol": "JointTPM.condition"
     },
     {
       "_origin": "ast",

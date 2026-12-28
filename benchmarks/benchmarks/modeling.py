@@ -63,8 +63,8 @@ class Automorphism:
             from pyphi.substrate import Substrate
             from pyphi.system import System
 
-            sub_p = Substrate.from_factored(
-                sys3.substrate.factored_tpm.permute_units(perm),
+            sub_p = Substrate(
+                sys3.substrate.tpm.permute_units(perm),
                 cm=np.asarray(sys3.substrate.cm)[np.ix_(perm, perm)],
             )
             state_p = tuple(sys3.state[i] for i in perm)

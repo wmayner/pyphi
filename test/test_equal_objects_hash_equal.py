@@ -34,42 +34,8 @@ def _with_negative_zero(array: np.ndarray) -> np.ndarray:
 
 @pytest.fixture
 def joint_arrays():
-    array = np.array(examples.basic_substrate().joint_tpm().to_array(), dtype=float)
+    array = np.array(examples.basic_substrate().joint_tpm(), dtype=float)
     return array, _with_negative_zero(array)
-
-
-def test_joint_tpm_hash_ignores_sign_of_zero(joint_arrays):
-    array, flipped = joint_arrays
-    a, b = pyphi.JointTPM(array), pyphi.JointTPM(flipped)
-    # The stored array keeps the sign; equality does not see it.
-    assert np.signbit(b.to_array()).any()
-    assert a == b
-    assert hash(a) == hash(b)
-    assert len({a, b}) == 1
-    assert {a: "value"}[b] == "value"
-
-
-def test_joint_tpm_hash_does_not_mutate_the_array(joint_arrays):
-    _, flipped = joint_arrays
-    tpm = pyphi.JointTPM(flipped)
-    before = tpm.to_array().tobytes()
-    hash(tpm)
-    assert tpm.to_array().tobytes() == before
-
-
-def test_joint_tpm_hash_separates_different_tables():
-    a = examples.basic_substrate().joint_tpm()
-    b = examples.xor_substrate().joint_tpm()
-    assert a != b
-    assert hash(a) != hash(b)
-
-
-def test_substrate_joint_tpm_hash_ignores_sign_of_zero(joint_arrays):
-    array, flipped = joint_arrays
-    a = pyphi.Substrate(array).joint_tpm()
-    b = pyphi.Substrate(flipped).joint_tpm()
-    assert a == b
-    assert hash(a) == hash(b)
 
 
 def test_substrate_and_factored_tpm_hash_ignore_sign_of_zero(joint_arrays):
@@ -77,8 +43,8 @@ def test_substrate_and_factored_tpm_hash_ignore_sign_of_zero(joint_arrays):
     a, b = pyphi.Substrate(array), pyphi.Substrate(flipped)
     assert a == b
     assert hash(a) == hash(b)
-    assert a.factored_tpm == b.factored_tpm
-    assert hash(a.factored_tpm) == hash(b.factored_tpm)
+    assert a.tpm == b.tpm
+    assert hash(a.tpm) == hash(b.tpm)
 
 
 def test_factored_tpm_hash_ignores_sign_of_zero_in_a_factor():

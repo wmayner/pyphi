@@ -28,7 +28,7 @@ T = 2.0**-1022
 
 def _check_one_unit(sub, obs, column, *, micro, macro):
     """Check a probability of unit 0 as a system, and as a system of one macro unit."""
-    marginals = marginalization.cause_marginal(sub.factored_tpm, obs, (0,))
+    marginals = marginalization.cause_marginal(sub.tpm, obs, (0,))
     assert marginals.compact_factor(0)[column] == micro
     system = System(sub, obs, subset=(0,))
     assert system.proper_cause_marginal.factor(0)[0, column] == micro
@@ -154,9 +154,9 @@ def test_too_many_exact_integers_are_refused(monkeypatch):
         with pytest.raises(
             exceptions.IntractableCauseInversionError, match="exact integers"
         ):
-            marginalization.cause_marginal(sub.factored_tpm, state, (0,))
+            marginalization.cause_marginal(sub.tpm, state, (0,))
         monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 4)
-        marginals = marginalization.cause_marginal(sub.factored_tpm, state, (0,))
+        marginals = marginalization.cause_marginal(sub.tpm, state, (0,))
         assert marginals.compact_factor(0)[1] == D
 
 

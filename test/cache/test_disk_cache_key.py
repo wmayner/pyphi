@@ -71,8 +71,8 @@ def test_relabeled_equivalent_system_shares_key():
 
     with config.override(**presets.iit4_2023):
         s = examples.basic_system()
-        relabeled = Substrate.from_factored(
-            s.substrate.factored_tpm,
+        relabeled = Substrate(
+            s.substrate.tpm,
             cm=s.substrate.cm,
             unit_labels=("X", "Y", "Z"),
         )

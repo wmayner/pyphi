@@ -59,7 +59,7 @@ _LN2 = math.log(2)
 
 def _sizes(substrate: Any, units: Sequence[int]) -> dict[int, int]:
     """Return the number of states of each unit."""
-    sizes = substrate.factored_tpm.alphabet_sizes
+    sizes = substrate.tpm.alphabet_sizes
     return {unit: int(sizes[unit]) for unit in units}
 
 
@@ -168,7 +168,7 @@ def elimination_entries(substrate: Any, units: Sequence[int]) -> int | None:
     measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
     if not _applies(substrate, units, measure):
         return None
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     scopes = [[i for i in tpm.parents(unit) if i in units] for unit in units]
     order = _elimination_order(substrate, units, scopes)
     return None if order is None else order.entries

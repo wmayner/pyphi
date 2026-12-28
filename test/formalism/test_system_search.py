@@ -266,7 +266,7 @@ def _reducible_ring(n_units):
         p_on = np.array([[0.1, 0.1], [0.6, 0.9]])
         p_on = (p_on if unit < before else p_on.T).reshape(shape)
         factors.append(np.stack([1.0 - p_on, p_on], axis=-1))
-    return Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+    return Substrate(FactoredTPM(factors=factors), cm=cm)
 
 
 @pytest.mark.parametrize("n_units", [11, 17])

@@ -145,7 +145,7 @@ def observed(
                 return _checked(_scaled_effect(system, mechanism, purview, state))
 
         purview_state = tuple(state[u] for u in purview)
-        sizes = system.substrate.factored_tpm.alphabet_sizes
+        sizes = system.substrate.tpm.alphabet_sizes
         repertoire = ra.cause_repertoire(system, mechanism, purview)
         value = float(repertoire.reshape([sizes[u] for u in purview])[purview_state])
         if value >= float_info.min:

@@ -218,7 +218,7 @@ class _DirectionPhi:
         self, system: Any, direction: Direction, state: tuple[int, ...]
     ) -> None:
         units = tuple(system.unit_indices)
-        sizes = system.substrate.factored_tpm.alphabet_sizes
+        sizes = system.substrate.tpm.alphabet_sizes
         self._bits = np.log2([sizes[unit] for unit in units])
         factors = TargetFactors(system, direction, units, units, state)
         selectivity = _large_systems.selectivity(system, direction, state)

@@ -127,7 +127,7 @@ class TestConstruction:
     def test_nonbinary_substrate_rejected(self):
         # A 1-node ternary substrate, built from a uniform factor
         factor = np.full((3, 3), 1 / 3)
-        substrate = Substrate.from_factored(FactoredTPM(factors=[factor]))
+        substrate = Substrate(FactoredTPM(factors=[factor]))
         with pytest.raises(ValueError, match="binary"):
             MacroSystem.from_micro(substrate, (micro_unit(0),), ((0,),))
 
@@ -218,20 +218,10 @@ def _identity_macro(substrate, state, subset, unit_labels):
 
 
 def _examples_for_reduction():
-    # The macro formalism defines no macro connectivity (cm is all-ones),
-    # so micro comparators with explicit sparse cms are rebuilt as
-    # all-ones-cm twins via Substrate.from_factored.
-    basic = EXAMPLES["substrate"]["basic"]()
-    xor = EXAMPLES["substrate"]["xor"]()
-    xor_allones = Substrate.from_factored(xor.factored_tpm, unit_labels=["A", "B", "C"])
-    grid3 = EXAMPLES["substrate"]["grid3"]()
-    grid3_allones = Substrate.from_factored(
-        grid3.factored_tpm, unit_labels=["A", "B", "C"]
-    )
     return [
-        (basic, (1, 0, 0)),
-        (xor_allones, (0, 0, 0)),
-        (grid3_allones, (0, 0, 0)),
+        (EXAMPLES["substrate"]["basic"](), (1, 0, 0)),
+        (EXAMPLES["substrate"]["xor"](), (0, 0, 0)),
+        (EXAMPLES["substrate"]["grid3"](), (0, 0, 0)),
     ]
 
 

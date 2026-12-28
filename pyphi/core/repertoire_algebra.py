@@ -167,7 +167,7 @@ def require_axes(cs: Any) -> None:
     ValueError
         If the substrate has more than :data:`MAX_REPERTOIRE_SUBSTRATE_SIZE` units.
     """
-    n = len(cs.substrate.factored_tpm.alphabet_sizes)
+    n = len(cs.substrate.tpm.alphabet_sizes)
     if n > MAX_REPERTOIRE_SUBSTRATE_SIZE:
         raise ValueError(
             "Repertoires have one array axis per unit of the substrate, so it can have "
@@ -189,7 +189,7 @@ def _validate_array_size(entries: int, what: str, over: tuple[int, ...]) -> None
 
 def _shape(cs: Any, purview: tuple[int, ...], what: str) -> list[int]:
     """Return the shape of a repertoire, or raise an error if it would be too large."""
-    sizes = cs.substrate.factored_tpm.alphabet_sizes
+    sizes = cs.substrate.tpm.alphabet_sizes
     _validate_array_size(math.prod(sizes[u] for u in purview), what, purview)
     if len(sizes) <= MAX_REPERTOIRE_SUBSTRATE_SIZE:
         return repertoire_shape(range(len(sizes)), purview, sizes)
@@ -320,7 +320,7 @@ def _scaled_likelihood(
     The result has one axis per purview unit.
     """
     tables = cs._unit_tables(Direction.CAUSE)
-    sizes = cs.substrate.factored_tpm.alphabet_sizes
+    sizes = cs.substrate.tpm.alphabet_sizes
     return _scaled_product(
         [sizes[u] for u in purview],
         [tables.scaled_likelihood(u, cs.state[u], purview) for u in mechanism],
@@ -394,7 +394,7 @@ def _likelihood(
 ) -> _Probabilities:
     """Return the forward cause repertoire, with one axis per purview unit."""
     tables = cs._unit_tables(Direction.CAUSE)
-    sizes = cs.substrate.factored_tpm.alphabet_sizes
+    sizes = cs.substrate.tpm.alphabet_sizes
     purview = tuple(sorted(purview))
     factors = [
         tables.likelihood(unit, state, purview)
@@ -657,7 +657,7 @@ def expand_repertoire(
     if not set(purview).issubset(expanded_purview):
         raise ValueError("Expanded purview must contain original purview.")
     non_purview_indices = tuple(sorted(set(expanded_purview) - set(purview)))
-    sizes = cs.substrate.factored_tpm.alphabet_sizes
+    sizes = cs.substrate.tpm.alphabet_sizes
     entries = repertoire_array.size * math.prod(sizes[u] for u in non_purview_indices)
     _validate_array_size(entries, "expanded repertoire", expanded_purview)
     uc = unconstrained_repertoire(cs, direction, non_purview_indices)
@@ -756,7 +756,7 @@ def partitioned_repertoire(
     if cs.substrate.num_states > MAX_FORWARD_ARRAY_ENTRIES:
         partition = tuple(partition)
         purview = tuple(sorted({u for part in partition for u in part.purview}))
-        sizes = cs.substrate.factored_tpm.alphabet_sizes
+        sizes = cs.substrate.tpm.alphabet_sizes
         _validate_array_size(
             math.prod(sizes[u] for u in purview), "partitioned repertoire", purview
         )
@@ -823,7 +823,7 @@ def forward_cause_repertoire(
         _shape(cs, purview, "forward cause repertoire over purview"), np.nan
     )
     at = dict(zip(purview, map(_state_index, purview_state), strict=True))
-    sizes = cs.substrate.factored_tpm.alphabet_sizes
+    sizes = cs.substrate.tpm.alphabet_sizes
     entries = result.reshape([sizes[u] for u in sorted(at)])
     entries[tuple(at[u] for u in sorted(at))] = forward_cause_probability(
         cs, mechanism, purview, purview_state, state
@@ -1481,7 +1481,7 @@ def intrinsic_specification(
             )
 
     if states is None:
-        alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+        alphabet_sizes = cs.substrate.tpm.alphabet_sizes
         purview_k = tuple(alphabet_sizes[i] for i in purview)
         states = list(_utils.all_states(purview_k))
     else:

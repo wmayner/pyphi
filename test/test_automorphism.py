@@ -55,7 +55,7 @@ def test_canonical_form_invariant_under_relabeling():
 
 
 def test_canonical_keys_have_a_fixed_byte_order():
-    _, tables = auto._essential_factors(es.and_xor_substrate().factored_tpm, 13)
+    _, tables = auto._essential_factors(es.and_xor_substrate().tpm, 13)
     assert all(table.dtype == np.dtype("<i8") for table in tables)
 
 

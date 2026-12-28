@@ -37,7 +37,7 @@ NEXT_STATE = (0, 0, 1)
 
 
 def _relabeled(substrate, labels):
-    return pyphi.Substrate(substrate.tpm.to_array(), cm=substrate.cm, unit_labels=labels)
+    return pyphi.Substrate(substrate.tpm.to_joint(), cm=substrate.cm, unit_labels=labels)
 
 
 def _results(substrate, state, *, with_actual_causation=True):

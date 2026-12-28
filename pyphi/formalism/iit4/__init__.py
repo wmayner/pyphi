@@ -1164,7 +1164,7 @@ def _alphabet_sizes_unless_binary(system: System) -> tuple[int, ...] | None:
     weight each severed connection by log₂ of the number of states of its source
     unit.
     """
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sizes = system.substrate.tpm.alphabet_sizes
     if all(size == 2 for size in sizes):
         return None
     return tuple(int(size) for size in sizes)

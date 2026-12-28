@@ -335,7 +335,7 @@ def minimum_partition(
         If the search finds that φ doesn't exceed a positive ``phi_cutoff``.
     """
     pair = Pair(system, direction, mechanism, purview, state)
-    sizes = [int(size) for size in system.substrate.factored_tpm.alphabet_sizes]
+    sizes = [int(size) for size in system.substrate.tpm.alphabet_sizes]
     sources, targets = direction.order(mechanism, purview)
     sizes = tuple(sizes[unit] for unit in sources)
     values = PartitionPhi(

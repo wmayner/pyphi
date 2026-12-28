@@ -242,7 +242,7 @@ def test_a_scope_gives_the_best_of_the_purviews_it_allows(limits):
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 def test_connections_can_be_declared_beyond_the_inputs_of_each_table(preset):
     substrate = random_sparse(1)
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     extra = Substrate.from_factors(
         [tpm.compact_factor(i) for i in range(3)],
         [tpm.parents(i) for i in range(3)],

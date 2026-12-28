@@ -247,7 +247,7 @@ def test_constant_predecessor_must_be_shared():
         cause_marginal(tpm, state, (0, 1))
     units = [micro_unit(0), micro_unit(1)]
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
-        macro_tpms(Substrate.from_factored(tpm), units, state)
+        macro_tpms(Substrate(tpm), units, state)
 
 
 def test_mixed_predecessor_without_background_parents():
@@ -272,7 +272,7 @@ def test_a_state_with_a_probability_below_the_smallest_float_is_reachable(bit):
     if bit:
         table = table[::-1]
     tpm = FactoredTPM.from_factors([table] * n, parents=[(i,) for i in range(n)])
-    cause, _ = macro_tpms(Substrate.from_factored(tpm), [micro_unit(0)], (0,) * n)
+    cause, _ = macro_tpms(Substrate(tpm), [micro_unit(0)], (0,) * n)
     np.testing.assert_array_equal(cause.factor(0), table)
 
 

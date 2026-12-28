@@ -229,7 +229,7 @@ def _background_weights(
     pyphi.exceptions.IntractableCauseInversionError
         If a table would be too large, or the probabilities are too small for floats.
     """
-    require_predecessor(substrate.factored_tpm, observed)
+    require_predecessor(substrate.tpm, observed)
     inputs = [substrate.tpm.parents(i) for i in range(substrate.size)]
     # The states of the other units multiply every probability by the same factor.
     tables = [
@@ -306,7 +306,7 @@ def _from_unit_states(
 def _validate_units(substrate: Substrate, units: tuple[MacroUnit, ...]) -> None:
     if not units:
         raise ValueError("at least one macro unit is required")
-    sizes = substrate.factored_tpm.alphabet_sizes
+    sizes = substrate.tpm.alphabet_sizes
     if any(size != 2 for size in sizes):
         raise ValueError(f"the substrate must be binary; got alphabet sizes {sizes}")
     n = substrate.size
@@ -493,7 +493,7 @@ def _macro_tpms(substrate, units, micro_history, unit_labels=None):
     n = len(units)
     parents = [tuple(range(n))] * n
     cause, effect = (
-        substrate.factored_tpm._derive(
+        substrate.tpm._derive(
             factors, parents, ((0, 1),) * n, unit_labels, keep_labels=False
         )
         for factors in (causes, effects)

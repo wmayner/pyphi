@@ -37,7 +37,7 @@ class Reference:
     """The probabilities of a system in a state, with every input state listed."""
 
     def __init__(self, system):
-        tpm = system.substrate.factored_tpm
+        tpm = system.substrate.tpm
         self.sizes, self.connected = tpm.alphabet_sizes, system.cm
         self.state, self.units = system.state, system.unit_indices
         self.parents = [tpm.parents(i) for i in range(tpm.n_units)]
@@ -206,7 +206,7 @@ def test_average_below_the_smallest_float_is_kept_exactly():
     # Unit 1 has three states and random input. Only its last state can turn unit 0 ON.
     tables = [np.array([[1, 0], [1, 0], [1, tiny]]), np.array([0.5, 0.25, 0.25])]
     substrate = Substrate.from_factors(tables, parents=[(1,), ()])
-    marginals = marginalization.cause_marginal(substrate.factored_tpm, (0, 0), (0,))
+    marginals = marginalization.cause_marginal(substrate.tpm, (0, 0), (0,))
     assert marginals.compact_factor(0).tolist() == [1, 0]
     numerators, divisor = marginals.exact[0]
     # Eq. 4. In each state of unit 1, unit 0 is OFF with a probability that rounds to 1.

@@ -240,7 +240,7 @@ def one_of_each() -> dict[str, Any]:
         "ConfigSnapshot": config.snapshot(),
         "ConcreteRelations": relations,
         "DataFrame": table,
-        "FactoredTPM": system.substrate.factored_tpm,
+        "FactoredTPM": system.substrate.tpm,
         "Relation": Relation(next(iter(relations))),
         "Substrate": system.substrate,
         "ndarray": np.asfortranarray(np.arange(6.0).reshape(2, 3)),

@@ -111,9 +111,7 @@ def test_rendered_card_subscripts_only_symbols():
 
 def _underscore_labelled_substrate():
     base = examples.iit4_2023_fig1a_substrate()
-    return pyphi.Substrate.from_factored(
-        base.factored_tpm, cm=base.cm, unit_labels=UNDERSCORE_LABELS
-    )
+    return pyphi.Substrate(base.tpm, cm=base.cm, unit_labels=UNDERSCORE_LABELS)
 
 
 def _cards(substrate, state=(0, 1, 1)):

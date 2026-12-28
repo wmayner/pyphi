@@ -548,7 +548,7 @@ def entrywise_product(substrate):
     Each entry is the product over units of the unit's next-state probability, read
     from the joint conditional array.
     """
-    factored = substrate.factored_tpm
+    factored = substrate.tpm
     sizes = factored.alphabet_sizes
     states = list(utils.all_states(sizes))
     joint = factored.to_joint()
@@ -572,7 +572,7 @@ def test_state_by_state_matches_the_entrywise_product(alphabet):
     np.testing.assert_allclose(found, entrywise_product(substrate), atol=1e-14)
     np.testing.assert_allclose(found.sum(axis=1), 1.0)
     # The TPM object gives the same matrix as the substrate that holds it.
-    assert np.array_equal(state_by_state(substrate.factored_tpm), found)
+    assert np.array_equal(state_by_state(substrate.tpm), found)
 
 
 def test_state_by_state_of_a_deterministic_example_is_little_endian():
@@ -589,7 +589,7 @@ def test_state_by_state_of_a_deterministic_example_is_little_endian():
 def test_a_tpm_is_drawn_with_the_states_of_its_substrate():
     substrate = examples.basic_substrate()
     states = ["000", "100", "010", "110", "001", "101", "011", "111"]
-    for argument in (substrate, substrate.factored_tpm):
+    for argument in (substrate, substrate.tpm):
         figure, axes = visualize.plot_tpm(argument)
         image = axes.get_images()[0]
         np.testing.assert_array_equal(image.get_array(), state_by_state(substrate))
@@ -602,7 +602,7 @@ def test_a_tpm_is_drawn_with_the_states_of_its_substrate():
 
 
 def test_a_state_is_written_with_the_names_of_the_states_of_the_units():
-    marginals = random_substrate((3, 2), seed=1).factored_tpm.factors
+    marginals = random_substrate((3, 2), seed=1).tpm.factors
     space = (("low", "mid", "high"), (0, 1))
     substrate = pyphi.Substrate(marginals=marginals, state_space=space)
     _, axes = visualize.plot_tpm(substrate)

@@ -1272,14 +1272,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
             parents.append(tuple(p for p in unit_parents if p not in drop))
         return self._derive(tables, parents)
 
-    def to_array(self) -> NDArray[np.float64]:
-        """Return the array returned by :meth:`to_joint`.
-
-        ``np.asarray(tpm)`` gives a different array, the two-dimensional
-        state-by-unit form.
-        """
-        return self.to_joint()
-
     def __array__(self, dtype: Any = None, copy: bool | None = None) -> NDArray[Any]:
         """Return the state-by-unit array of a binary TPM.
 

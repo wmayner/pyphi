@@ -17,13 +17,13 @@ def _random(n_units: int, alphabet: int, seed: int) -> FactoredTPM:
 
 
 def test_permute_nodes_returns_factored_tpm():
-    permuted = examples.grid3_substrate().factored_tpm.permute_units((2, 0, 1))
+    permuted = examples.grid3_substrate().tpm.permute_units((2, 0, 1))
     assert isinstance(permuted, FactoredTPM)
     assert permuted.n_units == 3
 
 
 def test_permute_nodes_roundtrips_to_identity():
-    f = examples.grid3_substrate().factored_tpm
+    f = examples.grid3_substrate().tpm
     perm = (2, 0, 1)
     inverse = tuple(int(i) for i in np.argsort(perm))
     back = f.permute_units(perm).permute_units(inverse)
@@ -57,7 +57,7 @@ def test_permute_nodes_wrong_length_raises():
 
 
 def test_subtpm_drops_fixed_units():
-    f = examples.grid3_substrate().factored_tpm
+    f = examples.grid3_substrate().tpm
     sub = f.subtpm((0,), (0,))
     assert isinstance(sub, FactoredTPM)
     assert sub.n_units == 2  # free nodes are 1 and 2

@@ -311,7 +311,7 @@ def _dbn_factors(
     The inputs are those that the TPM implies, in index order. The table has one axis for
     the state of each input, in that order, and a last axis for the unit's next state.
     """
-    ftpm = substrate.factored_tpm
+    ftpm = substrate.tpm
     labels = list(substrate.unit_labels)
     n = substrate.size
     cm = np.asarray(ftpm.infer_cm(), dtype=int)
@@ -345,7 +345,7 @@ def substrate_to_dbn_dict(substrate: Substrate) -> dict:
         ``"table"`` is an array with one axis for the state of each input, in that order,
         and a last axis for the unit's own state at ``t + 1``.
     """
-    alphabets = substrate.factored_tpm.alphabet_sizes
+    alphabets = substrate.tpm.alphabet_sizes
     labels = list(substrate.unit_labels)
     variables = {labels[i]: int(alphabets[i]) for i in range(substrate.size)}
     edges: list[tuple[str, str]] = []

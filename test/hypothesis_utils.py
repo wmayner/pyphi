@@ -234,7 +234,7 @@ def permute_substrate(substrate, p):
     """The substrate with its units reordered: new unit i is old unit p[i]."""
     p = tuple(int(i) for i in p)
     n = substrate.size
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     return Substrate(
         marginals=[np.transpose(np.asarray(tpm.factor(old)), (*p, n)) for old in p],
         state_space=tuple(tuple(tpm.state_space[old]) for old in p),
