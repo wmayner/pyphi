@@ -130,6 +130,7 @@ message.
 | `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_cause_repertoire(distinction.cause_repertoire)`, `system.expand_effect_repertoire(distinction.effect_repertoire)` |
 | `concept.subsystem`, `sia.subsystem` | removed. Keep the `System`, or use `analysis.system` |
 | `concept.time`, `sia.time`, `sia.small_phi_time` | removed |
+| `concept.cause.damaged_by_cut(subsystem)` | removed. Ask the partition with `partition.splits_mechanism(mechanism)` and `partition.cuts_connections(from_units, to_units)` |
 | `sia.cut`, on IIT 3.0, IIT 4.0 and actual-causation results | `sia.partition` |
 | `sia.ces`, `sia.partitioned_ces` | `sia.distinctions`, `sia.partitioned_distinctions` |
 | `major_complex.subsystem`, `major_complex.subsystem.nodes` | `complex.sia` and `complex.unit_indices` |

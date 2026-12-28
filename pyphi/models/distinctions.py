@@ -27,7 +27,6 @@ import itertools
 import math
 import os
 import warnings
-from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence
 from itertools import chain
@@ -81,28 +80,6 @@ _DISTINCTION_COLUMNS = [
 
 def _concept_sort_key(concept):
     return (len(concept.mechanism), concept.mechanism)
-
-
-def defaultdict_set():
-    """Return a dictionary in which every missing key maps to a new empty set."""
-    return defaultdict(set)
-
-
-def _find_multiplicities(func, distinctions):
-    """Return a mapping from purviews to multiplicities of the values of ``func``."""
-    multiplicities = defaultdict_set()
-    for d in distinctions:
-        for direction in Direction.both():
-            multiplicities[d.purview(direction)].add(func(d.mice(direction)))
-    return multiplicities
-
-
-def _get_mechanism(mice):
-    return mice.mechanism
-
-
-def _get_state(mice):
-    return mice.specified_state.state
 
 
 DISTINCTION_HEADERS = ("Mechanism", "φ_d", "Cause purview", "Effect purview")
@@ -211,7 +188,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         self._scope = None if scope is not None and scope.is_unconstrained else scope
         # Normalize the order of the distinctions.
         self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
-        self._specifiers = None
         self._sum_phi = None
         self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
 
@@ -565,28 +541,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             return tuple(list(labels.indices2labels(m)) for m in self.mechanisms)
         # Fallback to numeric indices as strings
         return tuple(list(map(str, mechanism)) for mechanism in self.mechanisms)
-
-    def mechanism_multiplicities(self):
-        """Return the mechanisms that have each purview as their cause or effect.
-
-        Returns
-        -------
-        dict[tuple[int, ...], set[tuple[int, ...]]]
-            A mapping from each purview to a set of mechanisms. Causes and
-            effects are counted together.
-        """
-        return _find_multiplicities(_get_mechanism, self)
-
-    def state_multiplicities(self):
-        """Return the states that the distinctions specify for each purview.
-
-        Returns
-        -------
-        dict[tuple[int, ...], set[tuple[int, ...]]]
-            A mapping from each purview to a set of states. Causes and effects
-            are counted together.
-        """
-        return _find_multiplicities(_get_state, self)
 
     def resolve_congruence(
         self, system_state: SystemStateSpecification

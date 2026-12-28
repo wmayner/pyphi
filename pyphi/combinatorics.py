@@ -177,29 +177,6 @@ def num_subsets_larger_than_one_element(n: int) -> int:
     return (1 << n) - n - 1
 
 
-def saturating_pow2(exponents: Any) -> np.ndarray:
-    """Return powers of two as floats, with ``inf`` for those that are too large.
-
-    Parameters
-    ----------
-    exponents : array_like
-        The exponents. The power is exact for an integer from −1074 to 1023.
-
-    Returns
-    -------
-    numpy.ndarray
-        ``2.0 ** exponents``.
-
-    Notes
-    -----
-    Multiplying one of these powers by 0 gives ``nan`` if the power is ``inf``, and the
-    product with a small number is ``inf`` even if the true product is not too large. Use
-    :class:`ScaledSum` to add such products.
-    """
-    with np.errstate(over="ignore"):
-        return 2.0 ** np.asarray(exponents, dtype=float)
-
-
 #: Width of the first pass before checking whether tails can affect rounding.
 _SCALED_SUM_GUARD_BITS = 256
 
@@ -522,16 +499,16 @@ def scaled_log2(mantissa: float, exponent: int) -> float:
 
 def _ascending(
     values: Any, marked: Any = None
-) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
     """Sort values in ascending order, and count the values after each one.
 
     Returns
     -------
     tuple
-        ``(ordered, above, is_marked, marked_above, order)``: the sorted values, the
-        number of values after each one, whether each one is marked, the number of marked
-        values after it, and the permutation that sorts the values. The third and
-        fourth are ``None`` if ``marked`` is. Equal values stay in their original order.
+        ``(ordered, above, is_marked, marked_above)``: the sorted values, the number of
+        values after each one, whether each one is marked, and the number of marked
+        values after it. The third and fourth are ``None`` if ``marked`` is. Equal values
+        stay in their original order.
     """
     array = np.asarray(values, dtype=float)
     if array.ndim != 1:
@@ -539,10 +516,10 @@ def _ascending(
     order = np.argsort(array, kind="stable")
     above = np.arange(array.size - 1, -1, -1, dtype=np.int64)
     if marked is None:
-        return array[order], above, None, None, order
+        return array[order], above, None, None
     is_marked = np.asarray(marked, dtype=bool).reshape(-1)[order]
     marked_above = np.cumsum(is_marked[::-1])[::-1] - is_marked
-    return array[order], above, is_marked, marked_above, order
+    return array[order], above, is_marked, marked_above
 
 
 def accumulate_minimum_among_subsets(
@@ -586,7 +563,7 @@ def accumulate_minimum_among_subsets(
     """
     if multiplicity < 1:
         raise ValueError(f"multiplicity must be >= 1; got {multiplicity}")
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     if ordered.size < 2:
         return
     if is_marked is None or marked_above is None:
@@ -633,7 +610,7 @@ def accumulate_minimum_of_size_among_subsets(
     ``i`` is the minimum of ``C(aᵢ, size − 1)`` subsets of this size. If ``i`` is not
     marked, ``C(aᵢ − sᵢ, size − 1)`` of these contain no marked value.
     """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     if size < 1 or size > ordered.size:
         return
     terms = []
@@ -672,7 +649,7 @@ def accumulate_minimum_by_size_among_subsets(
         Whether each value is marked. If given, only the subsets with at least one marked
         value count.
     """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     n_vals = ordered.size
     max_size = min(n_vals, len(totals) - 1)
     if max_size < 2:
@@ -759,7 +736,7 @@ def accumulate_minimum_over_size_among_subsets(
     count, the coefficient of ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked and
     ``K(aᵢ) − K(aᵢ − sᵢ)`` if not.
     """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     if ordered.size < 2:
         return
     if is_marked is None or marked_above is None:
@@ -771,106 +748,6 @@ def accumulate_minimum_over_size_among_subsets(
     _accumulate_inverse_size_weights(
         total, ordered[unmarked], (above - marked_above)[unmarked], sign=-1
     )
-
-
-def accumulate_marked_share_of_minimum_among_subsets(
-    total: ScaledSum, values: Any, marked: Any
-) -> None:
-    """Add each subset's minimum, times the marked fraction of the subset, to a sum.
-
-    If each minimum is divided equally among the elements of its subset, the added amount
-    is what the marked elements receive. Only subsets with more than one element count.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    marked : array_like of bool
-        Whether each value is marked.
-
-    Notes
-    -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, the coefficient of
-    ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked, or else 0, plus ``sᵢ · L(aᵢ)``. ``K`` is
-    given in :func:`accumulate_minimum_over_size_among_subsets`. ``L(a)`` is the sum of
-    ``1 / |S|`` over the subsets that contain ``i`` and one given later position:
-    ``L(a) = Σⱼ C(a − 1, j) / (j + 2) = ((a − 1) · 2^a + 1) / (a (a + 1))``, for ``j``
-    from 0 to ``a − 1``.
-    """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
-    if ordered.size < 2 or is_marked is None or marked_above is None:
-        return
-    _accumulate_inverse_size_weights(total, ordered[is_marked], above[is_marked])
-    shared = marked_above > 0
-    if not shared.any():
-        return
-    count = above[shared]
-    mantissas, exponents = np.frexp(ordered[shared])
-    weights = mantissas / (count * (count + 1))
-    multiplicity = marked_above[shared]
-    total.add(
-        weights,
-        shifts=exponents + count,
-        coefficients=(multiplicity * (count - 1)).tolist(),
-    )
-    total.add(weights, shifts=exponents, coefficients=multiplicity.tolist())
-
-
-def accumulate_minimum_among_subsets_containing(
-    total: ScaledSum, values: Any, index: int, marked: Any = None
-) -> None:
-    """Add the smallest value of every subset that contains a given element to a sum.
-
-    Only subsets with more than one element count. If ``marked`` is given, they must also
-    contain at least one marked value.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    index : int
-        The position in ``values`` of the element that every subset contains.
-    marked : array_like of bool, optional
-        Whether each value is marked.
-
-    Notes
-    -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, let ``p`` be the
-    position of the given element after sorting. The minimum is at ``p`` or at an earlier
-    position ``i``. In the second case the subset consists of ``i``, ``p`` and any of the
-    other ``aᵢ − 1`` later positions. The coefficients are therefore ``2^(aᵢ − 1)`` for
-    ``i < p`` and ``2^aₚ − 1`` for ``p``.
-
-    If a marked value is required and the given element is not marked, they are
-    ``2^(aᵢ − 1) − 2^(aᵢ − 1 − sᵢ)`` for an unmarked ``i < p`` and ``2^aₚ − 2^(aₚ − sₚ)``
-    for ``p``. For a marked ``i < p`` nothing changes.
-    """
-    ordered, above, is_marked, marked_above, order = _ascending(values, marked)
-    if ordered.size < 2:
-        return
-    position = int(np.flatnonzero(order == index)[0])
-    below = slice(0, position)
-    own = slice(position, position + 1)
-    if is_marked is None or marked_above is None or is_marked[position]:
-        total.add(ordered[below], shifts=above[below] - 1)
-        if above[position] > 0:
-            total.add(ordered[own], shifts=above[own])
-            total.add(-ordered[own])
-        return
-    reaches_mark = is_marked[below] | (marked_above[below] > 0)
-    total.add(ordered[below][reaches_mark], shifts=(above[below] - 1)[reaches_mark])
-    needs_mark = ~is_marked[below] & (marked_above[below] > 0)
-    total.add(
-        -ordered[below][needs_mark],
-        shifts=(above[below] - 1 - marked_above[below])[needs_mark],
-    )
-    if marked_above[position] > 0:
-        total.add(ordered[own], shifts=above[own])
-        total.add(-ordered[own], shifts=(above - marked_above)[own])
 
 
 # Every finite binary64 density is an integer multiple of 2**-1074.
@@ -967,65 +844,6 @@ def _subset_totals(
                 remaining -= 1
         else:
             yield i, restricted
-
-
-def sum_of_minimum_among_subsets(values: Sequence[float] | np.ndarray) -> float:
-    """Return the sum of the smallest values of all subsets with more than one element.
-
-    Parameters
-    ----------
-    values : sequence of float
-        The values, which must not be negative.
-
-    Returns
-    -------
-    float
-        The sum of ``min(S)`` over all subsets ``S`` with ``|S| > 1``, or ``inf`` if it
-        is too large for a float.
-    """
-    total = ScaledSum()
-    accumulate_minimum_among_subsets(total, values)
-    return scaled_to_float(*total.result())
-
-
-def sum_of_minimum_over_size_among_subsets(
-    values: Sequence[float] | np.ndarray,
-) -> float:
-    """Return the sum of ``min(S) / |S|`` over all subsets with more than one element.
-
-    Parameters
-    ----------
-    values : sequence of float
-        The values, which must not be negative.
-
-    Returns
-    -------
-    float
-        The sum, or ``inf`` if it is too large for a float.
-    """
-    total = ScaledSum()
-    accumulate_minimum_over_size_among_subsets(total, values)
-    return scaled_to_float(*total.result())
-
-
-def sum_of_minimum_of_size_among_subsets(values: Sequence[float], size: int) -> float:
-    """Return the sum of the smallest values of all subsets of a given size.
-
-    Parameters
-    ----------
-    values : sequence of float
-        The values, which must not be negative.
-    size : int
-        The number of elements in each subset.
-
-    Returns
-    -------
-    float
-        The sum, or ``inf`` if it is too large for a float.
-    """
-    total = ScaledSum()
-    accumulate_minimum_of_size_among_subsets(total, values, size)
-    return scaled_to_float(*total.result())
 
 
 def _shared_with_later(
@@ -1174,28 +992,6 @@ def num_intersecting_combinations_by_size(
     for n in range(1, max(signed, default=0) + 1):
         counts[n] += sum(number * math.comb(m, n) for m, number in signed.items())
     return {n + 1: counts[n] for n in sorted(counts) if n and counts[n]}
-
-
-def only_nonsubsets(sets: Iterable[set]) -> list[set]:
-    """Return the sets that are not contained in any other of the given sets.
-
-    Parameters
-    ----------
-    sets : iterable of set
-        The sets.
-
-    Returns
-    -------
-    list of set
-        The sets that are left, from the largest to the smallest. Equal sets are listed
-        once.
-    """
-    sets = sorted(map(set, sets), key=len, reverse=True)
-    keep: list[set] = []
-    for a in sets:
-        if all(not a.issubset(b) for b in keep):
-            keep.append(a)
-    return keep
 
 
 def _set_partition_order(

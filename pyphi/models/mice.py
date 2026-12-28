@@ -16,7 +16,6 @@ from itertools import chain
 
 import numpy as np
 
-from pyphi import connectivity
 from pyphi import numerics
 from pyphi.direction import Direction
 from pyphi.display import LOW
@@ -334,22 +333,6 @@ class MaximallyIrreducibleCauseOrEffect(
             )
         return self._state_ties
 
-    def set_state_ties(self, ties):
-        """Record the tied states on this object and on those tied with it.
-
-        Parameters
-        ----------
-        ties : Iterable[MaximallyIrreducibleCauseOrEffect]
-            The whole group, including this object.
-        """
-        ties = tuple(ties)
-        self._state_ties = ties
-        # Update state ties on other tied objects
-        for tie in chain.from_iterable(
-            filter(None, [self.partition_ties, self.purview_ties])
-        ):
-            tie._state_ties = ties
-
     @property
     def num_state_ties(self):
         """How many other states tie with the one shown."""
@@ -372,22 +355,6 @@ class MaximallyIrreducibleCauseOrEffect(
                 ),
             )
         return self._partition_ties
-
-    def set_partition_ties(self, ties):
-        """Record the tied partitions on this object and on those tied with it.
-
-        Parameters
-        ----------
-        ties : Iterable[MaximallyIrreducibleCauseOrEffect]
-            The whole group, including this object.
-        """
-        ties = tuple(ties)
-        self._partition_ties = ties
-        # Update partition ties on other tied objects
-        for tie in chain.from_iterable(
-            filter(None, [self.state_ties, self.purview_ties])
-        ):
-            tie._partition_ties = ties
 
     @property
     def num_partition_ties(self):
@@ -511,46 +478,6 @@ class MaximallyIrreducibleCauseOrEffect(
         )
         record["effectively_tied"] = self.effectively_tied
         return record
-
-    def _relevant_connections(self, system):
-        """Return a matrix of the connections between the mechanism and the purview.
-
-        For a cause they run from the purview to the mechanism, and for an
-        effect from the mechanism to the purview.
-
-        Parameters
-        ----------
-        system : System
-            The system that the cause or effect belongs to.
-
-        Returns
-        -------
-        np.ndarray
-            An N × N matrix, where N is the size of the substrate. Entry
-            ``[i, j]`` is 1 if unit ``i`` is at the start and unit ``j`` at the
-            end of such a connection, and 0 otherwise.
-        """
-        _from, to = self.direction.order(self.mechanism, self.purview)
-        return connectivity.relevant_connections(system.substrate.size, _from, to)
-
-    def damaged_by_cut(self, system):
-        """Return whether the partition applied to a system affects this result.
-
-        Parameters
-        ----------
-        system : System
-            A system to which a partition has been applied.
-
-        Returns
-        -------
-        bool
-            True if ``system.partition`` cuts connections within the mechanism
-            or between the mechanism and the purview.
-        """
-        _from, to = self.direction.order(self.mechanism, self.purview)
-        return system.partition.splits_mechanism(
-            self.mechanism
-        ) or system.partition.cuts_connections(_from, to)
 
 
 class MaximallyIrreducibleCause(MaximallyIrreducibleCauseOrEffect):

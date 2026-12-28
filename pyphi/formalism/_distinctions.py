@@ -30,17 +30,6 @@ def _mech_cost(mechanism: Mechanism) -> int:
     return 1 << len(mechanism)
 
 
-def only_positive_distinctions(concepts: Iterable[Any]) -> list[Distinction]:
-    """Return the distinctions with φ_d > 0, as a list.
-
-    Parameters
-    ----------
-    concepts : Iterable
-        Distinctions, or nested iterables of them. None is skipped.
-    """
-    return list(filter(None, cast(Iterable[Distinction | None], collapse(concepts))))
-
-
 def _any_phi(concepts: Iterable[Any]) -> list[Distinction]:
     """Return all of the distinctions in nested iterables, as a list."""
     return list(cast(Iterable[Distinction], collapse(concepts)))

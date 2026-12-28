@@ -71,7 +71,9 @@ class Combinatorics:
         combinatorics.num_intersecting_combinations_by_size(self.sets60)
 
     def time_sum_of_minimum_among_subsets_200(self) -> None:
-        combinatorics.sum_of_minimum_among_subsets(self.values200)
+        total = combinatorics.ScaledSum()
+        combinatorics.accumulate_minimum_among_subsets(total, self.values200)
+        total.result()
 
 
 class Partitions:

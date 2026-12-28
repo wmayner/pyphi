@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from pyphi import Direction
-from pyphi import System
 from pyphi import config
 from pyphi import exceptions
 from pyphi import models  # used by other tests in this module
@@ -535,44 +534,6 @@ def test_mice_equality():
 def test_mice_repr_str():
     print(repr(mice()))
     print(str(mice()))
-
-
-def test_relevant_connections(s, subsys_n1n2):
-    m = mice(mechanism=(0,), purview=(1,), direction=Direction.CAUSE)
-    # fmt: off
-    answer = np.array([
-        [0, 0, 0],
-        [1, 0, 0],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert np.array_equal(m._relevant_connections(s), answer)
-
-    m = mice(mechanism=(1,), purview=(1, 2), direction=Direction.EFFECT)
-    # fmt: off
-    answer = np.array([
-        [0, 0, 0],
-        [0, 1, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert np.array_equal(m._relevant_connections(subsys_n1n2), answer)
-
-
-def test_damaged(s):
-    # Build cut system from s
-    cut = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))
-    cut_s = System(s.substrate, s.state, subset=s.unit_indices, partition=cut)
-
-    # Cut splits mechanism:
-    m1 = mice(mechanism=(0, 1), purview=(1, 2), direction=Direction.EFFECT)
-    assert m1.damaged_by_cut(cut_s)
-    assert not m1.damaged_by_cut(s)
-
-    # Cut splits mechanism & purview (but not *only* mechanism)
-    m2 = mice(mechanism=(0,), purview=(1, 2), direction=Direction.EFFECT)
-    assert m2.damaged_by_cut(cut_s)
-    assert not m2.damaged_by_cut(s)
 
 
 # Test MIC and MIE
@@ -1450,29 +1411,6 @@ def test_mice_set_purview_ties_materializes_generator_for_peers():
     assert m1.purview_ties == (m1, m2)
     for peer in m1.state_ties:
         assert peer.purview_ties == (m1, m2)
-
-
-def test_mice_damaged_by_cut_matches_matrix_check():
-    import pyphi
-    from pyphi import examples
-
-    sub = examples.grid3_substrate()
-    sys = pyphi.System(sub, (0, 1, 0))
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
-        ces = sys.ces()
-    cm = np.zeros((3, 3), dtype=int)
-    cm[0, 1] = 1
-    cut_sys = pyphi.System(sub, (0, 1, 0), partition=models.EdgeCut((0, 1, 2), cm))
-    for d in ces.distinctions:
-        for mice in (d.cause, d.effect):
-            expected = cut_sys.partition.splits_mechanism(mice.mechanism) or bool(
-                np.any(
-                    mice._relevant_connections(cut_sys)
-                    * cut_sys.partition.cut_matrix(cut_sys.substrate.size)
-                    == 1
-                )
-            )
-            assert mice.damaged_by_cut(cut_sys) is expected
 
 
 def test_numpy_aware_eq_bytes_nan_and_containers():
