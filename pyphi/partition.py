@@ -514,9 +514,7 @@ class PartitionRegistry(Registry):
     To add a set, register a function that takes a mechanism, a purview and unit
     labels, and returns or yields
     :class:`~pyphi.models.partitions.JointPartition` objects. Then set the option to
-    its name. A mechanism has φ = 0 over a purview without partitions. Registration
-    applies only to the current process, so the new name cannot be used with
-    ``config.infrastructure.parallel = True``.
+    its name. A mechanism has φ = 0 over a purview without partitions.
 
     Examples
     --------
@@ -887,8 +885,7 @@ class SystemPartitionRegistry(Registry):
     the keyword argument ``unit_labels``, and returns or yields partitions such as
     :class:`~pyphi.models.partitions.DirectedBipartition` or
     :class:`~pyphi.models.partitions.EdgeCut` objects. Then set the option to its
-    name. Registration applies only to the current process, so the new name cannot
-    be used with ``config.infrastructure.parallel = True``.
+    name.
 
     Notes
     -----

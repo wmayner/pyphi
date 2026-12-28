@@ -1,0 +1,1 @@
+Measures, partition schemes, tie rules, versions of IIT and other functions that a program registers can now be used with `parallel=True`, also with the `"dask"` backend. A new name raised a `KeyError` in the workers. If a program replaced an entry of PyPhi, the workers used the original without saying so, so the result could depend on `parallel`.

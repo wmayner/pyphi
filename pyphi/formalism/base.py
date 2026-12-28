@@ -386,9 +386,6 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
     The ``formalism=`` argument of :func:`pyphi.analyze` accepts only the built-in
     versions.
 
-    Registration applies only to the current process, so the new name cannot be
-    used with ``config.infrastructure.parallel = True``.
-
     Examples
     --------
     A version of IIT 4.0 (2023) that evaluates only bipartitions of the system:

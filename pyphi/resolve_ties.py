@@ -1002,8 +1002,7 @@ class PhiObjectTieResolutionRegistry(Registry):
 
     To add a strategy, register a function of one candidate that returns the value
     to compare, and put its name in the option after the one that makes the main
-    choice. Registration applies only to the current process, so the new name
-    cannot be used with ``config.infrastructure.parallel = True``.
+    choice.
 
     Examples
     --------

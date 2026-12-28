@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import inspect
 import math
+import pickle
 import time
 import warnings
 from collections import deque
@@ -16,12 +17,17 @@ from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import lru_cache
 from functools import partial
 from itertools import chain
 from itertools import islice
 from typing import Any
 
+from joblib.externals import cloudpickle
+
 from pyphi.conf import config
+from pyphi.conf.registered import entries_to_send
+from pyphi.conf.registered import install_entries
 from pyphi.parallel import _in_worker
 from pyphi.parallel.fold import Fold
 from pyphi.parallel.sampling import DEFAULT_SAMPLE_SIZE
@@ -69,6 +75,32 @@ def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any
 def _make_worker_fn(fn: Callable[..., Any], snapshot: Any) -> Callable[..., Any]:
     """Return a version of ``fn`` for workers, with these settings but no parallelism."""
     return partial(_run_worker, fn, snapshot.without_parallelism())
+
+
+@lru_cache(maxsize=1)
+def _loads(data: bytes) -> Any:
+    """Unpickle what every chunk of a computation needs, once in each worker."""
+    return pickle.loads(data)
+
+
+def _run_in_process(
+    data: bytes, fn: Callable[..., Any], *args: Any, **kwargs: Any
+) -> Any:
+    """Call ``fn`` in another process, as described for :func:`_make_process_fn`."""
+    snapshot, entries = _loads(data)
+    install_entries(entries)
+    return _run_worker(fn, snapshot, *args, **kwargs)
+
+
+def _make_process_fn(fn: Callable[..., Any], snapshot: Any) -> Callable[..., Any]:
+    """Return a version of ``fn`` for workers in other processes.
+
+    It uses the settings in ``snapshot`` without parallelism, and the functions
+    that are registered in this process for them.
+    """
+    snapshot = snapshot.without_parallelism()
+    entries = entries_to_send(snapshot.formalism)
+    return partial(_run_in_process, cloudpickle.dumps((snapshot, entries)), fn)
 
 
 def _with_warnings(fn: Callable[..., Any], *args: Any) -> tuple[Any, list[Any]]:

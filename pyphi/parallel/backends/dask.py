@@ -42,7 +42,7 @@ from pyphi.parallel.scheduler import ProgressPolicy
 from pyphi.parallel.scheduler import ShortcircuitPolicy
 from pyphi.utils import try_len
 
-from ._common import _make_worker_fn
+from ._common import _make_process_fn
 from ._common import _process_chunk
 from ._common import _process_chunk_fold
 from ._common import cancel_futures
@@ -177,7 +177,7 @@ class DaskScheduler:
                 if done:
                     return state
                 stream = state
-                process_chunk = _make_worker_fn(_process_chunk_fold, snapshot)
+                process_chunk = _make_process_fn(_process_chunk_fold, snapshot)
                 worker_sc = shortcircuit.func if shortcircuit.active else None
                 shared_kwargs: Any = map_kwargs
                 shared_fold: Any = stream.worker_fold
@@ -289,7 +289,7 @@ class DaskScheduler:
                     progress_bar=progress_bar,
                 )
 
-            process_chunk = _make_worker_fn(_process_chunk, snapshot)
+            process_chunk = _make_process_fn(_process_chunk, snapshot)
             chunks = list(
                 iter_chunks(
                     materialized,

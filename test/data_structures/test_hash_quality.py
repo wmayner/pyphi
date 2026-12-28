@@ -18,6 +18,7 @@ from __future__ import annotations
 import enum
 import inspect
 import itertools
+import pickle
 import sys
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -263,6 +264,7 @@ def _functools_workload():
     from pyphi.measures.distribution import _cached_hamming_matrix
     from pyphi.measures.distribution import intrinsic_differentiation
     from pyphi.measures.protocols import satisfies_state_aware_measure
+    from pyphi.parallel.backends._common import _loads
     from pyphi.serialize.arrays import array_to_bytes
     from pyphi.serialize.arrays import bytes_to_array
 
@@ -280,6 +282,7 @@ def _functools_workload():
     satisfies_state_aware_measure(intrinsic_differentiation)
     _cached_hamming_matrix((3, 2))
     _warn_bypass("hash-quality probe")
+    _loads(pickle.dumps("hash-quality probe"))
     bytes_to_array(array_to_bytes(np.zeros((2, 2))))
 
 

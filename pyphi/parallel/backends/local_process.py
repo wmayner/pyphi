@@ -35,7 +35,7 @@ from pyphi.parallel.scheduler import ShortcircuitPolicy
 from pyphi.utils import try_len
 
 from ._common import PreparedFoldStream
-from ._common import _make_worker_fn
+from ._common import _make_process_fn
 from ._common import _process_chunk
 from ._common import _process_chunk_fold
 from ._common import _result_with_warnings
@@ -281,7 +281,7 @@ class LocalMapReduce:
             self._fold_stream = None
             snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
             share = cache_utils._local_worker_share(num_workers, snapshot.infrastructure)
-            process_chunk = _make_worker_fn(
+            process_chunk = _make_process_fn(
                 partial(_process_fold_with_budget, share), snapshot
             )
             worker_sc = self._shortcircuit.func if self._shortcircuit.active else None
@@ -327,7 +327,7 @@ class LocalMapReduce:
 
         snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
         share = cache_utils._local_worker_share(num_workers, snapshot.infrastructure)
-        process_chunk = _make_worker_fn(partial(_process_with_budget, share), snapshot)
+        process_chunk = _make_process_fn(partial(_process_with_budget, share), snapshot)
 
         shortcircuit_active = self._shortcircuit.active
         worker_sc = self._shortcircuit.func if shortcircuit_active else None

@@ -247,7 +247,7 @@ def test_dask_backend_lazy_import():
 
 def test_worker_snapshot_scoped_even_on_error():
     from pyphi.conf import config
-    from pyphi.parallel.backends.local_process import _make_worker_fn
+    from pyphi.parallel.backends._common import _make_worker_fn
 
     with config.override(precision=6, parallel=True):
         snapshot = config.snapshot()
@@ -272,13 +272,13 @@ def test_worker_wrapper_deferred_on_sequential_dispatch(monkeypatch):
     from pyphi.parallel.backends import local_process
 
     calls = []
-    real = local_process._make_worker_fn
+    real = local_process._make_process_fn
 
     def recording(fn, snapshot):
         calls.append(1)
         return real(fn, snapshot)
 
-    monkeypatch.setattr(local_process, "_make_worker_fn", recording)
+    monkeypatch.setattr(local_process, "_make_process_fn", recording)
 
     out = map_reduce(
         _square,
