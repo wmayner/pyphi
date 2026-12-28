@@ -34,10 +34,10 @@ from . import convert
 from . import exceptions
 from . import numerics
 from . import validate
-from ._substrate_search import irreducible_sias
 from ._substrate_search import maximal_complex
 from ._units import as_integer
 from ._workflow import run_batch
+from ._workflow import same_value
 from ._workflow import scientific_config
 from .conf import config
 from .conf import presets
@@ -59,7 +59,6 @@ from .provenance import HasProvenance
 from .provenance import Provenance
 from .serializable import Serializable
 from .substrate import Substrate
-from .substrate import reachable_systems
 from .system import System
 from .warnings import PyPhiWarning
 
@@ -855,12 +854,13 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     samples : numpy.ndarray
         φₛ of the system in each draw. ``NaN`` if the state cannot be reached in that
         draw. The summaries of φₛ leave these draws out (see :attr:`p_unreachable`).
-    complex_samples : tuple of tuple of int
+    complex_samples : tuple of tuple of int, or None
         The units of the maximal complex in each draw, or ``()`` if there is none.
-        This can be another set of units than the system. Empty if ``screened``.
+        This can be another set of units than the system. ``None`` with
+        ``find_complexes=False``.
     complex_phi_samples : numpy.ndarray or None
-        φₛ of the maximal complex in each draw, or 0 if there is none. ``None`` if
-        ``screened``.
+        φₛ of the maximal complex in each draw, or 0 if there is none. ``None`` with
+        ``find_complexes=False``.
     state : tuple of int
         The state of the substrate.
     subset : tuple of int or None
@@ -877,19 +877,6 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         substrate. An entry is ``None`` if there is no margin to report, for example
         because there was only one candidate or the search stopped early. The whole
         attribute is ``None`` if the state cannot be reached there.
-    screen_margin : float or None
-        The argument of :func:`phi_posterior`.
-    screened : bool
-        Whether the search for the maximal complex was skipped in the draws.
-    reference_complex : tuple of int or None
-        The maximal complex of the average substrate, or ``()`` if it has none.
-        ``None`` if ``screen_margin`` was not given, or the state cannot be reached
-        there.
-    reference_margins : dict of str to float or None
-        The margins of that complex, as in ``mean_margins``, and an entry
-        ``"complex"``: by how much its φₛ exceeds that of the next best system, or
-        its own φₛ if there is no other. The search is skipped if this is larger than
-        ``screen_margin``. ``None`` in the same cases as ``reference_complex``.
     unit_labels : tuple of str or None
         The labels of all units of the substrate.
     config : ConfigSnapshot or None
@@ -899,18 +886,14 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """
 
     samples: NDArray[np.float64]
-    complex_samples: tuple[tuple[int, ...], ...]
+    complex_samples: tuple[tuple[int, ...], ...] | None
+    complex_phi_samples: NDArray[np.float64] | None
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
     seed: int
     regime: str
     coverage: CoverageReport
     provenance: Provenance  # pyright: ignore[reportIncompatibleVariableOverride]
-    screen_margin: float | None = None
-    screened: bool = False
-    reference_margins: dict[str, float | None] | None = None
-    complex_phi_samples: NDArray[np.float64] | None = None
-    reference_complex: tuple[int, ...] | None = None
     mean_margins: dict[str, float | None] | None = None
     unit_labels: tuple[str, ...] | None = None
     config: ConfigSnapshot | None = None
@@ -926,20 +909,14 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         if not isinstance(other, PhiPosterior):
             return NotImplemented
         return (
-            np.array_equal(self.samples, other.samples, equal_nan=True)
+            same_value(self.samples, other.samples)
             and self.complex_samples == other.complex_samples
+            and same_value(self.complex_phi_samples, other.complex_phi_samples)
             and self.state == other.state
             and self.subset == other.subset
             and self.seed == other.seed
             and self.regime == other.regime
             and self.coverage == other.coverage
-            and self.screen_margin == other.screen_margin
-            and self.screened == other.screened
-            and self.reference_margins == other.reference_margins
-            and _optional_array_equal(
-                self.complex_phi_samples, other.complex_phi_samples
-            )
-            and self.reference_complex == other.reference_complex
             and self.mean_margins == other.mean_margins
             and self.unit_labels == other.unit_labels
             and self._formalism_and_numerics() == other._formalism_and_numerics()
@@ -963,20 +940,16 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         n = len(self.samples)
         estimator = self.provenance.estimator or {}
         uncovered = self.coverage.uncovered_states
-        complexes = (
-            list(self.complex_samples) if len(self.complex_samples) == n else [None] * n
-        )
-        complex_phi = (
-            np.full(n, np.nan)
-            if self.complex_phi_samples is None
-            else self.complex_phi_samples
-        )
         return pd.DataFrame(
             {
                 "draw": range(n),
                 "phi": self.samples,
-                "complex": complexes,
-                "complex_phi": complex_phi,
+                "complex": self.complex_samples or [None] * n,
+                "complex_phi": (
+                    math.nan
+                    if self.complex_phi_samples is None
+                    else self.complex_phi_samples
+                ),
                 "state": [self.state] * n,
                 "subset": [self.subset] * n,
                 "seed": self.seed,
@@ -986,7 +959,6 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
                 "assumes_causal_dynamics": self.regime == "observational",
                 "uncovered_states": [uncovered] * n,
                 "prior_only_rows": len(uncovered),
-                "screened": self.screened,
                 "formalism": self.config.formalism.iit.version if self.config else None,
                 "precision": self.config.numerics.precision if self.config else None,
             }
@@ -1000,13 +972,13 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         - ``draw``: the number of the draw.
         - ``phi``: φₛ of the system, or ``NaN`` if the state cannot be reached.
         - ``complex`` and ``complex_phi``: the units of the maximal complex and its φₛ.
-          Empty if ``screened``.
+          Missing with ``find_complexes=False``.
 
         The others repeat how the values were obtained, so that tables from several
         analyses can be combined: ``state``, ``subset``, ``seed``, ``regime``,
         ``prior``, ``model``, ``assumes_causal_dynamics`` (whether the regime is
         ``"observational"``), ``uncovered_states`` and their number
-        ``prior_only_rows``, ``screened``, ``formalism`` and ``precision``.
+        ``prior_only_rows``, ``formalism`` and ``precision``.
 
         Returns
         -------
@@ -1040,7 +1012,6 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
             rows.append(
                 Row(f"Median where {phi} > 0", f"{median} (90%: {low} to {high})")
             )
-        rows.append(Row("Screened", self.screened))
         margin = self._smallest_mean_margin()
         if margin is not None:
             note = ""
@@ -1172,10 +1143,10 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
         The keys are tuples of unit indices. ``()`` stands for the draws without a
         complex. A complex counts however small its φₛ is, so
-        :meth:`complex_identity_above` is often more informative. ``None`` if the search
-        was skipped (``screened``).
+        :meth:`complex_identity_above` is often more informative. ``None`` with
+        ``find_complexes=False``.
         """
-        if self.screened or len(self.complex_samples) != len(self.samples):
+        if self.complex_samples is None:
             return None
         total = len(self.complex_samples)
         return {
@@ -1197,26 +1168,19 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         -------
         dict of tuple of int to float, or None
             The fraction of draws for each set of unit indices. ``()`` stands for the
-            draws in which no complex exceeds the threshold. ``None`` if the search was
-            skipped (``screened``).
+            draws in which no complex exceeds the threshold. ``None`` with
+            ``find_complexes=False``.
 
         Raises
         ------
         TypeError
             If ``threshold`` is not a number.
         ValueError
-            If ``threshold`` is negative or ``NaN``, or φₛ of the complexes was not
-            recorded.
+            If ``threshold`` is negative or ``NaN``.
         """
         threshold = _as_threshold("threshold", threshold)
-        if self.complex_identity is None:
+        if self.complex_samples is None or self.complex_phi_samples is None:
             return None
-        if self.complex_phi_samples is None:
-            raise ValueError(
-                "this result does not record the φₛ of each draw's maximal "
-                "complex (complex_phi_samples is None), so no threshold can "
-                "be applied to it"
-            )
         total = len(self.complex_samples)
         counts = Counter(
             units if value > threshold else ()
@@ -1293,70 +1257,38 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         )
 
 
-def _optional_array_equal(a: NDArray | None, b: NDArray | None) -> bool:
-    if a is None or b is None:
-        return a is None and b is None
-    return np.array_equal(a, b, equal_nan=True)
-
-
 def _eval_posterior_draw(
     sample: Substrate,
     *,
     state: tuple[int, ...],
-    units: tuple[int, ...] | None,
-    screened: bool,
-    on_unreachable: str,
+    units: tuple[int, ...],
+    find_complexes: bool,
+    skip: bool,
 ) -> tuple[float, tuple[int, ...] | None, float | None]:
-    """Evaluate one posterior draw: its φₛ and (unless screened) maximal complex.
-
-    When ``screened`` is ``False``, the maximal-complex search already computes
-    the SIA for the winner and every overlapping irreducible candidate
-    (including the whole substrate whenever any subcomplex wins). Reusing that
-    value avoids evaluating the largest candidate's SIA twice per draw.
-    """
-    target_units = tuple(range(len(sample))) if units is None else units
-    if screened:
-        try:
-            sia = System(sample, state, subset=target_units).sia()
-            return float(sia.phi), None, None
-        except exceptions.StateUnreachableError:
-            if on_unreachable == "raise":
-                raise
-            return math.nan, None, None
-
-    target_system: System | None = None
+    """Return φₛ of the system in one draw, and the maximal complex with its φₛ."""
     try:
-        target_system = System(sample, state, subset=target_units)
+        system = System(sample, state, subset=units)
     except exceptions.StateUnreachableError:
-        if on_unreachable == "raise":
+        if not skip:
             raise
+        system = None
+    if not find_complexes:
+        return math.nan if system is None else float(system.sia().phi), None, None
 
     try:
-        complex_ = maximal_complex(sample, state)
-    except exceptions.StateUnreachableError:
-        # No candidate system is reachable in this draw.
-        if on_unreachable == "raise":
-            raise
-        if target_system is None:
-            return math.nan, (), 0.0
-        return float(target_system.sia().phi), (), 0.0
-
-    complex_units = tuple(int(i) for i in complex_.unit_indices)
-    complex_phi = float(complex_.phi) if complex_ else 0.0
-    if target_system is None:
+        found = maximal_complex(sample, state)
+    except exceptions.StateUnreachableError:  # The state is unreachable for all systems.
+        return math.nan, (), 0.0
+    complex_units = tuple(map(int, found.unit_indices))
+    complex_phi = float(found.phi) if found else 0.0
+    if system is None:
         return math.nan, complex_units, complex_phi
-
-    phi: float | None = None
-    if complex_ and complex_units == target_units:
-        phi = complex_phi
-    elif complex_:
-        for candidate in complex_.excluded:
-            if candidate.unit_indices == target_units and candidate.phi is not None:
-                phi = float(candidate.phi)
-                break
+    # The search has usually analyzed the system already.
+    phis = {candidate.unit_indices: candidate.phi for candidate in found.excluded}
+    phi = complex_phi if units == complex_units else phis.get(units)
     if phi is None:
-        phi = float(target_system.sia().phi)
-    return phi, complex_units, complex_phi
+        phi = system.sia().phi
+    return float(phi), complex_units, complex_phi
 
 
 def phi_posterior(
@@ -1367,7 +1299,7 @@ def phi_posterior(
     seed: int,
     subset: Sequence[int] | None = None,
     formalism: str | None = None,
-    screen_margin: float | None = None,
+    find_complexes: bool = True,
     on_unreachable: str = "skip",
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -1376,7 +1308,8 @@ def phi_posterior(
 
     Each draw is a substrate that is compatible with the data, drawn according to its
     probability. The system is analyzed in every draw, so the spread of φₛ shows how
-    well the data determine it. The maximal complex of each draw is found as well.
+    well the data determine it. By default, the maximal complex of each draw is found as
+    well.
 
     Parameters
     ----------
@@ -1396,13 +1329,9 @@ def phi_posterior(
     formalism : str, optional
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
-    screen_margin : float, optional
-        Skip the search for the maximal complex, which usually takes most of the
-        time, if there is little doubt about the result. The search is then done
-        once, in the average substrate. If φₛ of the complex found exceeds that of
-        every other system by more than ``screen_margin``, the draws are not
-        searched. φₛ of the system is computed in every draw in any case. By default,
-        every draw is searched.
+    find_complexes : bool, optional
+        Whether to search each draw for its maximal complex, which usually takes most of
+        the time. ``False`` gives only φₛ of the system. The values are the same.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a draw in which the state cannot be reached: record ``NaN``
         and continue (the default), or raise an error.
@@ -1422,8 +1351,8 @@ def phi_posterior(
     Raises
     ------
     TypeError
-        If ``posterior`` is not an estimate, ``n_samples`` or ``seed`` is not an
-        integer, or ``screen_margin`` is not a number.
+        If ``posterior`` is not an estimate, or ``n_samples`` or ``seed`` is not an
+        integer.
     ValueError
         If an argument is unknown or out of range, or ``state`` or ``subset`` does
         not fit the substrate.
@@ -1443,11 +1372,6 @@ def phi_posterior(
     With few observations, the values are also biased, because the prior pulls every
     probability towards the middle (1/2 for binary units). φₛ can then be too low or
     too high, depending on the substrate and the version of IIT.
-
-    **Screening.** The average substrate does not show how much the maximal complex
-    varies between draws. Use ``screen_margin`` only when there are enough data, or
-    after a short run without it. ``complex_identity`` is then ``None``, and
-    ``reference_complex`` contains the complex that was found.
 
     **Small priors.** With a prior of 0.1 or less, some of the drawn probabilities are
     exactly 0 or 1 at the precision of the computer. If a unit always did the same
@@ -1482,154 +1406,46 @@ def phi_posterior(
     n_samples = _as_integer("n_samples", n_samples, 1)
     seed = _as_integer("seed", seed, 0)
     state = validate._coerce_state(state, [range(k) for k in posterior.alphabet])
-    if screen_margin is not None:
-        screen_margin = _as_threshold("screen_margin", screen_margin)
-    on_unreachable_mode = check_on_unreachable(on_unreachable)
-    assert on_unreachable_mode is not None
-    parallel_flag = check_parallel_flag(parallel)
-    progress_flag = check_progress_flag(progress)
-    with presets.use(formalism):
-        return _phi_posterior(
-            posterior,
-            state,
-            n_samples,
-            seed,
-            subset,
-            screen_margin,
-            on_unreachable_mode,
-            parallel_flag,
-            progress_flag,
-        )
+    skip = check_on_unreachable(on_unreachable) != "raise"
+    parallel = check_parallel_flag(parallel)
+    progress = check_progress_flag(progress)
 
-
-def _phi_posterior(
-    posterior: SubstratePosterior,
-    state: tuple[int, ...],
-    n_samples: int,
-    seed: int,
-    subset: Sequence[int] | None,
-    screen_margin: float | None,
-    on_unreachable: str,
-    parallel: bool | None,
-    progress: bool | None,
-) -> PhiPosterior:
-    """Propagate a substrate posterior under the active configuration."""
     start = time.perf_counter()
-    caller_config = config.snapshot()
-
-    mean = posterior.mean_substrate()
-    units: tuple[int, ...] | None = None
+    average = posterior.mean_substrate()
+    units = tuple(range(len(average)))
     if subset is not None:
-        units = tuple(int(i) for i in mean.unit_labels.coerce_to_indices(subset))
-    target_units = tuple(range(len(mean))) if units is None else units
-
-    # The candidate system at the posterior mean: its selection margins show
-    # whether the draws surround a tie, where φₛ can be discontinuous. When
-    # screening is enabled, reuse the reference maximal complex's SIA and
-    # excluded candidates instead of re-evaluating the powerset a second time.
-    mean_margins: dict[str, float | None] | None = None
-    screened = False
-    reference_margins = None
-    reference_complex: tuple[int, ...] | None = None
-    with config.override(parallel=False, progress_bars=False):
-        if screen_margin is not None:
+        units = tuple(map(int, average.unit_labels.coerce_to_indices(subset)))
+    with presets.use(formalism):
+        settings = config.snapshot()
+        # Whether the draws surround a tie, where φₛ can jump.
+        with config.override(parallel=False, progress_bars=False):
             try:
-                reference = maximal_complex(mean, state)
-            except exceptions.StateUnreachableError:
-                reference = None
-            if reference is not None:
-                reference_complex = tuple(int(i) for i in reference.unit_indices)
-                reference_margins = _selection_margins(reference.sia)
-                # The identity the screen relies on is *which candidate system* is
-                # the maximal complex, so the gate must also cover that selection:
-                # the φ_s gap between the top two irreducible candidates (overlapping
-                # candidates included — any of them coming within the threshold of
-                # the winner contests the identity). A lone candidate competes with
-                # there being no complex, so its margin is its own φ_s.
-                if reference:
-                    candidate_phis = [float(reference.phi)] + [
-                        float(c.phi) for c in reference.excluded if c.phi is not None
-                    ]
-                    complement = tuple(
-                        i
-                        for i in mean.causally_significant_units
-                        if i not in reference_complex
-                    )
-                    if complement:
-                        disjoint = list(
-                            reachable_systems(mean, state, subset=complement)
-                        )
-                        if disjoint:
-                            candidate_phis.extend(
-                                float(sia.phi)
-                                for sia in irreducible_sias(
-                                    mean, state, candidates=disjoint
-                                )
-                            )
-                    candidate_phis.sort(reverse=True)
-                else:
-                    # numerics: exact — reported margin (caller-owned raw threshold).
-                    candidate_phis = sorted(
-                        (float(sia.phi) for sia in irreducible_sias(mean, state)),
-                        reverse=True,
-                    )
-                runner_up = candidate_phis[1] if len(candidate_phis) > 1 else 0.0
-                reference_margins["complex"] = (
-                    max(0.0, candidate_phis[0] - runner_up) if candidate_phis else None
-                )
-                # Only the complex-identity margin gates the screen: the object
-                # relied on is the winning unit set, and internal ties within the
-                # winner (a tied MIP or specified state) do not contest which
-                # units win. The winner's own margins are recorded for audit.
-                # The margin must exceed the threshold beyond the numerical
-                # tolerance: two candidates with equal φ_s can differ by rounding,
-                # and that difference must not clear a threshold of zero.
-                complex_margin = reference_margins["complex"]
-                screened = (
-                    bool(reference)
-                    and complex_margin is not None
-                    and numerics.lt(screen_margin, complex_margin)
-                )
-                if reference and reference_complex == target_units:
-                    mean_margins = _selection_margins(reference.sia)
-
-        if mean_margins is None:
-            try:
-                mean_margins = _selection_margins(
-                    System(mean, state, subset=target_units).sia()
-                )
+                sia = System(average, state, subset=units).sia()
+                mean_margins = _selection_margins(sia)
             except exceptions.StateUnreachableError:
                 mean_margins = None
-
-    rng = np.random.default_rng(seed)
-    # Sample from the exact seeded RNG stream in parent order so parallel and
-    # sequential runs evaluate the identical sequence of substrates; sequential
-    # execution streams draws lazily in O(1) substrate memory.
-    drawn = (posterior.sample(rng=rng) for _ in range(n_samples))
-    worker = partial(
-        _eval_posterior_draw,
-        state=state,
-        units=units,
-        screened=screened,
-        on_unreachable=on_unreachable,
-    )
-    outcomes = run_batch(
-        worker,
-        drawn,
-        total=n_samples,
-        parallel=parallel,
-        progress=progress,
-        desc="Sampling φₛ posterior",
-    )
-
-    phis = [phi for phi, _, _ in outcomes]
-    complexes = [] if screened else [c for _, c, _ in outcomes if c is not None]
-    complex_phis = [] if screened else [cp for _, _, cp in outcomes if cp is not None]
+        rng = np.random.default_rng(seed)
+        outcomes = run_batch(
+            partial(
+                _eval_posterior_draw,
+                state=state,
+                units=units,
+                find_complexes=find_complexes,
+                skip=skip,
+            ),
+            (posterior.sample(rng=rng) for _ in range(n_samples)),
+            total=n_samples,
+            parallel=parallel,
+            progress=progress,
+            desc="Sampling φₛ posterior",
+        )
+    phis, complexes, complex_phis = zip(*outcomes, strict=True)
     return PhiPosterior(
         samples=np.array(phis, dtype=np.float64),
-        complex_samples=tuple(complexes),
+        complex_samples=complexes if find_complexes else None,
+        complex_phi_samples=np.array(complex_phis) if find_complexes else None,
         state=state,
-        subset=units,
+        subset=None if subset is None else units,
         seed=seed,
         regime=posterior.regime,
         coverage=posterior.coverage,
@@ -1641,16 +1457,9 @@ def _phi_posterior(
                 "prior": posterior.prior,
             },
         ),
-        screen_margin=screen_margin,
-        screened=screened,
-        reference_margins=reference_margins,
-        complex_phi_samples=(
-            None if screened else np.array(complex_phis, dtype=np.float64)
-        ),
-        reference_complex=reference_complex,
         mean_margins=mean_margins,
-        unit_labels=tuple(mean.unit_labels),
-        config=caller_config,
+        unit_labels=tuple(average.unit_labels),
+        config=settings,
     )
 
 

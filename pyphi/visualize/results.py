@@ -371,10 +371,10 @@ def plot_phi_posterior(
     threshold : float, optional
         A value of φₛ to mark with a dashed line. The legend says in how many of the
         substrates φₛ exceeds it. In the second panel, only complexes whose φₛ exceeds
-        it are then counted, if their φₛ was recorded.
+        it are then counted.
     show_complexes : bool, optional
-        Whether to add the second panel. Default True. It is left out if the search for
-        the maximal complex was skipped (``posterior.screened``).
+        Whether to add the second panel. Default True. It is left out if the maximal
+        complexes were not searched for (``find_complexes=False``).
     bins : int, optional
         The largest number of bars in the histogram. Default 30.
     theme : Theme, optional
@@ -462,7 +462,7 @@ def plot_phi_posterior(
     if has_complexes:
         y_title = "maximal complex"
         complexes = posterior.complex_identity
-        if threshold is not None and posterior.complex_phi_samples is not None:
+        if threshold is not None:
             y_title += f" with {phi} > {threshold:.3g}"
             complexes = posterior.complex_identity_above(threshold)
         labels = posterior.unit_labels

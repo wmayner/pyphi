@@ -136,16 +136,16 @@ class EstimationAndPosteriors:
     def time_edge_probability_binary_500(self) -> None:
         self.posterior.edge_probability(n_samples=500, seed=3, threshold=0.2)
 
-    def time_phi_posterior_unscreened(self) -> None:
+    def time_phi_posterior(self) -> None:
         pyphi.phi_posterior(self.posterior, _FIG1A_STATE, n_samples=8, seed=5)
 
-    def time_phi_posterior_screened(self) -> None:
+    def time_phi_posterior_without_complexes(self) -> None:
         pyphi.phi_posterior(
             self.posterior,
             _FIG1A_STATE,
             n_samples=8,
             seed=5,
-            screen_margin=1e-3,
+            find_complexes=False,
         )
 
 

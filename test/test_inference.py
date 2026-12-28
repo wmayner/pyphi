@@ -23,6 +23,7 @@ from pyphi.inference import estimate_substrate
 from pyphi.inference import phi_posterior
 from pyphi.warnings import PyPhiWarning
 from test.conftest import IIT_4_CONFIG
+from test.conftest import skip_if_no_emd_backend
 
 FORMALISMS = ["IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"]
 
@@ -534,85 +535,6 @@ def test_mean_substrate_matches_beta_means():
     assert list(mean.unit_labels) == list(posterior.unit_labels)
 
 
-def test_screen_off_by_default(grid3_posterior):
-    pp = phi_posterior(grid3_posterior, (0, 0, 0), n_samples=3, seed=1)
-    assert pp.screen_margin is None
-    assert pp.screened is False
-    assert pp.reference_margins is None
-
-
-def test_screen_refuses_on_tied_grid3():
-    # grid3's true TPM has an exactly tied partition selection, so the
-    # screen must refuse for any positive threshold — and record why.
-    substrate = examples.grid3_substrate()
-    posterior = _exact_mean_posterior(substrate)
-    screened = phi_posterior(
-        posterior, (0, 0, 0), n_samples=5, seed=7, screen_margin=1e-6
-    )
-    unscreened = phi_posterior(posterior, (0, 0, 0), n_samples=5, seed=7)
-    assert screened.screened is False
-    assert screened.reference_margins is not None
-    assert screened.reference_margins["complex"] == pytest.approx(0.0, abs=1e-9)
-    np.testing.assert_array_equal(screened.samples, unscreened.samples)
-    assert screened.complex_samples == unscreened.complex_samples
-
-
-def test_screen_engages_and_matches_unscreened(monkeypatch):
-    # basic_substrate's selections are clearly untied; under a tight
-    # posterior the screen engages and reproduces the unscreened run.
-    substrate = examples.basic_substrate()
-    posterior = _exact_mean_posterior(substrate, tightness=500.0)
-    calls = {"n": 0}
-    from pyphi import inference
-
-    true_maximal_complex = inference.maximal_complex
-
-    def counting(*args, **kwargs):
-        calls["n"] += 1
-        return true_maximal_complex(*args, **kwargs)
-
-    monkeypatch.setattr(inference, "maximal_complex", counting)
-
-    screened = phi_posterior(
-        posterior, (1, 0, 0), n_samples=8, seed=11, screen_margin=1e-3
-    )
-    screened_calls = calls["n"]
-    calls["n"] = 0
-    unscreened = phi_posterior(posterior, (1, 0, 0), n_samples=8, seed=11)
-    unscreened_calls = calls["n"]
-
-    assert screened.screened is True
-    assert screened.screen_margin == 1e-3
-    assert screened_calls == 1  # the reference only
-    assert unscreened_calls == 8  # one per draw
-    np.testing.assert_array_equal(screened.samples, unscreened.samples)
-    assert screened.p_positive == pytest.approx(unscreened.p_positive)
-    np.testing.assert_allclose(
-        screened.quantiles([0.025, 0.5, 0.975]),
-        unscreened.quantiles([0.025, 0.5, 0.975]),
-    )
-    # The screened run determined no draw's complex. It reports the
-    # reference identity, which the unscreened run finds in every draw of
-    # this tight posterior.
-    assert screened.complex_identity is None
-    assert screened.complex_samples == ()
-    assert unscreened.complex_identity == {screened.reference_complex: 1.0}
-    assert unscreened.reference_complex is None
-
-
-def test_screened_posterior_round_trips():
-    from pyphi import serialize
-
-    substrate = examples.basic_substrate()
-    posterior = _exact_mean_posterior(substrate, tightness=500.0)
-    pp = phi_posterior(posterior, (1, 0, 0), n_samples=3, seed=5, screen_margin=1e-3)
-    restored = serialize.loads(serialize.dumps(pp))
-    assert restored.screen_margin == pp.screen_margin
-    assert restored.screened == pp.screened
-    assert restored.reference_margins == pp.reference_margins
-    np.testing.assert_array_equal(restored.samples, pp.samples)
-
-
 def test_edge_probability_directed_asymmetric_edge():
     """A single directed edge is reported in its true direction only: unit 1
     copies unit 0, unit 0 is an unbiased coin. A transposed probability
@@ -693,6 +615,7 @@ def _bare_phi_posterior(samples, **fields):
     samples = np.asarray(samples, dtype=float)
     defaults = {
         "complex_samples": ((),) * len(samples),
+        "complex_phi_samples": np.zeros(len(samples)),
         "state": (0, 0),
         "subset": None,
         "seed": 0,
@@ -789,25 +712,6 @@ def test_phi_posterior_parallel_matches_sequential(
             grid3_posterior, (0, 0, 0), n_samples=8, seed=7, parallel=True
         )
         assert par == seq
-
-        # Screened mode matches bit-for-bit too.
-        seq_scr = phi_posterior(
-            grid3_posterior,
-            (0, 0, 0),
-            n_samples=8,
-            seed=7,
-            screen_margin=0.0,
-            parallel=False,
-        )
-        par_scr = phi_posterior(
-            grid3_posterior,
-            (0, 0, 0),
-            n_samples=8,
-            seed=7,
-            screen_margin=0.0,
-            parallel=True,
-        )
-        assert par_scr == seq_scr
 
         # Unreachable draws under on_unreachable="skip" match bit-for-bit in parallel.
         seq_unr = phi_posterior(
@@ -908,12 +812,6 @@ def test_complex_identity_above_moves_weak_complexes_to_no_complex():
     assert pp.complex_identity_above(1.0) == {(): 1.0}
 
 
-def test_complex_identity_above_needs_the_per_draw_values():
-    pp = _bare_phi_posterior([0.0, 0.5], complex_samples=((), (0,)))
-    with pytest.raises(ValueError, match="complex_phi_samples"):
-        pp.complex_identity_above(0.1)
-
-
 def test_complex_phi_samples_are_those_of_each_draws_complex(flipped_copy_posterior):
     with pyphi.config.override(**presets.iit4_2026):
         pp = phi_posterior(flipped_copy_posterior, (1, 0), n_samples=6, seed=11)
@@ -946,105 +844,44 @@ def test_summaries_use_the_precision_of_the_computation():
         assert unrecorded.effectively_tied is True
 
 
-# ---- the complex-identity screen ----
+# ---- the search for complexes ----
 
 
-def test_screened_result_reports_one_reference_not_a_distribution(
-    flipped_copy_posterior,
+def test_phi_is_the_same_without_the_search_for_complexes(
+    small_prior_posterior, monkeypatch
 ):
-    """The draws of this posterior vary and disagree about the complex."""
-    arguments = {"n_samples": 16, "seed": 11, "formalism": "IIT_4_0_2026"}
-    screened = phi_posterior(
-        flipped_copy_posterior, (1, 0), screen_margin=1e-3, **arguments
+    arguments = {"n_samples": 12, "seed": 0, "formalism": "IIT_4_0_2026"}
+    arguments |= {"posterior": small_prior_posterior, "state": (0, 1, 0)}
+    searched = phi_posterior(**arguments)
+    monkeypatch.setattr("pyphi.inference.maximal_complex", None)
+    alone = phi_posterior(**arguments, find_complexes=False)
+    # NaN in both where the state is unreachable.
+    assert 0 < searched.p_unreachable < 1
+    np.testing.assert_array_equal(alone.samples, searched.samples)
+    assert alone.mean_margins == searched.mean_margins
+    assert alone.complex_samples is None and alone.complex_phi_samples is None
+    assert alone.complex_identity is None and alone.complex_identity_above(0) is None
+    assert alone.to_pandas()[["complex", "complex_phi"]].isna().all(axis=None)
+    assert alone != searched
+    assert pyphi.serialize.loads(pyphi.serialize.dumps(alone)) == alone
+
+
+@skip_if_no_emd_backend
+def test_the_complex_is_found_where_the_system_cannot_be_in_its_state(
+    small_prior_posterior,
+):
+    """Under IIT 3.0, whether a state is possible depends on the system."""
+    pp = phi_posterior(
+        small_prior_posterior,
+        (0, 0, 1),
+        subset=(0, 1),
+        n_samples=2,
+        seed=0,
+        formalism="IIT_3_0",
     )
-    unscreened = phi_posterior(flipped_copy_posterior, (1, 0), **arguments)
-    assert screened.screened is True
-    assert screened.reference_margins["complex"] > 1e-3
-    # The φₛ draws are those of the unscreened run, and they vary.
-    np.testing.assert_array_equal(screened.samples, unscreened.samples)
-    assert len(set(screened.samples)) > 4
-    # The unscreened run finds several complexes across the draws...
-    assert len(unscreened.complex_identity) > 1
-    assert sum(unscreened.complex_identity.values()) == pytest.approx(1.0)
-    # ...which the screened run does not claim to know: it holds no per-draw
-    # identities and no identity distribution, only the reference.
-    assert screened.complex_samples == ()
-    assert screened.complex_phi_samples is None
-    assert screened.complex_identity is None
-    assert screened.complex_identity_above(0.01) is None
-    assert screened.reference_complex == (0,)
-    assert unscreened.complex_identity[screened.reference_complex] < 1.0
-    frame = screened.to_pandas()
-    assert frame["complex"].isna().all()
-    assert frame["complex_phi"].isna().all()
-    np.testing.assert_array_equal(frame["phi"], screened.samples)
-    assert screened != unscreened
-
-
-def test_reference_complex_is_recorded_when_the_screen_refuses():
-    posterior = _exact_mean_posterior(examples.grid3_substrate())
-    pp = phi_posterior(posterior, (0, 0, 0), n_samples=2, seed=7, screen_margin=1e-6)
-    assert pp.screened is False
-    assert pp.reference_complex is not None
-    # The per-draw search ran, so there is a distribution.
-    assert pp.complex_identity is not None
-    assert len(pp.complex_samples) == 2
-
-
-@pytest.mark.parametrize("formalism", ["IIT_4_0_2023", "IIT_4_0_2026"])
-def test_lone_candidate_is_screened_against_its_own_phi(formalism):
-    # Two units copying each other, one trial per state: at the posterior
-    # mean the pair is the only irreducible candidate, with φₛ = 0.658.
-    posterior = estimate_substrate(
-        _exhaustive(lambda s: (s[1], s[0]), 2, 1), regime="perturbational"
-    )
-    arguments = {"n_samples": 2, "seed": 0, "formalism": formalism}
-    above = phi_posterior(posterior, (1, 1), screen_margin=1.0, **arguments)
-    assert above.reference_margins["complex"] == pytest.approx(0.658083, abs=1e-6)
-    assert above.reference_complex == (0, 1)
-    assert above.screened is False
-    assert above.complex_identity is not None
-    below = phi_posterior(posterior, (1, 1), screen_margin=0.5, **arguments)
-    assert below.screened is True
-    # A margin that exceeds the threshold only by a rounding error doesn't clear it.
-    threshold = below.reference_margins["complex"] - 1e-15
-    close = phi_posterior(posterior, (1, 1), screen_margin=threshold, **arguments)
-    assert close.screened is False
-
-
-def test_screen_margin_must_be_nonnegative(grid3_posterior):
-    for margin in (-1.0, -1e-12, math.nan):
-        with pytest.raises(ValueError, match="screen_margin"):
-            phi_posterior(
-                grid3_posterior, (0, 0, 0), n_samples=2, seed=1, screen_margin=margin
-            )
-    # Zero is a threshold like any other, and the two tied candidates of grid3 don't
-    # clear it, even if rounding makes a difference between them.
-    posterior = _exact_mean_posterior(examples.grid3_substrate())
-    pp = phi_posterior(posterior, (0, 0, 0), n_samples=2, seed=7, screen_margin=0.0)
-    assert 0.0 <= pp.reference_margins["complex"] < 1e-15
-    assert pp.screened is False
-
-
-def test_screen_works_under_iit3():
-    # Two units copying each other; IIT 3.0 results carry no state margins.
-    posterior = estimate_substrate(
-        _exhaustive(lambda s: (s[1], s[0]), 2, 50), regime="perturbational"
-    )
-    arguments = {"n_samples": 3, "seed": 0}
-    unscreened = phi_posterior(posterior, (1, 1), formalism="IIT_3_0", **arguments)
-    screened = phi_posterior(
-        posterior, (1, 1), formalism="IIT_3_0", screen_margin=0.01, **arguments
-    )
-    assert screened.screened is True
-    assert screened.reference_complex == (0, 1)
-    assert screened.reference_margins["cause_state"] is None
-    assert screened.reference_margins["effect_state"] is None
-    assert screened.reference_margins["complex"] > 0.01
-    np.testing.assert_array_equal(screened.samples, unscreened.samples)
-    with pyphi.config.override(**presets.iit3):
-        ambient = phi_posterior(posterior, (1, 1), screen_margin=0.01, **arguments)
-    assert ambient == screened
+    assert np.isnan(pp.samples).all()
+    assert pp.complex_samples == ((0, 1, 2), (0, 1, 2))
+    np.testing.assert_allclose(pp.complex_phi_samples, 0.1875, atol=1e-3)
 
 
 # ---- selection margins at the posterior mean ----
