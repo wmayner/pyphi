@@ -12,7 +12,6 @@ import math
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
@@ -25,9 +24,6 @@ from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.parallel import map_reduce
-
-if TYPE_CHECKING:
-    pass
 
 # A dynamically-unreachable state has no defined cause/effect repertoire, so its
 # φ cannot be computed; these are the errors that signal unreachability.
