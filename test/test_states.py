@@ -188,9 +188,13 @@ def test_model_indices_are_scalars_and_serialize(fmt):
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
 def test_partition_distance_keeps_its_iit3_state_argument(direction):
+    units = (0, 2)
+    system = System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
+    with IIT_4_CONFIG:
+        specified = system.find_mip(direction, units, units).specified_state
+        specified = replace(specified, state=(1, 0), _ties=())
     with IIT_3_CONFIG:
         system = System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
-        units = (0, 2)
         part = system.find_mip(direction, units, units).partition
         direct = system.evaluate_partition(
             direction,
@@ -203,6 +207,16 @@ def test_partition_distance_keeps_its_iit3_state_argument(direction):
         expected = _density_at(direct.repertoire, direct.partitioned_repertoire, (1, 0))
         assert direct.phi == pytest.approx(float(expected), abs=1e-6)
         assert direct.specified_state is None
+        with_specification = system.evaluate_partition(
+            direction,
+            units,
+            units,
+            part,
+            state=specified,
+            mechanism_measure=_density_at,
+        )
+        assert with_specification.phi == direct.phi
+        assert with_specification.specified_state is specified
         ordered = system.evaluate_partition(
             direction,
             units,
