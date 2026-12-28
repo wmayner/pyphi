@@ -2,12 +2,14 @@
 
 import subprocess
 import sys
+from types import ModuleType
 
 import pandas as pd
 import pytest
 
 import pyphi
 from pyphi import macro
+from pyphi.parallel import _resources
 
 FIRST_COMPUTATIONS = """
 import threading
@@ -129,3 +131,12 @@ def test_a_table_can_be_loaded_after_the_first_thread_with_tables_has_ended(tmp_
     pytest.importorskip("pyarrow")
     pyphi.save(pd.DataFrame({"phi": [0.5]}), tmp_path / "table.json")
     run(TABLES_IN_TWO_THREADS, tmp_path)
+
+
+@pytest.mark.parametrize("package", ["pandas", "distributed"])
+def test_an_analysis_can_run_while_a_package_is_imported(package, monkeypatch):
+    """Until the import ends, the package is in ``sys.modules`` without its contents."""
+    monkeypatch.setitem(sys.modules, package, ModuleType(package))
+    _resources.memory_limit.cache_clear()
+    tpm = [[0.1, 0.2], [0.8, 0.3], [0.4, 0.9], [0.7, 0.6]]
+    pyphi.analyze(pyphi.Substrate(tpm), (1, 0))  # raises no error

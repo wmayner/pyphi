@@ -188,11 +188,12 @@ def _cgroup_memory_limit(
 
 def _dask_memory_limit() -> int | None:
     """Return the memory limit of the Dask worker in this process, or ``None``."""
-    distributed = sys.modules.get("distributed")
-    if distributed is None:
+    # While another thread imports the package, it is there without its functions.
+    get_worker = getattr(sys.modules.get("distributed"), "get_worker", None)
+    if get_worker is None:
         return None
     try:
-        return distributed.get_worker().memory_manager.memory_limit
+        return get_worker().memory_manager.memory_limit
     except ValueError:  # There is no worker here.
         return None
 
