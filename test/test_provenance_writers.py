@@ -166,10 +166,20 @@ def test_writers_accept_seed_none(tmp_path):
     assert path.exists()
 
 
+def _no_hard_links(*_args, **_kwargs):
+    raise PermissionError(1, "Operation not permitted")
+
+
+@pytest.mark.parametrize("hard_links", [True, False])
 @pytest.mark.parametrize("kind", ["json", "npz", "dataframe"])
-def test_simultaneous_publication_preserves_each_run(tmp_path, monkeypatch, kind):
+def test_simultaneous_publication_preserves_each_run(
+    tmp_path, monkeypatch, kind, hard_links
+):
     if kind == "dataframe":
         pytest.importorskip("pyarrow")
+    if not hard_links:
+        # As on FAT and some network drives.
+        monkeypatch.setattr("os.link", _no_hard_links)
     # Force the first lookup in each thread to see the same free name.
     choose = provenance.unique_path
     ready = threading.Barrier(2)
