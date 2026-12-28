@@ -188,7 +188,7 @@ def test_actual_zero_partition_ties_and_ordered_account_dispatch(backend):
         [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
     )
     t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(**presets.iit4_2026, shortcircuit_sia=False):
         seq = actual.sia(t, parallel=False, progress=False)
         expected = actual.account(t, mechanisms=[1, 0], parallel=False)
         with config.override(**_forced(backend)):
