@@ -189,8 +189,12 @@ The system is then not a complex whichever of the states it specifies, and IIT h
 that decides between them. In a deterministic network, for example, $\varphi_s$ is always
 zero by the current definition. PyPhi uses one of the states, by a rule that gives the same
 $\Phi$ however the units are numbered. But this $\Phi$ belongs to the state that was chosen,
-and could be different for another. The card of the result and `explain()` point this out
+and could be different for another. The card of the structure and `explain()` point this out
 ({doc}`../howto/read-result`).
+
+If a system isn't strongly connected, $\varphi_s$ is zero whatever its state, and PyPhi
+looks for the states that it specifies only when it computes the structure. A tie is then
+recorded in `ces.sia.state_tie`, but not in the result of `compute="sia"`.
 
 ## Ties between systems that share units
 

@@ -20,6 +20,7 @@ formalism it also applies the intrinsic-information requirement of Mayner et al.
 
 from __future__ import annotations
 
+import copy
 import itertools
 import math
 from collections import defaultdict
@@ -145,6 +146,10 @@ _BOTH_DIRECTIONS = Direction.both()
 
 MAX_ENUMERATED_PARTITIONS = 10**12
 """To compare more partitions than this one after the other would take years."""
+
+MAX_RECORDED_STATE_PAIRS = 2**16
+"""If more pairs of a cause state and an effect state than this tie in a system that is
+found to be reducible without a search, they are not listed in ``state_tie``."""
 
 
 def _resolve_directions(directions: Iterable[Direction] | None) -> tuple[Direction, ...]:
@@ -281,15 +286,15 @@ def diagnostic_system_state(
         state in each direction. When states tie,
         :func:`~pyphi.automorphism.canonical_state_pair` chooses the cause, then
         the effect given that cause. The choice does not depend on the order of
-        the units, within the limits stated there.
+        the units, within the limits stated there. The states that tie with each are
+        in ``cause.ties`` and ``effect.ties``.
     """
-    chosen = _canonical_system_state(
+    return _canonical_system_state(
         system,
         system_intrinsic_specification(
             system, specification_measure=specification_measure
         ),
     )
-    return _build_untied_system_state(chosen.cause, chosen.effect)
 
 
 def _canonical_system_state(
@@ -313,6 +318,28 @@ def _canonical_system_state(
     return SystemStateSpecification(
         cause=causes[cause] if cause else None,
         effect=effects[effect] if effect else None,
+    )
+
+
+def _state_tie_at_zero(
+    system_state: SystemStateSpecification | None,
+) -> StateTieEvidence | None:
+    """Return the record of a tie between specified states if φₛ is 0 for all of them.
+
+    ``None`` if no states tie, or more than :data:`MAX_RECORDED_STATE_PAIRS` pairs do.
+    """
+    if system_state is None:
+        return None
+    cause, effect = system_state.cause, system_state.effect
+    causes = [tie.state for tie in _spec_candidates(cause)] or [None]
+    effects = [tie.state for tie in _spec_candidates(effect)] or [None]
+    if not 1 < len(causes) * len(effects) <= MAX_RECORDED_STATE_PAIRS:
+        return None
+    return StateTieEvidence(
+        alternatives=tuple(itertools.product(causes, effects)),
+        maximizers=(),
+        status="inapplicable",
+        selected=(cause.state if cause else None, effect.state if effect else None),
     )
 
 
@@ -1761,6 +1788,7 @@ def _search_sia(
             unit_labels=system.unit_labels,
             reasons=reasons,
             specified_state_certified=certain,
+            state_tie=_state_tie_at_zero(system_state),
         )
 
     reason = reason_for_zero_phi(system.cm, system.unit_indices)
@@ -2512,18 +2540,16 @@ def _ces(
         if resolved_scope is not None:
             ces_kwargs["scope"] = resolved_scope
         distinctions = _distinctions.compute_distinctions(system, **ces_kwargs)
-    # Resolve tied specified states against a SIA system_state. When the
-    # SIA is null (degenerate substrate, e.g., not strongly connected)
-    # we still want a usable bag of distinctions for diagnostics, so
-    # fall back to the system's intrinsic-information state.
-    if analysis.system_state is not None:
-        resolution_state = analysis.system_state
-    else:
-        # No partition search has chosen among the tied states. Use the same
-        # diagnostic choice as campaign collection without a SIA.
+    resolution_state = analysis.system_state
+    if resolution_state is None:
+        # The analysis found that φₛ is 0, for example because the system is not
+        # strongly connected, before it looked for the specified states. The structure
+        # needs one of each, and Φ can depend on the choice if several tie.
         resolution_state = diagnostic_system_state(
             system, specification_measure=specification_measure
         )
+        analysis = copy.copy(analysis)
+        _set(analysis, "state_tie", _state_tie_at_zero(resolution_state))
     resolved_distinctions = distinctions.resolve_congruence(resolution_state)
 
     # Compute relations if not provided
