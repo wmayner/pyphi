@@ -1,5 +1,7 @@
 """Value-based tests for pyphi.substrate_generator."""
 
+import itertools
+import math
 from functools import partial
 
 import numpy as np
@@ -397,6 +399,66 @@ def test_unit_function_aliases_and_domain_validation():
         )
     with pytest.raises(ValueError, match="denominator"):
         unit_functions.naka_rushton(0, W3, (0, 0, 0), exponent=2.0, threshold=0.0)
+
+
+@pytest.mark.parametrize("name", ["or", "nor", "and", "nand", "parity", "nparity"])
+def test_logical_functions_of_all_input_states(name):
+    """With weights of 0 and 1, the number of active inputs decides."""
+    weights = np.random.default_rng(0).integers(0, 2, (4, 4))
+    weights[:, 0] = 0  # a unit without inputs
+    weights[:, 1] = 1  # a unit with every input
+    tpm = np.asarray(build_tpm(name, weights))
+    for state in itertools.product((0, 1), repeat=4):
+        for unit in range(4):
+            inputs = weights[:, unit].sum()
+            active = weights[:, unit] @ state
+            expected = {
+                "or": active >= 1,
+                "nor": active == 0,
+                "and": active == inputs,
+                "nand": active < inputs,
+                "parity": active % 2 == 1,
+                "nparity": active % 2 == 0,
+            }[name]
+            assert tpm[(*state, unit)] == expected
+            assert UNIT_FUNCTIONS[name](unit, weights, state) == expected
+
+
+@pytest.mark.parametrize(
+    "name, options",
+    [
+        ("naka_rushton", {}),
+        ("naka_rushton", {"exponent": 1.5, "threshold": 0.4}),
+        ("gaussian", {}),
+        ("gaussian", {"mu": 0.7, "sigma": 1.3}),
+        ("ising", {}),
+        ("ising", {"temperature": 0.6, "field": 0.3}),
+    ],
+)
+def test_graded_functions_of_all_input_states(name, options):
+    formula = {
+        "naka_rushton": lambda x, exponent=2.0, threshold=1.0: (
+            x**exponent / (x**exponent + threshold)
+        ),
+        "gaussian": lambda x, mu=0.0, sigma=0.5: math.exp(
+            -(((x - mu) / sigma) ** 2) / 2
+        ),
+        "ising": lambda x, temperature=1.0, field=0.0: (
+            1 / (1 + math.exp((field - x) / temperature))
+        ),
+    }[name]
+    rng = np.random.default_rng(0)
+    weights = rng.random((4, 4)) * (rng.random((4, 4)) < 0.7)
+    tpm = np.asarray(build_tpm(name, weights, **options))
+    for state in itertools.product((0, 1), repeat=4):
+        # The last two functions take an inactive input as -1 instead of 0.
+        values = state if name == "naka_rushton" else [2 * s - 1 for s in state]
+        for unit in range(4):
+            expected = pytest.approx(
+                formula(weights[:, unit] @ values, **options), abs=1e-14
+            )
+            assert tpm[(*state, unit)] == expected
+            assert UNIT_FUNCTIONS[name](unit, weights, state, **options) == expected
 
 
 def test_mechanisms_and_weights_validation_and_vectorized_parity():

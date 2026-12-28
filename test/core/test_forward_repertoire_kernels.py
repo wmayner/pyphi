@@ -621,6 +621,45 @@ def test_binary_top_two_can_share_the_same_last_letter(next_weight):
     assert math.exp(mass) == pytest.approx(weights.sum())
 
 
+@pytest.mark.parametrize("values", ["few", "many"])
+def test_contract_log_posteriors_matches_enumeration_in_random_networks(values):
+    """The two largest probabilities, also where several variables share a neighbor.
+
+    With only a few different values, the largest probability is often tied.
+    """
+    rng = np.random.default_rng(0)
+    for _ in range(150):
+        variables = [("m", i) for i in range(int(rng.integers(3, 8)))]
+        sizes = {v: int(rng.integers(2, 4)) for v in variables}
+        factors = []
+        for _ in range(int(rng.integers(len(variables) - 1, 2 * len(variables)))):
+            picked = rng.choice(
+                len(variables), size=int(rng.integers(1, 3)), replace=False
+            )
+            scope = tuple(variables[i] for i in picked)
+            shape = [sizes[v] for v in scope]
+            table = (
+                rng.random(shape)
+                if values == "many"
+                else rng.choice([1, 0.5, 0.25], shape)
+            )
+            factors.append((table, scope))
+        ones = [(np.ones(sizes[v]), (v,)) for v in variables]
+        operands = [x for a, scope in factors + ones for x in (a, [i for _, i in scope])]
+        joint = np.einsum(*operands, range(len(variables)))
+        posterior = joint / joint.sum()
+        runner_up, largest = np.sort(posterior, axis=None)[-2:]
+
+        result = ra.contract_log_posteriors(factors, sizes)
+        assert result is not None
+        first, second, assignment, log_sum = result
+        assert math.exp(first) == pytest.approx(largest, rel=1e-12)
+        assert math.exp(second) == pytest.approx(runner_up, rel=1e-12)
+        assert math.exp(log_sum) == pytest.approx(joint.sum(), rel=1e-12)
+        state = tuple(assignment[v] for v in variables)
+        assert posterior[state] == pytest.approx(largest, rel=1e-12)
+
+
 def test_contract_log_posteriors_mixed_axes_and_free_variable():
     """Match all 24 assignments with reversed axes and a disconnected input."""
     x, y, z, free = (("m", i) for i in range(4))
