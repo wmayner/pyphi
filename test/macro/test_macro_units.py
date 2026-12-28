@@ -9,6 +9,7 @@ from pyphi.macro.units import _mixed_radix_index
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
+from pyphi.utils import all_states
 
 
 class TestMixedRadix:
@@ -95,6 +96,24 @@ class TestMacroUnitConstruction:
                 mapping=(0, 0, 0, 1),
                 background_apportionment=(1,),
             )
+
+    @pytest.mark.parametrize("kind", [np.int64, np.uint8])
+    def test_numpy_integers_and_booleans_become_python_integers(self, kind):
+        states = np.array(list(all_states(2)))
+        unit = MacroUnit(
+            constituents=kind([0, 1]),
+            update_grain=kind(1),
+            mapping=states.sum(axis=1) > 0,
+            background_apportionment=kind([2]),
+        )
+        assert unit == MacroUnit((0, 1), 1, (0, 1, 1, 1), (2,))
+        values = (*unit.constituents, *unit.mapping, *unit.background_apportionment)
+        assert {type(value) for value in (*values, unit.update_grain)} == {int}
+
+    @pytest.mark.parametrize("constituent", [True, 0.0, "A"])
+    def test_other_constituents_are_refused(self, constituent):
+        with pytest.raises(TypeError, match=r"constituent.*must be an integer"):
+            MacroUnit((constituent, 1), 1, (0, 1, 1, 1))
 
     def test_frozen(self):
         unit = MacroUnit(constituents=(0,), update_grain=1, mapping=(0, 1))
