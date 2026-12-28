@@ -31,7 +31,9 @@ anything shorter, several cores are simpler (`get_iit_reference("parallelization
      `camp.stage(HTCondorBackend(container_image="pyphi.sif", auto_memory_retry=True))` writes
      it. Copy the folder to the access point and run `condor_submit pyphi.sub` in it.
    - On Slurm: `camp.stage(SlurmBackend(partition="shared", time="04:00:00"))`, then
-     `sbatch pyphi.sbatch`. The compute nodes need access to the folder.
+     `sbatch pyphi.sbatch`, or the commands that `stage` prints if there are more than 1,000
+     tasks. The compute nodes need access to the folder. With `cpus_per_task=8`, each task uses
+     eight processes.
 3. **Check.** `campaign_status` counts the tasks that are done, failed and pending.
    `campaign_errors` shows why tasks failed, and `campaign_metrics` how long they took. In
    Python: `camp.status()`, `camp.errors()`, `camp.metrics()`.

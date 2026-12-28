@@ -46,8 +46,9 @@ The folder is only a cache. To keep a result that matters to you, {doc}`save it 
 ## Limit the memory
 
 When PyPhi uses half of the available memory, its caches stop growing, and new entries replace
-old ones. In a container or a cluster job, the available memory is the limit of the job. To
-leave more for others, lower the percentage, or give a number of bytes for each process:
+old ones. In a container, a cluster job or a Dask worker, the available memory is what the
+container, job or worker may use. To leave more for others, lower the percentage, or give a
+number of bytes for each process:
 
 ```{code-cell} python
 pyphi.config.memory_ceiling_percentage = 25
