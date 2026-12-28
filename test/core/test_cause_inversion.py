@@ -76,6 +76,27 @@ def test_reduced_matches_dense_kary(state, system):
         np.testing.assert_allclose(reduced.factor(i), dense[i], rtol=0, atol=1e-13)
 
 
+def test_background_units_with_a_common_output_are_weighed_together():
+    """What is known about one background unit also bears on another.
+
+    S1 has the input W1 and S2 has the input W2. Both drive B, so once B's state is
+    known, W1 and W2 are no longer independent, and the state of S2 changes the
+    probability of W1.
+    """
+    s1, s2 = np.array([0.1, 0.7]), np.array([0.2, 0.9])
+    b = np.array([[0.1, 0.8], [0.7, 0.3]])
+    on = [s1, s2, np.array(0.5), np.array(0.5), b]
+    tpm = FactoredTPM.from_factors(
+        [np.stack([1 - p, p], axis=-1) for p in on],
+        parents=[(2,), (3,), (), (), (2, 3)],
+    )
+    # Row: W1, column: W2. The states of W1 and W2 are noise.
+    weights = np.outer(s1, s2) * b
+    (off, on_1) = cause_marginal(tpm, (1, 1, 0, 0, 1), (0, 1)).factor(0).ravel()
+    assert on_1 == pytest.approx((s1 @ weights).sum() / weights.sum(), abs=1e-15)
+    assert off == pytest.approx(1 - on_1, abs=1e-15)
+
+
 def test_different_states_give_different_marginals():
     """Genuine-difference guard: the comparison tests above must not be
     vacuously passing on state-independent outputs."""

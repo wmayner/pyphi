@@ -319,6 +319,14 @@ def _shift_register_tpm():
     return convert.state_by_state2state_by_unit(sbs)
 
 
+def test_the_first_of_several_most_probable_states_is_taken():
+    three_states = np.array([[0.2, 0.4, 0.4]] * 2)
+    substrate = pyphi.Substrate.from_factors(
+        [[0.5, 0.5], three_states], parents=[(), (0,)]
+    )
+    assert most_probable_next_state(substrate, (1, 0)) == (0, 1)
+
+
 @pytest.mark.parametrize(
     "state",
     [(0, 1, 1), [0, 1, 1], np.array([0, 1, 1]), np.array([[0, 1, 1]])[0]],
