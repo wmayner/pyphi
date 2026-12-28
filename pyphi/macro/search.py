@@ -1365,10 +1365,9 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         return Complex(
             sia=NullSystemIrreducibilityAnalysis(),
             substrate=substrate,
-            is_maximal=True,
-            excluded=(),
-            macro_units=(),
             unit_indices=(),
+            is_maximal=True,
+            macro_units=(),
         )
 
     def __len__(self) -> int:

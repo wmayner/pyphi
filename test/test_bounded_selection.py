@@ -108,11 +108,14 @@ def test_untied_sias_have_no_reference_cycle() -> None:
     gc.collect()
     gc.disable()
     try:
-        s3 = IIT3SystemIrreducibilityAnalysis(phi=0.25)
-        assert s3.ties == [s3]
-        assert getattr(s3, "_ties", ()) == ()
+        s3 = IIT3SystemIrreducibilityAnalysis(
+            phi=0.25,
+            partition=NullCut((0,)),
+            unit_indices=(0,),
+            current_state=(1,),
+        )
         s3.set_ties([s3])
-        assert s3._ties == ()
+        assert s3.ties == (s3,)
         ref3 = weakref.ref(s3)
         del s3
         assert ref3() is None, "untied IIT 3.0 SIA leaked a reference cycle"

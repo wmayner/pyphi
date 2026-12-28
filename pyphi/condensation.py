@@ -442,18 +442,17 @@ def find_complexes(
             sia=winner.sia_provider(),
             substrate=substrate,
             is_maximal=winner is outcome.accepted[0],
-            excluded=[
+            unit_indices=tuple(sorted(winner.footprint)),
+            excluded=tuple(
                 ExcludedCandidate(
-                    sorted(c.footprint),
+                    tuple(sorted(c.footprint)),
                     c.phi,
                     macro_units=c.macro_units,
                     ii_ceiling=c.ceiling if c.phi is None else None,
-                    gated=c.phi is None,
                 )
                 for c in _excluded_by(winner, candidates)
-            ],
+            ),
             macro_units=winner.macro_units,
-            unit_indices=sorted(winner.footprint),
         )
         for winner in outcome.accepted
     )

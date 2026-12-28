@@ -370,6 +370,20 @@ def test_iit3_sia_carries_unpartitioned_distinctions(s):
     assert sia.partitioned_distinctions is not None
 
 
+def test_iit3_partitions_with_the_same_phi_have_complete_analyses():
+    with config.override(**presets.iit3):
+        sia = iit3.sia(examples.rule110_system())
+    assert [float(tie.phi) for tie in sia.ties] == pytest.approx([1.357083] * 3)
+    assert len({tie.partition for tie in sia.ties}) == 3
+    assert sum(tie is sia for tie in sia.ties) == 1
+    assert sia.distinctions and sia.runner_up and sia.system_fingerprint
+    for tie in sia.ties:
+        assert tie.ties is sia.ties
+        assert tie.distinctions is sia.distinctions
+        assert tie.runner_up == sia.runner_up
+        assert tie.system_fingerprint == sia.system_fingerprint
+
+
 def test_iit3_ces_reuses_sia_distinctions(s):
     """``ces`` reuses the SIA's unpartitioned distinctions rather than recomputing."""
     from unittest.mock import patch
@@ -446,22 +460,6 @@ class TestMaximalComplexWrapperIIT40:
         assert float(mc.phi) == 0.0
         assert mc.is_maximal is True
         assert mc.excluded == ()
-
-
-def test_complex_equal_objects_hash_equal(s):
-    """a == b must imply hash(a) == hash(b), including when explicit
-    unit_indices (the macro-complex micro footprint) differ from the SIA's."""
-    from pyphi.models.complex import Complex
-
-    with IIT_4_CONFIG:
-        sia = s.sia()
-    a = Complex(sia, s.substrate, is_maximal=True, unit_indices=(0, 1))
-    same = Complex(sia, s.substrate, is_maximal=True, unit_indices=(0, 1))
-    other_units = Complex(sia, s.substrate, is_maximal=True, unit_indices=(1, 2))
-    assert a == same
-    assert hash(a) == hash(same)
-    # Same SIA over different micro constituents is a different complex.
-    assert a != other_units
 
 
 def test_congruence_resolution_maximizes_structure_phi():

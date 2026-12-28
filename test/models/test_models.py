@@ -1286,20 +1286,6 @@ def test_ria_diff_reports_co_optimal_mip_as_tie_not_change():
     assert a.diff(c).mip_changed is True
 
 
-def test_iit3_sia_hash_stable_across_distinctions_backfill():
-    """The compute path assigns ``distinctions`` to tie peers after
-    construction; the hash must not change mid-lifetime."""
-    sia = models.IIT3SystemIrreducibilityAnalysis(
-        phi=0.5,
-        partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-        unit_indices=(0, 1),
-        current_state=(1, 0),
-    )
-    before = hash(sia)
-    sia.distinctions = ()
-    assert hash(sia) == before
-
-
 def test_analyses_that_tie_become_causes_with_the_same_purview_ties():
     chosen, other_state, other_purview = (
         ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=purview)

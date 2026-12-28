@@ -331,7 +331,7 @@ def complexes(
         return Complexes(
             found,
             ties=(
-                [ExcludedCandidate(sorted(c.footprint), c.phi) for c in tied]
+                [ExcludedCandidate(tuple(sorted(c.footprint)), c.phi) for c in tied]
                 for tied in ties
             ),
         )
@@ -374,4 +374,4 @@ def maximal_complex(
             from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 
             null_sia = NullSystemIrreducibilityAnalysis()
-        return Complex(sia=null_sia, substrate=substrate, is_maximal=True, excluded=())
+        return Complex(null_sia, substrate, unit_indices=(), is_maximal=True)

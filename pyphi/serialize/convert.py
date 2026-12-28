@@ -121,15 +121,13 @@ def _wire_tie_peers(
     decoder: Callable[[Any], Any],
     attach: str,
     *,
-    as_list: bool = False,
     include_owner: bool = True,
 ) -> None:
     """Restore a group of ties from a file that stored it as a list of peers."""
     peers = tuple(decoder(p) for p in peer_structs)
     members = (owner, *peers) if include_owner else peers
-    tied: Any = list(members) if as_list else members
     for item in (owner, *peers):
-        object.__setattr__(item, attach, tied)
+        object.__setattr__(item, attach, members)
 
 
 @dataclass(slots=True)
@@ -760,8 +758,8 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
     )
 
 
-def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
-    return isinstance(ties, kind) and len(ties) == 1 and ties[0] is owner
+def _singleton(ties: Any, owner: Any) -> bool:
+    return len(ties) == 1 and ties[0] is owner
 
 
 def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
@@ -1053,13 +1051,12 @@ def _register_excluded_candidate() -> None:
         gated=e.gated,
     )
     _DECODERS[schema.ExcludedCandidateSchema] = lambda s: ExcludedCandidate(
-        _compat.renamed(s, "unit_indices", "node_indices"),
+        tuple(_compat.renamed(s, "unit_indices", "node_indices")),
         _dec_optional(s.phi),
         macro_units=_decode_optional_units(
             _compat.renamed(s, "macro_units", "units", default=None)
         ),
         ii_ceiling=_dec_optional(s.ii_ceiling),
-        gated=s.gated,
     )
 
 
@@ -1100,14 +1097,14 @@ def _register_sia(
     cls: type, struct: type, encode_row: Callable, decode_row: Callable
 ) -> None:
     def encode(sia: Any) -> Any:
-        if _singleton(sia.ties, sia, list):
+        if _singleton(sia.ties, sia):
             return encode_row(sia)
         return _encode_tied_rows([sia], ("ties",), encode_row)[0]
 
     def decode(s: Any) -> Any:
         instance = _decode_tied_rows(s, ("_ties",), decode_row)[0]
         if s.tie_peers:
-            _wire_tie_peers(instance, s.tie_peers, from_schema, "_ties", as_list=True)
+            _wire_tie_peers(instance, s.tie_peers, from_schema, "_ties")
         return instance
 
     _ENCODERS[cls] = encode
@@ -1154,7 +1151,7 @@ def _decode_iit3_sia(struct: Any) -> Any:
         system_fingerprint=struct.system_fingerprint,
         search_domain=struct.search_domain,
         runner_up=_dec_runner_up(struct.runner_up),
-        reasons=_dec_reasons(struct.reasons),
+        reasons=_dec_reasons(struct.reasons) or [],
         config=snapshot,
         provenance=_dec_optional(struct.provenance),
     )
@@ -1972,16 +1969,22 @@ def _register_complex() -> None:
         macro_units=_encode_optional_units(c.macro_units),
         unit_indices=tuple(c.unit_indices),
     )
-    _DECODERS[schema.ComplexSchema] = lambda s: Complex(
-        sia=from_schema(s.sia),
-        substrate=from_schema(s.substrate),
-        is_maximal=s.is_maximal,
-        excluded=tuple(from_schema(e) for e in s.excluded),
-        macro_units=_decode_optional_units(
-            _compat.renamed(s, "macro_units", "units", default=None)
-        ),
-        unit_indices=_compat.renamed(s, "unit_indices", "node_indices", default=None),
-    )
+
+    def decode(s: Any) -> Complex:
+        sia = from_schema(s.sia)
+        units = _compat.renamed(s, "unit_indices", "node_indices", default=None)
+        return Complex(
+            sia=sia,
+            substrate=from_schema(s.substrate),
+            unit_indices=tuple((sia.unit_indices or ()) if units is None else units),
+            is_maximal=s.is_maximal,
+            excluded=tuple(from_schema(e) for e in s.excluded),
+            macro_units=_decode_optional_units(
+                _compat.renamed(s, "macro_units", "units", default=None)
+            ),
+        )
+
+    _DECODERS[schema.ComplexSchema] = decode
 
     _ENCODERS[Complexes] = lambda cs: schema.ComplexesSchema(
         complexes=tuple(to_schema(c) for c in cs),

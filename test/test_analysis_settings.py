@@ -467,7 +467,10 @@ def test_manual_distinctions_have_no_snapshot_and_bad_types_fail_early(system):
 def test_ties_and_complex_use_recorded_precision(system):
     sia = system.sia()
     complex_ = Complex(
-        sia, system.substrate, excluded=(ExcludedCandidate((0,), sia.phi / 2),)
+        sia,
+        system.substrate,
+        unit_indices=system.unit_indices,
+        excluded=(ExcludedCandidate((0,), sia.phi / 2),),
     )
     with config.override(precision=0):
         assert sia.tied_selections == ()

@@ -38,9 +38,7 @@ def _all_result_objects():
         "ces": ces,
         "account": actual.account(transition),
         "acsia": actual.sia(transition),
-        "complex": Complex(
-            sia=sia, substrate=system.substrate, is_maximal=True, excluded=()
-        ),
+        "complex": Complex(sia, system.substrate, unit_indices=system.unit_indices),
         "distinctions": ces.distinctions,
         "relations": ces.relations,
     }

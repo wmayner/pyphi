@@ -199,6 +199,7 @@ def complex_():
         return Complex(
             sia=NullSystemIrreducibilityAnalysis(unit_indices=(0, 1)),
             substrate=examples.basic_substrate(),
+            unit_indices=(0, 1),
             is_maximal=True,
         )
 
