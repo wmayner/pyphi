@@ -661,7 +661,8 @@ def test_acsia_is_card():
     _, acsia = _ac_account_and_sia()
     out = repr(acsia)
     assert out.startswith("╭")
-    assert "α" in out
+    assert "│ 𝒜 " in out
+    assert "│ α " not in out
     assert "Direction" in out
     assert "System" in out
 
@@ -675,7 +676,7 @@ def test_acsia_low_verbosity_compact():
     _, acsia = _ac_account_and_sia()
     with pyphi.config.override(repr_verbosity=0):
         out = repr(acsia)
-    assert out.startswith("AcSystemIrreducibilityAnalysis(")
+    assert out.startswith("AcSystemIrreducibilityAnalysis(𝒜=")
 
 
 # ---------------------------------------------------------------------------

@@ -204,7 +204,7 @@ def test_ac_explain():
     null_t = actual.Transition(substrate, (1, 0), (1, 0), (0,), (1,))
     null_expl = actual.sia(null_t, Direction.CAUSE).explain()
     assert null_expl.level == "system"
-    assert null_expl.subject.startswith("α")
+    assert null_expl.subject == "𝒜 = 0.0"
     assert any(f.kind == "null_result" for f in null_expl.findings)
 
     # An account explains its causal links.
