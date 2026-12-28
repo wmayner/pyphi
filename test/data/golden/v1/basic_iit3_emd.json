@@ -1,7 +1,7 @@
 {
   "fixture_name": "basic_iit3_emd",
   "schema_version": 1,
-  "generated_from_commit": "250f7951cee34bf8a0c382c18bfa2ad81016a05a",
+  "generated_from_commit": "ed2a502f3c083130ff9a27a7f69c5dda0dfed918",
   "description": "Basic 3-node substrate (Marshall et al. 2023 Fig. 1 reference). IIT 3.0 (Oizumi et al. 2014) + EMD + BI partitions.",
   "config_overrides": {
     "iit": {
@@ -13,13 +13,14 @@
       "mechanism_partition_scheme": "JOINT_BIPARTITION",
       "system_partition_scheme": "DIRECTED_BIPARTITION",
       "system_partition_include_total": false,
+      "mip_search": "EXACT",
       "distinction_phi_normalization": "NONE",
       "background_conditioning": "CONDITION_CURRENT_STATE",
       "relation_computation": "ANALYTICAL",
       "assume_partitions_cannot_create_new_concepts": false,
       "shortcircuit_sia": true,
       "shortcircuit_distinctions": true,
-      "single_micro_nodes_with_selfloops_have_phi": false,
+      "single_micro_units_with_selfloops_have_phi": false,
       "state_tie_resolution": "PHI",
       "mip_tie_resolution": [
         "PHI",
@@ -49,7 +50,7 @@
     0,
     0
   ],
-  "node_indices": null,
+  "unit_indices": null,
   "substrate_hash": {
     "tpm_shape": [
       2,
@@ -1814,7 +1815,7 @@
         [
           [],
           [
-            1
+            0
           ]
         ],
         [
@@ -1822,7 +1823,7 @@
             2
           ],
           [
-            0
+            1
           ]
         ]
       ],
@@ -2233,15 +2234,15 @@
           [
             0
           ],
-          [
-            2
-          ]
+          []
         ],
         [
           [
             1
           ],
-          []
+          [
+            2
+          ]
         ]
       ],
       "specified_states": [],
@@ -3229,18 +3230,19 @@
       "signed_normalized_phi": 0.5,
       "partition": [
         [
-          [],
           [
             1
+          ],
+          [
+            0
           ]
         ],
         [
           [
-            1,
             2
           ],
           [
-            0
+            1
           ]
         ]
       ],
@@ -3932,20 +3934,20 @@
       "signed_normalized_phi": 0.5,
       "partition": [
         [
-          [],
           [
-            2
-          ]
+            0
+          ],
+          []
         ],
         [
           [
-            0,
             1,
             2
           ],
           [
             0,
-            1
+            1,
+            2
           ]
         ]
       ],

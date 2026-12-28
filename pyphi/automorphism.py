@@ -53,15 +53,6 @@ if TYPE_CHECKING:
     from pyphi.substrate import Substrate
     from pyphi.system import System
 
-# Small substrates use the exact lexicographically smallest joint relabeling
-# so canonical coordinates and IIT 4.0 (2026) state tie-breakers remain
-# invariant across small networks. Larger substrates switch (by isomorphism-
-# invariant size/state-count bounds) to 1-WL color-ordered, shell-maximal,
-# essential-factor canonicalization, avoiding factorial search and 2**n dense
-# joint materialization.
-_EXACT_LEX_MAX_NODES = 6
-_EXACT_LEX_MAX_STATES = 4096
-
 # The most tied relabelings compared when choosing among tied states: every
 # order of seven interchangeable units.
 _MAX_TIE_RELABELINGS = 5040
@@ -73,17 +64,6 @@ type _StatePair = tuple[tuple[int, ...] | None, tuple[int, ...] | None]
 
 class _TooManyRelabelingsError(Exception):
     """More orders of the units are equivalent than the caller allows."""
-
-
-def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
-    """Return a joint TPM array with its units in a new order.
-
-    ``arr`` has shape ``(*alphabet_sizes, n_units, max(alphabet_sizes))``. Its first
-    ``n_units`` axes and the entries of its second-to-last axis are reordered. Unit
-    ``i`` of the result is unit ``perm[i]`` of ``arr``.
-    """
-    n = len(perm)
-    return arr.transpose((*perm, n, n + 1))[..., list(perm), :]
 
 
 def _distinct_probabilities(ftpm: Any, precision: int) -> np.ndarray:
@@ -159,65 +139,30 @@ def _unit_behavior_signature(reduced_table: np.ndarray, alphabet_size: int) -> b
     return digest.digest()
 
 
-def _refine_colors(
-    cm: np.ndarray,
-    initial_keys: list[tuple[Any, ...]],
-) -> tuple[list[int], list[tuple[Any, ...]]]:
+def _refine_colors(cm: np.ndarray, initial_keys: Sequence[Any]) -> list[int]:
     """Divide units into classes by the classes of the units they connect to.
 
     This is one-dimensional Weisfeiler-Leman color refinement for a directed graph,
-    starting from ``initial_keys``.
-
-    Returns
-    -------
-    colors : list of int
-        The class of each unit. Classes are numbered in the order of their keys, so
-        corresponding units of isomorphic substrates have the same number.
-    class_keys : list of tuple
-        The key of each class.
+    starting from ``initial_keys``. Returns the class of each unit. Classes are numbered
+    in the order of their keys, so corresponding units of isomorphic substrates have the
+    same number.
     """
-    n = len(initial_keys)
-    in_nbrs = [tuple(int(i) for i in np.flatnonzero(cm[:, u])) for u in range(n)]
-    out_nbrs = [tuple(int(j) for j in np.flatnonzero(cm[u, :])) for u in range(n)]
-
-    unique_init = sorted(set(initial_keys))
-    rank_init = {k: idx for idx, k in enumerate(unique_init)}
-    colors = [rank_init[k] for k in initial_keys]
-    class_keys: list[tuple[Any, ...]] = list(unique_init)
-
-    if len(unique_init) == n:
-        return colors, class_keys
-
-    for _ in range(n):
-        sigs = [
+    units = range(len(initial_keys))
+    inputs = [np.flatnonzero(cm[:, u]).tolist() for u in units]
+    outputs = [np.flatnonzero(cm[u]).tolist() for u in units]
+    keys = initial_keys
+    colors: list[int] = []
+    while len(distinct := sorted(set(keys))) > len(set(colors)):
+        number = {key: i for i, key in enumerate(distinct)}
+        colors = [number[key] for key in keys]
+        keys = [
             (
                 colors[u],
-                tuple(sorted(colors[v] for v in in_nbrs[u])),
-                tuple(sorted(colors[v] for v in out_nbrs[u])),
+                tuple(sorted(colors[v] for v in inputs[u])),
+                tuple(sorted(colors[v] for v in outputs[u])),
             )
-            for u in range(n)
+            for u in units
         ]
-        unique_sigs = sorted(set(sigs))
-        if len(unique_sigs) == len(class_keys):
-            break
-        rank = {s: idx for idx, s in enumerate(unique_sigs)}
-        colors = [rank[s] for s in sigs]
-        class_keys = list(unique_sigs)
-        if len(unique_sigs) == n:
-            break
-    return colors, class_keys
-
-
-def _structural_colors(cm: np.ndarray, alphabet: tuple[int, ...]) -> list[int]:
-    """Return classes of units with the same state counts and matching connections."""
-    n = len(alphabet)
-    in_deg = cm.sum(axis=0)
-    out_deg = cm.sum(axis=1)
-    init = [
-        (int(alphabet[u]), int(in_deg[u]), int(out_deg[u]), int(cm[u, u]))
-        for u in range(n)
-    ]
-    colors, _ = _refine_colors(cm, init)
     return colors
 
 
@@ -226,7 +171,7 @@ def _behavior_colors(
     alphabet: tuple[int, ...],
     ess_parents: tuple[tuple[int, ...], ...],
     reduced_tables: tuple[np.ndarray, ...],
-) -> tuple[list[int], list[tuple[Any, ...]]]:
+) -> list[int]:
     """Return classes of units with matching connections and transition probabilities.
 
     The arguments ``ess_parents`` and ``reduced_tables`` come from
@@ -317,17 +262,6 @@ def _backtrack_cm_automorphisms(
     return tuple(results)
 
 
-def _candidate_perms(substrate: Substrate) -> tuple[tuple[int, ...], ...]:
-    """Return every order of the units that preserves connections and state counts.
-
-    These include every automorphism of the substrate.
-    """
-    cm = np.asarray(substrate.cm, dtype=int)
-    alphabet = tuple(int(k) for k in substrate.tpm.alphabet_sizes)
-    colors = _structural_colors(cm, alphabet)
-    return _backtrack_cm_automorphisms(cm, colors)
-
-
 def _factored_essential_key(
     ess_parents: tuple[tuple[int, ...], ...],
     reduced_tables: tuple[np.ndarray, ...],
@@ -392,7 +326,7 @@ def substrate_automorphisms(
     ftpm = substrate.factored_tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
     ess_parents, reduced_tables = _essential_factors(ftpm, precision)
-    colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
+    colors = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
     candidates = _backtrack_cm_automorphisms(cm, colors)
     n = substrate.size
     identity = tuple(range(n))
@@ -406,23 +340,6 @@ def substrate_automorphisms(
         if perm == identity
         or _factored_essential_key(ess_parents, reduced_tables, perm) == base_key
     )
-
-
-def _serialization(substrate: Substrate, perm: tuple[int, ...], precision: int) -> tuple:
-    """Return a key for a substrate with its units in the order ``perm``.
-
-    Two substrates with equal keys have the same numbers of states and connectivity, and
-    transition probabilities with the same ranks (see :func:`_essential_factors`).
-    """
-    cm = np.asarray(substrate.cm, dtype=int)
-    ftpm = substrate.factored_tpm
-    alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
-    ess_parents, reduced_tables = _essential_factors(ftpm, precision)
-    n = len(perm)
-    alpha_p = tuple(alphabet[perm[i]] for i in range(n))
-    cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)]).tobytes()
-    tpm_p = _factored_essential_key(ess_parents, reduced_tables, perm)
-    return (alpha_p, cm_p, tpm_p)
 
 
 def _best_color_ordered_cm_perms(
@@ -507,64 +424,6 @@ def _best_color_ordered_cm_perms(
     return best_perms
 
 
-def _serialization_from_joint(
-    cm: np.ndarray,
-    alphabet: tuple[int, ...],
-    joint_ranks: np.ndarray,
-    perm: tuple[int, ...],
-) -> tuple[tuple[int, ...], bytes, bytes]:
-    """Return a key for a substrate in the order ``perm``, from the ranks of the
-    probabilities in its joint TPM.
-    """
-    n = len(perm)
-    arr_p = np.ascontiguousarray(_relabel_joint(joint_ranks, perm), dtype="<i8")
-    cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)])
-    alpha_p = tuple(alphabet[perm[i]] for i in range(n))
-    return (alpha_p, cm_p.tobytes(), arr_p.tobytes())
-
-
-def _exact_lex_joint_canonical(
-    substrate: Substrate,
-    cm: np.ndarray,
-    alphabet: tuple[int, ...],
-    precision: int,
-) -> tuple[tuple[Any, ...], tuple[tuple[int, ...], ...]]:
-    """Return the smallest key of a small substrate over every order of its units.
-
-    Also returns every order that attains it. This is used for at most
-    ``_EXACT_LEX_MAX_NODES`` units.
-    """
-    n = len(alphabet)
-    sorted_alpha = tuple(sorted(alphabet))
-    cm_rows = [[int(cm[i, j]) for j in range(n)] for i in range(n)]
-    least_cm: tuple[int, ...] | None = None
-    candidates: list[tuple[int, ...]] = []
-    for perm in permutations(range(n)):
-        if any(alphabet[src] != sorted_alpha[dst] for dst, src in enumerate(perm)):
-            continue
-        flat_cm = tuple(cm_rows[perm[i]][perm[j]] for i in range(n) for j in range(n))
-        if least_cm is None or flat_cm < least_cm:
-            least_cm = flat_cm
-            candidates = [perm]
-        elif flat_cm == least_cm:
-            candidates.append(perm)
-
-    joint_ranks = _ranks(
-        substrate.tpm.to_joint(),
-        _distinct_probabilities(substrate.factored_tpm, precision),
-    )
-    best_key: tuple[Any, ...] | None = None
-    achievers: list[tuple[int, ...]] = []
-    for perm in candidates:
-        key = _serialization_from_joint(cm, alphabet, joint_ranks, perm)
-        if best_key is None or key < best_key:
-            best_key, achievers = key, [perm]
-        elif key == best_key:
-            achievers.append(perm)
-    assert best_key is not None
-    return best_key, tuple(achievers)
-
-
 # Bounded: entries pin Substrates (and their TPM arrays) for the cache's
 # lifetime, so an unbounded cache grows without limit across long sweeps.
 # Keyed on ``precision`` too: the canonical form depends on it, so a value
@@ -576,22 +435,16 @@ def _canonical(
 ) -> tuple[tuple, tuple[tuple[int, ...], ...]]:
     """Return a substrate's canonical key and every order of its units that attains it.
 
-    The key holds the ranks of the transition probabilities and not their values, which
-    can be compared only within a tolerance.
-
-    For at most ``_EXACT_LEX_MAX_NODES`` units and ``_EXACT_LEX_MAX_STATES`` states, the
-    key is the smallest over all orders. For larger substrates it is the smallest over
-    the orders of :func:`_best_color_ordered_cm_perms`, which ``limit`` bounds.
+    The key is the smallest over the orders of :func:`_best_color_ordered_cm_perms`,
+    whose number ``limit`` bounds. It holds the ranks of the transition probabilities
+    and not their values, which can be compared only within a tolerance.
     """
     cm = np.asarray(substrate.cm, dtype=int)
     ftpm = substrate.factored_tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
     n = substrate.size
-    if n <= _EXACT_LEX_MAX_NODES and math.prod(alphabet) <= _EXACT_LEX_MAX_STATES:
-        return _exact_lex_joint_canonical(substrate, cm, alphabet, precision)
-
     ess_parents, reduced_tables = _essential_factors(ftpm, precision)
-    colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
+    colors = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
     candidates = _best_color_ordered_cm_perms(cm, colors, limit)
 
     best_key: tuple[Any, ...] | None = None
@@ -637,32 +490,9 @@ def substrate_canonical_form(
 
     _, achievers = _canonical(substrate, config.numerics.precision)
     perm = min(achievers)
-    n = len(perm)
-    cm = np.asarray(substrate.cm, dtype=int)[np.ix_(perm, perm)]
-    state_space = substrate.state_space
-    permuted_state_space = tuple(state_space[perm[i]] for i in range(n))
-    ftpm = substrate.factored_tpm
-    inv_perm = [0] * n
-    for dst, src in enumerate(perm):
-        inv_perm[src] = dst
-    tables: list[np.ndarray] = []
-    parents_list: list[tuple[int, ...]] = []
-    for dst in range(n):
-        src = perm[dst]
-        src_parents = ftpm.parents(src)
-        factor = np.asarray(ftpm.compact_factor(src))
-        mapped = [inv_perm[p] for p in src_parents]
-        order = sorted(range(len(mapped)), key=mapped.__getitem__)
-        new_parents = tuple(mapped[k] for k in order)
-        if len(order) > 1 and order != list(range(len(order))):
-            factor = np.ascontiguousarray(factor.transpose((*order, len(order))))
-        tables.append(factor)
-        parents_list.append(new_parents)
-    canonical = Substrate.from_factors(
-        tables,
-        parents_list,
-        cm=cm,
-        state_space=permuted_state_space,
+    canonical = Substrate.from_factored(
+        substrate.factored_tpm.permute_units(perm),
+        cm=np.asarray(substrate.cm)[np.ix_(perm, perm)],
     )
     return canonical, perm
 

@@ -1,3 +1,5 @@
+from itertools import permutations
+
 import numpy as np
 import pytest
 from hypothesis import given
@@ -9,51 +11,32 @@ from test import example_substrates as es
 from test.hypothesis_utils import example_budget
 
 
-def test_relabel_joint_maps_and_xor_to_xor_and():
-    s_ax = es.and_xor_substrate()
-    s_xa = es.xor_and_substrate()
-    relabeled = auto._relabel_joint(s_ax.tpm.to_joint(), (1, 0))
-    assert np.array_equal(relabeled, s_xa.tpm.to_joint())
+def _relabeled(joint, perm):
+    """A joint TPM with unit ``perm[i]`` in position ``i``."""
+    n = len(perm)
+    return joint.transpose((*perm, n, n + 1))[..., list(perm), :]
 
 
-def test_relabel_joint_identity_is_noop():
-    s = es.and_xor_substrate()
-    arr = s.tpm.to_joint()
-    assert np.array_equal(auto._relabel_joint(arr, (0, 1)), arr)
-
-
-def test_candidate_perms_prunes_by_alphabet_and_cm():
-    # and_xor: fully connected, uniform alphabet -> both perms are candidates
-    s = es.and_xor_substrate()
-    assert set(auto._candidate_perms(s)) == {(0, 1), (1, 0)}
-
-
-def test_automorphisms_identity_always_present():
-    for s in (es.and_xor_substrate(), es.xor_and_substrate()):
-        autos = auto.substrate_automorphisms(s)
-        assert tuple(range(len(s.tpm.alphabet_sizes))) in autos
-
-
-def test_automorphisms_distinct_gates_have_only_identity():
-    # Fully connected but AND != XOR: no nontrivial automorphism.
-    s = es.and_xor_substrate()
-    assert auto.substrate_automorphisms(s) == ((0, 1),)
-
-
-def test_automorphisms_preserve_tpm():
-    s = es.and_xor_substrate()
-    arr = s.tpm.to_joint()
-    for perm in auto.substrate_automorphisms(s):
-        assert np.array_equal(auto._relabel_joint(arr, perm), arr)
-
-
-def test_automorphisms_recover_known_symmetries():
-    # Three interchangeable nodes -> full symmetric group S_3 (6 perms).
-    triple = auto.substrate_automorphisms(es.symmetric_triple_substrate())
-    assert len(triple) == 6
-    # Two identical AND-XOR blocks -> identity + the block swap.
-    dual = set(auto.substrate_automorphisms(es.dual_and_xor_substrate()))
-    assert dual == {(0, 1, 2, 3), (2, 3, 0, 1)}
+@pytest.mark.parametrize(
+    ("make", "count"),
+    [
+        (es.and_xor_substrate, 1),
+        (es.symmetric_triple_substrate, 6),
+        (es.dual_and_xor_substrate, 2),
+        (lambda: _ring([0.2] * 5), 5),
+        (lambda: _ring([0.2, 0.4] * 3), 3),
+    ],
+)
+def test_automorphisms_are_the_orders_that_leave_the_tpm_unchanged(make, count):
+    substrate = make()
+    joint = substrate.tpm.to_joint()
+    unchanged = [
+        perm
+        for perm in permutations(range(substrate.size))
+        if np.array_equal(_relabeled(joint, perm), joint)
+    ]
+    assert auto.substrate_automorphisms(substrate) == tuple(unchanged)
+    assert len(unchanged) == count
 
 
 def test_canonical_form_invariant_under_relabeling():
@@ -64,22 +47,15 @@ def test_canonical_form_invariant_under_relabeling():
     assert canon_ax == canon_xa
 
 
-def test_canonical_probabilities_have_fixed_byte_order():
-    """Joint keys and the factor signatures for larger systems agree across CPUs."""
-    s = es.and_xor_substrate()
-    ranks = s.tpm.to_joint()  # The probabilities 0 and 1 are also their ranks.
-    for dtype in ("<i8", ">i8"):
-        key = auto._serialization_from_joint(s.cm, (2, 2), ranks.astype(dtype), (0, 1))
-        assert key[-1] == ranks.astype("<i8").tobytes()
-    _, tables = auto._essential_factors(s.factored_tpm, 13)
+def test_canonical_keys_have_a_fixed_byte_order():
+    _, tables = auto._essential_factors(es.and_xor_substrate().factored_tpm, 13)
     assert all(table.dtype == np.dtype("<i8") for table in tables)
 
 
 def test_canonical_permutation_maps_to_canonical_form():
     s = es.xor_and_substrate()
     canon, perm = auto.substrate_canonical_form(s)
-    relabeled = auto._relabel_joint(s.tpm.to_joint(), perm)
-    assert np.array_equal(relabeled, canon.tpm.to_joint())
+    assert np.array_equal(_relabeled(s.tpm.to_joint(), perm), canon.tpm.to_joint())
 
 
 def test_isomorphic_pair_and_nonisomorphic_pair():
