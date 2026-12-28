@@ -158,6 +158,7 @@ rounding it), with these exceptions:
 
 | Published | PyPhi | Reason |
 | --- | --- | --- |
+| IIT 4.0 (2023), Fig. 6B: $\varphi_d$ = 0.7551 for the units d and f | 0.6369 | Misprint: the sum in the figure, 1.5513, needs 0.6369 |
 | IIT 4.0 (2023), Fig. 6D: $\Phi$ = 11,452 | 12,395 | Tied distinctions, see below |
 | IIT 4.0 (2023), Fig. 7B: 13,111 relations, $\Phi$ = 18.55 | 13,498 relations, $\Phi$ = 19.32 | Tied distinctions, see below |
 | IIT 4.0 (2023), Fig. 8C: $\Phi$ = 21.01 for the first network and 3.64 for the second | 24.40 and 3.75 | Tied distinctions, see below |
@@ -179,6 +180,10 @@ does.
 and $\Phi$ depends on which of them is used. PyPhi uses the largest, as the 2014 paper says
 (Fig. S1), and among purviews of the same size the first in the order of the units. The paper
 has no rule for those. $\Phi$ can therefore change if you list the units in another order.
+
+Fig. 7 of IIT 4.0 (2023) shows two weights that don't give the values printed in it: 0.05 for
+the connection from D to A, and 0.2 for the one from each unit to itself. With 0.4 and 0.05, the
+weights of `iit4_2023_fig7`, PyPhi gives every $\varphi_d$ in the figure.
 
 Eq. 21 of Mayner et al. (2026) is printed with argmax where the text and PyPhi use
 argmin.

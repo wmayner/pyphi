@@ -1606,10 +1606,13 @@ def iit4_2023_fig7_substrate():
     al. 2023, Fig 7).
 
     The strongest connections (weight 0.8) form a loop, A→B→C→D→E→A. D→A has weight 0.4,
-    and the other weights are 0.05 or −0.05. In Fig 7A, E is ON and the state is
-    (1, 1, 0, 0, 1). In Fig 7B, E is OFF and the state is (1, 1, 0, 0, 0). All five units
-    form the complex in both. Fig 7C is :func:`iit4_2023_fig7_inactivated_substrate`. See
-    :func:`iit4_2023_fig1a_substrate` for how a unit responds to its inputs.
+    and the other weights are 0.05 or −0.05. (The figure shows 0.05 for D→A and 0.2 for the
+    connection from each unit to itself, but the values printed in it need these weights.)
+
+    In Fig 7A, E is ON and the state is (1, 1, 0, 0, 1). In Fig 7B, E is OFF and the state
+    is (1, 1, 0, 0, 0). All five units form the complex in both. Fig 7C is
+    :func:`iit4_2023_fig7_inactivated_substrate`. See :func:`iit4_2023_fig1a_substrate` for
+    how a unit responds to its inputs.
     """
     s = 0.8  # strong forward connection
     w = (1 - s) / 4  # weak connection (0.05)
