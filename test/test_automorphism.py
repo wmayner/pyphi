@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -66,12 +67,12 @@ def test_canonical_form_invariant_under_relabeling():
 def test_canonical_probabilities_have_fixed_byte_order():
     """Joint keys and the factor signatures for larger systems agree across CPUs."""
     s = es.and_xor_substrate()
-    joint = s.tpm.to_joint()
-    for dtype in ("<f8", ">f8"):
-        key = auto._serialization_from_joint(s.cm, (2, 2), joint.astype(dtype), (0, 1))
-        assert key[-1] == joint.astype("<f8").tobytes()
-    _, tables = auto._rounded_essential_factors(s.factored_tpm, 13)
-    assert all(table.dtype == np.dtype("<f8") for table in tables)
+    ranks = s.tpm.to_joint()  # The probabilities 0 and 1 are also their ranks.
+    for dtype in ("<i8", ">i8"):
+        key = auto._serialization_from_joint(s.cm, (2, 2), ranks.astype(dtype), (0, 1))
+        assert key[-1] == ranks.astype("<i8").tobytes()
+    _, tables = auto._essential_factors(s.factored_tpm, 13)
+    assert all(table.dtype == np.dtype("<i8") for table in tables)
 
 
 def test_canonical_permutation_maps_to_canonical_form():
@@ -252,6 +253,39 @@ def test_structures_isomorphic_across_a_rounding_boundary():
     # ... and under a relabeling of the nodes.
     swapped = _fake_structure([0.5, _ABOVE], _ABOVE)
     assert auto.are_structures_isomorphic(low, swapped)
+
+
+def _ring(on_probabilities):
+    """Units in a ring. Each reads the one before it, and is ON with probability 0.7 if
+    that one is OFF, and with its own probability if that one is ON."""
+    from pyphi.substrate import Substrate
+
+    n = len(on_probabilities)
+    return Substrate.from_factors(
+        [np.array([[0.3, 0.7], [1 - p, p]]) for p in on_probabilities],
+        [((i - 1) % n,) for i in range(n)],
+    )
+
+
+@pytest.mark.parametrize("n", [3, 8])
+def test_symmetries_survive_rounding_error_in_the_tpm(n):
+    same_up_to_rounding = [_BELOW if i % 2 else _ABOVE for i in range(n)]
+    rotations = {tuple((i + k) % n for i in range(n)) for k in range(n)}
+    assert set(auto.substrate_automorphisms(_ring(same_up_to_rounding))) == rotations
+    different = [*same_up_to_rounding[:-1], _BOUNDARY + 1e-9]
+    assert auto.substrate_automorphisms(_ring(different)) == (tuple(range(n)),)
+
+
+@pytest.mark.parametrize("n", [3, 8])
+def test_substrates_isomorphic_across_a_rounding_boundary(n):
+    others = [0.2 + i / 20 for i in range(n - 1)]
+    low = _ring([_BELOW, *others])
+    high = _ring([*others, _ABOVE])
+    assert auto.are_substrates_isomorphic(low, high)
+    states = [tuple(int(i == k) for i in range(n)) for k in range(n)]
+    assert auto.canonical_state(low, states[0]) == auto.canonical_state(high, states[-1])
+    # The same pattern of equal probabilities, with another value.
+    assert not auto.are_substrates_isomorphic(low, _ring([*others, _BOUNDARY + 1e-9]))
 
 
 def test_structure_signature_still_separates_different_phi():

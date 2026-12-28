@@ -17,13 +17,13 @@ unit ``perm[i]`` in the old one.
 
 Notes
 -----
-TPM entries are compared after rounding to ``config.numerics.precision`` decimal
-places. Otherwise the comparison is exact. It first divides the units into classes
-by color refinement (the one-dimensional Weisfeiler-Leman algorithm for directed
-graphs), starting from each unit's connections and transition probabilities, and
-then searches the orders that respect these classes. If many units are
-interchangeable, the number of equivalent orders can grow as the factorial of
-their number.
+A substrate's transition probabilities are sorted, and neighbors that differ by at
+most 10⁻ᵖ count as equal, where p is ``config.numerics.precision``. Otherwise the
+comparison is exact. It first divides the units into classes by color refinement
+(the one-dimensional Weisfeiler-Leman algorithm for directed graphs), starting from
+each unit's connections and transition probabilities, and then searches the orders
+that respect these classes. If many units are interchangeable, the number of
+equivalent orders can grow as the factorial of their number.
 """
 
 from __future__ import annotations
@@ -43,8 +43,10 @@ from typing import Any
 
 import numpy as np
 
+from pyphi import numerics
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
+from pyphi.conf import config
 from pyphi.warnings import StateTieFallbackWarning
 
 if TYPE_CHECKING:
@@ -73,17 +75,6 @@ class _TooManyRelabelingsError(Exception):
     """More orders of the units are equivalent than the caller allows."""
 
 
-def _round_digits() -> int:
-    """Return the number of decimal places to which TPM entries are compared.
-
-    This is ``config.numerics.precision``. Rounding keeps two substrates from comparing
-    as different because of floating-point error.
-    """
-    from pyphi.conf import config
-
-    return config.numerics.precision
-
-
 def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
     """Return a joint TPM array with its units in a new order.
 
@@ -95,20 +86,40 @@ def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
     return arr.transpose((*perm, n, n + 1))[..., list(perm), :]
 
 
-def _rounded_essential_factors(
+def _distinct_probabilities(ftpm: Any, precision: int) -> np.ndarray:
+    """Return the distinct transition probabilities in a TPM, in ascending order.
+
+    Neighbors that differ by at most ``10**-precision`` count as one, of which the
+    smallest is returned. Rounding would not do, because two probabilities that differ
+    only by floating-point error can round to different decimals.
+    """
+    values = np.unique(
+        np.concatenate([np.ravel(ftpm.compact_factor(u)) for u in range(ftpm.n_units)])
+    )
+    return values[np.diff(values, prepend=-np.inf) > numerics._epsilon(precision)]
+
+
+def _ranks(probabilities: np.ndarray, distinct: np.ndarray) -> np.ndarray:
+    """Return the rank of each probability among the ``distinct`` ones."""
+    return np.searchsorted(distinct[1:], probabilities, side="right")
+
+
+def _essential_factors(
     ftpm: Any, precision: int
 ) -> tuple[tuple[tuple[int, ...], ...], tuple[np.ndarray, ...]]:
-    """Return each unit's rounded transition probabilities over the parents that matter.
+    """Return each unit's parents that matter, and its transition table over them.
 
-    A parent whose state makes no difference after rounding is dropped. Two TPMs then
-    agree to ``precision`` decimal places in every state exactly when they have the
-    same numbers of states, the same remaining parents and the same tables, whether
-    they were built from one joint array or from a table per unit.
+    In the tables, each probability is replaced by its rank among the
+    :func:`_distinct_probabilities`. A parent whose state makes no difference to them is
+    dropped. Two TPMs are then equal exactly when they have the same numbers of states,
+    the same remaining parents, the same tables and the same distinct probabilities,
+    whether they were built from one joint array or from a table per unit.
     """
+    distinct = _distinct_probabilities(ftpm, precision)
     ess_parents: list[tuple[int, ...]] = []
     reduced: list[np.ndarray] = []
     for u in range(ftpm.n_units):
-        table = np.round(ftpm.compact_factor(u), precision) + 0.0
+        table = _ranks(ftpm.compact_factor(u), distinct)
         unit_parents = ftpm.parents(u)
         keep: list[int] = []
         index: list[slice | int] = []
@@ -126,7 +137,7 @@ def _rounded_essential_factors(
         sub = table[tuple(index)] if len(keep) < len(unit_parents) else table
         # The bytes determine both the initial colors and the final order.
         # Use the same representation on little- and big-endian hosts.
-        reduced.append(np.ascontiguousarray(sub, dtype="<f8"))
+        reduced.append(np.ascontiguousarray(sub, dtype="<i8"))
     return tuple(ess_parents), tuple(reduced)
 
 
@@ -219,7 +230,7 @@ def _behavior_colors(
     """Return classes of units with matching connections and transition probabilities.
 
     The arguments ``ess_parents`` and ``reduced_tables`` come from
-    :func:`_rounded_essential_factors`. See :func:`_refine_colors` for the return value.
+    :func:`_essential_factors`. See :func:`_refine_colors` for the return value.
     """
     n = len(alphabet)
     in_deg = cm.sum(axis=0)
@@ -324,8 +335,8 @@ def _factored_essential_key(
 ) -> tuple[tuple[tuple[int, ...], ...], bytes]:
     """Return a key for the transition probabilities of the units in the order ``perm``.
 
-    Two orders with equal keys give the same TPM to the rounding of
-    :func:`_rounded_essential_factors`, which provides the other two arguments.
+    Two orders with equal keys give the same TPM. :func:`_essential_factors` provides
+    the other two arguments.
     """
     n = len(perm)
     inv_perm = [0] * n
@@ -376,11 +387,11 @@ def substrate_automorphisms(
     >>> substrate_automorphisms(copies)
     ((0, 1), (1, 0))
     """
-    precision = _round_digits()
+    precision = config.numerics.precision
     cm = np.asarray(substrate.cm, dtype=int)
     ftpm = substrate.factored_tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
-    ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
+    ess_parents, reduced_tables = _essential_factors(ftpm, precision)
     colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
     candidates = _backtrack_cm_automorphisms(cm, colors)
     n = substrate.size
@@ -400,13 +411,13 @@ def substrate_automorphisms(
 def _serialization(substrate: Substrate, perm: tuple[int, ...], precision: int) -> tuple:
     """Return a key for a substrate with its units in the order ``perm``.
 
-    Two substrates with equal keys have the same numbers of states, connectivity and
-    transition probabilities, the last to ``precision`` decimal places.
+    Two substrates with equal keys have the same numbers of states and connectivity, and
+    transition probabilities with the same ranks (see :func:`_essential_factors`).
     """
     cm = np.asarray(substrate.cm, dtype=int)
     ftpm = substrate.factored_tpm
     alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
-    ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
+    ess_parents, reduced_tables = _essential_factors(ftpm, precision)
     n = len(perm)
     alpha_p = tuple(alphabet[perm[i]] for i in range(n))
     cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)]).tobytes()
@@ -499,12 +510,14 @@ def _best_color_ordered_cm_perms(
 def _serialization_from_joint(
     cm: np.ndarray,
     alphabet: tuple[int, ...],
-    rounded_joint: np.ndarray,
+    joint_ranks: np.ndarray,
     perm: tuple[int, ...],
 ) -> tuple[tuple[int, ...], bytes, bytes]:
-    """Return a key for a substrate in the order ``perm``, from a rounded joint TPM."""
+    """Return a key for a substrate in the order ``perm``, from the ranks of the
+    probabilities in its joint TPM.
+    """
     n = len(perm)
-    arr_p = np.ascontiguousarray(_relabel_joint(rounded_joint, perm), dtype="<f8")
+    arr_p = np.ascontiguousarray(_relabel_joint(joint_ranks, perm), dtype="<i8")
     cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)])
     alpha_p = tuple(alphabet[perm[i]] for i in range(n))
     return (alpha_p, cm_p.tobytes(), arr_p.tobytes())
@@ -536,13 +549,14 @@ def _exact_lex_joint_canonical(
         elif flat_cm == least_cm:
             candidates.append(perm)
 
-    rounded_joint = np.ascontiguousarray(
-        np.round(substrate.tpm.to_joint(), precision) + 0.0
+    joint_ranks = _ranks(
+        substrate.tpm.to_joint(),
+        _distinct_probabilities(substrate.factored_tpm, precision),
     )
     best_key: tuple[Any, ...] | None = None
     achievers: list[tuple[int, ...]] = []
     for perm in candidates:
-        key = _serialization_from_joint(cm, alphabet, rounded_joint, perm)
+        key = _serialization_from_joint(cm, alphabet, joint_ranks, perm)
         if best_key is None or key < best_key:
             best_key, achievers = key, [perm]
         elif key == best_key:
@@ -562,6 +576,9 @@ def _canonical(
 ) -> tuple[tuple, tuple[tuple[int, ...], ...]]:
     """Return a substrate's canonical key and every order of its units that attains it.
 
+    The key holds the ranks of the transition probabilities and not their values, which
+    can be compared only within a tolerance.
+
     For at most ``_EXACT_LEX_MAX_NODES`` units and ``_EXACT_LEX_MAX_STATES`` states, the
     key is the smallest over all orders. For larger substrates it is the smallest over
     the orders of :func:`_best_color_ordered_cm_perms`, which ``limit`` bounds.
@@ -573,7 +590,7 @@ def _canonical(
     if n <= _EXACT_LEX_MAX_NODES and math.prod(alphabet) <= _EXACT_LEX_MAX_STATES:
         return _exact_lex_joint_canonical(substrate, cm, alphabet, precision)
 
-    ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
+    ess_parents, reduced_tables = _essential_factors(ftpm, precision)
     colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
     candidates = _best_color_ordered_cm_perms(cm, colors, limit)
 
@@ -618,7 +635,7 @@ def substrate_canonical_form(
     """
     from pyphi.substrate import Substrate
 
-    _, achievers = _canonical(substrate, _round_digits())
+    _, achievers = _canonical(substrate, config.numerics.precision)
     perm = min(achievers)
     n = len(perm)
     cm = np.asarray(substrate.cm, dtype=int)[np.ix_(perm, perm)]
@@ -676,8 +693,11 @@ def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
     """
     if sorted(s1.tpm.alphabet_sizes) != sorted(s2.tpm.alphabet_sizes):
         return False
-    precision = _round_digits()
-    return _canonical(s1, precision)[0] == _canonical(s2, precision)[0]
+    precision = config.numerics.precision
+    return _canonical(s1, precision)[0] == _canonical(s2, precision)[0] and _all_close(
+        _distinct_probabilities(s1.factored_tpm, precision),
+        _distinct_probabilities(s2.factored_tpm, precision),
+    )
 
 
 def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, ...]:
@@ -707,7 +727,7 @@ def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, 
     >>> canonical_state(copies, (1, 0)) == canonical_state(copies, (0, 1))
     True
     """
-    _, achievers = _canonical(substrate, _round_digits())
+    _, achievers = _canonical(substrate, config.numerics.precision)
     return min(tuple(state[perm[i]] for i in range(len(perm))) for perm in achievers)
 
 
@@ -751,7 +771,7 @@ def _canonical_state_pair_choice(
         raise ValueError("at least one candidate state pair is required")
     if len(pairs) == 1:
         return pairs[0], False
-    precision = _round_digits()
+    precision = config.numerics.precision
     current = system.proper_state
     tpm = system.proper_effect_marginal
     # A direction without a state gets the same one in every pair.
@@ -776,7 +796,7 @@ def _canonical_state_pair_choice(
     if len(tied) == 1:
         return filled[tied[0]], False
 
-    factors = _rounded_essential_factors(system.proper_cause_marginal, precision)
+    factors = _essential_factors(system.proper_cause_marginal, precision)
     frames = [
         (
             image(current),
@@ -888,7 +908,7 @@ def _canonical_frame_perms(
     if math.prod(int(sizes[u]) for u in units) > _MAX_FORWARD_ARRAY_ENTRIES:
         return None
 
-    precision = _round_digits()
+    precision = config.numerics.precision
     current = system.proper_state
     tpm = system.proper_effect_marginal
     try:
@@ -900,7 +920,7 @@ def _canonical_frame_perms(
     if len(perms) == 1:
         return perms
 
-    factors = _rounded_essential_factors(system.proper_cause_marginal, precision)
+    factors = _essential_factors(system.proper_cause_marginal, precision)
     eff_cm = np.asarray(system._effective_cm)[np.ix_(units, units)]
 
     cause_state = None if state_pair is None else state_pair[0]
@@ -1115,8 +1135,6 @@ class StructureSignature:
 
 def _all_close(values1, values2) -> bool:
     """Return whether two sequences of equal length are equal to within the precision."""
-    from pyphi import numerics
-
     return all(numerics.eq(a, b) for a, b in zip(values1, values2, strict=True))
 
 
