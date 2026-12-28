@@ -6,8 +6,10 @@ import pytest
 
 from pyphi import examples
 from pyphi.campaign import Campaign
+from pyphi.campaign.runner import run_task
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
+from test.campaign.helpers import _run_all
 from test.campaign.helpers import output_path
 
 AXES = {
@@ -18,7 +20,8 @@ AXES = {
 }
 
 
-def _run_all_tasks(directory, check=True):
+def _run_in_new_processes(directory):
+    """Run each task as a cluster job does. Starting Python takes most of the time."""
     for task_file in sorted((directory / "tasks").glob("task-*.json.gz")):
         proc = subprocess.run(
             [sys.executable, "-m", "pyphi.campaign", "run", str(task_file)],
@@ -26,18 +29,16 @@ def _run_all_tasks(directory, check=True):
             text=True,
             check=False,
         )
-        if check:
-            assert proc.returncode == 0, proc.stderr
+        assert proc.returncode == 0, proc.stderr
 
 
 @pytest.fixture(scope="module")
 def executed_campaign(tmp_path_factory):
     directory = tmp_path_factory.mktemp("campaign") / "camp"
     substrates = {"basic": examples.basic_substrate(), "xor": examples.xor_substrate()}
-    Campaign.sweep(substrates, **AXES, units_per_job=100.0).write(
-        directory, backend="htcondor"
-    )
-    _run_all_tasks(directory)
+    # Both tasks have cells of both substrates, and not in the order of the sweep.
+    Campaign.sweep(substrates, **AXES, jobs=2).write(directory, backend="htcondor")
+    _run_in_new_processes(directory)
     return directory, substrates
 
 
@@ -67,7 +68,7 @@ def test_missing_output_is_pending_and_resubmittable(tmp_path):
     Campaign.sweep(examples.basic_substrate(), **AXES, jobs=2).write(
         directory, backend="htcondor"
     )
-    _run_all_tasks(directory)
+    _run_all(directory)
     output_path(directory, 1).unlink()
     st = Campaign.open(directory).sync()
     assert st.pending == (1,)
@@ -95,7 +96,7 @@ def test_failed_task_listed_for_resubmission(tmp_path):
             formalisms=["IIT_4_0_2026"],
             compute=_exploding,
         ).write(directory, backend="htcondor")
-    _run_all_tasks(directory, check=False)
+    assert run_task(directory / "tasks" / "task-0000.json.gz") == 1
     st = Campaign.open(directory).sync()
     assert st.failed == (0,)
     assert (directory / "remaining.txt").read_text() == (
@@ -140,7 +141,7 @@ def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):
             compute="sia",
             units_per_job=100.0,
         ).write(directory)
-        _run_all_tasks(directory)
+        _run_in_new_processes(directory)
         result = Campaign.open(directory).collect()
     assert float(result.df["phi"].iloc[0]) == direct
     # The table reports the version the campaign was prepared under.
