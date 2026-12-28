@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable
 from collections.abc import Iterator
-from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import KW_ONLY
 from dataclasses import InitVar
@@ -22,7 +21,6 @@ from functools import wraps
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
-from typing import Self
 from typing import overload
 
 import numpy as np
@@ -46,7 +44,6 @@ from pyphi.models.partitions import NullCut
 from pyphi.models.partitions import concise_partition
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
-from pyphi.substrate import _coerce_state_to_indices
 
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import mean_axes_pairwise
@@ -157,8 +154,8 @@ class System(Displayable, ToPandasMixin, Serializable):
     substrate : Substrate
         The network that the units belong to.
     state : Sequence
-        The current state of every unit of the *substrate*, in order. If the substrate
-        has custom state labels, use the labels.
+        The current state of every unit of the *substrate*, in order: 0 for OFF and 1 for
+        ON, for binary units. If the states have names, you can also use the names.
     subset : Sequence of int or str, optional
         The units of the system. By default, all units of the substrate. The other
         units are the *background*.
@@ -248,8 +245,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             raise TypeError(
                 f"expected a Substrate, got {type(substrate).__name__}; {hint}"
             )
-        # Coerce label-states to integer indices before value validation.
-        coerced = _coerce_state_to_indices(self.state, substrate.state_space)
+        coerced = validate._coerce_state(self.state, substrate.state_space)
         object.__setattr__(self, "state", coerced)
         if subset is None:
             object.__setattr__(self, "unit_indices", tuple(range(substrate.size)))
@@ -304,7 +300,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 f"not in {sorted(_VALID_BACKGROUND_CONDITIONING)} (or None)"
             )
         if self.background_state is not None:
-            coerced_bg = _coerce_state_to_indices(
+            coerced_bg = validate._coerce_state(
                 self.background_state, substrate.state_space
             )
             object.__setattr__(self, "background_state", coerced_bg)
@@ -312,47 +308,6 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         if _config.infrastructure.validate_system_states:
             self._validate_state_reachable()
-
-    @classmethod
-    def from_indices(
-        cls,
-        substrate: Substrate,
-        state: Sequence[int],
-        *,
-        background_state: Sequence[int] | None = None,
-        **kwargs: Any,
-    ) -> Self:
-        """Create a system from a state given as positions in each unit's list of states.
-
-        This only matters for substrates whose state labels are integers in another
-        order than 0, 1, 2. For these, a plain tuple would be read as labels.
-
-        Parameters
-        ----------
-        substrate : Substrate
-            The network that the units belong to.
-        state : Sequence of int
-            The position of each unit's state.
-        background_state : Sequence of int, optional
-            The same for the state of the background.
-        **kwargs : Any
-            Further arguments of :class:`System`.
-
-        Returns
-        -------
-        System
-            The system.
-        """
-        return cls(
-            substrate,
-            substrate.state_from_indices(state),
-            background_state=(
-                None
-                if background_state is None
-                else substrate.state_from_indices(background_state)
-            ),
-            **kwargs,
-        )
 
     def plot(self, sia: Any = None, **kwargs: Any) -> Any:
         """Plot the system's repertoires with and without its minimum partition.
@@ -1212,8 +1167,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         **kwargs : Any
             ``state``: the state of the purview, which the measures of IIT 4.0 require.
             ``mechanism_state``: another state of the mechanism to use. Both are given
-            in the order of ``partition.purview`` and ``partition.mechanism``, as
-            positions in each unit's list of states.
+            in the order of ``partition.purview`` and ``partition.mechanism``.
 
         Returns
         -------
@@ -1230,24 +1184,20 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
         if "state" in kwargs and satisfies_composite_measure(mechanism_measure):
             # Check every unit before an impossible part can return zero.
-            state = validate.state_indices(kwargs["state"])
-            validate.unit_states(
-                state, self.substrate.factored_tpm.alphabet_sizes, partition.purview
+            kwargs["state"] = validate._coerce_state(
+                kwargs["state"], self.substrate.state_space, partition.purview
             )
-            kwargs["state"] = state
         if kwargs.get("mechanism_state") is not None:
             from pyphi.direction import Direction
 
             if direction == Direction.EFFECT or satisfies_composite_measure(
                 mechanism_measure
             ):
-                override = validate.state_indices(kwargs["mechanism_state"])
-                validate.unit_states(
-                    override,
-                    self.substrate.factored_tpm.alphabet_sizes,
+                kwargs["mechanism_state"] = validate._coerce_state(
+                    kwargs["mechanism_state"],
+                    self.substrate.state_space,
                     partition.mechanism,
                 )
-                kwargs["mechanism_state"] = override
         return ra.partitioned_repertoire(
             self, direction, partition, mechanism_measure=mechanism_measure, **kwargs
         )
@@ -1352,10 +1302,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units whose current state is considered.
         purview : Sequence of int or str
             The units whose previous states are given.
-        purview_state : Sequence of int, optional
+        purview_state : Sequence of int or str, optional
             A single state of the purview to evaluate, in the order of ``purview``. The
             result is NaN for all others.
-        mechanism_state : Sequence of int, optional
+        mechanism_state : Sequence of int or str, optional
             Another state of the mechanism to use, in the order of ``mechanism``.
 
         Returns
@@ -1420,7 +1370,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the mechanism.
         purview : Sequence of int or str
             The units of the purview.
-        purview_state : Sequence of int, optional
+        purview_state : Sequence of int or str, optional
             A single state of the purview to evaluate, in the order of ``purview``. It
             has no influence on an effect repertoire.
         **kwargs : Any
@@ -1548,10 +1498,9 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units whose current state is considered.
         purview : Sequence of int or str
             The units whose previous state is given.
-        purview_state : Sequence of int
-            The state of the purview, in the order of ``purview``, as positions in each
-            unit's list of states.
-        mechanism_state : Sequence of int, optional
+        purview_state : Sequence of int or str
+            The state of the purview, in the order of ``purview``.
+        mechanism_state : Sequence of int or str, optional
             Another state of the mechanism to use, in the order of ``mechanism``.
 
         Returns
@@ -1583,10 +1532,9 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units whose current state is given.
         purview : Sequence of int or str
             The units whose next state is considered.
-        purview_state : Sequence of int
-            The state of the purview, in the order of ``purview``, as positions in each
-            unit's list of states.
-        mechanism_state : Sequence of int, optional
+        purview_state : Sequence of int or str
+            The state of the purview, in the order of ``purview``.
+        mechanism_state : Sequence of int or str, optional
             Another state of the mechanism to use, in the order of ``mechanism``.
 
         Returns
@@ -1622,9 +1570,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the mechanism.
         purview : Sequence of int or str
             The units of the purview.
-        purview_state : Sequence of int
-            The state of the purview, in the order of ``purview``, as positions in each
-            unit's list of states.
+        purview_state : Sequence of int or str
+            The state of the purview, in the order of ``purview``.
         **kwargs : Any
             Further options of the method for that direction.
 
@@ -2353,14 +2300,14 @@ class System(Displayable, ToPandasMixin, Serializable):
         else:
             given = tuple(self._coerce_units((node,))[0] for node in nodes)
             order = sorted(range(len(given)), key=given.__getitem__)
-        sizes = self.substrate.factored_tpm.alphabet_sizes
         ordered = []
         for state in states:
             if state is None:
                 ordered.append(None)
             else:
-                indices = validate.state_indices(state)
-                validate.unit_states(indices, sizes, given)
+                indices = validate._coerce_state(
+                    state, self.substrate.state_space, given
+                )
                 if order is not None:
                     indices = tuple(indices[i] for i in order)
                 ordered.append(indices)

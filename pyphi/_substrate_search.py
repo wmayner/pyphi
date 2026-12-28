@@ -57,9 +57,6 @@ def reachable_systems(
         A system. The largest come first.
     """
     from pyphi import exceptions
-    from pyphi.substrate import (
-        _coerce_state_to_indices,  # pyright: ignore[reportPrivateUsage]
-    )
     from pyphi.system import System
 
     validate.is_substrate(substrate)
@@ -69,7 +66,9 @@ def reachable_systems(
         else substrate.unit_labels.coerce_to_indices(subset)
     )
     # Return systems largest to smallest to optimize parallel resource usage.
-    coerced = _coerce_state_to_indices(state, substrate.state_space)
+    coerced = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
+        state, substrate.state_space
+    )
     for units in utils.powerset(indices, nonempty=True, reverse=True):
         with contextlib.suppress(exceptions.StateUnreachableError):
             yield System(substrate, coerced, subset=units, **system_options)
@@ -146,9 +145,6 @@ def _candidate_systems(
     sequence of indices or labels, such as ``(0, 1)`` or ``("A", "B")``, is one
     candidate, as in :func:`pyphi.sweep`.
     """
-    from pyphi.substrate import (
-        _coerce_state_to_indices,  # pyright: ignore[reportPrivateUsage]
-    )
     from pyphi.system import System
 
     if isinstance(candidates, str):
@@ -161,7 +157,9 @@ def _candidate_systems(
         isinstance(c, System) or _is_sequence(c) for c in candidate_list
     ):
         candidate_list = [candidate_list]
-    coerced = _coerce_state_to_indices(state, substrate.state_space)
+    coerced = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
+        state, substrate.state_space
+    )
     found: dict[UnitIndices, System] = {}
     for candidate in candidate_list:
         if isinstance(candidate, System):

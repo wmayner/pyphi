@@ -74,8 +74,7 @@ def _check_state(cs: System, purview: Purview, state: Any) -> None:
         raise TypeError(
             f"state must be a StateSpecification, got {type(state).__name__}"
         )
-    sizes = cs.substrate.factored_tpm.alphabet_sizes
-    _validate.unit_states(state.state, sizes, purview)
+    _validate._coerce_state(state.state, cs.substrate.state_space, purview)
 
 
 def evaluate_partition(

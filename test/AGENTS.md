@@ -139,10 +139,9 @@ cross-cutting regression gates that small-N unit tests routinely miss:
 - **Boundary sizes (`N ∈ {33, 63, 64, 100}`)**: exercises sparse rings across
   the `uint32` mask cliff (`32 → 33`) and NumPy's 64-axis cliff (`63 → 64`),
   checking compact parity and early guard errors.
-- **Adversarial-but-valid inputs**: non-positional integer alphabets (`(1, 0)`,
-  `(-1, 1)`), one-shot iterators (including shared iterators), NumPy scalars,
-  and duplicate explicit scopes across `analyze`, `sweep`, `simulate`,
-  `macro_tpms`, `Campaign`, and `save`/`load`.
+- **Adversarial-but-valid inputs**: named states, one-shot iterators (including
+  shared iterators), NumPy scalars, and duplicate explicit scopes across
+  `analyze`, `sweep`, `simulate`, `macro_tpms`, `Campaign`, and `save`/`load`.
 - **Zero-tolerance bound and certificate soundness**: `exact <= upper_bound`
   and certified `scoped <= exact` with zero slack, plus persistence of
   `specified_state_certified` and `partition_score`.

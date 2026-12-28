@@ -159,9 +159,7 @@ def _cell_weights(
             uncounted.append(bool(est.walk_capped))
             if est.conditional_composition:
                 try:
-                    system = System.from_indices(
-                        substrate_map[label], tuple(state), subset=subset
-                    )
+                    system = System(substrate_map[label], tuple(state), subset=subset)
                 except _UNREACHABLE:
                     # Keep the campaign's skip/error decision at execution.
                     pass
@@ -191,7 +189,7 @@ def _split_computable_cells(
         label, formalism_, subset, state = cell
         with config.override(**_formalism_preset(formalism_), progress_bars=False):
             try:
-                System.from_indices(substrate_map[label], tuple(state), subset=subset)
+                System(substrate_map[label], tuple(state), subset=subset)
             except _UNREACHABLE:
                 if not skip_uncomputable:
                     raise
@@ -798,7 +796,7 @@ def _cell_sia_specs(
         return specs
     label, formalism, subset, state = cell
     with config.override(**_formalism_preset(formalism), progress_bars=False):
-        system = System.from_indices(substrates[label], tuple(state), subset=subset)
+        system = System(substrates[label], tuple(state), subset=subset)
         reserve = _state_reserve(system, data["sia_est"])
     if reserve.capped:
         notices.append(f"Cell {index} has a partial estimate for state ties")
@@ -914,9 +912,7 @@ def plan_ces(
             continue
         group_keys.append(key)
         with config.override(**_formalism_preset(formalism_), progress_bars=False):
-            system = System.from_indices(
-                substrate_map[label], tuple(state), subset=subset
-            )
+            system = System(substrate_map[label], tuple(state), subset=subset)
             system._check_precomputed(sia=sia)
             resolved = resolve_scope(user_scope, system.unit_labels)
             admitted_count = scoped_mechanism_count(

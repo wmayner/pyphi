@@ -115,7 +115,7 @@ def prepare_system_state(
     """
     if not isinstance(state, SystemStateSpecification):
         raise TypeError("system_state must be a SystemStateSpecification")
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    state_space = system.substrate.state_space
     for direction in directions:
         spec = state[direction]
         if spec is None:
@@ -128,7 +128,7 @@ def prepare_system_state(
                     f"system_state specifies units {candidate.purview}, "
                     f"expected {system.unit_indices}"
                 )
-            validate.unit_states(candidate.state, sizes, system.unit_indices)
+            validate._coerce_state(candidate.state, state_space, system.unit_indices)
     # A supplied second direction would enter the state-tie search even
     # though only the requested direction is evaluated over partitions.
     if Direction.CAUSE not in directions and state.cause is not None:

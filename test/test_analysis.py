@@ -77,20 +77,22 @@ def test_plot_conveniences_forward_objects_and_options(monkeypatch):
     plots.plot_repertoires.assert_called_once_with(a.system, a.sia, width=3)
     sub = Substrate(
         marginals=[np.eye(3)[:, None, :], np.eye(2)[None, :, :]],
-        state_space=(("lo", "mid", "hi"), (-1, 1)),
+        state_space=(("lo", "mid", "hi"), ("off", "on")),
     )
     assert sub.plot(cmap="gray") is plots.plot_tpm.return_value
     args, kwargs = plots.plot_tpm.call_args
     np.testing.assert_array_equal(args[0], np.eye(6))
     assert kwargs["cmap"] == "gray"
-    assert kwargs["states"][1] == str(("mid", -1))
+    assert kwargs["states"][1] == str(("mid", "off"))
 
 
-def test_trajectory_evaluates_each_unique_indexed_state_once():
+def test_trajectory_evaluates_each_unique_state_once():
     sub = Substrate(
-        np.full((4, 2), 0.5), state_space=((1, 0), (-1, 1)), unit_labels="AB"
+        np.full((4, 2), 0.5),
+        state_space=(("low", "high"), ("off", "on")),
+        unit_labels="AB",
     )
-    visited = [(1, -1), (0, 1), (1, -1), (1, -1)] * 2500
+    visited = [("low", "off"), ("high", "on"), (0, 0), ("low", 0)] * 2500
     calls = []
 
     def observe(system):
@@ -170,11 +172,10 @@ def test_grain_analysis_converts_each_observed_state():
     from pyphi.macro import SearchBounds
 
     tpm = np.array([[0.2], [0.7]])
-    labeled, indexed = Substrate(tpm, state_space=(1, 0)), Substrate(tpm)
+    labeled, indexed = Substrate(tpm, state_space=("off", "on")), Substrate(tpm)
     cases = [
-        ((1,), (0,), SearchBounds(max_depth=0)),
-        (labeled.state_from_indices((1,)), (1,), SearchBounds(max_depth=0)),
-        (((1,), (0,)), ((0,), (1,)), SearchBounds(max_update_grain=2)),
+        (("on",), (1,), SearchBounds(max_depth=0)),
+        ((("off",), ("on",)), ((0,), (1,)), SearchBounds(max_update_grain=2)),
     ]
     with IIT_4_CONFIG:
         for history, indices, bounds in cases:
@@ -185,11 +186,11 @@ def test_grain_analysis_converts_each_observed_state():
             assert observed.maximal_complex.phi == reference.maximal_complex.phi
 
 
-def test_parallel_trajectory_preserves_reordered_integer_states():
+def test_parallel_trajectory_matches_sequential():
     import pandas as pd
 
-    sub = Substrate(np.array([[0.2], [0.7]]), state_space=(1, 0))
-    path = [(1,), (0,), (1,)]
+    sub = Substrate(np.array([[0.2], [0.7]]))
+    path = [(0,), (1,), (0,)]
     with IIT_4_CONFIG:
         sequential = analyze_trajectory(sub, path, parallel=False)
         parallel = analyze_trajectory(sub, path, parallel=True)

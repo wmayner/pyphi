@@ -295,8 +295,7 @@ def state_indices(state: Sequence[int]) -> tuple[int, ...]:
     Returns
     -------
     tuple of int
-        The same states. Whether each unit has that many states is not checked here
-        but by :func:`unit_states`.
+        The same states. Whether each unit has that many states is not checked.
 
     Raises
     ------
@@ -312,48 +311,54 @@ def state_indices(state: Sequence[int]) -> tuple[int, ...]:
     return tuple(map(state_index, state))
 
 
-def unit_states(
-    state: Sequence[int],
-    alphabet_sizes: Sequence[int],
+def _unit_state(value: Any, states: Sequence[Any], unit: int) -> int:
+    """Return the position of a unit's state, given as its position or its name."""
+    if isinstance(value, str):
+        if value in states:
+            return states.index(value)
+    elif value in range(len(states)):
+        return int(value)
+    names = ", ".join(map(repr, states))
+    if isinstance(states[0], str):
+        names += f", or by position 0 to {len(states) - 1}"
+    raise ValueError(
+        f"Invalid state: unit {unit} has no state {value!r}. Its states are {names}."
+    )
+
+
+def _coerce_state(
+    state: Sequence[Any],
+    state_space: Sequence[Sequence[Any]] | Mapping[int, Sequence[Any]],
     units: Sequence[int] | None = None,
-) -> None:
-    """Check that each unit's state is one that the unit can be in.
+) -> tuple[int, ...]:
+    """Return the position of each unit's state in the unit's list of states.
 
-    Parameters
-    ----------
-    state : sequence of int
-        The state of each unit, as an index.
-    alphabet_sizes : sequence of int
-        The number of states of each unit of the substrate.
-    units : sequence of int, optional
-        The indices of the units that ``state`` describes, in the same order. By
-        default it describes all units of the substrate.
-
-    Raises
-    ------
-    ValueError
-        If a state is negative or too large for its unit, or if ``state`` does not have
-        one entry per unit.
+    An integer is a position already, and a string is the name of a state.
+    ``state_space`` has the states of every unit of the substrate. ``units`` are the
+    units that ``state`` describes, in the same order. By default, it describes all.
     """
-    if units is not None:
-        if len(state) != len(units):
-            raise ValueError(
-                f"a state of {len(state)} entries was given with "
-                f"{len(units)} units {units}; provide one entry per unit"
-            )
-    elif len(state) != len(alphabet_sizes):
+    if units is None:
+        state_length(state, len(state_space))
+        units = range(len(state_space))
+    elif not _has_entries(state) or len(state) != len(units):
         raise ValueError(
-            f"State length {len(state)} does not match alphabet_sizes length "
-            f"{len(alphabet_sizes)}."
+            f"the state of units {tuple(units)} must have one entry per unit, "
+            f"such as {(0,) * len(units)}; got {state!r}"
         )
-    for i, s in enumerate(state):
-        k = alphabet_sizes[i if units is None else units[i]]
-        if not (0 <= s < k):
-            unit = i if units is None else units[i]
-            raise ValueError(
-                f"Invalid state: state[{i}]={s} is not in [0, {k}) for "
-                f"unit {unit} with alphabet size {k}."
-            )
+    return tuple(
+        [
+            _unit_state(value, state_space[unit], unit)
+            for value, unit in zip(state, units, strict=True)
+        ]
+    )
+
+
+def _has_entries(state: object) -> bool:
+    """Return whether a state is a sequence, and not a single string."""
+    # The check is faster for the types that come before Sequence.
+    return isinstance(state, (tuple, list, np.ndarray, Sequence)) and not isinstance(
+        state, (str, bytes)
+    )
 
 
 def state_length(state: Sequence[int], size: int) -> bool:
@@ -378,9 +383,7 @@ def state_length(state: Sequence[int], size: int) -> bool:
     ValueError
         If it has the wrong length.
     """
-    if isinstance(state, (str, bytes, Mapping)) or not isinstance(
-        state, (Sequence, np.ndarray)
-    ):
+    if not _has_entries(state):
         raise TypeError(
             "a state is a sequence with one entry per unit of the substrate, "
             f"such as {(1,) + (0,) * (size - 1)}; got {state!r}"
@@ -410,9 +413,9 @@ def transition_states(
     ----------
     substrate : Substrate
         The substrate.
-    before_state : sequence of int
+    before_state : sequence of int or str
         The state of every unit at time t−1.
-    after_state : sequence of int
+    after_state : sequence of int or str
         The state of every unit at time t.
 
     Raises
@@ -429,11 +432,9 @@ def transition_states(
        dynamical causal networks. *Entropy*, 21 (5), 459.
        https://doi.org/10.3390/e21050459
     """
+    before_state = _coerce_state(before_state, substrate.state_space)
+    after_state = _coerce_state(after_state, substrate.state_space)
     factored = substrate.factored_tpm
-    state_length(before_state, substrate.size)
-    state_length(after_state, substrate.size)
-    unit_states(before_state, factored.alphabet_sizes)
-    unit_states(after_state, factored.alphabet_sizes)
     _transition_support(factored, before_state, after_state, range(factored.n_units))
 
 
@@ -573,7 +574,7 @@ def system(s: System) -> bool:
         If a unit's state is not one of its possible states, or if the partition does
         not divide exactly the system's units.
     """
-    unit_states(s.state, s.substrate.factored_tpm.alphabet_sizes)
+    _coerce_state(s.state, s.substrate.state_space)
     system_partition(s.partition, s.partition_indices)
     if config.infrastructure.validate_system_states:
         state_reachable(s)

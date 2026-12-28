@@ -155,44 +155,21 @@ def test_current_format_version_loads():
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
-@pytest.mark.parametrize("labels", [(False, True), (0.5, 1.5), (1, 0), ("0", "1")])
 @pytest.mark.parametrize("numpy", [False, True])
-def test_saved_labels_are_addressable_by_value(fmt, labels, numpy):
+def test_names_of_states_are_saved(fmt, numpy):
     import numpy as np
 
     from pyphi import Substrate
-    from pyphi import System
 
-    values = tuple(np.asarray(labels)) if numpy else labels
-    sub = Substrate(np.array([[0.1], [0.8]]), state_space=values)
+    # Names that look like positions stay strings.
+    names = ("1", "0")
+    sub = Substrate(
+        np.array([[0.1], [0.8]]), state_space=np.asarray(names) if numpy else names
+    )
     back = serialize.loads(serialize.dumps(sub, format=fmt), format=fmt)
-    assert back.state_space == (labels,)
-    assert tuple(map(type, back.state_space[0])) == tuple(map(type, labels))
-    for index, label in enumerate(labels):
-        assert System(back, (label,)).state == (index,)
-
-
-@pytest.mark.parametrize("label", [complex(1, 2), float("inf"), float("nan")])
-def test_nonportable_label_rejected_before_writing(tmp_path, label):
-    import numpy as np
-
-    from pyphi import Substrate
-
-    sub = Substrate(np.array([[0.1], [0.8]]), state_space=(0, label))
-    path = tmp_path / "sub.json"
-    with pytest.raises(ValueError, match=r"state_space\[0\]\[1\]"):
-        serialize.save(sub, path)
-    assert not path.exists()
-
-
-@pytest.mark.parametrize("label", [2**64, -(2**63) - 1])
-def test_large_integer_labels_have_a_lossless_json_fallback(label):
-    from pyphi import Substrate
-
-    sub = Substrate([[0.1], [0.8]], state_space=(0, label))
-    with pytest.raises(ValueError, match=r"state_space\[0\]\[1\].*json"):
-        serialize.dumps(sub, format="msgpack")
-    assert serialize.loads(serialize.dumps(sub)).state_space == ((0, label),)
+    assert back == sub
+    assert back.state_space == (names,)
+    assert all(type(name) is str for name in back.state_space[0])
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])

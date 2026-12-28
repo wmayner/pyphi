@@ -131,9 +131,9 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         numpy.ndarray
             The distribution over system states, with one axis per system unit.
         """
-        indices = validate.state_indices(stimulus)
-        validate.unit_states(indices, self.sensory_alphabet_sizes)
-        return self.array[indices]
+        units = self.sensory_indices
+        states = dict(zip(units, map(range, self.sensory_alphabet_sizes), strict=True))
+        return self.array[validate._coerce_state(stimulus, states, units)]
 
     def argmax_states(self, stimulus: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
         """The most probable responses to a stimulus, including all that are tied.
@@ -182,10 +182,14 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
                 f"mechanism {resolved} is not a subset of system_indices "
                 f"{self.system_indices}"
             )
-        values = validate.state_indices(state)
-        validate.unit_states(
-            values, self.system_alphabet_sizes, tuple(sys_pos[m] for m in resolved)
+        states = dict(
+            zip(
+                self.system_indices,
+                map(range, self.system_alphabet_sizes),
+                strict=True,
+            )
         )
+        values = validate._coerce_state(state, states, resolved)
         pairs = sorted(zip(resolved, values, strict=True))
         return tuple(m for m, _ in pairs), tuple(s for _, s in pairs)
 

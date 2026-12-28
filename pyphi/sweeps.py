@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from pyphi import utils
+from pyphi import validate
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset as _formalism_preset  # noqa: F401
@@ -56,8 +57,6 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
-from pyphi.substrate import _coerce_state_to_indices
-from pyphi.substrate import _StateIndices
 from pyphi.system import System
 
 
@@ -284,10 +283,6 @@ def _explicit_axis(values: Any, axis: str) -> list[tuple[Any, ...]]:
     as ``analyze(subset=...)`` reads it; anything else is an iterable of
     entries, such as the rows of a 2-D array.
     """
-    # Coercion to a plain tuple would reinterpret these positions as
-    # labels before the per-substrate state space is available.
-    if axis == "states" and isinstance(values, _StateIndices):
-        return [values]
     values = list(values)
     if values and not any(_is_entry(x) for x in values):
         values = [values]
@@ -306,9 +301,7 @@ def _explicit_axis(values: Any, axis: str) -> list[tuple[Any, ...]]:
             )
     # Numpy scalars become Python scalars, so entries serialize to JSON.
     return [
-        entry
-        if axis == "states" and isinstance(entry, _StateIndices)
-        else tuple(x.item() if isinstance(x, np.generic) else x for x in entry)
+        tuple(x.item() if isinstance(x, np.generic) else x for x in entry)
         for entry in values
     ]
 
@@ -331,14 +324,11 @@ def _axis_values(axis: Any, name: str) -> Any:
 def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
     if isinstance(states, str):
         _check_mode("states", states, ("all",))
-        return [
-            _StateIndices(state)
-            for state in utils.all_states(substrate.factored_tpm.alphabet_sizes)
-        ]
+        return list(utils.all_states(substrate.factored_tpm.alphabet_sizes))
     # Repeats are kept: states drawn at random with replacement give one row
     # per draw.
     return [
-        _coerce_state_to_indices(state, substrate.state_space)
+        validate._coerce_state(state, substrate.state_space)
         for state in _explicit_axis(states, "states")
     ]
 
@@ -411,9 +401,9 @@ def _normalize_substrates(substrates: Any) -> list[tuple[Any, Any]]:
 
 
 def _cell_key(cell: Any) -> tuple:
-    """Restore the subset and positional state from a stored sweep cell."""
+    """Restore the subset and state of a stored sweep cell."""
     label, formalism, subset, state = cell
-    return label, formalism, tuple(subset), _StateIndices(state)
+    return label, formalism, tuple(subset), tuple(state)
 
 
 def _enumerate_cells(
@@ -458,7 +448,7 @@ def _run_cell(
     """
     label, subset, state = cell
     try:
-        system = System.from_indices(substrates[label], state, subset=subset)
+        system = System(substrates[label], state, subset=subset)
         return _run_compute(system, compute, scope=scope, congruent=congruent)
     except _UNREACHABLE:
         if skip:
@@ -697,13 +687,10 @@ def sweep(
         numbers, such as the values of a parameter.
     states : "all", sequence, or iterable of sequences
         The states to analyze: every state of each substrate (``"all"``), one
-        state, or several, such as the rows of a 2-D array. A state has one label
-        per unit of the whole substrate, as in :class:`~pyphi.system.System`; to
-        give indices where the labels are other integers, use
-        :meth:`Substrate.state_from_indices
-        <pyphi.substrate.Substrate.state_from_indices>`. A state given more than
-        once has one row each time, so averages over the rows of a random sample
-        are averages over the sample.
+        state, or several, such as the rows of a 2-D array. A state has one entry
+        per unit of the whole substrate, as in :class:`~pyphi.system.System`. A
+        state given more than once has one row each time, so averages over the rows
+        of a random sample are averages over the sample.
     subsets : {"full", "all"}, sequence, or iterable of sequences, optional
         The systems to analyze: the whole substrate (``"full"``, the default),
         every nonempty subset of its units (``"all"``), one subset, or several. A

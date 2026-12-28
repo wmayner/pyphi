@@ -913,8 +913,7 @@ def test_ces_from_its_own_precomputed_parts_equals_the_full_computation(
     assert full.sia.phi > 0 and full.distinctions
 
 
-@pytest.mark.parametrize("alphabet", [(1, 2), (-1, 1), (1, 0), (0, 1), ("off", "on")])
-def test_state_labels_decoded_once_including_background_and_partition(alphabet):
+def test_named_states_of_the_system_and_the_background():
     from dataclasses import replace
 
     from pyphi import analyze
@@ -922,10 +921,10 @@ def test_state_labels_decoded_once_including_background_and_partition(alphabet):
 
     sub = Substrate(
         np.array([[0.1, 0.2], [0.3, 0.4], [0.6, 0.7], [0.8, 0.9]]),
-        state_space=alphabet,
+        state_space=("off", "on"),
         unit_labels="AB",
     )
-    state, bg = alphabet, alphabet[::-1]
+    state, bg = ("off", "on"), ("on", "off")
     sys = System(sub, state, background_state=bg)
     assert sys.state == (0, 1)
     assert sys.background_state == (1, 0)
@@ -933,56 +932,16 @@ def test_state_labels_decoded_once_including_background_and_partition(alphabet):
     partitioned = sys.apply_partition(DirectedBipartition(Direction.EFFECT, (0,), (1,)))
     assert partitioned.state == sys.state
     assert partitioned.background_state == sys.background_state
-    assert System.from_indices(sub, (0, 1), background_state=(1, 0)) == sys
+    assert System(sub, (0, 1), background_state=(1, 0)) == sys
     assert analyze(sub, state, compute=lambda system: system.state) == (0, 1)
     cells = sweep(
         sub, states=[state, bg], compute=lambda system: system.state, parallel=False
     )
     assert cells.results == list(cells.df.state) == [(0, 1), (1, 0)]
-    assert sub.inactivate({"B": alphabet[0]}) == sub.inactivate({1: alphabet[0]})
+    assert sub.inactivate({"B": "off"}) == sub.inactivate({1: 0})
     np.testing.assert_allclose(
-        sub.inactivate({"A": alphabet[1]}).tpm.row((0, 0)), sub.tpm.row((1, 0))
+        sub.inactivate({"A": "on"}).tpm.row((0, 0)), sub.tpm.row((1, 0))
     )
-    if 0 not in alphabet and isinstance(alphabet[0], int):
-        for bad in [(0, 1), (1, 0)]:
-            with pytest.raises(ValueError, match=r"unit .* state labels"):
-                System(sub, bad)
-        with pytest.raises(ValueError, match="state labels"):
-            sub.inactivate({"B": 0})
-    if isinstance(alphabet[0], str):
-        assert System(sub, (0, 1)).state == sys.state
-
-
-def test_index_state_validated_on_the_receiving_substrate():
-    small = Substrate(np.array([[0.1], [0.8]]), state_space=(1, 2))
-    large = Substrate(marginals=[np.ones((3, 3)) / 3], state_space=(3, 1, 2))
-    with pytest.raises(ValueError, match="Invalid state"):
-        System(small, large.state_from_indices((2,)))
-    with pytest.raises(ValueError, match="integers"):
-        System.from_indices(small, (0.5,))  # pyright: ignore[reportArgumentType]
-
-
-def test_heterogeneous_integer_alphabets_match_the_indexed_reference():
-    from itertools import product
-
-    from pyphi import analyze_trajectory
-
-    binary, ternary = (1, 0), (2, -1, 0)
-    sub = Substrate(
-        marginals=[np.eye(2)[:, None, :], np.eye(3)[None, :, :]],
-        state_space=(binary, ternary),
-    )
-    labels = list(product(binary, ternary))
-    indexed = list(product(range(2), range(3)))
-    result = analyze_trajectory(
-        sub, labels + labels[::-1], compute=lambda system: system.state, parallel=False
-    )
-    assert result.states == tuple(indexed + indexed[::-1])
-    assert dict(result.unique_results) == {state: state for state in indexed}
-    for state, indices in zip(labels, indexed, strict=True):
-        assert System(sub, state) == System.from_indices(sub, indices)
-    with pytest.raises(ValueError, match="unit 1"):
-        System(sub, (1, 1))
 
 
 def test_mixed_units_across_system_queries():

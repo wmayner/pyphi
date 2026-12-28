@@ -1053,8 +1053,6 @@ def _normalized_history(substrate, micro_history, required: int):
             f"micro_history must have at least {required} entries (the maximum "
             f"micro grain); got {len(history)}"
         )
-    from pyphi.substrate import _coerce_state_to_indices
-
     n = substrate.size
     states: list[tuple[int, ...]] = []
     for entry in history:
@@ -1068,10 +1066,7 @@ def _normalized_history(substrate, micro_history, required: int):
                 f"length {n}; got {entry}"
             )
         try:
-            # Keep ``_StateIndices`` so repeated normalization or downstream
-            # ``System`` construction never re-interprets positional indices
-            # as custom state labels.
-            indices = _coerce_state_to_indices(entry, substrate.state_space)
+            indices = validate._coerce_state(entry, substrate.state_space)
         except ValueError as err:
             raise ValueError(
                 f"each history entry must be a binary universe state of "

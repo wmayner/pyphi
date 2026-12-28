@@ -54,17 +54,15 @@ def test_macro_system_round_trips(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
-@pytest.mark.parametrize("alphabet", [(1, 0), (-1, 1)])
 @pytest.mark.parametrize(
     "preset",
     [IIT_4_CONFIG, config.override(**presets.iit4_2026)],
     ids=["2023", "2026"],
 )
-def test_macro_history_replays_by_position(fmt, alphabet, preset):
-    """Position zero can denote a different label, or no label named zero."""
-    sub = Substrate(ASYMMETRIC_TPM, state_space=alphabet)
+def test_macro_history_replays(fmt, preset):
+    sub = Substrate(ASYMMETRIC_TPM, state_space=("off", "on"))
     with preset:
-        result = analyze(sub, (alphabet[0],) * 2, grains=True)
+        result = analyze(sub, ("off", "off"), grains=True)
         restored = round_trip(result, fmt)
         before = next(r.system for r in result.records if len(r.system.macro_units) == 2)
         after = next(

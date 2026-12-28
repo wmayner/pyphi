@@ -30,6 +30,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from . import utils
+from . import validate
 from ._units import as_integer
 from ._workflow import materialize_state
 from ._workflow import run_batch
@@ -37,8 +38,6 @@ from .conf._helpers import check_parallel_flag
 from .core.tpm.factored import FactoredTPM
 from .exceptions import NonConvergenceError
 from .substrate import Substrate
-from .substrate import _coerce_state_to_indices
-from .substrate import _StateIndices
 
 type _State = tuple[int, ...]
 
@@ -61,21 +60,7 @@ def _as_substrate(tpm: Any) -> Substrate:
 
 def _state_indices(substrate: Substrate, state: Iterable[Any]) -> _State:
     """Return a state as the index of each unit's state, or raise an error."""
-    return _coerce_state_to_indices(materialize_state(state), substrate.state_space)
-
-
-def _state_type(substrate: Substrate) -> type[tuple]:
-    """Return the type of the states to return, which are indices.
-
-    If the states of a unit have other integers as labels, a plain tuple of indices
-    would be read as labels when it is passed on. A subclass of tuple marks it.
-    """
-    for labels in substrate.state_space:
-        if labels != tuple(range(len(labels))) and not all(
-            isinstance(label, str) for label in labels
-        ):
-            return _StateIndices
-    return tuple
+    return validate._coerce_state(materialize_state(state), substrate.state_space)
 
 
 def _sampler(tpm: FactoredTPM, rng: np.random.Generator) -> Callable[[_State], _State]:
@@ -326,12 +311,10 @@ def simulate(
     elif seed is not None:
         raise TypeError("give at most one of rng and seed")
 
-    state_type: type[tuple] = tuple
     if _is_dataframe(tpm):
         start, step, fixed_states = _state_by_state_model(tpm, initial_state, rng)
     else:
         substrate = _as_substrate(tpm)
-        state_type = _state_type(substrate)
         step = _sampler(substrate.tpm, rng)
         fixed_states = substrate._fixed_indices
         if initial_state is None:
@@ -349,7 +332,7 @@ def simulate(
     states: list[_State] = []
     for fixed in clamps:
         state = step(states[-1]) if states else start
-        states.append(state_type(apply_clamp(fixed, state)))
+        states.append(apply_clamp(fixed, state))
     return states
 
 
@@ -432,7 +415,7 @@ def most_probable_next_state(tpm, state):
     """
     substrate = _as_substrate(tpm)
     probabilities = substrate.tpm.row(_state_indices(substrate, state))
-    return _state_type(substrate)(probabilities.argmax(axis=1).tolist())
+    return tuple(probabilities.argmax(axis=1).tolist())
 
 
 def settle(tpm, initial_state, *, clamp=None, max_steps=None):
@@ -481,13 +464,11 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
     if max_steps is not None:
         max_steps = as_integer("max_steps", max_steps, minimum=0)
     fixed = substrate._fixed_indices(clamp or {})
-    state_type = _state_type(substrate)
-    state = state_type(apply_clamp(fixed, _state_indices(substrate, initial_state)))
+    state = apply_clamp(fixed, _state_indices(substrate, initial_state))
     trajectory = [state]
     seen = {state}
     while True:
-        nxt = most_probable_next_state(substrate, state)
-        nxt = state_type(apply_clamp(fixed, nxt))
+        nxt = apply_clamp(fixed, most_probable_next_state(substrate, state))
         if nxt == state:
             return trajectory
         if nxt in seen:

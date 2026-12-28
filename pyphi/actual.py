@@ -71,7 +71,6 @@ from .models import fmt
 from .models.partitions import DirectedBipartition
 from .serializable import Serializable
 from .substrate import Substrate
-from .substrate import _coerce_state_to_indices
 from .system import System
 
 if TYPE_CHECKING:
@@ -117,9 +116,9 @@ class Transition(Serializable):
     ----------
     substrate : Substrate
         The substrate the transition is defined over.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1, one entry per unit.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t, one entry per unit.
     cause_indices : tuple of int or str
         The units at t−1 considered as causes, as indices or labels.
@@ -178,8 +177,8 @@ class Transition(Serializable):
 
     def __post_init__(self) -> None:
         unpartitioned = self.partition is None
-        before = _coerce_state_to_indices(self.before_state, self.substrate.state_space)
-        after = _coerce_state_to_indices(self.after_state, self.substrate.state_space)
+        before = validate._coerce_state(self.before_state, self.substrate.state_space)
+        after = validate._coerce_state(self.after_state, self.substrate.state_space)
         object.__setattr__(self, "before_state", before)
         object.__setattr__(self, "after_state", after)
         cause, effect = unit_pair(
@@ -1167,9 +1166,9 @@ def transitions(substrate, before_state, after_state):
     ----------
     substrate : Substrate
         The substrate to analyze.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t.
 
     Returns
@@ -1185,8 +1184,8 @@ def transitions(substrate, before_state, after_state):
         If ``after_state`` is impossible given ``before_state``. This is raised
         by the call itself, before the first transition is requested.
     """
-    before_state = _coerce_state_to_indices(before_state, substrate.state_space)
-    after_state = _coerce_state_to_indices(after_state, substrate.state_space)
+    before_state = validate._coerce_state(before_state, substrate.state_space)
+    after_state = validate._coerce_state(after_state, substrate.state_space)
     validate.transition_states(substrate, before_state, after_state)
 
     def _generate():
@@ -1229,9 +1228,9 @@ def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONA
     ----------
     substrate : Substrate
         The substrate to analyze.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t.
     direction : Direction, optional
         The causal links that count toward 𝒜, as in :func:`sia`. By default both
@@ -1261,9 +1260,9 @@ def causal_nexus(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    before_state : tuple[int, ...]
+    before_state : Sequence of int or str
         The state of the substrate at time t−1.
-    after_state : tuple[int, ...]
+    after_state : Sequence of int or str
         The state of the substrate at time t.
     direction : Direction, optional
         The causal links that count toward 𝒜, as in :func:`sia`. By default both
@@ -1324,7 +1323,7 @@ def events(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    previous_state, current_state, next_state : tuple[int, ...]
+    previous_state, current_state, next_state : Sequence of int or str
         The states of the substrate at times t−1, t and t+1.
     subset : tuple of int or str, optional
         The units considered as mechanisms, causes and effects, by index or
@@ -1349,9 +1348,9 @@ def events(
     coerce = substrate.unit_labels.coerce_to_indices
     nodes = coerce(read_once(subset, seen))
     mechanisms = unit_groups(coerce, mechanisms, seen)
-    previous_state = _coerce_state_to_indices(previous_state, substrate.state_space)
-    current_state = _coerce_state_to_indices(current_state, substrate.state_space)
-    next_state = _coerce_state_to_indices(next_state, substrate.state_space)
+    previous_state = validate._coerce_state(previous_state, substrate.state_space)
+    current_state = validate._coerce_state(current_state, substrate.state_space)
+    next_state = validate._coerce_state(next_state, substrate.state_space)
     validate.transition_states(substrate, previous_state, current_state)
     validate.transition_states(substrate, current_state, next_state)
     formalism = _sweep_formalism()
@@ -1377,9 +1376,9 @@ def true_ces(system, previous_state, next_state):
     system : System
         The system to analyze. Only its substrate, units and state are used, not
         its partition or its background conditions.
-    previous_state : tuple[int, ...]
+    previous_state : Sequence of int or str
         The state of the substrate before the system's state.
-    next_state : tuple[int, ...]
+    next_state : Sequence of int or str
         The state of the substrate after the system's state.
 
     Returns
@@ -1436,7 +1435,7 @@ def true_events(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    previous_state, current_state, next_state : tuple[int, ...]
+    previous_state, current_state, next_state : Sequence of int or str
         The states of the substrate at times t−1, t and t+1.
     subset : tuple of int or str, optional
         The units of the maximal complex, by index or label, if they are known.
@@ -1481,7 +1480,7 @@ def extrinsic_events(
     ----------
     substrate : Substrate
         The substrate to analyze.
-    previous_state, current_state, next_state : tuple[int, ...]
+    previous_state, current_state, next_state : Sequence of int or str
         The states of the substrate at times t−1, t and t+1.
     subset : tuple of int or str, optional
         The units of the maximal complex, by index or label, if they are known.

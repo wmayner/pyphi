@@ -253,15 +253,11 @@ class IIT3Formalism:
         if state is not None and satisfies_stateful_distribution_measure(
             mechanism_measure
         ):
-            positions = (
-                state.state
-                if isinstance(state, StateSpecification)
-                else validate.state_indices(state)
+            if isinstance(state, StateSpecification):
+                state = state.state
+            kwargs["state"] = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
+                state, system.substrate.state_space, purview
             )
-            validate.unit_states(
-                positions, system.substrate.factored_tpm.alphabet_sizes, purview
-            )
-            kwargs["state"] = positions
         phi = repertoire_distance(
             repertoire,
             partitioned_repertoire,

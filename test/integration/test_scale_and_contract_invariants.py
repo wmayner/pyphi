@@ -204,19 +204,16 @@ def test_subset_sia_past_63_units_matches_63_unit_ring() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("alphabet", [(1, 0), (-1, 1)])
-def test_nonpositional_integer_labels_survive_full_pipeline(
-    alphabet: tuple[int, int], tmp_path: Path
-) -> None:
-    """Custom integer state labels never get re-coerced as positional indices."""
+def test_named_states_match_positions_in_the_full_pipeline(tmp_path: Path) -> None:
     tpm = _asymmetric_3u_tpm()
+    names = ("quiet", "active")
     canonical = Substrate(tpm, unit_labels=("A", "B", "C"))
-    labeled = Substrate(tpm, state_space=alphabet, unit_labels=("A", "B", "C"))
+    labeled = Substrate(tpm, state_space=names, unit_labels=("A", "B", "C"))
 
     pos_state = (1, 0, 1)
-    lbl_state = tuple(alphabet[i] for i in pos_state)
+    lbl_state = tuple(names[i] for i in pos_state)
     pos_next = (0, 1, 0)
-    lbl_next = tuple(alphabet[i] for i in pos_next)
+    lbl_next = tuple(names[i] for i in pos_next)
 
     with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
         ref = pyphi.analyze(canonical, pos_state)
@@ -253,24 +250,21 @@ def test_nonpositional_integer_labels_survive_full_pipeline(
         traj_ref = dynamics.simulate(canonical, pos_state, timesteps=4, seed=11)
         traj_got = dynamics.simulate(labeled, lbl_state, timesteps=4, seed=11)
         assert list(traj_got) == list(traj_ref)
-        # Replaying simulated _StateIndices on a labeled substrate must not
-        # re-interpret positional indices as labels.
+        # The simulated states are positions, which can be given back.
         replay_ref = pyphi.sweep(canonical, states=traj_ref, compute="sia")
         replay_got = pyphi.sweep(labeled, states=traj_got, compute="sia")
         assert [r.phi for r in replay_got] == pytest.approx(
             [r.phi for r in replay_ref], rel=0, abs=1e-14
         )
 
-        # Binary macro_tpms accepts reversed integer labels without flipping states.
-        if set(alphabet) == {0, 1}:
-            u = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
-            tc_ref, te_ref = macro_tpms(canonical, u, (pos_state,))
-            tc_got, te_got = macro_tpms(labeled, u, (lbl_state,))
+        u = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
+        for got_tpm, ref_tpm in zip(
+            macro_tpms(labeled, u, (lbl_state,)),
+            macro_tpms(canonical, u, (pos_state,)),
+            strict=True,
+        ):
             np.testing.assert_allclose(
-                tc_got.factor(0), tc_ref.factor(0), rtol=0, atol=1e-14
-            )
-            np.testing.assert_allclose(
-                te_got.factor(0), te_ref.factor(0), rtol=0, atol=1e-14
+                got_tpm.factor(0), ref_tpm.factor(0), rtol=0, atol=1e-14
             )
 
 

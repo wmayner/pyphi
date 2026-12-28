@@ -9,14 +9,12 @@ from pyphi import examples
 from pyphi import serialize
 from pyphi.actual import Transition
 from pyphi.conf.snapshot import ConfigSnapshot
-from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.direction import Direction
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
 from pyphi.models.complex import Complex
 from pyphi.models.complex import ExcludedCandidate
 from pyphi.models.explanation import NullResultReason
 from pyphi.substrate import Substrate
-from pyphi.substrate import _StateIndices
 from test.conftest import IIT_4_CONFIG
 
 FORMATS = ["json", "msgpack"]
@@ -54,31 +52,6 @@ def test_invalid_decimal_probability_is_rejected(value):
     data["payload"]["probability"] = value
     with pytest.raises(ValueError, match="probability"):
         serialize.loads(json.dumps(data).encode())
-
-
-@pytest.mark.usefixtures("ac_2019")
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_ac_sia_replays_positions_when_integer_labels_are_reversed(fmt):
-    # The labels (1, 1) mean positions (0, 0). Reading positions as labels
-    # would select a different row and a different observed outcome.
-    a = np.array([[[0.85, 0.15], [0.25, 0.75]], [[0.60, 0.40], [0.10, 0.90]]])
-    b = np.array([[[0.80, 0.20], [0.35, 0.65]], [[0.30, 0.70], [0.90, 0.10]]])
-    substrate = Substrate(FactoredTPM(factors=[a, b], state_space=((1, 0), (1, 0))))
-    units = (0, 1)
-    original = Transition(substrate, (1, 1), (1, 1), units, units)
-    result = round_trip(actual.sia(original), fmt)
-    for peer in result.partition_ties:
-        replay = Transition(
-            substrate,
-            peer.before_state,
-            peer.after_state,
-            peer.cause_indices,
-            peer.effect_indices,
-        )
-        assert replay == original
-        assert replay.probability(Direction.EFFECT, units, units) == pytest.approx(0.68)
-        assert actual.sia(replay).alpha == pytest.approx(1.3637797718527)
-        assert all(isinstance(link.ria.state, _StateIndices) for link in peer.account)
 
 
 @pytest.mark.usefixtures("ac_2019")
@@ -142,8 +115,6 @@ def test_ac_nexus_preserves_each_transitions_minimum_partitions(fmt):
         ]
         assert peer.nexus_ties is restored.nexus_ties
         assert all(p.partition_ties is peer.partition_ties for p in peer.partition_ties)
-        assert isinstance(peer.before_state, _StateIndices)
-        assert all(isinstance(p.after_state, _StateIndices) for p in peer.partition_ties)
 
 
 @pytest.mark.usefixtures("ac_2019")

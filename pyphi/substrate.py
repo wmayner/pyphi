@@ -61,48 +61,6 @@ from .types import Purview
 from .types import UnitIndices
 
 
-class _StateIndices(tuple[int, ...]):
-    """A state given by the position of each unit's state in its list of states."""
-
-    __slots__ = ()
-
-
-def _state_index(value: Any, labels: tuple[Any, ...], unit: int) -> int:
-    """Return the position of a state in a unit's list of states."""
-    if value in labels:
-        return labels.index(value)
-    if (
-        isinstance(value, (int, np.integer))
-        and 0 <= value < len(labels)
-        and not any(isinstance(label, (int, np.integer)) for label in labels)
-    ):
-        return int(value)
-    raise ValueError(
-        f"Invalid state: state[{unit}] = {value!r} is not in state_space[{unit}]; "
-        f"unit {unit} has state labels {labels!r}"
-    )
-
-
-def _coerce_state_to_indices(
-    state: Sequence[Any],
-    state_space: tuple[tuple[Any, ...], ...],
-) -> _StateIndices:
-    """Return a state as positions in each unit's list of states.
-
-    A state given in this form already is returned as it is. For units whose states are
-    integers, the values are read as state labels. For units whose states are strings,
-    they can be labels or positions.
-    """
-    validate.state_length(state, len(state_space))
-    if isinstance(state, _StateIndices):
-        validate.unit_states(state, tuple(map(len, state_space)))
-        return state
-    return _StateIndices(
-        _state_index(value, labels, i)
-        for i, (value, labels) in enumerate(zip(state, state_space, strict=True))
-    )
-
-
 def _alphabet_to_state_space(alphabet: int | Sequence[int]) -> StateSpace:
     """Return the list of integer states for each unit, given their number."""
     sizes = np.asarray(alphabet).tolist()
@@ -151,8 +109,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         array has one axis for each unit's current state and a last axis for the unit's
         next state. :meth:`from_factors` takes smaller arrays, over the inputs only.
     state_space : Sequence, optional
-        The names of each unit's states, if they are not 0 and 1. A single sequence
-        applies to all units.
+        The names of each unit's states, as strings, such as ``("OFF", "ON")``. A single
+        sequence applies to all units. By default, the states are 0, 1 and so on.
     alphabet : int or Sequence of int, optional
         The number of states of the units, or of each unit, instead of ``state_space``.
         The states are then 0, 1, 2 and so on.
@@ -451,31 +409,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             state_space = _alphabet_to_state_space(alphabet)
         factored = FactoredTPM.from_factors(factors, parents, state_space=state_space)
         return cls(factored, cm=cm, unit_labels=unit_labels)
-
-    def state_from_indices(self, indices: Sequence[int]) -> tuple[int, ...]:
-        """Return a state from the position of each unit's state in its list of states.
-
-        This is only needed for units whose states are integers in another order than 0,
-        1, 2. For these, a plain tuple would be read as labels. States from
-        :meth:`simulate` can be used directly.
-
-        Parameters
-        ----------
-        indices : Sequence of int
-            The position of each unit's state.
-
-        Returns
-        -------
-        tuple[int, ...]
-            The state, for :func:`pyphi.analyze`, :class:`~pyphi.system.System` or
-            :func:`pyphi.analyze_trajectory`.
-        """
-        validate.state_length(indices, self.size)
-        if any(not isinstance(i, (int, np.integer)) for i in indices):
-            raise ValueError("state indices must be integers")
-        state = _StateIndices(map(int, indices))
-        validate.unit_states(state, self.tpm.alphabet_sizes)
-        return state
 
     @property
     def cm(self) -> ConnectivityMatrix:
@@ -1063,7 +996,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         """Return units and the states to fix them in, as indices."""
         indices = self.unit_labels._ordered_indices(fixed.keys())
         return {
-            i: _state_index(state, self.state_space[i], i)
+            i: validate._unit_state(state, self.state_space[i], i)
             for i, state in zip(indices, fixed.values(), strict=True)
         }
 
