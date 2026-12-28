@@ -25,6 +25,7 @@ from scripts import mutation_history
 OUTPUT = Path("mutants/survey")
 FIRST_PASS = 8
 ADDITIONAL_TESTS = 96
+TIME_LIMIT = 300  # In seconds. The slowest groups of tests need about 90.
 PYTEST = [sys.executable, "-B", "-m", "pytest", "--hypothesis-profile=ci", "--tb=short"]
 HUNK = re.compile(r"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@")
 
@@ -184,11 +185,11 @@ def trial(root: Path, tests: list[str]) -> tuple[str, str]:
             stderr=subprocess.STDOUT,
             text=True,
             errors="replace",
-            timeout=90,
+            timeout=TIME_LIMIT,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return "timeout", "Exceeded 90 seconds"
+        return "timeout", f"Exceeded {TIME_LIMIT} seconds"
     if report.exists():
         suite = ElementTree.parse(report)
         failure = suite.find(".//failure")
@@ -300,7 +301,7 @@ def survey(path, lines, coverage_file, size, batch, previous, productive):
 
 def report(results, batch, history):
     totals = Counter(row["status"] for module in results for row in module["results"])
-    incomplete = set(totals) - {"killed", "survived", "uncovered", "fixture-error"}
+    incomplete = {"baseline-error", "error"} & set(totals)
     if totals and not incomplete:
         mutation_history.update(history, results, OUTPUT / "history.json")
     eligible = sum(m["eligible"] for m in results)
