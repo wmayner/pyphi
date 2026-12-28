@@ -17,5 +17,6 @@ intrinsic-information
 distinctions-and-relations
 phi-structure
 macro-units
+ties
 computational-complexity
 ```

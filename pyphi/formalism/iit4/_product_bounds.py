@@ -23,6 +23,7 @@ from pyphi.models._lazy_ties import ComponentPreservingFamily
 from pyphi.models._lazy_ties import first_component_preserving_partition
 
 from . import _kernels
+from . import _partition_scores as scores
 
 _ZERO_TIE_STRATEGIES = frozenset(
     {"NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "PHI", "NEGATIVE_PHI"}
@@ -42,14 +43,17 @@ def factor_counts(values: _kernels.MechanismFactors) -> NDArray[np.object_]:
     return np.stack([_dyadic.integers(row)[0] for row in values.factors])
 
 
-def centered_costs(counts: NDArray[np.object_]) -> NDArray[np.float64] | None:
-    """Remove one common log loss per severed link before division by k.
+def _centered_costs_and_tie_width(
+    counts: NDArray[np.object_],
+) -> tuple[NDArray[np.float64], float] | None:
+    """Remove one common log loss per severed link and return rescaled tie width.
 
     If every nontrivial mask strictly reduces its target likelihood,
     clamping cannot affect the ordering. Subtracting k times a constant
     from every raw log loss shifts all normalized scores equally. Form
     the residual from integer differences before taking any logarithms.
-    An all-zero array proves that all cuts have identical normalized φ.
+    An all-zero array proves that all cuts tie on normalized φ under
+    :data:`~pyphi.formalism.iit4._partition_scores.REL_TIE_TOL`.
     """
     width = counts.shape[1]
     if np.any(counts[:, :-1] >= counts[:, -1:]) or np.any(counts <= 0):
@@ -67,12 +71,35 @@ def centered_costs(counts: NDArray[np.object_]) -> NDArray[np.float64] | None:
             return None
         terms[:, masks] = -np.log1p(delta)
     scale = float(np.max(np.abs(terms)))
-    if scale:
-        # Keep the trial iteration nonnegative without losing differences
-        # between near-geometric rates. The new units are O(1).
-        terms /= scale
-        terms += weights
-    return terms
+    if not scale:
+        return terms, 0.0
+    base_loss = -math.log(float(rate))
+    nonzero = weights > 0
+    per_link = terms[:, nonzero] / weights[nonzero]
+    lo = float(per_link.min())
+    hi = float(per_link.max())
+    min_rate = base_loss + lo
+    rate_tol = max(
+        scores.REL_TIE_TOL * max(min_rate, 0.0),
+        min(
+            scores.LOG_TIE_TOL * math.log(2.0),
+            scores.WEAK_REL_CAP * max(min_rate, 0.0),
+        ),
+    )
+    if min_rate > 1000.0 * rate_tol and (hi - lo) <= 0.25 * rate_tol:
+        return np.zeros_like(terms), 0.0
+    tie_width = rate_tol / scale
+    # Keep the trial iteration nonnegative without losing differences
+    # between near-geometric rates. The new units are O(1).
+    terms /= scale
+    terms += weights
+    return terms, tie_width
+
+
+def centered_costs(counts: NDArray[np.object_]) -> NDArray[np.float64] | None:
+    """Remove one common log loss per severed link before division by k."""
+    result = _centered_costs_and_tie_width(counts)
+    return None if result is None else result[0]
 
 
 def _in_domain(values: _kernels.MechanismFactors, direction: Direction) -> bool:

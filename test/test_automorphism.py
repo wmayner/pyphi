@@ -367,3 +367,53 @@ def test_are_structures_isomorphic_handles_mixed_none_and_concrete_specified_sta
         )
 
     assert auto.are_structures_isomorphic(make_ces((0, 1)), make_ces((1, 0)))
+
+
+def test_are_structures_isomorphic_allows_consistent_per_unit_state_relabelings():
+    """Unit permutation + consistent per-unit state bijection equates relabeled
+    structures while rejecting structures whose temporal state equality differs."""
+    from types import SimpleNamespace
+
+    def make_ces(current, cause, effect, nodes=(0, 1)):
+        def dist(u):
+            return SimpleNamespace(
+                mechanism=(u,),
+                mechanism_state=(current[u],),
+                phi=0.5,
+                mice=lambda d: SimpleNamespace(
+                    purview=nodes,
+                    phi=0.5,
+                    specified_state=SimpleNamespace(
+                        purview=nodes,
+                        state=cause if d.name == "CAUSE" else effect,
+                    ),
+                ),
+            )
+
+        return SimpleNamespace(
+            distinctions=[dist(u) for u in nodes],
+            relations=[],
+            sia=SimpleNamespace(unit_indices=nodes, current_state=current),
+        )
+
+    # Swapping units 0<->1 and flipping both units' states maps
+    # current=(0, 1), cause=(0, 0), effect=(1, 0) onto
+    # current=(0, 1), cause=(1, 1), effect=(1, 0).
+    a = make_ces((0, 1), (0, 0), (1, 0))
+    b = make_ces((0, 1), (1, 1), (1, 0))
+    assert auto.are_structures_isomorphic(a, b)
+    assert not auto.are_structures_isomorphic(a, b, state_relabeling=False)
+
+    # Temporal identity (cause == current vs cause != current) is invariant:
+    # at current=(1, 1), cause=(0, 0) (both flipped) cannot match cause=(1, 1) (both kept).
+    c1 = make_ces((1, 1), (0, 0), (1, 1))
+    c2 = make_ces((1, 1), (1, 1), (1, 1))
+    assert not auto.are_structures_isomorphic(c1, c2)
+
+    # Ternary (k-ary) state relabeling: swapping labels 1 <-> 2 on unit 0
+    # while preserving current state 0; unit 1 has cause == effect == 1 so no
+    # unit permutation alone equates k1 and k2.
+    k1 = make_ces((0, 0), (1, 1), (2, 1))
+    k2 = make_ces((0, 0), (2, 1), (1, 1))
+    assert auto.are_structures_isomorphic(k1, k2)
+    assert not auto.are_structures_isomorphic(k1, k2, state_relabeling=False)

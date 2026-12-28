@@ -359,32 +359,38 @@ def complexes(
     formalism: Any = None,
     parallel: bool | None = None,
     progress: bool | None = None,
-) -> tuple[Any, ...]:
+) -> Any:
     """Return the complexes of the substrate in its current state.
 
     Complexes are found by recursive exclusion: accept the candidate with the
     highest φₛ, exclude every candidate that overlaps it, and repeat on the
     candidates that remain. A candidate that an accepted complex has excluded
     takes no further part, so a complex can overlap a candidate with higher
-    φₛ when another complex excluded that candidate. The returned tuple is
-    non-overlapping, ordered by φₛ descending. The arguments are as in
-    :func:`all_sias`.
+    φₛ when another complex excluded that candidate. The returned
+    :class:`~pyphi.models.complex.Complexes` is a tuple of non-overlapping
+    :class:`~pyphi.models.complex.Complex` objects ordered by φₛ descending,
+    carrying any dropped exclusion-failing tie cliques on ``.ties``. The
+    arguments are as in :func:`all_sias`.
 
     The search walks SIAs in descending φₛ tiers and groups survivors into
     overlap cliques per tier. Each multi-candidate clique escalates to the
     Composition cascade (maximum Φ), and ties at Composition fail the
-    exclusion postulate. The Φ comparison reuses each candidate's SIA
-    and any partition or background settings on the supplied system.
+    exclusion postulate; those dropped cliques are recorded on ``.ties``
+    even when no complexes remain. The Φ comparison reuses each candidate's
+    SIA and any partition or background settings on the supplied system.
 
     Notes
     -----
     For results computed under an earlier version of IIT (see
     :doc:`/howto/earlier-versions`): IIT 3.0 provides no paper-canonical
     system-level tie-break, so under it multi-candidate cliques are skipped
-    as indeterminate and the tier walk continues to the next group.
+    as indeterminate, recorded on ``.ties``, and the tier walk continues to
+    the next group.
     """
     from pyphi.conf import presets
     from pyphi.models.complex import Complex
+    from pyphi.models.complex import Complexes
+    from pyphi.models.complex import ExcludedCandidate
     from pyphi.system import System
 
     with presets.use(formalism):
@@ -421,25 +427,38 @@ def complexes(
         del analyses
         explicit.clear()
         if not cascade_candidates:
-            return ()
+            return Complexes()
         cascade = (
             iit3_exclusion_cascade
             if _config_iit_version() == "IIT_3_0"
             else exclusion_cascade
         )
         outcome = cascade(cascade_candidates)
+        ties = tuple(
+            tuple(
+                ExcludedCandidate(
+                    unit_indices=tuple(sorted(cand.footprint)),
+                    phi=cand.phi,
+                )
+                for cand in sorted(clique, key=lambda c: tuple(sorted(c.footprint)))
+            )
+            for clique in outcome.failed_cliques
+        )
         if not outcome.accepted:
-            return ()
+            return Complexes((), ties=ties)
 
         records = exclusion_records(outcome.accepted, cascade_candidates)
-        result = tuple(
-            Complex(
-                sia=cand.sia_provider(),
-                substrate=substrate,
-                is_maximal=(i == 0),
-                excluded=records[tuple(sorted(cand.footprint))],
-            )
-            for i, cand in enumerate(outcome.accepted)
+        result = Complexes(
+            (
+                Complex(
+                    sia=cand.sia_provider(),
+                    substrate=substrate,
+                    is_maximal=(i == 0),
+                    excluded=records[tuple(sorted(cand.footprint))],
+                )
+                for i, cand in enumerate(outcome.accepted)
+            ),
+            ties=ties,
         )
         validate.non_overlapping(result)
         return result

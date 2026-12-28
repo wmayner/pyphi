@@ -597,3 +597,67 @@ class TestS1TerminalTieBranch:
         assert excluded[(0, 1)] == pytest.approx(float(ab.phi))
         assert excluded[(1, 2)] == pytest.approx(float(bc.phi))
         assert excluded[(0, 1)] > float(whole.phi)
+        # The dropped tie clique is surfaced directly on complexes.ties.
+        assert len(complexes.ties) == 1
+        assert [c.unit_indices for c in complexes.ties[0]] == [(0, 1), (1, 2)]
+        assert all(c.phi == pytest.approx(float(ab.phi)) for c in complexes.ties[0])
+
+    def test_empty_complexes_still_surfaces_failed_cliques_and_round_trips(self):
+        """When the only irreducible candidates tie at φₛ and Φ and fail
+        exclusion, ``substrate.complexes()`` is empty (tuple-compatible) yet
+        records the dropped clique on ``.ties``, displays it, and preserves
+        it across serialization and pickling."""
+        import pickle
+
+        import pyphi
+        from pyphi import serialize
+        from pyphi.models.complex import Complexes
+
+        # Three units: each is ON if at least one other unit is ON (noise 0.1).
+        states = list(pyphi.utils.all_states(3))
+        tpm = np.array(
+            [
+                [
+                    0.9 if (b or c) else 0.1,
+                    0.9 if (a or c) else 0.1,
+                    0.9 if (a or b) else 0.1,
+                ]
+                for a, b, c in states
+            ]
+        )
+        substrate = pyphi.Substrate(tpm)
+        with config.override(**presets.iit4_2026, progress_bars=False):
+            empty = substrate.complexes((1, 0, 0), parallel=False)
+            lower = substrate.complexes((0, 0, 0), parallel=False)
+
+        assert isinstance(empty, Complexes)
+        assert isinstance(empty, tuple)
+        assert empty == ()
+        assert not empty
+        assert not empty.maximal_complex
+        assert len(empty.ties) == 1
+        assert [c.unit_indices for c in empty.ties[0]] == [(0, 1), (0, 2)]
+        assert all(c.phi == pytest.approx(0.270621, abs=1e-5) for c in empty.ties[0])
+        assert "Tied cliques" in str(empty)
+        assert "{0,1}, {0,2}" in str(empty)
+        assert empty.to_pandas().empty
+
+        # Lower-tier survivor alongside a higher-φₛ failed clique.
+        assert [c.unit_indices for c in lower] == [(0, 1, 2)]
+        assert lower.maximal_complex == lower[0]
+        assert len(lower.ties) == 1
+        assert [c.unit_indices for c in lower.ties[0]] == [(0, 1), (0, 2), (1, 2)]
+        assert lower.ties[0][0].phi > float(lower[0].phi)
+        assert len(lower.to_pandas()) == 1
+
+        # Serialization and pickle preserve .ties while keeping tuple compatibility.
+        for fmt in ("json", "msgpack"):
+            for obj in (empty, lower):
+                restored = serialize.loads(serialize.dumps(obj, format=fmt), format=fmt)
+                assert isinstance(restored, Complexes)
+                assert isinstance(restored, tuple)
+                assert restored == obj
+                assert restored.ties == obj.ties
+        assert pickle.loads(pickle.dumps(empty)) == empty
+        assert pickle.loads(pickle.dumps(empty)).ties == empty.ties
+        assert empty != Complexes((), ties=())

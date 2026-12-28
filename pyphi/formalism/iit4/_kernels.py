@@ -1142,7 +1142,19 @@ def resolve_rows(
             )
         elif isinstance(row_keys, np.ndarray):
             # A standalone table has only the supplied scores.
-            survivors = survivors[row_keys == row_keys.min()]
+            least = float(row_keys.min())
+            if least == 0.0:
+                mask = row_keys == 0.0
+            elif not math.isfinite(least):
+                mask = row_keys == least
+            else:
+                same_sign = (row_keys < 0.0) == (least < 0.0)
+                mask = (
+                    same_sign
+                    & (row_keys != 0.0)
+                    & ((row_keys - least) <= scores.REL_TIE_TOL * abs(least))
+                )
+            survivors = survivors[mask]
         else:
             extremum = min(row_keys)
             survivors = survivors[[key == extremum for key in row_keys]]

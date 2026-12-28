@@ -453,12 +453,13 @@ def candidate_purviews(
 def _all_candidates(
     system: Any, direction: Direction, mechanism: tuple[int, ...]
 ) -> tuple[tuple[Purview, ...], bool]:
+    cm = ra._effective_cm(system)  # pyright: ignore[reportPrivateUsage]
     units: tuple[int, ...] = tuple(system.unit_indices)
-    reachable = ra.reachable_units(system.cm, direction, mechanism, units)
+    reachable = ra.reachable_units(cm, direction, mechanism, units)
     if not reachable:
         return (), False
     source, target = direction.order(mechanism, reachable)
-    if _connectivity.block_reducible(system.cm, source, target):
+    if _connectivity.block_reducible(cm, source, target):
         return (), False
     slot = {u: i for i, u in enumerate(units)}
 
@@ -470,7 +471,7 @@ def _all_candidates(
     skipped = False
 
     def connected(candidates: Iterable[Purview]) -> list[Purview]:
-        return ra.irreducible_purviews(system.cm, direction, mechanism, candidates)
+        return ra.irreducible_purviews(cm, direction, mechanism, candidates)
 
     # Start with the largest masks. A skipped purview counts as a rival
     # only if it passes the connectivity test. Keep at most one block of

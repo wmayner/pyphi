@@ -145,6 +145,7 @@ from .actual_causation import _null_ac_ria as _null_ac_ria
 from .actual_causation import _null_ac_sia as _null_ac_sia
 from .ces import CauseEffectStructure
 from .complex import Complex
+from .complex import Complexes
 from .complex import ExcludedCandidate
 from .diff import Change
 from .diff import ResultDiff
@@ -197,6 +198,7 @@ __all__ = [
     "CauseEffectStructureInterface",
     "Change",
     "Complex",
+    "Complexes",
     "DirectedAccount",
     "DirectedBipartition",
     "DirectedJointPartition",

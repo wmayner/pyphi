@@ -349,10 +349,16 @@ def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
         n = 4 if trial < 10 else 5
         p_edge = 0.25 if trial % 2 == 0 else 0.55
         cm = (rng.random((n, n)) < p_edge).astype(int)
-        tpm = np.full((1 << n, n), 0.5)
+        # Build a TPM whose effective connectivity equals ``cm``: each unit's
+        # probability shifts slightly with every declared parent.
+        bits = (np.arange(1 << n)[:, None] >> np.arange(n)) & 1
+        weights = np.array([1.0 / (4 << k) for k in range(n)])
+        tpm = 0.25 + (bits @ (cm * weights[:, None]))
         sub = Substrate(tpm, cm=cm)
+        assert np.array_equal(sub.factored_tpm.infer_cm(), cm)
         subset = tuple(range(n)) if trial % 3 else (0, 2, n - 1)
         sys = System(sub, (0,) * n, subset=subset)
+        dense_sys = System(Substrate(tpm, cm=None), (0,) * n, subset=subset)
         units = tuple(sorted(sys.unit_indices))
         all_subsets = list(powerset(units))
         for direction in (Direction.CAUSE, Direction.EFFECT):
@@ -365,6 +371,8 @@ def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
                     )
                 )
                 assert got == expected
+                # Unused connections in cm=None do not add spurious purviews.
+                assert ra.potential_purviews(dense_sys, direction, mechanism) == got
                 capped = ra.potential_purviews(sys, direction, mechanism, max_order=2)
                 assert capped == tuple(p for p in expected if len(p) <= 2)
 

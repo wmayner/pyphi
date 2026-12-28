@@ -26,8 +26,11 @@ class NumericsConfig:
     compared through :func:`pyphi.numerics.eq` and related predicates.
     Defaults to ``13`` in IIT 4.0 and ``6`` in IIT 3.0. This setting
     affects sensitivity flags and comparisons among positive states
-    and purviews. The exact IIT 4.0 search ranks cuts for a fixed state
-    independently of this tolerance."""
+    and purviews. Exact IIT 4.0 partition ranking for a fixed state
+    separates exact zero from every nonzero loss and applies a fixed
+    storage-noise tie band,
+    ``max(1e-14 * |min|, min(5e-16 * selectivity, 1e-6 * |min|))``,
+    to nonzero scores, independently of this setting."""
 
     __repr__ = yaml_repr
 

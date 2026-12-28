@@ -1,0 +1,1 @@
+Canonicalized `PARTITION_LEX` tie-breaking in the system's canonical frame so tied minimum partitions (and `signed_phi` across tied negative `signed_normalized_phi` cuts) no longer depend on unit numbering up to exact system automorphisms.

@@ -20,6 +20,7 @@ from pyphi import System
 from pyphi import resolve_ties
 from pyphi._selection import AcSiaSelectionFold
 from pyphi._selection import ExactSelectionFold
+from pyphi._selection import ReplaySpec
 from pyphi._selection import TolerantSelectionFold
 from pyphi._selection import iit3_system_partition_fold
 from pyphi._selection import purview_selection_fold
@@ -31,6 +32,7 @@ from pyphi.conf import presets
 from pyphi.formalism import iit4
 from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _kernels
+from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.models import IIT3SystemIrreducibilityAnalysis
 from pyphi.models import NullCut
 from pyphi.models import RepertoireIrreducibilityAnalysis
@@ -148,9 +150,15 @@ def _run_chunked_fold(fold: Fold[Any, Any, Any], items: list[Any], chunk_size: i
 
 _exact_cand_st = st.builds(
     _FakeCand,
-    phi=st.sampled_from([0.0, 0.0, 1e-14, 0.1, 0.1 + 1e-15, 0.25, 0.5]),
-    normalized_phi=st.sampled_from([0.0, 0.0, 1e-14, 0.05, 0.05 + 1e-15, 0.125, 0.25]),
-    signed_normalized_phi=st.sampled_from([-0.2, -0.05, 0.0, 0.05, 0.125, None]),
+    phi=st.sampled_from(
+        [0.0, 0.0, 1e-14, 0.1, 0.1 + 5e-16, 0.1 + 1e-15, 0.1 + 2e-15, 0.25, 0.5]
+    ),
+    normalized_phi=st.sampled_from(
+        [0.0, 0.0, 1e-14, 0.05, 0.05 + 2e-16, 0.05 + 1e-15, 0.125, 0.25]
+    ),
+    signed_normalized_phi=st.sampled_from(
+        [-0.2, -0.2 + 1e-15, -0.05, 0.0, 0.05, 0.125, None]
+    ),
     partition=st.sampled_from([_FakePartition(bytes([i])) for i in range(8)]),
     purview=st.sampled_from([(0,), (1,), (0, 1), (0, 1, 2)]),
 )
@@ -191,10 +199,12 @@ def test_exact_selection_fold_matches_reference(
             and ref_winner.normalized_phi is not None
             and all(c.normalized_phi is not None for c in others)
         ):
-            ref_margin = max(
-                0.0,
-                min(float(c.normalized_phi) for c in others)
-                - float(ref_winner.normalized_phi),
+            min_other = min(float(c.normalized_phi) for c in others)
+            w = float(ref_winner.normalized_phi)
+            ref_margin = (
+                0.0
+                if (min_other <= w or scores.float_ties_minimum(min_other, w))
+                else min_other - w
             )
         rkey, rnorm = sia_runner_up_key(strategy)
         ref_ru = runner_up_from_candidates(
@@ -209,6 +219,77 @@ def test_exact_selection_fold_matches_reference(
             assert res.ties == ref_ties
             assert res.margin == ref_margin
             assert res.runner_up == ref_ru
+
+
+def test_exact_selection_fold_replay_decimal_ties_and_runner_up() -> None:
+    """Chunked Replay fold preserves relative ties, zero margin, and runner-up."""
+    from pyphi.partition import system_partitions
+
+    # 2-unit 0.3/0.7 copy at (1, 0): all 6 cuts tie within REL_TIE_TOL.
+    q = 0.3
+    tpm2 = np.array([[q, q], [q, 1 - q], [1 - q, q], [1 - q, 1 - q]])
+    # 3-unit decimal network with u0/u1 opposite-polarity symmetry at (1, 0, 0):
+    # three cuts tie within ~1.6e-17 (inside REL_TIE_TOL) at the positive
+    # minimum, while the next distinct cut gives a genuine positive runner-up.
+    tpm3 = np.empty((8, 3))
+    for s in range(8):
+        b0, b1, b2 = s & 1, (s >> 1) & 1, (s >> 2) & 1
+        tpm3[s, 0] = 1 - q if (b1 ^ b2) else q
+        tpm3[s, 1] = q if (b0 ^ b2) else 1 - q
+        tpm3[s, 2] = 0.9 if (b0 ^ b1) else 0.1
+
+    with config.override(**presets.iit4_2023, progress_bars=False, parallel=False):
+        for tpm, state, expect_runner_up in (
+            (tpm2, (1, 0), False),
+            (tpm3, (1, 0, 0), True),
+        ):
+            system = System(Substrate(tpm), state)
+            ref = system.sia()
+            state_pair = {
+                Direction.CAUSE: ref.system_state.cause.state,
+                Direction.EFFECT: ref.system_state.effect.state,
+            }
+            replay = scores.Replay(system, state_pair)
+            replay_spec = ReplaySpec(system=system, states=state_pair)
+            cuts = list(system_partitions(system.unit_indices, system.unit_labels))
+            _, pairs = iit4.sia_stride_search(system, cuts, return_candidates=True)
+            target_pair = (
+                ref.system_state.cause.state,
+                ref.system_state.effect.state,
+            )
+            cands = next(cs for pair, _, cs in pairs if pair == target_pair)
+            strategy = tuple(config.formalism.iit.sia_tie_resolution)
+            fold_live = ExactSelectionFold(
+                strategy,
+                replay=replay,
+                track_margin=True,
+                track_runner_up=True,
+            )
+            assert fold_live.combine_in_worker is False
+            fold_spec = ExactSelectionFold(
+                strategy,
+                replay_spec=replay_spec,
+                track_margin=True,
+                track_runner_up=True,
+            )
+            assert fold_spec.combine_in_worker is True
+            for fold in (fold_live, fold_spec):
+                for ordered in (cands, list(reversed(cands))):
+                    for chunk_size in (1, 2, 5):
+                        res = _run_chunked_fold(fold, ordered, chunk_size)
+                        assert res.ties[0].partition == ref.partition
+                        assert res.ties[0].phi == ref.phi
+                        assert res.margin == ref.partition_margin
+                        assert res.runner_up == ref.runner_up
+            if not expect_runner_up:
+                assert ref.partition.num_connections_cut() == 2
+                assert ref.partition_margin == 0.0
+                assert ref.runner_up is None
+            else:
+                assert ref.phi > 0.0
+                assert ref.partition_margin == 0.0
+                assert ref.runner_up is not None
+                assert ref.runner_up.gap > 0.0
 
 
 _tolerant_cand_st = st.builds(

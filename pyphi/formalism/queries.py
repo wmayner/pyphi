@@ -253,12 +253,25 @@ def _find_mip_single_state(
         kwargs.get("mechanism_measure"),
     )
     replay = replay_spec.build() if replay_spec is not None else None
+    strategy = config.formalism.iit.mip_tie_resolution
+    strategy_names = (strategy,) if isinstance(strategy, str) else tuple(strategy)
+    lex_key = None
+    if "PARTITION_LEX" in strategy_names:
+        from pyphi.automorphism import canonical_partition_key_fn
+
+        lex_key = canonical_partition_key_fn(
+            cs,
+            mechanism=mechanism,
+            purview=purview,
+            specified_state=specified_state,
+        )
     fold = mechanism_partition_fold(
-        strategy=config.formalism.iit.mip_tie_resolution,
+        strategy=strategy,
         exact_partition=config.formalism.iit.version != "IIT_3_0",
         replay=replay,
         replay_spec=replay_spec,
         default=null_ria,
+        lex_key=lex_key,
     )
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     fold_kwargs = {k: v for k, v in parallel_kwargs.items() if k != "ordered"}
@@ -988,9 +1001,21 @@ def evaluate_mechanism_partition_stride(
     eval_indices = [idx for idx, _ in evaluated]
     candidates = [ria for _, ria in evaluated]
     replay = _partition_replay(cs, candidates)
+    mip_strategy = config.formalism.iit.mip_tie_resolution
+    mip_names = (mip_strategy,) if isinstance(mip_strategy, str) else tuple(mip_strategy)
+    lex_key = None
+    if "PARTITION_LEX" in mip_names:
+        from pyphi.automorphism import canonical_partition_key_fn
+
+        lex_key = canonical_partition_key_fn(
+            cs,
+            mechanism=mechanism,
+            purview=purview,
+            specified_state=state,
+        )
     ties = tuple(
         resolve_ties.partitions(
-            candidates, default=_null(phi=0), partition_replay=replay
+            candidates, default=_null(phi=0), partition_replay=replay, lex_key=lex_key
         )
     )
     for tie in ties:
@@ -1003,8 +1028,15 @@ def evaluate_mechanism_partition_stride(
         and all(c.normalized_phi is not None for c in others)
         and len(candidates) == len(parts_list)
     ):
+        w = float(winner.normalized_phi)
         # numerics: exact — reported margin, not a selection.
-        gap = min(float(c.normalized_phi) for c in others) - float(winner.normalized_phi)
+        min_other = min(float(c.normalized_phi) for c in others)
+        gap = min_other - w
+        if replay is None and config.formalism.iit.version != "IIT_3_0":
+            from pyphi.formalism.iit4._partition_scores import float_ties_minimum
+
+            if float_ties_minimum(min_other, w):
+                gap = 0.0
         winner.partition_margin = (
             replay.margin(winner, others) if replay else max(0.0, gap)
         )
@@ -1125,12 +1157,25 @@ def evaluate_mechanism_partition_stride_summary(
     replay_spec = _mechanism_replay_spec(cs, direction, mechanism, purview, state, rep)
     replay = replay_spec.build() if replay_spec is not None else None
     default_ria = _null(phi=0)
+    mip_strategy = config.formalism.iit.mip_tie_resolution
+    mip_names = (mip_strategy,) if isinstance(mip_strategy, str) else tuple(mip_strategy)
+    lex_key = None
+    if "PARTITION_LEX" in mip_names:
+        from pyphi.automorphism import canonical_partition_key_fn
+
+        lex_key = canonical_partition_key_fn(
+            cs,
+            mechanism=mechanism,
+            purview=purview,
+            specified_state=state,
+        )
     inner_fold = mechanism_partition_fold(
-        strategy=config.formalism.iit.mip_tie_resolution,
+        strategy=mip_strategy,
         exact_partition=iit4,
         replay=replay,
         replay_spec=replay_spec,
         default=default_ria,
+        lex_key=lex_key,
     )
     stride_fold = StrideSummaryFold(
         inner_fold,
