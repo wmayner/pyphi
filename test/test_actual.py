@@ -1478,7 +1478,7 @@ def test_find_actual_cause_returns_null_link_when_no_positive_alpha():
 
     substrate = examples.actual_causation_substrate()
     transition = actual.Transition(substrate, (1, 0), (1, 0), (1,), (0,))
-    link = transition.find_actual_cause((1,), purviews=((),))
+    link = transition.find_actual_cause((0,), purviews=((),))
     other = transition.find_actual_effect((1,), purviews=((),))
     assert isinstance(link, models.CausalLink)
     assert link.alpha == 0.0
@@ -1958,3 +1958,26 @@ def test_account_diff_keys_links_by_tied_purviews():
     unique = models.CausalLink(cause.ria, (cause.purview,))
     changes = models.Account([cause]).diff(models.Account([unique])).changes
     assert sorted(c.kind for c in changes) == ["link_gained", "link_lost"]
+
+
+@pytest.mark.parametrize("allow_neg", [False, True])
+def test_mip_of_an_empty_mechanism_is_null(allow_neg):
+    """An empty mechanism has no partition, so there is nothing to compare."""
+    transition = examples.prevention_transition()
+    ria = transition.find_mip(Direction.EFFECT, (), (2,), allow_neg=allow_neg)
+    assert ria.alpha == 0
+    assert ria.reasons == [models.NullResultReason.NO_PARTITIONS]
+
+
+def test_true_ces_without_events_is_empty():
+    noise = Substrate(np.full((4, 2), 0.5))
+    assert actual.true_ces(System(noise, (0, 0)), (0, 0), (0, 0)) == ()
+
+
+@pytest.mark.parametrize("method", ["find_causal_link", "potential_purviews"])
+@pytest.mark.parametrize("direction, unit", [("CAUSE", "A"), ("EFFECT", "F")])
+def test_mechanism_on_the_wrong_side_raises(method, direction, unit):
+    """A null result would say that the mechanism has no cause or effect."""
+    transition = examples.prevention_transition()
+    with pytest.raises(ValueError, match=rf"\[{unit}\] is not one of the {direction}"):
+        getattr(transition, method)(Direction[direction], (unit,))

@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import ClassVar
 from typing import TypedDict
 
-from pyphi._units import Seen
-from pyphi._units import unit_groups
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism.base import check_measure_compatible
@@ -20,6 +20,13 @@ from pyphi.protocols import MechanismPartitionScheme
 from pyphi.protocols import RepertoireProvider
 
 from . import compute
+
+if TYPE_CHECKING:
+    from pyphi.actual import Transition
+    from pyphi.models import Account
+    from pyphi.models import AcRepertoireIrreducibilityAnalysis
+    from pyphi.models import AcSystemIrreducibilityAnalysis
+    from pyphi.models import CausalLink
 
 
 class _Algorithms(TypedDict):
@@ -104,8 +111,16 @@ class AC2019Formalism:
         )
 
     def evaluate_account(
-        self, transition: Any, direction: Any = Direction.BIDIRECTIONAL, **kwargs: Any
-    ) -> Any:
+        self,
+        transition: Transition,
+        direction: Direction = Direction.BIDIRECTIONAL,
+        *,
+        mechanisms: Iterable[tuple[int, ...]] | None = None,
+        purviews: Iterable[tuple[int, ...]] | None = None,
+        allow_neg: bool = False,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> Account:
         """Return the causal account of a transition.
 
         Parameters
@@ -115,23 +130,18 @@ class AC2019Formalism:
         direction : Direction
             ``Direction.CAUSE`` for the actual causes only, ``Direction.EFFECT`` for
             the actual effects only. By default, both.
-        **kwargs
-            ``mechanisms``, ``purviews``, ``allow_neg``, ``parallel`` and ``progress``,
-            as in :func:`pyphi.actual.account`. Other names are ignored.
+        mechanisms : Iterable[tuple[int, ...]], optional
+            The unit indices of each occurrence to consider. All of them by default.
+        purviews : Iterable[tuple[int, ...]], optional
+            The unit indices of each purview to consider. All of them by default.
+        allow_neg, parallel, progress
+            As in :func:`pyphi.actual.account`.
 
         Returns
         -------
         Account or DirectedAccount
             The irreducible causal links, in both directions or in one.
         """
-
-        seen: Seen = {}
-        mechanisms = unit_groups(
-            transition._coerce_units, kwargs.get("mechanisms"), seen
-        )
-        purviews = unit_groups(transition._coerce_units, kwargs.get("purviews"), seen)
-        allow_neg = kwargs.get("allow_neg", False)
-        options = {k: kwargs[k] for k in ("parallel", "progress") if k in kwargs}
         return compute._account(
             transition,
             direction,
@@ -139,12 +149,18 @@ class AC2019Formalism:
             purviews=purviews,
             allow_neg=allow_neg,
             algorithms=self._algorithms(),
-            **options,
+            parallel=parallel,
+            progress=progress,
         )
 
     def evaluate_system(
-        self, transition: Any, direction: Any = Direction.BIDIRECTIONAL, **kwargs: Any
-    ) -> Any:
+        self,
+        transition: Transition,
+        direction: Direction = Direction.BIDIRECTIONAL,
+        *,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> AcSystemIrreducibilityAnalysis:
         """Return the irreducibility analysis of a transition, with its 𝒜.
 
         Parameters
@@ -154,10 +170,8 @@ class AC2019Formalism:
         direction : Direction
             ``Direction.CAUSE`` to consider the actual causes only,
             ``Direction.EFFECT`` for the actual effects only. By default, both.
-        **kwargs
-            ``parallel``, ``progress`` and the other keys of
-            ``config.infrastructure.parallel_partition_evaluation`` override that
-            option. Other names are ignored.
+        parallel, progress
+            As in :func:`pyphi.actual.sia`.
 
         Returns
         -------
@@ -168,17 +182,19 @@ class AC2019Formalism:
             transition,
             direction,
             algorithms=self._algorithms(),
-            **kwargs,
+            parallel=parallel,
+            progress=progress,
         )
 
     def evaluate_mechanism(
         self,
-        transition: Any,
-        direction: Any,
-        mechanism: Any,
-        purview: Any,
-        **kwargs: Any,
-    ) -> Any:
+        transition: Transition,
+        direction: Direction,
+        mechanism: tuple[int, ...],
+        purview: tuple[int, ...],
+        *,
+        allow_neg: bool = False,
+    ) -> AcRepertoireIrreducibilityAnalysis:
         """Return the irreducibility analysis of an occurrence over a purview.
 
         Parameters
@@ -191,9 +207,8 @@ class AC2019Formalism:
             The unit indices of the occurrence.
         purview : tuple[int, ...]
             The unit indices of the purview.
-        **kwargs
-            ``allow_neg``: whether α can be negative (default False). Other names are
-            ignored.
+        allow_neg : bool, optional
+            Whether α can be negative. By default it cannot.
 
         Returns
         -------
@@ -205,13 +220,19 @@ class AC2019Formalism:
             direction,
             mechanism,
             purview,
-            kwargs.get("allow_neg", False),
+            allow_neg,
             **self._algorithms(),
         )
 
     def evaluate_causal_link(
-        self, transition: Any, direction: Any, mechanism: Any, **kwargs: Any
-    ) -> Any:
+        self,
+        transition: Transition,
+        direction: Direction,
+        mechanism: tuple[int, ...],
+        *,
+        purviews: Iterable[tuple[int, ...]] | None = None,
+        allow_neg: bool = False,
+    ) -> CausalLink:
         """Return the actual cause or effect of an occurrence.
 
         Parameters
@@ -223,10 +244,10 @@ class AC2019Formalism:
             actual effect.
         mechanism : tuple[int, ...]
             The unit indices of the occurrence.
-        **kwargs
-            ``purviews``: the unit indices of each purview to consider (default all).
-            ``allow_neg``: whether α can be negative (default False). Other names are
-            ignored.
+        purviews : Iterable[tuple[int, ...]], optional
+            The unit indices of each purview to consider. All of them by default.
+        allow_neg : bool, optional
+            Whether α can be negative. By default it cannot.
 
         Returns
         -------
@@ -238,7 +259,7 @@ class AC2019Formalism:
             transition,
             direction,
             mechanism,
-            kwargs.get("purviews"),
-            kwargs.get("allow_neg", False),
+            purviews,
+            allow_neg,
             **self._algorithms(),
         )

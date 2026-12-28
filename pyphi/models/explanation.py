@@ -68,8 +68,7 @@ class NullResultReason(Enum):
     NO_POSITIVE_ALPHA
         No candidate cause or effect of the occurrence has α > 0.
     NO_PARTITIONS
-        The mechanism and purview have no partition. PyPhi's own analyses do not
-        give this reason.
+        The mechanism and purview have no partition.
     EMPTY_PURVIEW
         The purview has no units.
     UNREACHABLE_STATE

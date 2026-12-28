@@ -1,0 +1,1 @@
+The methods of `pyphi.formalism.actual_causation.AC2019Formalism` raise a `TypeError` for an option that they don't have. A misspelt one used to be ignored, so `evaluate_account(t, mechansims=[(0,)])` analyzed every mechanism. They take units by index. The functions and methods of `pyphi.actual` still take labels too.

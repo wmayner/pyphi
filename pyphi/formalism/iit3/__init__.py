@@ -30,6 +30,7 @@ from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
+from pyphi.formalism.queries import distinction
 from pyphi.measures.ces import ces_distance
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -73,10 +74,9 @@ def _check_active_version(system: System) -> None:
     version = config.formalism.iit.version
     if version != "IIT_3_0":
         raise ConfigurationError(
-            f"pyphi.formalism.iit3 functions dispatch mechanism-level work "
-            f"through the active formalism, which is {version!r}; pin "
-            f"IIT 3.0 first, e.g. with "
-            f"pyphi.config.override(**pyphi.conf.presets.iit3)"
+            f"The functions of pyphi.formalism.iit3 need the settings of IIT 3.0, but "
+            f"the selected version is {version!r}. Call them inside "
+            f"`with pyphi.config.override(**pyphi.iit3):`."
         )
     check_background_conditioning_compatible(
         FORMALISM_REGISTRY[version],
@@ -100,9 +100,6 @@ def concept(
     specify a concept if this is 0. The object returned is then false in a condition
     such as ``if concept:``.
 
-    The result follows the version of IIT in the configuration, so select IIT 3.0
-    first.
-
     Parameters
     ----------
     system : System
@@ -125,9 +122,13 @@ def concept(
     -------
     Distinction
         The concept.
-    """
-    from pyphi.formalism.queries import distinction
 
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
+    """
+    _check_active_version(system)
     return distinction(
         system,
         mechanism,
@@ -268,7 +269,7 @@ def _compute_partitioned_concept(
     if reused_effect is not None:
         cause = system.find_mice(Direction.CAUSE, mechanism, progress=False)
         return Distinction(mechanism=mechanism, cause=cause, effect=reused_effect)
-    return concept(system, mechanism, progress=False)
+    return distinction(system, mechanism, progress=False)
 
 
 def _compute_partitioned_distinctions(
@@ -328,9 +329,6 @@ def evaluate_partition(
     the partition, as measured by ``config.formalism.iit.ces_measure``. :func:`sia`
     finds the partition that makes the least difference.
 
-    The result follows the version of IIT in the configuration, so select IIT 3.0
-    first.
-
     Parameters
     ----------
     partition : DirectedBipartition
@@ -347,7 +345,13 @@ def evaluate_partition(
     -------
     IIT3SystemIrreducibilityAnalysis
         The analysis for this partition.
+
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
     """
+    _check_active_version(unpartitioned_system)
     log.debug("Evaluating %s...", partition)
 
     partitioned_system = unpartitioned_system.apply_partition(partition)

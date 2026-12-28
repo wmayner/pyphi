@@ -1252,7 +1252,7 @@ class AcSystemIrreducibilityAnalysis(
         sections = [
             Section(
                 rows=(
-                    Row("α", self.alpha),
+                    Row("𝒜", self.alpha),
                     Row(
                         "Direction",
                         str(self.direction) if self.direction is not None else None,
@@ -1274,7 +1274,7 @@ class AcSystemIrreducibilityAnalysis(
         return Description(
             title=cls,
             sections=tuple(sections),
-            compact=f"{cls}(α={format_value(self.alpha)})",
+            compact=f"{cls}(𝒜={format_value(self.alpha)})",
         )
 
     def explain(self) -> Explanation:
@@ -1301,7 +1301,7 @@ class AcSystemIrreducibilityAnalysis(
                 )
             )
         return Explanation(
-            subject=f"α = {format_value(self.alpha)}",
+            subject=f"𝒜 = {format_value(self.alpha)}",
             level="system",
             findings=tuple(findings),
         )
@@ -1332,13 +1332,13 @@ class AcSystemIrreducibilityAnalysis(
             )
         common = _diff_common(self, other)
         return ResultDiff(
-            subject=f"Δα = {format_value(common['delta_phi'])}",
+            subject=f"Δ𝒜 = {format_value(common['delta_phi'])}",
             level="system",
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
-            delta_phi_label="Δα",
+            delta_phi_label="Δ𝒜",
         )
 
     def is_orderable_with(self, other: object) -> bool:

@@ -429,7 +429,7 @@ def test_iit3_sia_diff_is_labelled_big_phi():
     assert "Δφ_s" not in labels
 
 
-def test_actual_causation_diffs_are_labelled_alpha():
+def test_actual_causation_diffs_name_the_compared_quantity():
     from pyphi import actual
 
     substrate = pyphi.examples.basic_substrate()
@@ -438,8 +438,9 @@ def test_actual_causation_diffs_are_labelled_alpha():
     with pyphi.config.override(progress_bars=False):
         sia_diff = actual.sia(first).diff(actual.sia(second))
         account_diff = actual.account(first).diff(actual.account(second))
-    assert sia_diff.delta_phi_symbol == "Δα"
-    assert "Δα" in _summary_row_labels(sia_diff)
+    assert sia_diff.delta_phi_symbol == "Δ𝒜"
+    assert sia_diff.subject.startswith("Δ𝒜 = ")
+    assert "Δ𝒜" in _summary_row_labels(sia_diff)
     assert account_diff.delta_phi_symbol == "ΔΣα"
     assert "ΔΣα" in _summary_row_labels(account_diff)
     for diff in (sia_diff, account_diff):
