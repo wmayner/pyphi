@@ -579,6 +579,10 @@ def prepare_fold_stream(  # noqa: PLR0911
         eff_chunksize = min(sampled, cap)
     else:
         eff_chunksize = chunking.chunksize
+        if total is None:
+            # A chunk as large as `chunksize` could hold every item, which
+            # would leave the other workers idle.
+            eff_chunksize = min(eff_chunksize, gate)
 
     if total is not None:
         rem = total - evaluated

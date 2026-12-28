@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import threading
 from typing import Any
 
 import pytest
@@ -60,6 +61,29 @@ class _SumFold(Fold[int, tuple[int, list[int]], dict[str, Any]]):
 
 def _double(x: int) -> int:
     return x * 2
+
+
+def test_items_of_unknown_number_are_shared_among_the_workers() -> None:
+    """A large ``chunksize`` must not send every item to one worker."""
+    threshold = 2
+    two_at_once = threading.Barrier(2, timeout=5)
+
+    def evaluate(i: int) -> int:
+        if i >= threshold:
+            two_at_once.wait()
+        return i + 1
+
+    with config.override(parallel_workers=2):
+        kept = map_fold(
+            evaluate,
+            iter(range(10)),
+            folder=FilterFold(),
+            sequential_threshold=threshold,
+            chunksize=1000,
+            progress=False,
+            backend="thread",
+        )
+    assert sorted(kept) == list(range(1, 11))
 
 
 def _add_pair(x: int, y: int) -> int:
