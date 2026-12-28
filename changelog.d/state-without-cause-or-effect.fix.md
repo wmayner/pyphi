@@ -1,0 +1,1 @@
+If a system has no cause or no effect, and several states tie in the other direction, the choice between them no longer depends on the order of the units. Φ, which depended on this choice, is now the same for every order. φₛ was always 0 for these systems.

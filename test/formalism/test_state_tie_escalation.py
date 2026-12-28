@@ -13,13 +13,17 @@ structure computation.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi import serialize
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.direction import Direction
 from pyphi.models.explanation import NullResultReason
 from pyphi.utils import all_states
 from test import example_substrates
@@ -127,8 +131,6 @@ def test_positive_phi_tie_nonisomorphic_is_information_violation(
     assert float(sia.phi) == pytest.approx(0.0)
     assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
     assert sia.pre_specificity_phi == pytest.approx(expected_tied_phi, abs=1e-13)
-    from pyphi import serialize
-
     assert sia.state_tie.status == "nonunique"
     assert sia.state_tie.selected is None
     assert len(sia.state_tie.maximizers) == 2
@@ -309,8 +311,6 @@ def _rename_binary_network(tpm: np.ndarray, state: tuple[int, ...], order, flips
 def test_state_relabeling_preserves_extrinsic_tie_issue_162(eps: float, preset: str):
     """GitHub #162: swapping a unit's state labels (0 <-> 1) must not turn an
     extrinsic system-state tie (φₛ > 0) into NONUNIQUE_SYSTEM_STATE."""
-    import itertools
-
     states = list(all_states((2, 2)))
     xor = np.array([[a ^ b, a ^ b] for a, b in states], dtype=float)
     xor = xor * (1.0 - eps) + (1.0 - xor) * eps
@@ -330,16 +330,101 @@ def test_state_relabeling_preserves_extrinsic_tie_issue_162(eps: float, preset: 
                 assert sia.state_tie.status == "extrinsic"
 
 
-@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
-def test_genuinely_nonisomorphic_3u_tie_stays_nonunique_under_all_namings(preset: str):
-    """A 3-unit network with genuinely non-isomorphic tied Φ-structures stays
-    NONUNIQUE_SYSTEM_STATE across all 48 unit/state relabelings."""
-    import itertools
+def _nonunique_tpm() -> np.ndarray:
+    """Return a network whose tied specified states in (1, 1, 1) give two structures."""
 
     def prob_on(a: int, b: int, c: int) -> list[float]:
         return [0.75 if on else 0.25 for on in (b == c, c or not a, a or not b)]
 
-    tpm = np.array([prob_on(*s) for s in all_states((2, 2, 2))], dtype=float)
+    return np.array([prob_on(*s) for s in all_states((2, 2, 2))], dtype=float)
+
+
+def test_the_analyses_of_states_that_give_different_structures_are_kept():
+    """A reader can compare the structures that make φₛ zero."""
+    with config.override(**presets.iit4_2026):
+        system = System(Substrate(_nonunique_tpm()), (1, 1, 1))
+        sia = system.sia()
+        structures = [system.ces(sia=tie) for tie in sia.ties]
+        loaded = serialize.loads(serialize.dumps(sia))
+    assert sia.phi == 0
+    assert sia not in sia.ties
+    assert [
+        tuple(tie.system_state[direction].state for direction in Direction.both())
+        for tie in sia.ties
+    ] == list(sia.state_tie.maximizers)
+    for tie in sia.ties:
+        assert tie.phi == pytest.approx(sia.pre_specificity_phi, abs=1e-13)
+        assert tie.ties == sia.ties
+    first, second = structures
+    assert first.big_phi == pytest.approx(second.big_phi, abs=1e-13)
+    assert first.distinctions != second.distinctions
+    assert loaded == sia
+    assert loaded.ties == sia.ties
+    assert "Tied MIPs" not in str(sia)
+
+
+@pytest.mark.parametrize(
+    ("p_on", "state", "reason", "states", "big_phi"),
+    [
+        pytest.param(
+            # Three cause states tie. (1, 0, 0) has φₛ = 0, and the two others tie in φₛ
+            # and Φ and give different structures.
+            [
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+            ],
+            (0, 0, 1),
+            NullResultReason.NONUNIQUE_SYSTEM_STATE,
+            {(0, 1, 0), (0, 0, 1)},
+            0.276692,
+            id="no-unique-state",
+        ),
+        pytest.param(
+            [
+                [0.5, 0.5, 0.5],
+                [0.5, 0.75, 0.5],
+                [0.25, 0.5, 0.5],
+                [0.5, 0.5, 0.5],
+                [0.5, 0.5, 0.75],
+                [0.5, 0.5, 0.25],
+                [0.5, 0.25, 0.5],
+                [0.75, 0.5, 0.5],
+            ],
+            (0, 0, 0),
+            NullResultReason.NO_EFFECT,
+            {(1, 0, 1)},
+            0.0,
+            id="no-effect",
+        ),
+    ],
+)
+def test_the_state_of_a_reducible_system_does_not_depend_on_the_unit_order(
+    p_on, state, reason, states, big_phi
+):
+    """The reported state is one that no criterion ruled out, and Φ belongs to it."""
+    with config.override(**presets.iit4_2023):
+        for order in itertools.permutations(range(3)):
+            p, own = _rename_binary_network(np.array(p_on), state, order, (0, 0, 0))
+            structure = System(Substrate(p), own).ces()
+            sia = structure.sia
+            assert sia.reasons == [reason]
+            cause = sia.system_state.cause.state
+            assert tuple(cause[order.index(unit)] for unit in range(3)) in states
+            assert structure.big_phi == pytest.approx(big_phi, abs=1e-6)
+            assert len(sia.system_state.cause.ties) == 3
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_genuinely_nonisomorphic_3u_tie_stays_nonunique_under_all_namings(preset: str):
+    """A 3-unit network with genuinely non-isomorphic tied Φ-structures stays
+    NONUNIQUE_SYSTEM_STATE across all 48 unit/state relabelings."""
+    tpm = _nonunique_tpm()
     with config.override(**getattr(presets, preset), progress_bars=False):
         for order in itertools.permutations(range(3)):
             for flips in itertools.product((0, 1), repeat=3):

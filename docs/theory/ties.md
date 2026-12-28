@@ -160,7 +160,17 @@ print("reported φₛ:", float(unresolved.phi))
 Two past states are equally good causes, all units OFF and all units ON. Each gives a
 structure with a single distinction, that of C, whose effect is on B. If all units were OFF,
 its cause is on B as well. If all were ON, its cause is on A. No renaming turns one structure
-into the other.
+into the other. `ties` has an analysis for each of the two states, from which you can get
+the structures:
+
+```{code-cell} python
+system = pyphi.System(pyphi.Substrate(p_on), (1, 1, 1))
+
+for tie in unresolved.ties:
+    structure = system.ces(sia=tie)
+    causes = [distinction.cause.purview for distinction in structure.distinctions]
+    print(tie.system_state.cause.state, "Φ:", round(structure.big_phi, 4), "causes:", causes)
+```
 
 S1 Text (p. 3) says that such a system "does not qualify as a complex". PyPhi's convention is
 to represent this by setting $\varphi_s$ to zero, with the reason `NONUNIQUE_SYSTEM_STATE`. The

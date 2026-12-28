@@ -277,16 +277,37 @@ def diagnostic_system_state(
         the effect given that cause. The choice does not depend on the order of
         the units, within the limits stated there.
     """
-    resolution_state = system_intrinsic_specification(
-        system, specification_measure=specification_measure
+    chosen = _canonical_system_state(
+        system,
+        system_intrinsic_specification(
+            system, specification_measure=specification_measure
+        ),
     )
-    causes = {c.state: c for c in _spec_candidates(resolution_state.cause)}
-    effects = {e.state: e for e in _spec_candidates(resolution_state.effect)}
-    if len(causes) > 1 or len(effects) > 1:
-        cause, _ = canonical_state_pair(system, [(c, None) for c in causes])
-        _, effect = canonical_state_pair(system, [(cause, e) for e in effects])
-        resolution_state = _build_untied_system_state(causes[cause], effects[effect])
-    return resolution_state
+    return _build_untied_system_state(chosen.cause, chosen.effect)
+
+
+def _canonical_system_state(
+    system: System, system_state: SystemStateSpecification
+) -> SystemStateSpecification:
+    """Choose one of the tied states in each direction, independently of unit order.
+
+    The states keep their ties. If the system is too large for this choice, or if no
+    states tie, ``system_state`` is returned.
+    """
+    causes, effects = (
+        {spec.state: spec for spec in _spec_candidates(system_state[direction])}
+        for direction in Direction.both()
+    )
+    if max(len(causes), len(effects)) < 2 or _large_systems.too_large(
+        system.substrate, system.unit_indices
+    ):
+        return system_state
+    cause, _ = canonical_state_pair(system, [(c, None) for c in causes or (None,)])
+    _, effect = canonical_state_pair(system, [(cause, e) for e in effects or (None,)])
+    return SystemStateSpecification(
+        cause=causes[cause] if cause else None,
+        effect=effects[effect] if effect else None,
+    )
 
 
 ##############################################################################
@@ -542,7 +563,9 @@ class SystemIrreducibilityAnalysis(
         ``partition_margin`` is zero if there are any.
 
         When several states tie for the greatest intrinsic specification, these are
-        the analyses of all the states that have the same φₛ.
+        the analyses of all the states that have the same φₛ. If these states give
+        different structures, the system doesn't specify a unique state, and its φₛ is
+        0. This analysis then isn't one of them.
         """
         try:
             ties = self._ties
@@ -841,9 +864,10 @@ class SystemIrreducibilityAnalysis(
             if self.partition.num_connections_cut():
                 mip_body = (_cut_grid(self.partition),)
         # ``ties`` leaves out partitions that a rule decided between, so a count of 0
-        # would not mean that no other partition ties.
+        # would not mean that no other partition ties. If the state isn't unique, they
+        # are the analyses of the tied states, and this one has no partition.
         tied_partitions = len({tie.partition for tie in self.ties}) - 1
-        if tied_partitions:
+        if tied_partitions and any(tie is self for tie in self.ties):
             mip_rows.append(Row("Tied MIPs", tied_partitions))
         if self.state_tie is not None:
             tied_states = len(self.state_tie.alternatives) - 1
@@ -1751,6 +1775,7 @@ def _search_sia(
         )
     no_power = _has_no_cause_or_effect(system_state)
     if no_power:
+        system_state = _canonical_system_state(system, system_state)
         return null_sia(no_power)
 
     # A direction that isn't evaluated has no specified state.
@@ -1877,9 +1902,9 @@ def _resolve_pair_sias(
     :func:`_escalate_state_tie_to_composition` compares the Φ of their structures.
     If that leaves a tie between isomorphic structures, or if φₛ is zero, one pair is
     chosen independently of the order of the units. A tie between structures that
-    are not isomorphic gives a null analysis. The result records the tied states,
-    and its ``ties`` become the analyses of all the tied pairs, each with its tied
-    partitions.
+    are not isomorphic gives a null analysis with one of these states, chosen in the
+    same way. The result records the tied states, also in this case, and its ``ties``
+    become the analyses of all the tied pairs, each with its tied partitions.
     """
     # numerics: exact — zero does not tie with a positive φₛ, however small.
     positive = [key for key, sia in per_pair_sias.items() if sia.phi > 0]
@@ -1931,11 +1956,20 @@ def _resolve_pair_sias(
                 # any representative is legitimate; fall through to the
                 # canonical tie-break over the Φ-maximal subset.
                 tied_keys = winners
+    ties = tuple(tie for key in alternatives for tie in per_pair_sias[key].ties)
+    for tie in ties:
+        _restore_tie_metadata(
+            tie,
+            original_cause=system_state.cause,
+            original_effect=system_state.effect,
+        )
+        tie.set_ties(ties)
     if information_violation:
         # numerics: exact — symmetric summary across the Φ-maximal tied readings.
         tied_phi = max(float(per_pair_sias[key].phi) for key in winners)
-        return NullSystemIrreducibilityAnalysis(
-            system_state=system_state,
+        shown = per_pair_sias[canonical_state_pair(system, winners)]
+        null = NullSystemIrreducibilityAnalysis(
+            system_state=shown.system_state,
             current_state=system.proper_state,
             unit_indices=system.unit_indices,
             unit_labels=system.unit_labels,
@@ -1943,6 +1977,8 @@ def _resolve_pair_sias(
             pre_specificity_phi=tied_phi,
             state_tie=StateTieEvidence(alternatives, tuple(winners), "nonunique", None),
         )
+        null.set_ties(ties)
+        return null
     if chosen_key is None:
         # The canonical tie-break makes the reported state, and the structure
         # built on it, invariant under relabeling of the units.
@@ -1961,15 +1997,6 @@ def _resolve_pair_sias(
             "state_tie",
             StateTieEvidence(alternatives, tuple(winners), status, chosen_key),
         )
-
-    ties = tuple(tie for key in alternatives for tie in per_pair_sias[key].ties)
-    for tie in ties:
-        _restore_tie_metadata(
-            tie,
-            original_cause=system_state.cause,
-            original_effect=system_state.effect,
-        )
-        tie.set_ties(ties)
     return mip_sia
 
 

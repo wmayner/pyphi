@@ -61,8 +61,9 @@ print("Readings:   ", analysis.ces.reading_status)
 In this grid of three units, two partitions of the system tie. The states of the system
 don't, and only one combination of causes and effects gives the largest $\Phi$. (A
 {term}`mechanism reading` is one of several causes or effects that a mechanism specifies
-equally well.) `sia.ties` has the analyses for the tied *states* of a system. The partitions
-that tie {ref}`aren't listed there <list-tied-partitions>`.
+equally well.) `sia.ties` has the analyses for the tied *states* of a system, also if they
+make $\varphi_s$ zero because their structures differ. The partitions that tie
+{ref}`aren't listed there <list-tied-partitions>`.
 
 For overlapping systems, {meth}`~pyphi.substrate.Substrate.complexes` returns the complexes.
 Its attribute `ties` lists every group of systems that tied, even when no complex is left.
@@ -190,7 +191,8 @@ when the system isn't {ref}`connected as a whole, or has no cause or no effect
 
 The option applies to mechanisms as well. If a mechanism has no cause or no effect, PyPhi
 also doesn't look for the other one, unless you set `shortcircuit_distinctions=False`. The
-faster search, `mip_search="UPPER_BOUND"`, gives no margin for the partitions of the system.
+faster search for very large systems, `mip_search="UPPER_BOUND"`, gives no margin for the
+partitions of the system.
 
 `purview_margin` compares only purviews whose units are all connected with the mechanism, and
 is `None` if there is only one. A purview with an unconnected unit is never better than the
