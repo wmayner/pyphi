@@ -303,8 +303,10 @@ class DaskScheduler:
             # Systems) once across workers as a single opaque Future instead of
             # re-serializing them in every chunk task graph. Wrapping in a
             # 1-element list prevents Dask's dict-scattering specialization.
+            # Without ``hash=False``, equal arguments would have the same key, and
+            # the previous computation may still be releasing it.
             scattered_box: Any = (
-                client.scatter([map_kwargs], broadcast=True)
+                client.scatter([map_kwargs], broadcast=True, hash=False)
                 if map_kwargs and worker_count > 0 and len(chunks) > 1
                 else None
             )
