@@ -1,5 +1,6 @@
 import pickle
 from itertools import permutations
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,7 +15,6 @@ from pyphi import automorphism as auto
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.partition import system_partitions
-from pyphi.relations import NullRelations
 from test import example_substrates as es
 from test.hypothesis_utils import example_budget
 
@@ -157,7 +157,7 @@ def test_structure_signature_and_isomorphism():
 
     # equal signatures under the inverse relabeling
     inverse = {old: perm.index(old) for old in range(3)}
-    assert auto.structure_signature(ces, inverse) == auto.structure_signature(
+    assert auto.structure_signature(ces.relabel(inverse)) == auto.structure_signature(
         permuted_ces
     )
 
@@ -215,31 +215,41 @@ _BELOW = _BOUNDARY - 3e-16
 _ABOVE = _BOUNDARY + 3e-16
 
 
-def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
-    """A minimal stand-in for a cause-effect structure: one first-order
-    distinction per node and one relation among them, with the given φ."""
-    from types import SimpleNamespace
-
-    def distinction(node, phi):
-        mice = SimpleNamespace(
-            purview=(node,),
-            phi=phi,
-            specified_state=SimpleNamespace(purview=(node,), state=(1,)),
-        )
-        return SimpleNamespace(
-            mechanism=(node,),
-            mechanism_state=(1,),
-            phi=phi,
-            mice=lambda _direction: mice,
-        )
-
-    distinctions = [
-        distinction(node, phi) for node, phi in zip(nodes, distinction_phis, strict=True)
-    ]
+def _mice(direction, mechanism, purview, state, phi=0.5, current=(1, 1, 1)):
+    """A stand-in for a cause or an effect."""
     return SimpleNamespace(
-        distinctions=distinctions,
-        relations=SimpleNamespace(num_relations=lambda: 1, sum_phi=lambda: relation_phi),
-        sia=SimpleNamespace(unit_indices=tuple(nodes)),
+        direction=direction,
+        mechanism=mechanism,
+        mechanism_state=tuple(current[unit] for unit in mechanism),
+        purview=purview,
+        specified_state=None if state is None else SimpleNamespace(state=state),
+        phi=phi,
+    )
+
+
+def _structure(causes_and_effects, current=(1, 1), num_relations=1, sum_phi=0.5):
+    """A stand-in for a cause-effect structure."""
+    return SimpleNamespace(
+        distinctions=SimpleNamespace(flat=causes_and_effects),
+        relations=SimpleNamespace(
+            num_relations=lambda: num_relations, sum_phi=lambda: sum_phi
+        ),
+        sia=SimpleNamespace(
+            unit_indices=tuple(range(len(current))), current_state=current
+        ),
+    )
+
+
+def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
+    """A structure with one first-order distinction per node, and one relation."""
+    return _structure(
+        [
+            _mice(direction, (node,), (node,), (1,), phi)
+            for node, phi in zip(nodes, distinction_phis, strict=True)
+            for direction in Direction.both()
+        ],
+        current=(1,) * (max(nodes) + 1),
+        sum_phi=relation_phi,
     )
 
 
@@ -390,81 +400,104 @@ def test_structures_whose_relations_are_listed_or_not_are_compared():
         assert auto.structure_signature(one) == auto.structure_signature(other)
 
 
-def test_are_structures_isomorphic_handles_mixed_none_and_concrete_specified_states():
-    from types import SimpleNamespace
-
-    def make_ces(order):
-        a, b = order
-        d1 = SimpleNamespace(
-            mechanism=(a,),
-            mechanism_state=(1,),
-            phi=0.5,
-            mice=lambda _d: SimpleNamespace(purview=(a,), phi=0.5, specified_state=None),
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"num_relations": 2},
+        {"sum_phi": 0.5 + 1e-9},
+        {"current": (1, 0)},
+        {"effect_phi": 0.7},
+        {"mechanism": (0, 1)},
+        {"purview": (0,), "state": (1,)},
+        {"state": (0, 0)},
+    ],
+    ids=lambda change: "-".join(change),
+)
+def test_structures_that_differ_in_one_respect_are_not_isomorphic(change):
+    def make(
+        current=(1, 1),
+        effect_phi=0.6,
+        mechanism=(0,),
+        purview=(0, 1),
+        state=(1, 0),
+        **other,
+    ):
+        """Unit 1 is only in purviews, and φ_d is the φ of the cause."""
+        return _structure(
+            [
+                _mice(Direction.CAUSE, mechanism, (0, 1), (0, 0), current=current),
+                _mice(Direction.EFFECT, mechanism, purview, state, effect_phi, current),
+            ],
+            current=current,
+            **other,
         )
-        d2 = SimpleNamespace(
-            mechanism=(b,),
-            mechanism_state=(1,),
-            phi=0.5,
-            mice=lambda _d: SimpleNamespace(
-                purview=(a, b),
-                phi=0.5,
-                specified_state=SimpleNamespace(purview=(a, b), state=(0, 1)),
-            ),
-        )
-        return SimpleNamespace(
-            distinctions=[d1, d2],
-            relations=NullRelations(),
-            sia=SimpleNamespace(unit_indices=tuple(sorted(order))),
-        )
 
-    assert auto.are_structures_isomorphic(make_ces((0, 1)), make_ces((1, 0)))
+    assert auto.are_structures_isomorphic(make(), make())
+    assert not auto.are_structures_isomorphic(make(), make(**change))
+    assert not auto.are_structures_isomorphic(make(**change), make())
 
 
-def test_are_structures_isomorphic_allows_consistent_per_unit_state_relabelings():
-    """Unit permutation + consistent per-unit state bijection equates relabeled
-    structures while rejecting structures whose temporal state equality differs."""
-    from types import SimpleNamespace
-
-    def make_ces(current, cause, effect, nodes=(0, 1)):
-        def dist(u):
-            return SimpleNamespace(
-                mechanism=(u,),
-                mechanism_state=(current[u],),
-                phi=0.5,
-                mice=lambda d: SimpleNamespace(
-                    purview=nodes,
-                    phi=0.5,
-                    specified_state=SimpleNamespace(
-                        purview=nodes,
-                        state=cause if d.name == "CAUSE" else effect,
-                    ),
+def test_a_structure_without_specified_states_can_be_compared():
+    def make(a, b):
+        return _structure(
+            [
+                *(_mice(direction, (a,), (a,), None) for direction in Direction.both()),
+                *(
+                    _mice(direction, (b,), (0, 1), (int(a), int(b)))
+                    for direction in Direction.both()
                 ),
-            )
-
-        return SimpleNamespace(
-            distinctions=[dist(u) for u in nodes],
-            relations=NullRelations(),
-            sia=SimpleNamespace(unit_indices=nodes, current_state=current),
+            ]
         )
 
-    # Swapping units 0<->1 and flipping both units' states maps
-    # current=(0, 1), cause=(0, 0), effect=(1, 0) onto
-    # current=(0, 1), cause=(1, 1), effect=(1, 0).
-    a = make_ces((0, 1), (0, 0), (1, 0))
-    b = make_ces((0, 1), (1, 1), (1, 0))
-    assert auto.are_structures_isomorphic(a, b)
-    assert not auto.are_structures_isomorphic(a, b, state_relabeling=False)
+    assert auto.are_structures_isomorphic(make(0, 1), make(1, 0))
 
-    # Temporal identity (cause == current vs cause != current) is invariant:
-    # at current=(1, 1), cause=(0, 0) (both flipped) cannot match cause=(1, 1) (both kept).
-    c1 = make_ces((1, 1), (0, 0), (1, 1))
-    c2 = make_ces((1, 1), (1, 1), (1, 1))
-    assert not auto.are_structures_isomorphic(c1, c2)
 
-    # Ternary (k-ary) state relabeling: swapping labels 1 <-> 2 on unit 0
-    # while preserving current state 0; unit 1 has cause == effect == 1 so no
-    # unit permutation alone equates k1 and k2.
-    k1 = make_ces((0, 0), (1, 1), (2, 1))
-    k2 = make_ces((0, 0), (2, 1), (1, 1))
-    assert auto.are_structures_isomorphic(k1, k2)
-    assert not auto.are_structures_isomorphic(k1, k2, state_relabeling=False)
+def test_states_of_a_unit_can_have_other_names():
+    """A unit's states keep one name each in the current state, causes and effects."""
+
+    def make(current, cause, effect):
+        states = {Direction.CAUSE: cause, Direction.EFFECT: effect}
+        return _structure(
+            [
+                _mice(direction, (unit,), (0, 1), state, current=current)
+                for unit in (0, 1)
+                for direction, state in states.items()
+            ],
+            current=current,
+        )
+
+    # Swapping the units and exchanging the states of both turns current (0, 1), cause
+    # (0, 0) and effect (1, 0) into current (0, 1), cause (1, 1) and effect (1, 0).
+    assert auto.are_structures_isomorphic(
+        make((0, 1), (0, 0), (1, 0)), make((0, 1), (1, 1), (1, 0))
+    )
+    # A cause in which both units are in their current states isn't like one in which
+    # neither is.
+    assert not auto.are_structures_isomorphic(
+        make((1, 1), (0, 0), (1, 1)), make((1, 1), (1, 1), (1, 1))
+    )
+    # Exchanging the states 1 and 2 of the first unit, but not its current state 0.
+    assert auto.are_structures_isomorphic(
+        make((0, 0), (1, 1), (2, 1)), make((0, 0), (2, 1), (1, 1))
+    )
+
+
+def test_structures_that_look_alike_from_each_unit_are_told_apart():
+    """Pairs of units form a ring of six in one structure, and two triangles in the other.
+    Each unit is in two pairs in both."""
+
+    def make(pairs):
+        return _structure(
+            [
+                _mice(direction, pair, pair, (1, 1), current=(1,) * 6)
+                for pair in pairs
+                for direction in Direction.both()
+            ],
+            current=(1,) * 6,
+        )
+
+    ring = make([(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (0, 5)])
+    other_ring = make([(0, 3), (1, 3), (1, 5), (2, 5), (2, 4), (0, 4)])
+    triangles = make([(0, 1), (1, 2), (0, 2), (3, 4), (4, 5), (3, 5)])
+    assert auto.are_structures_isomorphic(ring, other_ring)
+    assert not auto.are_structures_isomorphic(ring, triangles)

@@ -136,6 +136,13 @@ in the same way everywhere: in its current state, in the mechanisms, and in the 
 effects. A renaming therefore never changes which causes and effects overlap, or whether a
 unit's state in a cause is the one that it is in now.
 
+If causes or effects of mechanisms tie too, a state can have several structures with the
+largest $\Phi$ ({ref}`see below <mechanism-ties>`), and those that PyPhi shows for two states
+need not be mirror images, even if the states are. PyPhi therefore compares all tied causes
+and effects of the two states. If a renaming turns those of one state into those of the
+other, it also turns the structures of one state into those of the other, and the tie is
+extrinsic.
+
 (specificity-zero)=
 ### The structures differ (`"nonunique"`)
 

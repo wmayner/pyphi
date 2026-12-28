@@ -14,7 +14,7 @@ from pyphi.models import _composition
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
-from pyphi.models.distinctions import _congruent_pairs
+from pyphi.models.distinctions import _congruent_readings
 from pyphi.models.mice import MaximallyIrreducibleCause
 from pyphi.models.mice import MaximallyIrreducibleEffect
 from pyphi.models.state_specification import StateSpecification
@@ -81,8 +81,10 @@ def test_every_congruent_state_of_every_tied_purview_can_be_chosen():
     assert len(ties) == 4
     effect = make_distinction((0,), 1.0, {0: 0}, {3: 0}).effect
     for tie in ties:
-        pairs = _congruent_pairs(Distinction((0,), tie, effect), ALL_OFF)
-        assert [(c.purview, c.specified_state.state) for c, _ in pairs] == [
+        ((_, causes, _),) = _congruent_readings(
+            [Distinction((0,), tie, effect)], ALL_OFF
+        )
+        assert [(c.purview, c.specified_state.state) for c in causes] == [
             ((0, 1), (0, 0)),
             ((2,), (0,)),
         ]
@@ -206,7 +208,10 @@ def test_the_choice_maximizes_the_sum_over_the_relations():
                 )
             ).sum_phi()
             for combination in itertools.product(
-                *(_congruent_pairs(d, state) for d in some)
+                *(
+                    itertools.product(causes, effects)
+                    for _, causes, effects in _congruent_readings(some, state)
+                )
             )
         ]
         resolved = some.resolve_congruence(state)

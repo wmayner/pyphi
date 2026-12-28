@@ -40,7 +40,7 @@ In the first column, `sia` is `analysis.sia` and `ces` is `analysis.ces`.
 | `ces.reading_status` is `"unique"` | Only one combination of causes and effects gives the largest $\Phi$. | $\Phi$, distinctions and relations |
 | … `"tied"` | Several combinations do. PyPhi found no difference between their structures, but this doesn't prove that there is none. | $\Phi$. The cause, effect and relations of a single distinction can be one choice among several. |
 | … `"unknown"` | This combination gives the largest $\Phi$. PyPhi couldn't tell whether others do too. | The same as for `"tied"` |
-| … `"indeterminate"` | Several combinations give the largest $\Phi$, and their structures differ in more than the names of the units. | $\Phi$, and that the distinctions and relations belong to one structure among several |
+| … `"indeterminate"` | Several combinations give the largest $\Phi$, and their structures differ in more than the names of units and states. | $\Phi$, and that the distinctions and relations belong to one structure among several |
 | … `"uncertified"` | Another combination may give a larger $\Phi$. This happens only with `allow_greedy_composition=True`. | $\Phi$ as a lower bound, and that the search was approximate |
 | `substrate.complexes(state).ties` isn't empty | Overlapping systems tied in $\varphi_s$ and $\Phi$, so none of them is a complex. | The complexes, and the systems that tied |
 | `complex_.is_maximal` is `True` for several complexes | They share no units and have the same $\varphi_s$, so all of them exist. `substrate.maximal_complex(state)` returns only the first. | All of them |

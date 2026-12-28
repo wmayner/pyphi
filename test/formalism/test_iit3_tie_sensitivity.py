@@ -204,7 +204,7 @@ def test_iit3_path_never_invokes_4_0_cascade_resolvers(
         raise AssertionError("a 4.0 tie resolver was called on the IIT 3.0 path")
 
     monkeypatch.setattr("pyphi.resolve_ties.states", boom)
-    monkeypatch.setattr("pyphi.models.distinctions._congruent_pairs", boom)
+    monkeypatch.setattr("pyphi.models.distinctions._congruent_readings", boom)
 
     fixture = next(f for f in IIT3_FIXTURES if f.name == "basic_iit3_emd")
     # Exercises mechanism MIPs (purview + partition tie resolution) and the

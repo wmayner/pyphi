@@ -20,7 +20,9 @@ formalism it also applies the intrinsic-information requirement of Mayner et al.
 
 from __future__ import annotations
 
+import itertools
 import math
+from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -45,6 +47,7 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._composition_evidence import StatePair
 from pyphi._composition_evidence import StateTieEvidence
+from pyphi.automorphism import _StructureForm
 from pyphi.automorphism import canonical_state_pair
 from pyphi.combinatorics import comparable_scores
 from pyphi.condensation import composition_score
@@ -87,6 +90,7 @@ from pyphi.models.diff import _diff_common
 from pyphi.models.diff import _system_state_changes
 from pyphi.models.distinctions import Distinctions
 from pyphi.models.distinctions import ResolvedDistinctions
+from pyphi.models.distinctions import _congruent_readings
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
@@ -2030,39 +2034,47 @@ def _escalate_state_tie_to_composition(
     units and of the states of each unit. Otherwise the system violates the
     information postulate and does not qualify as a complex.
 
-    The distinctions are computed once. For each state, the congruent ones are
-    selected and their relations are summed in closed form.
+    The distinctions are computed once. Each state has its own congruent causes and
+    effects, among which its structure is chosen. If those of two states differ only in
+    names, so do the structures, and only one of them is computed. This is so for states
+    that are mirror images of each other. They can have several structures with the same
+    Φ, and then the ones chosen for each need not be mirror images.
 
     Returns ``(winners, violation)``: the members of ``tied_keys`` with the largest Φ,
     and whether their structures are not all isomorphic.
     """
-
-    unresolved_distinctions = _escalation.distinctions(system)
-    structures: dict = {}
-
-    scores = []
+    distinctions = _escalation.distinctions(system)
+    groups: defaultdict[_StructureForm, list] = defaultdict(list)
     for key in tied_keys:
-        pair_sia = per_pair_sias[key]
-        resolved = unresolved_distinctions.resolve_congruence(pair_sia.system_state)
-        structure = CauseEffectStructure(
-            sia=pair_sia,
-            distinctions=resolved,
-            relations=AnalyticalRelations(resolved),
+        readings = _congruent_readings(distinctions, per_pair_sias[key].system_state)
+        form = _StructureForm(
+            [mice for _, causes, effects in readings for mice in (*causes, *effects)],
+            system.unit_indices,
+            system.proper_state,
         )
-        structures[key] = structure
-        scores.append(composition_score(structure))
-    big_phis = dict(zip(tied_keys, comparable_scores(scores), strict=True))
-    best = max(big_phis.values())
+        groups[form].append(key)
+
+    structures = []
+    for key, *_ in groups.values():
+        sia = per_pair_sias[key]
+        resolved = distinctions.resolve_congruence(sia.system_state)
+        structures.append(
+            CauseEffectStructure(
+                sia=sia,
+                distinctions=resolved,
+                relations=AnalyticalRelations(resolved),
+            )
+        )
+    big_phis = comparable_scores(map(composition_score, structures))
+    best = max(big_phis)
     # numerics: tolerant — Φ-tier membership is a selection.
-    winners = [key for key in tied_keys if numerics.eq(big_phis[key], best)]
-    if len(winners) == 1:
-        return winners, False
-    first = structures[winners[0]]
+    largest = [numerics.eq(big_phi, best) for big_phi in big_phis]
+    winners = set().union(*itertools.compress(groups.values(), largest))
+    first, *others = itertools.compress(structures, largest)
     extrinsic = all(
-        automorphism.are_structures_isomorphic(first, structures[key])
-        for key in winners[1:]
+        automorphism.are_structures_isomorphic(first, other) for other in others
     )
-    return winners, not extrinsic
+    return [key for key in tied_keys if key in winners], not extrinsic
 
 
 def _spec_candidates(state_spec: StateSpecification | None) -> tuple:

@@ -21,9 +21,11 @@ import pytest
 from pyphi import Substrate
 from pyphi import System
 from pyphi import serialize
+from pyphi.automorphism import are_structures_isomorphic
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.explanation import NullResultReason
 from pyphi.utils import all_states
 from test import example_substrates
@@ -328,6 +330,90 @@ def test_state_relabeling_preserves_extrinsic_tie_issue_162(eps: float, preset: 
                 assert sia.pre_specificity_phi is None
                 assert sia.state_tie is not None
                 assert sia.state_tie.status == "extrinsic"
+
+
+def _ring_of_three() -> np.ndarray:
+    """Return the P(ON) of three units with one rule, which reads the unit's own state,
+    that of the next unit and that of the next but one."""
+    values = [0.1, 0.9, 0.9, 0.5, 0.9, 0.1, 0.5, 0.1]
+    rule = dict(zip(itertools.product((0, 1), repeat=3), values, strict=True))
+    return np.array(
+        [
+            [rule[s[i], s[(i + 1) % 3], s[(i + 2) % 3]] for i in range(3)]
+            for s in all_states((2, 2, 2))
+        ]
+    )
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("flips", [(0, 0, 0), (0, 1, 0), (1, 1, 1)])
+def test_mirror_images_with_several_best_structures_tie_extrinsically(preset, flips):
+    """Three past states are rotations of each other. Causes of mechanisms tie too, so
+    that each state has several structures with the largest Φ, and the ones that are
+    shown for two states need not be mirror images. That doesn't make the states less
+    alike, also if the states of some units have other names."""
+    tpm, state = _rename_binary_network(_ring_of_three(), (1, 1, 1), range(3), flips)
+    substrate = Substrate(tpm)
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        system = System(substrate, state)
+        sia = system.sia()
+        structures = [system.ces(sia=tie) for tie in sia.ties]
+        complexes = substrate.complexes(state)
+    assert sia.phi == pytest.approx(0.3767117164538188, abs=1e-12)
+    assert sia.state_tie.status == "extrinsic"
+    assert len(sia.state_tie.maximizers) == len(structures) == 3
+    assert [c.unit_indices for c in complexes] == [(0, 1, 2)]
+    # What makes this case different from other mirror images.
+    first, *others = structures
+    assert not all(are_structures_isomorphic(first, other) for other in others)
+    for structure in structures:
+        assert structure.big_phi == pytest.approx(27.624904998, abs=1e-6)
+        assert structure.reading_status == "indeterminate"
+
+
+def test_equivalent_states_of_a_unit_tie_extrinsically():
+    """The units treat their three states alike, so exchanging the two states that no
+    unit is in now turns one tied state of the system into another."""
+    weights = [3, 7, 4, 5, 4, 6, 3, 1]
+    rule = dict(zip(itertools.product((False, True), repeat=3), weights, strict=True))
+    states = list(itertools.product(range(3), repeat=3))
+    marginals = []
+    for unit in range(3):
+        # A state is as probable as the weight of the set of units that are in it now.
+        table = np.array(
+            [
+                [
+                    rule[tuple(s[unit - k] == state for k in (0, 2, 1))]
+                    for state in range(3)
+                ]
+                for s in states
+            ],
+            dtype=float,
+        )
+        table /= table.sum(axis=1, keepdims=True)
+        marginals.append(table.reshape(3, 3, 3, 3))
+    with config.override(**presets.iit4_2023, progress_bars=False):
+        sia = System(Substrate(marginals=marginals), (0, 0, 0)).sia()
+    assert sia.phi == pytest.approx(0.053073, abs=1e-6)
+    assert sia.state_tie.status == "extrinsic"
+    assert {cause for cause, _ in sia.state_tie.maximizers} == {(1, 1, 1), (2, 2, 2)}
+    assert len(sia.state_tie.maximizers) == 6
+
+
+def test_one_structure_is_enough_for_mirror_images(monkeypatch):
+    """Their structures have the same Φ, so only one of them is computed."""
+    resolve = UnresolvedDistinctions.resolve_congruence
+    resolved = []
+
+    def count(self, system_state):
+        resolved.append(system_state.cause.state)
+        return resolve(self, system_state)
+
+    monkeypatch.setattr(UnresolvedDistinctions, "resolve_congruence", count)
+    with config.override(**presets.iit4_2023):
+        sia = System(Substrate(_ring_of_three()), (1, 1, 1)).sia()
+    assert len(sia.state_tie.maximizers) == 3
+    assert len(resolved) == 1
 
 
 def _nonunique_tpm() -> np.ndarray:

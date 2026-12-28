@@ -30,7 +30,6 @@ import warnings
 from collections.abc import Iterable
 from collections.abc import Sequence
 from itertools import chain
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Self
@@ -637,15 +636,21 @@ def _reading_key(mice: MaximallyIrreducibleCauseOrEffect) -> tuple:
     return purview, repr(state)
 
 
-def _congruent_pairs(
-    distinction: Distinction, system_state: SystemStateSpecification
-) -> list[_Pair]:
-    """Return each pair of a congruent cause and a congruent effect, in order.
+type _Readings = tuple[
+    Distinction, list[MaximallyIrreducibleCause], list[MaximallyIrreducibleEffect]
+]
+
+
+def _congruent_readings(
+    distinctions: Iterable[Distinction], system_state: SystemStateSpecification
+) -> list[_Readings]:
+    """Return the distinctions of a structure, with their congruent causes and effects.
 
     A mechanism can have several causes or effects that tie: different purviews, and
     different states of the same purview. Only those that agree with the state that the
-    system specifies can be part of its cause-effect structure (Albantakis et al. 2023,
-    Eq. 48, S1 Text). If there is none, the distinction is not part of the structure.
+    system specifies can be part of its cause-effect structure. A distinction without a
+    congruent cause or effect, or with φ_d = 0, is not part of it (Albantakis et al.
+    2023, Eq. 48, S1 Text).
     """
 
     def congruent[M: MaximallyIrreducibleCauseOrEffect](mice: M) -> list[M]:
@@ -654,8 +659,11 @@ def _congruent_pairs(
         readings = [tie for tie in ties.values() if tie.is_congruent(state)]
         return sorted(readings, key=_reading_key)
 
-    causes, effects = congruent(distinction.cause), congruent(distinction.effect)
-    return list(itertools.product(causes, effects))
+    readings = (
+        (distinction, congruent(distinction.cause), congruent(distinction.effect))
+        for distinction in filter(None, distinctions)
+    )
+    return [row for row in readings if row[1] and row[2]]
 
 
 def _contribution(
@@ -677,23 +685,6 @@ def _reading(pair: _Pair) -> Pair:
     """Return the purviews and states of a cause and an effect."""
     cause, effect = pair
     return _purview_and_state(cause), _purview_and_state(effect)
-
-
-def _unit_profiles(distinctions: list[Distinction]) -> list:
-    """Return in what each unit of a structure takes part, without naming the units.
-
-    Structures that differ only in the names of their units have the same profiles.
-    """
-    from pyphi.automorphism import _unit_structure_profiles
-
-    units = {
-        unit
-        for d in distinctions
-        for part in (d.mechanism, d.cause.purview, d.effect.purview)
-        for unit in part
-    }
-    structure = SimpleNamespace(distinctions=distinctions)
-    return sorted(_unit_structure_profiles(structure, tuple(units)).values())
 
 
 def _choose_congruent_readings(
@@ -735,12 +726,11 @@ def _choose_congruent_readings(
     Every combination whose Σφ_r equals the largest up to
     ``config.numerics.precision`` counts as one of the best.
     """
-    # A distinction with φ_d = 0 is not part of a structure either
-    # (Albantakis et al. 2023, Eq. 48).
+    from pyphi.automorphism import _StructureForm
+
     entries = [
-        (distinction, pairs)
-        for distinction in filter(None, distinctions)
-        if (pairs := _congruent_pairs(distinction, system_state))
+        (d, list(itertools.product(causes, effects)))
+        for d, causes, effects in _congruent_readings(distinctions, system_state)
     ]
 
     def build(pairs: Iterable[_Pair]) -> list[Distinction]:
@@ -777,15 +767,16 @@ def _choose_congruent_readings(
                 for equivalent in readings[i][maximizer[i]][1:]:
                     yield [*pairs[:i], equivalent, *pairs[i + 1 :]]
 
-    resolved = build(pairs_of(best.choice))
+    selected = pairs_of(best.choice)
+
     # There can be very many alternatives. Look for a different structure only
     # among the first few of them.
-    profiles = _unit_profiles(resolved)
+    form = _StructureForm(chain.from_iterable(selected))
     witness = next(
         (
             tuple(_reading(pairs[i]) for i in tied)
             for pairs in itertools.islice(alternatives(), 8)
-            if _unit_profiles(build(pairs)) != profiles
+            if _StructureForm(chain.from_iterable(pairs)) != form
         ),
         None,
     )
@@ -805,7 +796,7 @@ def _choose_congruent_readings(
         search_work=best.work,
         gap_upper_bound=best.gap,
     )
-    return resolved, best.method, evidence
+    return build(selected), best.method, evidence
 
 
 class UnresolvedDistinctions(Distinctions):
