@@ -5,6 +5,7 @@ is at which place, under which name.
 """
 
 import dataclasses
+import inspect
 import math
 from collections import defaultdict
 
@@ -872,7 +873,31 @@ def test_differentiation_of_no_structures():
     assert fig.layout.annotations[0].text == "There are no structures"
 
 
-# ---- themes ----
+# ---- options that all plots have in common ----
+
+
+PLOTS = [
+    getattr(module, name)
+    for module in (visualize, visualize.ising)
+    for name in sorted(vars(module))
+    if name.startswith(("plot_", "highlight_"))
+]
+TWO_ARGUMENTS = (visualize.highlight_phi_fold, visualize.plot_repertoires)
+
+
+@pytest.mark.parametrize("plot", PLOTS, ids=lambda plot: plot.__name__)
+def test_every_plot_takes_its_options_by_name(plot):
+    parameters = inspect.signature(plot).parameters
+    by_position = [
+        name for name, p in parameters.items() if p.kind is p.POSITIONAL_OR_KEYWORD
+    ]
+    assert len(by_position) <= (2 if plot in TWO_ARGUMENTS else 1)
+    if plot is visualize.plot_system:
+        # It passes its options on.
+        parameters = inspect.signature(visualize.plot_graph).parameters
+    assert parameters["theme"].default is None
+    (figure,) = parameters.keys() & {"fig", "ax"}
+    assert parameters[figure].default is None
 
 
 def test_a_theme_colors_the_background_and_the_text_of_every_figure(

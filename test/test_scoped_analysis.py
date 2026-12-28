@@ -356,8 +356,8 @@ class TestScopedAnalyzeAPI:
         assert summary["big_phi"] == result.big_phi
         assert summary["system_phi"] == result.phi
         pytest.importorskip("plotly")
-        labels = " ".join(a.text for a in result.ces.plot().layout.annotations)
-        assert scope.summary() in labels and "Φ lower bound" in labels
+        title = result.ces.plot().layout.title.text
+        assert scope.summary() in title and "Φ is a lower bound" in title
 
     @pytest.mark.parametrize("preset", ["iit3", "iit4_2023", "iit4_2026"])
     def test_scope_survives_reusing_distinctions(self, preset):

@@ -5,6 +5,8 @@ import pytest
 
 import pyphi
 from pyphi import examples
+from pyphi.formalism.iit4 import NullCauseEffectStructure
+from pyphi.models.ces import CauseEffectStructure
 from pyphi.visualize import HypergraphGeometry
 from pyphi.visualize import highlight_phi_fold
 from pyphi.visualize import plot_ces
@@ -65,6 +67,44 @@ def test_an_analysis_is_accepted_and_other_objects_are_explained():
         plot_ces(fold)
 
 
+def test_the_lattice_refuses_what_only_other_views_can_show():
+    ces = example_structure("xor")
+    with pytest.raises(ValueError, match=r"'barycentric', 'sorted'$"):
+        plot_ces(ces, layout="embedding")
+    with pytest.raises(ValueError, match="unknown color_by 'role'"):
+        plot_ces(ces, color_by="role")
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_a_structure_without_distinctions_gives_an_empty_figure(view):
+    fig = plot_ces(NullCauseEffectStructure(), view=view)
+    assert not fig.data
+    assert fig.layout.title.text == "0 distinctions"
+    (text,) = fig.layout.annotations
+    assert text.text == "No mechanism has an irreducible cause and effect"
+
+
+@pytest.mark.parametrize(
+    ("status", "note"),
+    [
+        ("unique", None),
+        (None, None),
+        ("tied", "One of several equivalent structures with the same Φ."),
+        ("indeterminate", "One of several different structures with the same Φ."),
+        ("unknown", "Other structures may have the same Φ."),
+        ("uncertified", "Another choice among ties may give a higher Φ."),
+    ],
+)
+def test_a_note_says_if_ties_allow_other_structures(monkeypatch, status, note):
+    ces = example_structure("xor")
+    monkeypatch.setattr(CauseEffectStructure, "reading_status", status)
+    figures = [plot_ces(ces, view=view) for view in VIEWS]
+    figures.append(highlight_phi_fold(ces.fold([(0, 1)])))
+    for fig in figures:
+        *_, last = fig.layout.title.text.split("<br>")
+        assert (last == f'<span style="font-size: 12px">{note}</span>') == bool(note)
+
+
 @pytest.mark.parametrize("view", VIEWS)
 def test_partial_structures_and_units_with_three_states(view):
     scope = pyphi.CESScope.up_to_order(2)
@@ -78,5 +118,8 @@ def test_partial_structures_and_units_with_three_states(view):
         )
         ternary = pyphi.System(substrate, (1, 2)).ces()
     assert ternary.distinctions
-    assert partial.plot(view=view).data
-    assert plot_ces(ternary, view=view).data
+    fig = plot_ces(ternary, view=view)
+    assert fig.data
+    assert "Only part" not in fig.layout.title.text
+    title = partial.plot(view=view).layout.title.text
+    assert ">Only part of the structure (|M| ≤ 2). Φ is a lower bound.</span>" in title
