@@ -19,12 +19,11 @@ repos:
         # docs/_static/fonts holds two vendored FiraCode Nerd Font faces, 1.1 MB each.
         exclude: ^(papers/|graphify-out/|docs/_static/fonts/)
       - id: debug-statements
-      # Skip generated assets (SVG), test data and goldens, and vendored
-      # scripts: these should not be whitespace-normalized by lint hooks.
+      # Generated images, test data and stored results keep their whitespace.
       - id: end-of-file-fixer
-        exclude: '(^test/data/|^profiling/|\.svg$)'
+        exclude: '(^test/data/|\.svg$)'
       - id: trailing-whitespace
-        exclude: '(^test/data/|^profiling/|\.svg$)'
+        exclude: '(^test/data/|\.svg$)'
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.11

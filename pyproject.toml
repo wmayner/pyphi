@@ -198,8 +198,6 @@ exclude = [
     "benchmarks",
     # One-off research experiment scripts with committed seeded outputs.
     "experiments",
-    # Vendored third-party tool (gprof2dot); not maintained here.
-    "profiling",
     # Pre-2.0 oracle reproducer: deliberately imports pre-refactor API that
     # does not exist on this branch; only runs against the oracle worktree.
     "scripts/gen_iit4_2023_byte_match_oracle.py",
@@ -320,7 +318,6 @@ addopts = [
     "--tb=auto",
     "--doctest-glob=*.rst",
     "--doctest-modules",
-    "--ignore=./profiling",
     "--ignore=./benchmarks",
     "--ignore=./scripts",
     "-vv",
@@ -386,7 +383,7 @@ directory = "htmlcov"
 
 [tool.pyright]
 include = ["pyphi"]
-exclude = ["**/__pycache__", "test", "docs", "benchmarks", "experiments", "profiling"]
+exclude = ["**/__pycache__", "test", "docs", "benchmarks", "experiments"]
 pythonVersion = "3.13"
 # Standard mode for the package as a whole. Modules that already pass strict
 # mode opt in with a `# pyright: strict` first line, so they cannot regress.

@@ -71,16 +71,6 @@ def anything_comparable(draw):
 
 
 @composite
-def anything_pickleable(draw):
-    example = draw(anything())
-    try:
-        assume(example == pickle.loads(pickle.dumps(example)))
-    except Exception:
-        assume(False)
-    return example
-
-
-@composite
 def anything_pickleable_and_hashable(draw):
     example = draw(anything())
     try:
