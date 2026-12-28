@@ -257,6 +257,29 @@ def test_after_an_error_no_other_item_is_evaluated(monkeypatch):
     """Threads finish their current item, but not the rest of the chunk."""
     futures, evaluated = [], []
     waiting, stopped = threading.Event(), threading.Event()
+class _CannotBeLoaded(Exception):
+    """pickle gives ``__init__`` only the message, but it needs two arguments."""
+
+    def __init__(self, unit, reason):
+        super().__init__(f"unit {unit}: {reason}")
+
+
+class _CannotBePickled(_CannotBeLoaded):
+    def __reduce__(self):
+        raise TypeError
+
+
+def _raise(unit, error):
+    raise error(unit, "no inputs")
+
+
+@pytest.mark.parametrize("error", [_CannotBeLoaded, _CannotBePickled])
+def test_an_error_that_cannot_be_sent_arrives_as_text(error):
+    with pytest.raises(RuntimeError, match=rf"{error.__name__}: unit 1: no inputs$"):
+        map_reduce(_raise, [1, 2], map_kwargs={"error": error}, backend="process")
+    assert map_reduce(abs, [-1, 2], backend="process") == [1, 2]
+
+
     submit = _workers.ThreadWorkers.submit
 
     def recording(self, chunk):
