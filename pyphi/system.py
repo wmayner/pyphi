@@ -39,10 +39,15 @@ from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
 from pyphi.core import repertoire_algebra as ra
-from pyphi.core._unit_factors import build_unit_factors
+from pyphi.core._unit_factors import unit_factors
+from pyphi.core._unit_tables import UnitTables
 from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
 from pyphi.core.tpm import _display
-from pyphi.core.tpm.marginalization import cause_marginal_compact
+from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.core.tpm.factored import mean_axes_pairwise
+from pyphi.core.tpm.marginalization import CauseMarginals
+from pyphi.core.tpm.marginalization import cause_conditioned as _condition_cause
+from pyphi.core.tpm.marginalization import cause_marginal as _marginalize_cause
 from pyphi.direction import Direction
 from pyphi.display import HIGH
 from pyphi.display import LOW
@@ -66,16 +71,7 @@ from pyphi.scope import _normalize_scope
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 
-from .core.tpm.factored import FactoredTPM
-from .core.tpm.factored import mean_axes_pairwise
-from .core.tpm.marginalization import CauseMarginals
-from .core.tpm.marginalization import _CauseTails
-from .core.tpm.marginalization import _effect_marginal_factored
-from .core.tpm.marginalization import cause_conditioned as _condition_cause
-from .core.tpm.marginalization import cause_marginal as _marginalize_cause
-
 if TYPE_CHECKING:
-    from pyphi.core._unit_factors import _UnitFactors
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinctions import Distinctions
     from pyphi.types import Mechanism
@@ -388,7 +384,8 @@ class System(Displayable, ToPandasMixin, Serializable):
     def __getstate__(self) -> dict[str, Any]:
         """Recompute the hash in the receiving process, including for macro systems."""
         state = self.__dict__.copy()
-        state.pop("_hash", None)
+        for name in ("_hash", "_averages", "_tables"):
+            state.pop(name, None)
         return state
 
     def __hash__(self) -> int:
@@ -558,15 +555,8 @@ class System(Displayable, ToPandasMixin, Serializable):
                     f"system units {self.unit_indices}"
                 )
 
-        if self._typed_tpm.n_units <= _MAX_REPERTOIRE_SUBSTRATE_SIZE:
-            _ = self.cause_marginal
-        else:
-            _ = self.proper_cause_marginal
-        _ = self.effect_marginal
-        # The cut can be the first caller to request causal marginalization
-        # after a background convention change. Share its unrounded data
-        # alongside the two per-convention marginal caches.
-        _ = self._cause_tails
+        # None of these depends on the partition. Compute them once for all partitions.
+        _ = self.cause_marginal, self.effect_marginal, self._averages
 
         cls = type(self)
         new: System = object.__new__(cls)
@@ -588,7 +578,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             "_checked_conditioning",
             "_typed_tpm",
             "_cause_marginals",
-            "_cause_tails",
+            "_averages",
             "_proper_cause_marginals",
             "effect_marginal",
             "proper_effect_marginal",
@@ -647,11 +637,6 @@ class System(Displayable, ToPandasMixin, Serializable):
         return config.formalism.iit.background_conditioning
 
     @cached_property
-    def _cause_tails(self) -> _CauseTails:
-        """Probabilities that an average over background units would round to 0."""
-        return {}
-
-    @cached_property
     def _cause_marginals(self) -> dict[str, CauseMarginals]:
         """Cause probabilities by treatment of the background, computed when needed."""
         return {}
@@ -661,10 +646,13 @@ class System(Displayable, ToPandasMixin, Serializable):
         """The same for the system's own units only."""
         return {}
 
-    @property
-    def _background_reference_state(self) -> tuple[int, ...]:
-        """The state in which background units are held."""
-        return self.background_state if self.background_state is not None else self.state
+    @cached_property
+    def _background(self) -> dict[int, int]:
+        """The background units, each with the state in which it is held."""
+        reference = (
+            self.state if self.background_state is None else self.background_state
+        )
+        return {unit: reference[unit] for unit in self.external_indices}
 
     @property
     def cause_marginal(self) -> CauseMarginals:
@@ -680,21 +668,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         convention = self._resolved_background_conditioning()
         if convention not in self._cause_marginals:
             if convention == "CONDITION_CURRENT_STATE":
-                external_state = utils.state_of(
-                    self.external_indices, self._background_reference_state
-                )
-                background = dict(
-                    zip(self.external_indices, external_state, strict=True)
-                )
                 marginals = _condition_cause(
-                    self._typed_tpm, self.unit_indices, background
+                    self._typed_tpm, self.unit_indices, self._background
                 )
             else:
                 marginals = _marginalize_cause(
-                    self._typed_tpm,
-                    self.state,
-                    self.unit_indices,
-                    _tails=self._cause_tails,
+                    self._typed_tpm, self.state, self.unit_indices
                 )
             self._cause_marginals[convention] = marginals
         return self._cause_marginals[convention]
@@ -707,36 +686,22 @@ class System(Displayable, ToPandasMixin, Serializable):
         states of the system's units. The background units are held in their current
         states (Albantakis et al. 2023, Eq. 3).
         """
-        external_state = utils.state_of(
-            self.external_indices, self._background_reference_state
-        )
-        background = dict(zip(self.external_indices, external_state, strict=False))
-        return _effect_marginal_factored(self._typed_tpm, background)
+        return self._typed_tpm.condition(self._background)
 
-    @cached_property
-    def proper_effect_marginal(self) -> FactoredTPM:
-        """The transition probabilities used for effects, with the system's units only.
+    def _proper(self, marginals: CauseMarginals | FactoredTPM) -> FactoredTPM:
+        """Return the same transition probabilities for the system's units only.
 
-        This is :attr:`effect_marginal` without the axes of the units outside the
-        system. Units that are neither in the system nor in the background are averaged
-        over uniformly.
+        Units that are neither in the system nor in the background are averaged over
+        uniformly.
         """
-        factored = self.effect_marginal
-        system = set(self.unit_indices)
-        position = {node: slot for slot, node in enumerate(self.unit_indices)}
+        position = {unit: slot for slot, unit in enumerate(self.unit_indices)}
         tables = []
         parents = []
         for i in self.unit_indices:
-            table = factored.compact_factor(i)
-            unit_parents = factored.parents(i)
-            # Non-system axes left free (neither in the system nor external,
-            # as under noise_background) are marginalized uniformly; conditioned
-            # background units were already dropped from ``parents``.
-            free = tuple(axis for axis, p in enumerate(unit_parents) if p not in system)
-            if free:
-                table = mean_axes_pairwise(table, free)
-            tables.append(table)
-            parents.append(tuple(position[p] for p in unit_parents if p in system))
+            table, inputs = marginals.compact_factor(i), marginals.parents(i)
+            free = tuple(axis for axis, p in enumerate(inputs) if p not in position)
+            tables.append(mean_axes_pairwise(table, free) if free else table)
+            parents.append(tuple(position[p] for p in inputs if p in position))
         return FactoredTPM.from_factors(
             tables,
             parents,
@@ -748,20 +713,15 @@ class System(Displayable, ToPandasMixin, Serializable):
             unit_labels=self._unit_labels(),
         )
 
-    def _restrict_to_system_inputs(self, factor: np.ndarray) -> np.ndarray:
-        """Remove the axes of units outside the system from a table of probabilities.
+    @cached_property
+    def proper_effect_marginal(self) -> FactoredTPM:
+        """The transition probabilities used for effects, with the system's units only.
 
-        Axes of units that are neither in the system nor in the background are averaged
+        This is :attr:`effect_marginal` without the axes of the units outside the
+        system. Units that are neither in the system nor in the background are averaged
         over uniformly.
         """
-        system = set(self.unit_indices)
-        drop = tuple(j for j in range(self._typed_tpm.n_units) if j not in system)
-        if not drop:
-            return factor
-        free = tuple(j for j in drop if factor.shape[j] != 1)
-        if free:
-            factor = mean_axes_pairwise(factor, free, keepdims=True)
-        return np.squeeze(factor, axis=drop)
+        return self._proper(self.effect_marginal)
 
     @property
     def proper_cause_marginal(self) -> FactoredTPM:
@@ -773,52 +733,36 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         convention = self._resolved_background_conditioning()
         if convention not in self._proper_cause_marginals:
-            if self._typed_tpm.n_units > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
-                self._proper_cause_marginals[convention] = (
-                    self._proper_cause_marginal_compact(convention)
-                )
-            else:
-                marginals = self.cause_marginal
-                self._proper_cause_marginals[convention] = FactoredTPM(
-                    factors=[
-                        self._restrict_to_system_inputs(marginals.factor(i))
-                        for i in self.unit_indices
-                    ],
-                    state_space=(
-                        tuple(self.substrate.state_space[i] for i in self.unit_indices)
-                        if self.unit_indices
-                        else None
-                    ),
-                    unit_labels=self._unit_labels(),
-                )
+            self._proper_cause_marginals[convention] = self._proper(self.cause_marginal)
         return self._proper_cause_marginals[convention]
 
-    def _proper_cause_marginal_compact(self, convention: str) -> FactoredTPM:
-        """Compute :attr:`proper_cause_marginal` from tables over inputs only.
+    @cached_property
+    def _averages(self) -> dict[str, dict[Any, Any]]:
+        """Averages of single units' probabilities, shared by all partitions."""
+        return {}
 
-        NumPy arrays cannot have one axis per unit for more than 63 units.
-        """
-        if convention == "CONDITION_CURRENT_STATE":
-            return self.proper_effect_marginal
+    @cached_property
+    def _tables(self) -> dict[str, UnitTables]:
+        """What :meth:`_unit_tables` has returned, by treatment of the background."""
+        return {}
 
-        position = {node: slot for slot, node in enumerate(self.unit_indices)}
-        compact_tables, compact_inputs = cause_marginal_compact(
-            self._typed_tpm, self.state, self.unit_indices, _tails=self._cause_tails
-        )
-        tables = [compact_tables[i] for i in self.unit_indices]
-        parents = [
-            tuple(position[p] for p in compact_inputs[i]) for i in self.unit_indices
-        ]
-        return FactoredTPM.from_factors(
-            tables,
-            parents,
-            state_space=(
-                tuple(self.substrate.state_space[i] for i in self.unit_indices)
-                if self.unit_indices
-                else None
-            ),
-            unit_labels=self._unit_labels(),
-        )
+    def _unit_tables(self, direction: Direction) -> UnitTables:
+        """Return the probabilities that repertoires are products of."""
+        if direction == Direction.CAUSE:
+            key = self._resolved_background_conditioning()
+        else:
+            validate.direction(direction)
+            key = "EFFECT"
+        if key not in self._tables:
+            self._tables[key] = UnitTables(
+                self.cause_marginal
+                if direction == Direction.CAUSE
+                else self.effect_marginal,
+                self.unit_indices,
+                self.cm,
+                self._averages.setdefault(key, {}),
+            )
+        return self._tables[key]
 
     @cached_property
     def cm(self) -> Any:
@@ -883,24 +827,15 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         return tuple(self.partition.all_cut_mechanisms())
 
-    @cached_property
-    def _index2unit_by_convention(self) -> dict[str, dict[int, _UnitFactors]]:
-        """The factors of each unit, by treatment of the background."""
-        return {}
+    @property
+    def _index2unit(self) -> dict[int, Any]:
+        """The factors of each unit for the current treatment of the background."""
+        return unit_factors(self)
 
     @property
-    def _index2unit(self) -> dict[int, _UnitFactors]:
-        """The factors of each unit for the current treatment of the background."""
-        convention = self._resolved_background_conditioning()
-        if convention not in self._index2unit_by_convention:
-            self._index2unit_by_convention[convention] = build_unit_factors(
-                self.cause_marginal,
-                self.effect_marginal,
-                self.cm,
-                self.state,
-                self.unit_indices,
-            )
-        return self._index2unit_by_convention[convention]
+    def _cause_tails(self) -> Any:
+        """Units with cause probabilities that are too small for a float."""
+        return getattr(self.cause_marginal, "exact", {})
 
     @cached_property
     def null_distinction(self) -> Any:
@@ -931,6 +866,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             order. Units outside the purview have an axis of size 1, which ``squeeze()``
             removes.
         """
+        ra.require_axes(self)
         return ra.cause_repertoire(self, *self._coerce_pair(mechanism, purview))
 
     def effect_repertoire(
@@ -957,6 +893,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             order. Units outside the purview have an axis of size 1, which ``squeeze()``
             removes.
         """
+        ra.require_axes(self)
         return ra.effect_repertoire(
             self, *self._coerce_pair(mechanism, purview, mechanism_state)
         )
@@ -1009,6 +946,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         numpy.ndarray
             The probabilities.
         """
+        ra.require_axes(self)
         return ra.unconstrained_repertoire(self, direction, self._coerce_units(purview))
 
     def partitioned_repertoire(
@@ -1142,6 +1080,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         mechanism, purview, mechanism_state, purview_state = self._coerce_pair(
             mechanism, purview, mechanism_state, purview_state
         )
+        ra.require_axes(self)
         return ra.forward_repertoire(
             self,
             direction,
@@ -1176,6 +1115,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             The probabilities, laid out as for :meth:`cause_repertoire`. For a cause, one
             probability is repeated for every state of the purview.
         """
+        ra.require_axes(self)
         return ra.unconstrained_forward_repertoire(
             self, direction, *self._coerce_pair(mechanism, purview)
         )
@@ -1264,6 +1204,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         self, query: Any, mechanism: Any, purview: Any, kwargs: dict[str, Any]
     ) -> float:
         """Compute a quantity such as :meth:`cause_info` for units in any order."""
+        ra.require_axes(self)
         if kwargs.get("state") is None:
             mechanism, purview = self._coerce_pair(mechanism, purview)
         else:

@@ -144,15 +144,14 @@ def observed(
             with localcontext(_CONTEXT):
                 return _checked(_scaled_effect(system, mechanism, purview, state))
 
+        purview_state = tuple(state[u] for u in purview)
+        sizes = system.substrate.factored_tpm.alphabet_sizes
         repertoire = ra.cause_repertoire(system, mechanism, purview)
-        index = tuple(
-            state[u] if u in purview else 0 for u in system.substrate.unit_indices
-        )
-        value = float(repertoire[index])
+        value = float(repertoire.reshape([sizes[u] for u in purview])[purview_state])
         if value >= float_info.min:
             return value
-        mantissa, exponent = ra._scaled_cause_probability(
-            system, mechanism, purview, repertoire.shape, index
+        mantissa, exponent = ra.scaled_cause_probability(
+            system, mechanism, purview, purview_state
         )
         with localcontext(_CONTEXT):
             return _checked(Decimal.from_float(mantissa) * Decimal(2) ** exponent)

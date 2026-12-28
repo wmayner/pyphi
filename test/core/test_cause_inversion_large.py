@@ -12,7 +12,7 @@ import time
 import numpy as np
 
 from pyphi.core.tpm.factored import FactoredTPM
-from pyphi.core.tpm.marginalization import _cause_marginal_factored
+from pyphi.core.tpm.marginalization import cause_marginal
 
 from .inversion_oracle import dense_cause_marginal_reference
 
@@ -64,7 +64,7 @@ def test_disconnected_block_matches_small_dense_oracle():
     large = FactoredTPM(factors=large_factors)
     small = FactoredTPM(factors=small_factors)
 
-    reduced = _cause_marginal_factored(large, state_large, system)
+    reduced = cause_marginal(large, state_large, system)
     oracle = dense_cause_marginal_reference(small, state_small, system)
 
     for i in system:
@@ -112,7 +112,7 @@ def test_connected_chain_matches_forward_backward():
 
     factored = FactoredTPM(factors=factors)
     t0 = time.perf_counter()
-    reduced = _cause_marginal_factored(factored, state, system)
+    reduced = cause_marginal(factored, state, system)
     elapsed = time.perf_counter() - t0
     # Feasibility gate: dense evaluation would need a 2^40 array. Generous
     # bound so CI noise cannot flake it, while still catching any
@@ -147,9 +147,9 @@ def test_two_backgrounds_give_different_weights():
     ]
     factored = FactoredTPM(factors=factors)
     state = [0] * N_LARGE
-    a = _cause_marginal_factored(factored, tuple(state), system)
+    a = cause_marginal(factored, tuple(state), system)
     state[17] = 1  # the relevant background parent
-    b = _cause_marginal_factored(factored, tuple(state), system)
+    b = cause_marginal(factored, tuple(state), system)
     assert not np.allclose(a.factor(18), b.factor(18))
 
 

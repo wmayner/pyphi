@@ -9,6 +9,7 @@ and the serialized ties.
 from __future__ import annotations
 
 import itertools
+import json
 import math
 from dataclasses import replace
 
@@ -40,6 +41,21 @@ from test.formalism.test_dependence import xor_ring
 
 CAUSE, EFFECT = Direction.CAUSE, Direction.EFFECT
 QUIET = {"progress_bars": False, "parallel": False}
+
+# These are averages over the mechanism's states or follow from them. Their last bits
+# depend on the other purviews that are evaluated together with this one.
+AVERAGED = {
+    "unconstrained_repertoire",
+    "intrinsic_specification",
+    "runner_up_intrinsic_specification",
+}
+
+
+def _exact_fields(value):
+    """Return everything that is saved of a result, without the averages."""
+    if isinstance(value, dict):
+        return {k: _exact_fields(v) for k, v in value.items() if k not in AVERAGED}
+    return [_exact_fields(v) for v in value] if isinstance(value, list) else value
 
 
 def _without_extensions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -669,7 +685,12 @@ def test_distinctions_match_without_extension_bounds(name, build, preset, monkey
             reference = baseline.ces()
         assert len(result) == len(reference) > 0
         for db, da in zip(result, reference, strict=True):
-            assert serialize.dumps(db) == serialize.dumps(da)
+            assert db == da
+            for direction in Direction.both():
+                one, other = db.mice(direction), da.mice(direction)
+                assert one.specified_state == other.specified_state
+            saved = (json.loads(serialize.dumps(d)) for d in (db, da))
+            assert _exact_fields(next(saved)) == _exact_fields(next(saved))
 
 
 @pytest.mark.parametrize("direction", [CAUSE, EFFECT])

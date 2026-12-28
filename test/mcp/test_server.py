@@ -851,15 +851,15 @@ def test_guard_admits_a_specified_state_search_within_the_limit():
     srv._refuse_if_large(_estimate(specified_state_evaluations=2 * 2**18), "ces", 18)
 
 
-def test_the_specified_state_limit_matches_the_kernels_own_sweep_bound():
-    """The guard refuses exactly what the sweeps would refuse, but earlier.
+def test_the_specified_state_limit_is_within_those_of_the_repertoires():
+    """A looser limit would admit a call that then fails partway through."""
+    from pyphi.core._mean_product import MAX_COST
+    from pyphi.core.repertoire_algebra import MAX_FORWARD_ARRAY_ENTRIES
 
-    A looser limit here would admit a call the kernel then rejects partway
-    through its first sweep; a tighter one would refuse sizes that complete.
-    """
-    from pyphi.core.repertoire_algebra import _MAX_FORWARD_SWEEP_STATES
-
-    assert srv._SPECIFIED_STATE_LIMIT == 2 * _MAX_FORWARD_SWEEP_STATES
+    states = srv._SPECIFIED_STATE_LIMIT // 2
+    assert states <= MAX_FORWARD_ARRAY_ENTRIES
+    # Eq. 31 for the whole system, if every unit depends on every other.
+    assert states**2 <= MAX_COST
 
 
 def test_guard_ignores_the_axis_when_the_formalism_has_no_specified_state():

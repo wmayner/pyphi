@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 
 from pyphi.core import repertoire_algebra as ra
+from pyphi.direction import Direction
 
 type ForwardCause = Callable[[tuple[int, ...]], Any]
 
@@ -28,16 +29,19 @@ _MAX_ENTRIES = 1 << 20
 
 
 @ra._memoize
-def _padded_cause_factor(system: Any, unit: int) -> Any:
-    """Return one unit's likelihood with an added entry for each input's average."""
-    node = system._index2unit[unit]
-    factor = node.cause_marginal[..., node.state]
-    # Match marginalize_out's ascending axis order. Each binary mean
-    # uses the same two terms regardless of strides or padding.
-    for axis in sorted(node.inputs):
-        mean = factor.mean(axis=axis, keepdims=True)
-        factor = np.concatenate((mean, factor), axis=axis)
-    return factor
+def _padded_likelihood(system: Any, unit: int) -> Any:
+    """Return one unit's likelihood with an added entry for each input's average.
+
+    The table has one axis per input, in ascending order.
+    """
+    tables = system._unit_tables(Direction.CAUSE)
+    inputs = tuple(sorted(tables.inputs(unit)))
+    table = tables.likelihood(unit, system.state[unit], inputs)
+    # Averages are taken in ascending order of the inputs everywhere. Each
+    # binary mean uses the same two terms regardless of padding.
+    for axis in range(table.ndim):
+        table = np.concatenate((table.mean(axis=axis, keepdims=True), table), axis=axis)
+    return table
 
 
 def by_purview(
@@ -51,7 +55,7 @@ def by_purview(
     input is not binary, or if the table would be too large or mostly unused.
     """
     sizes = system.substrate.factored_tpm.alphabet_sizes
-    sources = frozenset(u for p in purviews for u in p)
+    sources = tuple(sorted({u for p in purviews for u in p}))
     # Limit both peak memory and unused combinations. A hand-picked
     # list of purviews often needs only a small part of the table.
     entries = 3 ** len(sources)
@@ -62,30 +66,19 @@ def by_purview(
     ):
         return None
 
-    axes = range(len(sizes))
+    inputs = {u: system._unit_tables(Direction.CAUSE).inputs(u) for u in mechanism}
+    # Only pad a unit when every input has a slot in the product.
+    if not all(own.issubset(sources) for own in inputs.values()):
+        return None
+    joint = np.ones((3,) * len(sources))
     for unit in mechanism:
-        node = system._index2unit[unit]
-        # Only pad a unit when every input has a slot in the product.
-        if not sources.issuperset(node.inputs):
-            return None
-        shape = tuple(2 if u in node.inputs else 1 for u in axes)
-        if (
-            node.cause_marginal.dtype != np.float64
-            or node.cause_marginal.shape[:-1] != shape
-        ):
-            return None
-    joint = np.ones(tuple(3 if u in sources else 1 for u in axes))
-    for unit in mechanism:
-        joint *= _padded_cause_factor(system, unit)
-
-    averaged = [slice(0, 1)] * len(sizes)
-    fixed = slice(1, None)
+        shape = [3 if u in inputs[unit] else 1 for u in sources]
+        joint *= _padded_likelihood(system, unit).reshape(shape)
 
     def forward(purview: tuple[int, ...]) -> Any:
         # Own only this purview's cells, in the ordinary repertoire layout.
-        key = averaged.copy()
-        for unit in purview:
-            key[unit] = fixed
-        return ra._freeze(joint[tuple(key)].copy())
+        entries = joint[tuple(slice(1, None) if u in purview else 0 for u in sources)]
+        shape = ra._shape(system, purview, "forward cause repertoire over purview")
+        return ra._freeze(entries.copy().reshape(shape))
 
     return forward

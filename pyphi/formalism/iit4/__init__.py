@@ -1956,7 +1956,7 @@ def _search_sia(  # noqa: C901
         not factored_replay
         and len(system.unit_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
     ):
-        repertoire._raise_repertoire_ndim_error(len(system.unit_indices))
+        repertoire.require_axes(system)
 
     partition_filter = None
     partition_total: int | None = None

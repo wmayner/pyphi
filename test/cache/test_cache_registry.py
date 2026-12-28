@@ -133,19 +133,15 @@ def test_module_level_cache_decorator_registers_adapter():
     )
 
 
-def test_module_level_caches_present_for_partition_and_distribution():
-    """Each module that uses @cache(...) shows up under its qualified name."""
+def test_module_level_caches_present_for_partition():
+    """A module that uses @cache(...) shows up under its qualified name."""
     from pyphi import cache as cache_module
-    from pyphi import distribution  # noqa: F401
     from pyphi import partition  # noqa: F401
 
     info = cache_module.info()
     keys = list(info.keys())
     assert any(k.startswith("pyphi.partition.") for k in keys), (
         f"no pyphi.partition.* entries; got: {sorted(keys)}"
-    )
-    assert any(k.startswith("pyphi.distribution.") for k in keys), (
-        f"no pyphi.distribution.* entries; got: {sorted(keys)}"
     )
 
 

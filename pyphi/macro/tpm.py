@@ -37,6 +37,7 @@ from pyphi.cache.content import ContentCache
 from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm._support import require_predecessor
 from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.core.tpm.marginalization import joint_weights
 from pyphi.macro.units import MacroUnit
 
 if TYPE_CHECKING:
@@ -615,31 +616,20 @@ def _projected_background(factored, earliest, keep):
     axes in little-endian order. The returned probabilities
     carry a factor of ``_BACKGROUND_SCALE`` through the contraction.
     """
-    from pyphi.core.tpm.marginalization import _frexp_sum_all
-    from pyphi.core.tpm.marginalization import _sum_product_frexp_raw
-
     factors = _background_factors(factored, earliest, keep)
     # Match the ordinary floating calculation on observed columns.
     # A marked entry later replays both the posterior and the forward
     # probability with exact unit-sum binary rows.
     likelihoods = [row.selected for row in factors]
     weights = _dyadic.projected_weights(likelihoods, keep)
-    if weights is not None:
-        total = int(weights.sum())
-        if not total:
-            raise exceptions.StateUnreachableBackwardsError(earliest)
-        scale = int(_BACKGROUND_SCALE)
-        return np.fromiter((int(w) * scale / total for w in weights), dtype=np.float64)
-
-    # Track exponents separately for wider products. Carry the scale
-    # through the division so small posterior tails survive the sum.
-    m, e = _sum_product_frexp_raw(likelihoods, frozenset(keep))
-    total_m, total_e = _frexp_sum_all(m, e)
-    if not total_m:
+    if weights is None:
+        weights = joint_weights(likelihoods, keep).ravel(order="F")
+    total = weights.sum()
+    if not total:
         raise exceptions.StateUnreachableBackwardsError(earliest)
-    with np.errstate(under="ignore"):
-        posterior = np.ldexp(m / total_m * _BACKGROUND_SCALE, e - total_e)
-    return posterior.ravel(order="F")
+    # Scale before the division, so that small posterior tails survive it.
+    scale = int(_BACKGROUND_SCALE) if weights.dtype == object else _BACKGROUND_SCALE
+    return np.asarray(weights * scale / total, dtype=np.float64)
 
 
 def _group_inputs(probabilities, blocks, background) -> np.ndarray:

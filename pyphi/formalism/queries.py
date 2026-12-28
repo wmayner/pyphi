@@ -487,21 +487,7 @@ def find_mip(
     if not purview:
         return null_mip(NullResultReason.EMPTY_PURVIEW)
 
-    if (
-        len(cs.substrate.factored_tpm.alphabet_sizes)
-        > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
-        and config.formalism.iit.version != "IIT_3_0"
-    ):
-        if direction == Direction.CAUSE:
-            _, rep, _ = _ra.compact_cause_repertoire_bundle(cs, mechanism, purview)
-        elif direction == Direction.EFFECT:
-            rep = _ra.compact_effect_repertoire(cs, mechanism, purview)
-        else:
-            _validate.direction(direction)
-            raise AssertionError("unreachable")
-    else:
-        rep = _ra.repertoire(cs, direction, mechanism, purview)
-
+    rep = _ra.repertoire(cs, direction, mechanism, purview)
     if direction == Direction.CAUSE and np.all(rep == 0):
         return null_mip(NullResultReason.UNREACHABLE_STATE)
 

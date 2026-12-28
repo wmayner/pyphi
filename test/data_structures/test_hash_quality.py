@@ -202,9 +202,7 @@ def test_registry_covers_every_observed_key_type(name):
 
 def test_the_instrumentation_actually_sees_the_key_types():
     """Guard the guard: an instrumentation that observes nothing passes vacuously."""
-    observed = _observed_key_types(_iit4_structure)
-    assert FrozenMap in observed
-    assert Direction in observed
+    assert {Direction, tuple} <= _observed_key_types(_iit4_structure)
 
 
 def _registered_cache_backings() -> dict[str, dict]:
