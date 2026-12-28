@@ -631,6 +631,7 @@ class CauseEffectStructure(
             distinctions=seeds,
             relations=incident,
             config=self.config,
+            provenance=self.provenance,
             parent=self,
         )
 
@@ -644,7 +645,10 @@ class CauseEffectStructure(
 
         A distinction contributes its own φ_d and an equal share of the φ_r of
         each relation it belongs to: φ_r divided by the number of distinctions in
-        the relation. The contributions sum to :attr:`big_phi`, up to rounding.
+        the relation. Over a whole structure, the contributions add up to
+        :attr:`big_phi`, except for rounding. Over a Φ-fold, they add up to
+        :attr:`PhiFold.big_phi_contribution`, because distinctions outside it have
+        shares of its relations, too.
 
         Returns
         -------
@@ -718,6 +722,7 @@ class CauseEffectStructure(
             distinctions=bag,
             relations=relations,
             config=self.config,
+            provenance=self.provenance,
             parent=self,
         )
 
@@ -745,7 +750,7 @@ class CauseEffectStructure(
         """Return the distinctions that two structures share, with their relations.
 
         Distinctions are shared when they have the same mechanism, cause, effect
-        and φ. The relations are those common to both structures.
+        and φ. The relations are those whose distinctions are all shared.
 
         Parameters
         ----------

@@ -165,6 +165,13 @@ def test_distinction_importance_ranks_and_tiles(xor_ces):
     assert mechanisms == {tuple(d.mechanism) for d in xor_ces.distinctions}
 
 
+def test_distinction_importance_in_a_fold_adds_up_to_its_contribution(xor_ces):
+    fold = xor_ces.fold(xor_ces.distinctions[:2])
+    total = sum(contribution for _, contribution in fold.distinction_importance())
+    assert total == pytest.approx(fold.big_phi_contribution)
+    assert total < fold.big_phi
+
+
 def test_distinction_importance_matches_folds(xor_ces):
     by_mechanism = {
         tuple(d.mechanism): contribution
