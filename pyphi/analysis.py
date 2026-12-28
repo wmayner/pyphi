@@ -23,7 +23,6 @@ from typing import Any
 from typing import Literal
 from typing import get_args
 
-from pyphi import numerics
 from pyphi import validate
 from pyphi._workflow import run_batch
 from pyphi._workflow import scientific_config
@@ -292,44 +291,15 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
                 rows.append(Row("Specified cause state", state.cause.state))
             if state.effect is not None:
                 rows.append(Row("Specified effect state", state.effect.state))
-        if self.formalism != "IIT_3_0" and self.sia._is_upper_bound_search():
-            rows.append(Row("Search", self.sia._upper_bound_search_label()))
-            if self.sia.partition_score is not None:
-                rows.append(
-                    Row(
-                        "Normalized φ before the ii(s) requirement",
-                        self.sia.partition_score,
-                    )
-                )
+        is_iit4 = self.formalism != "IIT_3_0"
+        if is_iit4:
+            rows += self.sia._search_rows()
         rows.append(Row("MIP", concise_partition(self.sia.partition)))
         rows += reason_rows(self._phi_label, self.phi, self.sia.reasons)
-        pre_spec_phi = getattr(self.sia, "pre_specificity_phi", None)
-        if pre_spec_phi is not None:
-            rows.append(Row(f"Pre-specificity {self._phi_label}", pre_spec_phi))
-        # ii(s) enters φₛ only where the intrinsic-information requirement
-        # applies (Mayner et al. 2026, Eq. 23); IIT 4.0 as published in 2023
-        # does not use it.
-        ii = getattr(self.sia, "intrinsic_information", None)
-        if ii is not None and self.sia._applies_requirement():
-            rows.append(Row("ii(s)", ii))
-            findings = {f.kind: f for f in self.sia.explain().findings}
-            binding = findings.get("requirement_binding")
-            if binding is not None:
-                direction = dict(binding.detail)["direction"]
-                rows.append(Row("Requirement binds", f"{binding.value} ({direction})"))
-            # An irreducible system whose φₛ is zero only because it has no
-            # intrinsic information: say so, since nothing else on the card does.
-            sides = dict(getattr(findings.get("binding_direction"), "detail", ()))
-            if (
-                binding is not None
-                and binding.value == "differentiation"
-                and numerics.is_nonpositive(ii)
-                and sides
-                and numerics.strictly_positive(min(sides.values()))
-            ):
-                rows.append(
-                    Row(f"Why {self._phi_label} = 0", "no repertoire of alternatives")
-                )
+        if is_iit4:
+            if self.sia.pre_specificity_phi is not None:
+                rows.append(Row("Pre-specificity φ_s", self.sia.pre_specificity_phi))
+            rows += self.sia._requirement_rows()
         return tuple(rows)
 
     def _pandas_record(self) -> dict[str, Any]:

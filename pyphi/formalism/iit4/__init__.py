@@ -810,6 +810,7 @@ class SystemIrreducibilityAnalysis(
             Row("φ_s", phi_for_display(self.phi)),
             Row("Normalized φ_s", phi_for_display(self.normalized_phi)),
             *reason_rows("φ_s", self.phi, self.reasons),
+            *self._requirement_rows(),
             Row("System", self._system_label()),
             Row("Current state", self.current_state),
         ]
@@ -831,17 +832,8 @@ class SystemIrreducibilityAnalysis(
                 rows.append(Row("State margin", state.state_margin))
             label, tone = direction.name.capitalize(), tone_of(direction)
             sections.append(Section(label=label, tone=tone, rows=tuple(rows)))
-        mip_rows = []
+        mip_rows = self._search_rows()
         mip_body: tuple[Any, ...] = ()
-        if self._is_upper_bound_search():
-            mip_rows.append(Row("Search", self._upper_bound_search_label()))
-            if self.partition_score is not None:
-                mip_rows.append(
-                    Row(
-                        "Normalized φ before the ii(s) requirement",
-                        self.partition_score,
-                    )
-                )
         if self.partition is not None:
             mip_rows.append(Row("Partition", concise_partition(self.partition)))
             if self.partition.num_connections_cut():
@@ -964,16 +956,9 @@ class SystemIrreducibilityAnalysis(
         direction_finding = self._binding_direction()
         if direction_finding is not None:
             findings.append(direction_finding)
-        if self._applies_requirement():
-            finding = requirement_binding_finding(
-                self.phi,
-                self.intrinsic_information,
-                self.intrinsic_specification,
-                self.intrinsic_differentiation or {},
-                precision=_recorded_precision(self),
-            )
-            if finding is not None:
-                findings.append(finding)
+        requirement_finding = self._requirement_binding()
+        if requirement_finding is not None:
+            findings.append(requirement_finding)
         return tuple(findings)
 
     def _is_upper_bound_search(self) -> bool:
@@ -992,6 +977,16 @@ class SystemIrreducibilityAnalysis(
         if cert is False:
             return "UPPER_BOUND (heuristic MIP & s*)"
         return "UPPER_BOUND (heuristic)"
+
+    def _search_rows(self) -> list[Row]:
+        """Return the rows of a card about a search that was not exhaustive."""
+        if not self._is_upper_bound_search():
+            return []
+        rows = [Row("Search", self._upper_bound_search_label())]
+        if self.partition_score is not None:
+            label = "Normalized φ before the ii(s) requirement"
+            rows.append(Row(label, self.partition_score))
+        return rows
 
     def _upper_bound_search_finding(self) -> str:
         if self.partition_score is None:
@@ -1022,6 +1017,37 @@ class SystemIrreducibilityAnalysis(
         except (AttributeError, KeyError, ValueError):
             return False
         return bool(getattr(measure, "applies_intrinsic_information_requirement", False))
+
+    def _requirement_binding(self) -> Finding | None:
+        """Return the finding that ii(s) determined φₛ, or ``None`` if it did not."""
+        if not self._applies_requirement():
+            return None
+        return requirement_binding_finding(
+            self.phi,
+            self.intrinsic_information,
+            self.intrinsic_specification,
+            self.intrinsic_differentiation or {},
+            precision=_recorded_precision(self),
+        )
+
+    def _requirement_rows(self) -> list[Row]:
+        """Return the rows of a card about ii(s), if φₛ depends on it.
+
+        It does where the intrinsic-information requirement applies (Mayner et al.
+        2026, Eq. 23). IIT 4.0 as published in 2023 does not have it.
+        """
+        if self.intrinsic_information is None or not self._applies_requirement():
+            return []
+        rows = [Row("ii(s)", self.intrinsic_information)]
+        binding = self._requirement_binding()
+        if binding is not None:
+            direction = dict(binding.detail)["direction"]
+            rows.append(Row("Requirement binds", f"{binding.value} ({direction})"))
+            # The partition on the card makes a difference, so it isn't the reason.
+            irreducible = self.cause and self.effect
+            if binding.value == "differentiation" and irreducible and not self:
+                rows += reason_rows("φ_s", self.phi, ["no repertoire of alternatives"])
+        return rows
 
     def explain(self) -> Explanation:
         """Return an account of what determines φₛ.

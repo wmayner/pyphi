@@ -177,6 +177,7 @@ sia
 | Row | What it tells you |
 | --- | --- |
 | **Normalized φₛ** | $\varphi_s$ divided by the {ref}`capacity of the minimum partition <partition-capacity>`. Partitions are compared by a normalized score; systems are compared by $\varphi_s$ itself. |
+| **ii(s)**, **Requirement binds**, **Why φₛ = 0** | The same as on the card of the analysis. |
 | **Intrinsic specification** | How strongly and selectively the system picks out its specified state. |
 | **Intrinsic differentiation** | How much of an alternative the system had to that state. Zero for a deterministic effect. |
 | **Partition** and grid | The parts, and the connections (✕) that the partition cuts. |
