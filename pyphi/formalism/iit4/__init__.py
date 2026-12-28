@@ -1307,7 +1307,7 @@ def intrinsic_differentiation_value(
         The intrinsic differentiation, in ibits.
     """
     selectivity = _large_systems.selectivity(system, direction, tuple(specified_state))
-    return measures.distribution.intrinsic_differentiation(np.array(selectivity), ())
+    return float(measures.distribution.intrinsic_differentiation(selectivity, ()))
 
 
 def evaluate_partition(

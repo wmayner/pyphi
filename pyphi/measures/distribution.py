@@ -874,52 +874,33 @@ def generalized_intrinsic_difference(
     )
 
 
-def pointwise_intrinsic_differentiation(p):
-    """Return each state's intrinsic differentiation −log₂ pᵢ, in ibits.
-
-    Parameters
-    ----------
-    p : array_like
-        The distribution.
-
-    Returns
-    -------
-    numpy.ndarray
-        One value per state. It is 0, not infinite, where pᵢ = 0.
-    """
-    p = np.asarray(p, dtype=float)
-    out = np.zeros_like(p)
-    return -np.log2(p, out=out, where=(p > 0))
-
-
-def intrinsic_differentiation(p, state):
-    """Return the intrinsic differentiation −log₂ p of one state, in ibits.
+def intrinsic_differentiation(p, state=None):
+    """Return the intrinsic differentiation −log₂ p of a state, in ibits.
 
     It is 0 when the state is certain, and grows as the state becomes less probable
     (Mayner et al. 2026, Eqs. 4 and 6).
 
     Parameters
     ----------
-    p : numpy.ndarray
+    p : array_like
         The distribution.
     state : int or tuple of int, optional
-        The state, as an index into the distribution without its axes of size 1.
-        ``None`` considers every state.
+        The index of the state to evaluate. ``None`` evaluates every state.
 
     Returns
     -------
-    DistanceResult
-        The value at ``state``. If several states are considered, it is the
-        smallest value that is positive to within ``config.numerics.precision``,
-        or 0 if there is none.
+    numpy.ndarray or DistanceResult
+        The value of each state, or the value at ``state`` if it is given. A value
+        is 0 where it isn't positive to within ``config.numerics.precision``, and
+        also, instead of infinite, where p = 0.
     """
-    p = p.squeeze()
-    if state is not None:
-        p = p[state]
-    surprisal = pointwise_intrinsic_differentiation(p)
-    positive_entries = surprisal[numerics.positive_mask(surprisal)]
+    p = np.asarray(p, dtype=float)
+    surprisal = -np.log2(p, out=np.zeros_like(p), where=p > 0)
+    surprisal = np.where(numerics.positive_mask(surprisal), surprisal, 0.0)
+    if state is None:
+        return surprisal
     return DistanceResult(
-        np.min(positive_entries) if positive_entries.size > 0 else 0.0,
+        surprisal[state],
         method="INTRINSIC_DIFFERENTIATION",
         asymmetric=False,
         state=state,
@@ -978,32 +959,14 @@ def intrinsic_information(
         selectivity_repertoire,
         state=state,
     )
-    # The differentiation operand is the cause/effect repertoire
-    # (``selectivity_repertoire``): on the cause side that is the Bayes
-    # posterior of Mayner et al. 2026, Eq. 11 — the distribution Eqs. 4 and 6
-    # define i_diff over — while on the effect side it coincides with the
-    # forward repertoire. The forward repertoire itself is unnormalized on
-    # the cause side and would overstate the surprisal by -log2 of its
-    # normalizer.
+    # On the cause side, the forward probabilities of the states do not sum to 1.
+    # The repertoire (Mayner et al. 2026, Eq. 11) does, and Eqs. 4 and 6 define the
+    # differentiation with it.
+    differentiation = intrinsic_differentiation(selectivity_repertoire, state=state)
     if state is None:
-        # Per-state i_diff vector, kept at the repertoire's canonical rank so
-        # the elementwise minimum with the specification array aligns axis by
-        # axis (a squeezed operand would broadcast against the singleton axes
-        # of units outside the purview, yielding wrong values and wrong-rank states).
-        # Entries with p = 0 carry surprisal 0.0; they cannot win a
-        # downstream argmax because the specification term vanishes at zero
-        # forward probability as well.
-        differentiation = pointwise_intrinsic_differentiation(
-            np.asarray(selectivity_repertoire, dtype=float)
-        )
-    else:
-        differentiation = intrinsic_differentiation(selectivity_repertoire, state=state)
-    # Assumes single value at this point; state selection delegated to sub-functions.
-    if not np.isscalar(specification) or not np.isscalar(differentiation):
         return np.minimum(specification, differentiation)
-    # Single value
     return DistanceResult(
-        min(specification, differentiation),  # pyright: ignore[reportArgumentType]
+        min(specification, differentiation),
         method="INTRINSIC_INFORMATION",
         asymmetric=True,
         state=state,

@@ -1,6 +1,9 @@
+import numpy as np
+
 from pyphi import Direction
 from pyphi import config
 from pyphi.examples import EXAMPLES
+from pyphi.measures import distribution as d
 from pyphi.measures.distribution import resolve_mechanism_measure
 
 
@@ -28,10 +31,6 @@ def test_composite_intrinsic_information_state_none_is_per_state():
     surprisal (Mayner et al. 2026, Eq. 4: i_diff is defined per cause/effect
     state), not one global minimum broadcast over all states.
     """
-    import numpy as np
-
-    from pyphi.measures import distribution as d
-
     forward = np.array([0.5, 0.4, 0.05, 0.05])
     unconstrained = np.array([0.25, 0.01, 0.37, 0.37])
     selectivity = np.ones(4)
@@ -46,6 +45,24 @@ def test_composite_intrinsic_information_state_none_is_per_state():
     assert np.allclose(array, per_state)
 
 
+def test_the_state_is_an_index_into_the_repertoire():
+    """Also for a repertoire as PyPhi returns it, with one axis for each unit."""
+    system = EXAMPLES["system"]["iit4_2023_fig1a"]()
+    cause = Direction.CAUSE
+    effect = Direction.EFFECT
+    for direction, purview in ((cause, (0,)), (effect, (1,)), (effect, (0, 2))):
+        repertoire = system.repertoire(direction, (0,), purview)
+        unconstrained = system.unconstrained_repertoire(direction, purview)
+        for function, arguments in (
+            (d.intrinsic_differentiation, (repertoire,)),
+            (d.intrinsic_information, (repertoire, unconstrained, repertoire)),
+        ):
+            values = function(*arguments)
+            assert values.shape == repertoire.shape
+            for state in np.ndindex(values.shape):
+                assert function(*arguments, state=state) == values[state]
+
+
 def test_composite_cause_side_uses_bayes_posterior():
     """The differentiation operand is the cause repertoire (Eq. 11 posterior),
     not the unnormalized forward likelihoods.
@@ -54,10 +71,6 @@ def test_composite_cause_side_uses_bayes_posterior():
     surprisal of it overstates i_diff by -log2(Z). The composite must use the
     selectivity repertoire (the Bayes posterior) instead.
     """
-    import numpy as np
-
-    from pyphi.measures import distribution as d
-
     # Unnormalized cause-side likelihoods (Z = 0.8) and their posterior.
     # The unconstrained repertoire is small at state 0, so the specification
     # term there is large and the differentiation term binds -- the ii value
@@ -72,8 +85,8 @@ def test_composite_cause_side_uses_bayes_posterior():
     spec = np.asarray(
         d.generalized_intrinsic_difference(forward, unconstrained, posterior, state=None)
     ).squeeze()
-    correct = np.minimum(spec, d.pointwise_intrinsic_differentiation(posterior))
-    wrong = np.minimum(spec, d.pointwise_intrinsic_differentiation(forward))
+    correct = np.minimum(spec, d.intrinsic_differentiation(posterior))
+    wrong = np.minimum(spec, d.intrinsic_differentiation(forward))
     # The two conventions genuinely disagree on this input (power check).
     assert not np.allclose(correct, wrong)
     assert np.allclose(ii, correct)
@@ -85,10 +98,6 @@ def test_composite_keeps_repertoire_rank():
     against singleton (non-purview) axes and produce wrong values and
     wrong-rank specified states.
     """
-    import numpy as np
-
-    from pyphi.measures import distribution as d
-
     rng_shape = (2, 1, 2)  # purview nodes 0 and 2; node 1 is a singleton axis
     forward = np.full(rng_shape, 0.25)
     unconstrained = np.full(rng_shape, 0.25)
@@ -103,13 +112,10 @@ def test_public_intrinsic_specification_purview_rank_and_value():
     """End to end on ``basic_system``: the specified state has purview
     length, and the cause-side value matches the by-hand Eq. 6/11
     computation min(GID, surprisal of the posterior)."""
-    import numpy as np
-
     from pyphi import examples
     from pyphi.conf import presets
     from pyphi.core.repertoire_algebra import forward_repertoire
     from pyphi.core.repertoire_algebra import unconstrained_forward_repertoire
-    from pyphi.measures import distribution as d
 
     with config.override(**presets.iit4_2023):
         system = examples.basic_system()
@@ -128,9 +134,7 @@ def test_public_intrinsic_specification_purview_rank_and_value():
         spec = np.asarray(
             d.generalized_intrinsic_difference(fwd, unc, posterior)
         ).squeeze()
-        diff = d.pointwise_intrinsic_differentiation(
-            np.asarray(posterior, dtype=float)
-        ).squeeze()
+        diff = d.intrinsic_differentiation(posterior).squeeze()
         expected = float(np.minimum(spec, diff).max())
         assert float(result.intrinsic_specification) == expected
 

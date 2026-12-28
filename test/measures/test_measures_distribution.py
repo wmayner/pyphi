@@ -642,24 +642,12 @@ class TestDistanceResult:
         np.testing.assert_array_almost_equal(arr_float32, [0.5, 0.3, 0.7], decimal=6)
 
 
-class TestIntrinsicDifferentiationPrecision:
-    def test_certain_node_noise_surprisal_is_excluded(self):
-        # A probability of 1 up to floating-point noise has surprisal
-        # ~3e-16 — mathematically zero. It must not be selected as the
-        # "smallest positive surprisal".
-        p = np.array([0.9999999999999998, 0.5])
-        result = distribution.intrinsic_differentiation(p, (slice(None),))
-        assert float(result) == pytest.approx(1.0)  # -log2(0.5), not 3e-16
-
-    def test_exactly_certain_node_still_excluded(self):
-        p = np.array([1.0, 0.25])
-        result = distribution.intrinsic_differentiation(p, (slice(None),))
-        assert float(result) == pytest.approx(2.0)
-
-    def test_all_certain_returns_zero(self):
-        p = np.array([1.0, 0.9999999999999998])
-        result = distribution.intrinsic_differentiation(p, (slice(None),))
-        assert float(result) == 0.0
+def test_intrinsic_differentiation_of_a_certain_or_impossible_state():
+    # A probability can differ from 1 by a rounding error.
+    p = np.array([1, 1 - 2e-16, 1 + 4e-16, 0.25, 0])
+    values = distribution.intrinsic_differentiation(p)
+    assert np.array_equal(values, [0, 0, 0, 2, 0])
+    assert distribution.intrinsic_differentiation(p, 1) == 0
 
 
 def test_pointwise_mutual_information_vector_undefined_ratios_are_zero():
