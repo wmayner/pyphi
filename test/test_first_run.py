@@ -4,6 +4,7 @@ missing optional dependencies, and what a bare import leaves on disk."""
 import builtins
 import json
 import os
+import re
 import subprocess
 import sys
 import types
@@ -16,6 +17,8 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import config
+from pyphi import convert
 from pyphi import examples
 from pyphi.campaign.backends import DaskBackend
 from pyphi.exceptions import ConditionallyDependentError
@@ -238,6 +241,19 @@ def test_a_conditionally_dependent_tpm_names_the_page_that_explains_it():
         _tpm(copied)
     assert "theory/conditional-independence" in str(raised.value)
     assert "common cause" in str(raised.value)
+
+
+def test_the_error_for_a_rounded_state_by_state_tpm_says_which_precision_accepts_it():
+    on = np.random.default_rng(0).uniform(0.1, 0.9, (8, 3))
+    rounded = convert.state_by_unit2state_by_state(on).round(6)
+    rounded /= rounded.sum(axis=1, keepdims=True)
+    with pytest.raises(ConditionallyDependentError, match="only rounded") as raised:
+        _tpm(rounded)
+    advice = re.search(r"pyphi\.config\.override\(precision=(\d+)\)", str(raised.value))
+    assert advice
+    with config.override(precision=int(advice[1])):
+        accepted = pyphi.Substrate(rounded).joint_tpm()[..., 1]
+    np.testing.assert_allclose(convert.to_2dimensional(accepted), on, atol=1e-5)
 
 
 def test_an_out_of_range_entry_is_reported_as_entered():

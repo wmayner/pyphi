@@ -24,7 +24,9 @@ first is not necessary. See :ref:`tpm-conventions` for more on these forms and
 for units with more than two states.
 """
 
+from math import floor
 from math import log2
+from math import log10
 
 import numpy as np
 
@@ -415,6 +417,21 @@ def _letter_sums(rows):
     return pairs[..., 0]
 
 
+def _product(letters):
+    """Return state-by-state rows in which the units are independent of each other.
+
+    ``letters`` holds each unit's probabilities of OFF and ON as returned by
+    :func:`_letter_sums`.
+    """
+    count = letters.shape[1]
+    letters = letters.view(np.float64).reshape(-1, count, 2).transpose(0, 2, 1)
+    joint = np.ones((1, count))
+    with np.errstate(under="ignore"):
+        for letter in letters:
+            joint = (letter[:, np.newaxis] * joint).reshape(-1, count)
+    return joint.T
+
+
 def _is_independent(rows, letters, rtol):
     """Return whether each state-by-state row is a product of its units' probabilities.
 
@@ -424,15 +441,38 @@ def _is_independent(rows, letters, rtol):
     that they coincide, even where a product of small probabilities would
     underflow.
     """
-    count = len(rows)
-    letters = letters.view(np.float64).reshape(-1, count, 2).transpose(0, 2, 1)
-    support = np.count_nonzero(letters, axis=1).prod(axis=0)
-    joint = np.ones((1, count))
+    pairs = letters.view(np.float64).reshape(*letters.shape, 2)
+    support = np.count_nonzero(pairs, axis=-1).prod(axis=0)
     with np.errstate(under="ignore"):
-        for letter in letters:
-            joint = (letter[:, np.newaxis] * joint).reshape(-1, count)
-        close = relatively_close(joint.T, rows, rtol).all(axis=1)
+        close = relatively_close(_product(letters), rows, rtol).all(axis=1)
     return close & (support == np.count_nonzero(rows, axis=1))
+
+
+def _dependence_message(tpm, row, batch):
+    """Say that a state-by-state TPM has dependent units, and what can be done."""
+    largest = 0.0
+    for start in range(0, len(tpm), batch):
+        rows = np.ascontiguousarray(tpm[start : start + batch], dtype=np.float64)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fractions = np.abs(_product(_letter_sums(rows)) - rows) / rows
+        largest = max(largest, float(np.nanmax(fractions)))
+    cause = "a common cause of these units is missing from the model"
+    if 0 < largest < 1e-3:
+        digits = floor(-log10(largest))
+        cause = (
+            f" (the largest difference is a fraction of {largest:.1g}). If the entries "
+            "are only rounded, allow for that with "
+            f"pyphi.config.override(precision={digits}). Otherwise, {cause}"
+        )
+    else:
+        cause = f". Usually {cause}"
+    state = le_index2state(row, len(tpm).bit_length() - 1)
+    return (
+        f"the state-by-state TPM is not conditionally independent at row {row} (input "
+        f"state {state}): the probability of a next state is not the product of the "
+        f"units' own probabilities{cause}. See "
+        "https://pyphi.readthedocs.io/en/latest/theory/conditional-independence.html"
+    )
 
 
 def _remove_rounding(factors, rtol):
@@ -499,14 +539,7 @@ def _binary_marginals(tpm, *, check_independence=False):
         independent = _is_independent(rows, letters, tolerance)
         if not independent.all():
             row = start + int(independent.argmin())
-            raise ConditionallyDependentError(
-                f"the state-by-state TPM is not conditionally independent "
-                f"at row {row} (input state {le_index2state(row, n)}): "
-                "the product of the marginals changes the support or relative "
-                "probability of a next state. Keep the joint transition law "
-                "or model the common cause explicitly. See "
-                "https://pyphi.readthedocs.io/en/latest/theory/conditional-independence.html"
-            )
+            raise ConditionallyDependentError(_dependence_message(tpm, row, batch))
     factors = factors.transpose(1, 0, 2).reshape((2,) * n + (n, 2), order="F")
     _remove_rounding(factors, tolerance)
     return factors
