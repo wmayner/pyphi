@@ -238,7 +238,11 @@ def test_a_script_ends_without_a_message():
         "print(map_reduce(abs, [-1, -2], progress=False))"
     )
     result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        [sys.executable, "-c", code],
+        env={**os.environ, "PYPHI_WELCOME_OFF": "1", "PYPHI_AGENT_NOTE_OFF": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert result.stdout == "[1, 2]\n"
     assert result.stderr == ""
