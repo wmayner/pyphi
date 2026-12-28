@@ -42,7 +42,7 @@ def _ria(direction, mechanism, purview_states, phi, labels):
         unconstrained_repertoire=None,
     )
     return RepertoireIrreducibilityAnalysis(
-        phi=phi,
+        signed_phi=phi,
         direction=direction,
         mechanism=tuple(mechanism),
         purview=purview,

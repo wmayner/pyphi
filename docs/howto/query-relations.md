@@ -124,9 +124,9 @@ print(f"Φ without this distinction: {analysis.big_phi - fold.big_phi:,.0f}")
 
 ## Filter relations
 
-`materialize` returns a set of relations that you can go through or filter. Limit the
-degree if there are many. All the relations of this structure would take half a minute and
-more than 1 GB of memory:
+`materialize` returns a set of relations that you can go through or filter. If there are
+many, limit their degree with `max_degree` or their $\varphi_r$ with `min_phi`. All the
+relations of this structure would take half a minute and more than 1 GB of memory:
 
 ```{code-cell} python
 pairs = relations.materialize(max_degree=2)
@@ -150,7 +150,8 @@ print(f"{estimate:,.0f} ± {standard_error:,.0f}")
 ```
 
 The exact number is 63,385. Self-relations, which bind only the cause and the effect of a single
-distinction, are left out. The same seed gives the same sample.
+distinction, are left out. The same seed gives the same sample. If none of the relations in the
+sample has the property, the estimate is 0 ± 0. This only means that such relations are rare.
 
 ## Where to go next
 

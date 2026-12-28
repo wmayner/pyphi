@@ -1463,16 +1463,15 @@ def _evaluate_selection(
                 stacklevel=2,
             )
             return None
-    for tie in ties:
-        tie.set_partition_ties(ties)
     winner = ties[0]
+    margin = None
     if selection.zero_margin or (
         selection.complete
         and len(selection.ties) > 1
         and _strategy()[0] == "NORMALIZED_PHI"
     ):
         # A second surviving minimum already proves the margin is zero.
-        winner.partition_margin = 0.0
+        margin = 0.0
     elif selection.nearest and winner.normalized_phi is not None:
         # All selected ties have already been evaluated and checked.
         replay = scores.Replay(
@@ -1481,9 +1480,9 @@ def _evaluate_selection(
             pair=(mechanism, purview),
             selectivity=winner.selectivity,
         )
-        winner.partition_margin = replay.margin(
-            winner, (evaluate(p) for p in selection.nearest)
-        )
+        margin = replay.margin(winner, (evaluate(p) for p in selection.nearest))
+    for tie in ties:
+        tie.set_partition_ties(ties, margin)
     return winner
 
 
@@ -1897,9 +1896,7 @@ class _DeferredCauseStates:
         ties = ra._specification_from_maxima(
             Direction.CAUSE, purview, self.forward, self.unconstrained, self.maxima
         ).ties
-        if labels is not None:
-            for tie in ties:
-                tie.unit_labels = labels
+        ties[0].set_unit_labels(labels)
         return tuple(
             _PreparedState(tie, float(s), float(p))
             for tie, s, p in zip(
@@ -2247,11 +2244,7 @@ def _prepare_purviews(
             )
             continue
 
-        labels = system.unit_labels
-        if labels is not None:
-            for tied in spec_states:
-                if hasattr(tied, "unit_labels") and tied.unit_labels is None:
-                    tied.unit_labels = labels
+        spec_states[0].set_unit_labels(system.unit_labels)
 
         rep_sq = np.asarray(rep).squeeze()
         fwd_sq = None if fwd is None else np.asarray(fwd).squeeze()

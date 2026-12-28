@@ -1,8 +1,10 @@
 """Tests for predicate selection on distinction bags."""
 
+import numpy as np
 import pytest
 
 from pyphi import examples
+from pyphi.direction import Direction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.substrate import Substrate
@@ -70,6 +72,27 @@ def test_a_mechanism_without_effect_can_be_given_with_the_others():
             distinctions=UnresolvedDistinctions(everything), allow_unverified=True
         )
         assert structure == system.ces()
+
+
+def test_mice_accepts_a_direction_as_an_integer(basic_analysis):
+    """The method accepts the same directions as the methods of ``System``."""
+    distinction = basic_analysis.distinctions[0]
+    for cause, effect in (
+        (Direction.CAUSE, Direction.EFFECT),
+        (0, 1),
+        (np.int64(0), np.int64(1)),
+    ):
+        assert distinction.mice(cause) is distinction.cause
+        assert distinction.mice(effect) is distinction.effect
+    for invalid in (Direction.BIDIRECTIONAL, "CAUSE", None, True):
+        with pytest.raises(ValueError, match=r"Direction\.CAUSE or"):
+            distinction.mice(invalid)
+
+
+def test_the_specified_states_of_a_system_are_not_iterable(basic_analysis):
+    """Otherwise a loop would use integers as directions and fail after two."""
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(basic_analysis.sia.system_state)
 
 
 def test_distinction_identity_includes_specified_states():

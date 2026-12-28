@@ -21,6 +21,8 @@ from typing import Any
 from typing import ClassVar
 from typing import Literal
 
+import numpy as np
+
 from pyphi._selection import state_selection_fold
 from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import config
@@ -32,6 +34,7 @@ from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
+from pyphi.models.state_specification import normalization_factor
 from pyphi.parallel import map_fold
 from pyphi.warnings import MechanismFallbackWarning
 
@@ -75,7 +78,7 @@ def _evaluate_partition_iit4(
 
     Over units that are not all binary, the normalized φ of the returned analysis is φ
     divided by the partition's maximum possible φ (see
-    :func:`_signed_normalized_phi_by_maximum_possible_phi`).
+    :func:`signed_normalized_phi`).
     """
     from pyphi.core import repertoire_algebra as ra
     from pyphi.models import RepertoireIrreducibilityAnalysis
@@ -160,77 +163,67 @@ def _evaluate_partition_iit4(
                 )
                 phi = law.loss(removed, reverse=reverse).raw_value()
 
-    alphabet_sizes = _alphabet_sizes_unless_binary(system)
-    signed_normalized_phi = (
-        _signed_normalized_phi_by_maximum_possible_phi(
-            phi, partition, direction, alphabet_sizes
-        )
-        if alphabet_sizes is not None
-        else None
-    )
-
     return RepertoireIrreducibilityAnalysis(
-        phi=phi,
+        signed_phi=phi,
+        signed_normalized_phi=signed_normalized_phi(
+            float(phi), partition, direction, _alphabet_sizes_unless_binary(system)
+        ),
         direction=direction,
         mechanism=mechanism,
         purview=purview,
         partition=partition,
-        repertoire=forward_pr,
-        partitioned_repertoire=partitioned_pr,
+        repertoire=np.asarray(forward_pr),
+        partitioned_repertoire=np.asarray(partitioned_pr),
         mechanism_state=state_of(mechanism, system.state),
         current_state=state_of(purview, system.state),
         specified_state=kwargs.get("state"),
         unit_labels=system.unit_labels,
         selectivity=selectivity,
-        signed_normalized_phi=signed_normalized_phi,
     )
 
 
-def _signed_normalized_phi_by_maximum_possible_phi(
-    signed_phi: Any,
+def signed_normalized_phi(
+    signed_phi: float,
     partition: Any,
-    direction: Any,
-    alphabet_sizes: tuple[int, ...],
-) -> float | None:
-    """Compute signed normalized φ for a partition over non-binary units.
+    direction: Direction,
+    alphabet_sizes: tuple[int, ...] | None,
+) -> float:
+    """Return the value by which the partitions of a mechanism are compared.
 
     Parameters
     ----------
-    signed_phi : float or DistanceResult
-        The raw (unclamped) φ of the partition.
-    partition : JointPartition or None
-        The mechanism partition being evaluated.
+    signed_phi : float
+        φ over the partition, before negative values are set to 0.
+    partition : JointPartition
+        The partition.
     direction : Direction
         ``Direction.CAUSE`` or ``Direction.EFFECT``.
-    alphabet_sizes : tuple[int, ...]
-        The number of states of each unit, indexed by unit index.
+    alphabet_sizes : tuple[int, ...] or None
+        The number of states of each unit, indexed by unit index. ``None`` if all
+        units are binary.
 
     Returns
     -------
-    float or None
-        ``signed_phi / max_possible_phi``, or ``None`` when the default
-        constructor normalization should be used (``partition is None`` or
-        ``distinction_phi_normalization != "NUM_CONNECTIONS_CUT"``).
+    float
+        Normalized φ, before negative values are set to 0.
 
     Notes
     -----
     The minimum partition is the one with the least φ relative to the
     maximum φ the partition could have over all TPMs (Albantakis et al.
     2023, Eq. 43, and Eq. 23 for systems). Over binary units that maximum is
-    the number of connections the partition severs, which is what the
-    analysis divides by when it is built. A severed connection whose earlier
-    unit has k states contributes log₂ k, so in general the maximum is the
+    the number of connections the partition severs. A severed connection whose
+    earlier unit has k states contributes log₂ k, so in general the maximum is the
     partition's
     :meth:`~pyphi.models.partitions.JointPartition.max_possible_phi`, the sum
     of log₂ k over the severed connections: for an effect the earlier unit
     is the mechanism unit, for a cause the purview unit.
     """
-    if config.formalism.iit.distinction_phi_normalization != "NUM_CONNECTIONS_CUT":
-        return None
-    if partition is None:
-        return None
+    rule = config.formalism.iit.distinction_phi_normalization
+    if alphabet_sizes is None or rule != "NUM_CONNECTIONS_CUT":
+        return signed_phi * normalization_factor(partition)
     maximum = partition.max_possible_phi(alphabet_sizes, direction)
-    return float(signed_phi) / maximum if maximum else float(signed_phi)
+    return signed_phi / maximum if maximum else signed_phi
 
 
 def _given_or_configured(measure: Any, option: str) -> Any:

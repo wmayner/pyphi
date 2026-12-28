@@ -208,11 +208,13 @@ strongest ones without listing the rest.
 A mechanism can have several causes or effects with the same $\varphi$. PyPhi chooses the
 combination that gives the structure the largest $\Phi$ ({doc}`ties`). With 20 mechanisms and
 two options each, there are a million combinations. PyPhi compares up to 4,096
-directly and otherwise uses a branch-and-bound search: it fixes one mechanism after
-another, and gives up a branch as soon as an upper bound on its $\Phi$ is below the best
-one found. The search has a limit. If it is reached, PyPhi raises an
-{class}`~pyphi.exceptions.UnresolvedCompositionError` ({doc}`/reference/errors`). This
-happens in large systems with a lot of symmetry, such as a ring of nine identical units.
+directly and otherwise uses a branch-and-bound search. It divides the combinations into
+groups, for example by whether a certain unit is in the cause or effect of every mechanism
+that can have it there. It drops a group as soon as an upper bound on its $\Phi$ is below
+the best one found. The search has a limit, which takes about half a minute to reach. PyPhi
+then raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
+({doc}`/reference/errors`). This happens in large systems with a lot of symmetry, such as a
+ring of ten identical units.
 
 (faster-search)=
 ## The faster search

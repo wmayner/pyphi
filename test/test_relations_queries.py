@@ -14,6 +14,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import numerics
 from pyphi import relations
+from test.relations.oracle import make_distinctions
 
 NETWORKS = ["xor", "basic", "rule110", "iit3_2014_fig4", "grid3"]
 
@@ -357,12 +358,22 @@ def test_analytical_materialize_bounds(structures):
     _, _, concrete, analytical = structures
     capped = analytical.materialize(max_degree=2)
     assert capped == relations.ConcreteRelations(r for r in concrete if len(r) <= 2)
-    threshold = concrete.max_phi()
-    top = analytical.materialize(min_phi=threshold)
-    assert all(
-        float(r.phi) > threshold or numerics.eq(float(r.phi), threshold) for r in top
+    for threshold in (concrete.max_phi(), 0.5 * concrete.max_phi()):
+        top = analytical.materialize(min_phi=threshold)
+        assert top == concrete.materialize(min_phi=threshold)
+        assert len(top) >= 1
+
+
+def test_materialize_lists_only_the_relations_at_or_above_min_phi():
+    """There are 2**60 − 1 relations, and seven of them reach the threshold."""
+    strengths = [1.0] * 3 + [0.5] * 57
+    distinctions = make_distinctions(
+        [((i,), phi, {0: 0}, {0: 0}) for i, phi in enumerate(strengths)], n_units=60
     )
-    assert len(top) >= min(1, concrete.num_relations())
+    analytical = relations.AnalyticalRelations(distinctions)
+    assert analytical.num_relations() == 2**60 - 1
+    top = analytical.materialize(min_phi=1.0)
+    assert sorted(len(relation) for relation in top) == [1, 1, 1, 2, 2, 2, 3]
 
 
 def test_degree_guard_parity(structures):
@@ -765,11 +776,20 @@ def test_sum_phi_moment_and_sample_input_validation(structures):
             concrete.sum_phi_moment(bad_k)
         with pytest.raises(ValueError, match="positive integer"):
             analytical.sum_phi_moment(bad_k)
-    for bad_n in (-1, True, 2.5):
-        with pytest.raises(ValueError, match="nonnegative integer"):
+    # Nothing can be estimated from a sample without draws.
+    for bad_n in (0, -1, True, 2.5):
+        with pytest.raises(ValueError, match="positive integer"):
             analytical.sample(bad_n, seed=0)
-    empty_sample = analytical.sample(0, seed=0)
-    assert len(empty_sample) == 0
+
+
+def test_sample_is_exact_if_no_two_distinctions_are_related():
+    distinctions = make_distinctions(
+        [((0,), 0.5, {0: 0}, {0: 0}), ((1,), 0.25, {1: 0}, {1: 0})]
+    )
+    sample = relations.AnalyticalRelations(distinctions).sample(10, seed=0)
+    assert len(sample) == 0
+    assert sample.num_relations() == (2, 0)
+    assert sample.sum_phi() == (0.75, 0)
 
 
 def test_analytical_higher_moments_and_weak_fold_exact_parity():

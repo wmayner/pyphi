@@ -33,12 +33,11 @@ CORRECTLY_ROUNDED = 0.5
 RATIONAL_FORM = 4.0
 
 
-def brute(values, weight=None, marked=None, containing=None, size=None):
+def brute(values, weight=None, marked=None, size=None):
     """Return Σ weight(S) · min(S) over the admissible subsets, exactly.
 
-    The subsets have more than one element (or exactly ``size`` elements),
-    contain at least one marked element when ``marked`` is given, and
-    contain position ``containing`` when that is given.
+    The subsets have more than one element (or exactly ``size`` elements), and
+    contain at least one marked element when ``marked`` is given.
     """
     exact = [Fraction(v) for v in values]
     marks = None
@@ -53,8 +52,6 @@ def brute(values, weight=None, marked=None, containing=None, size=None):
         for subset in itertools.combinations(range(len(values)), k):
             if marks is not None and marks.isdisjoint(subset):
                 continue
-            if containing is not None and containing not in subset:
-                continue
             minimum = min(exact[i] for i in subset)
             total += minimum if weight is None else weight(subset, marks) * minimum
     return total
@@ -62,10 +59,6 @@ def brute(values, weight=None, marked=None, containing=None, size=None):
 
 def inverse_size(subset, marks):
     return Fraction(1, len(subset))
-
-
-def marked_share(subset, marks):
-    return Fraction(len(marks.intersection(subset)), len(subset))
 
 
 def random_values(rng, n):
@@ -93,6 +86,10 @@ def scaled(accumulate, *args):
     total = ScaledSum()
     accumulate(total, *args)
     return total.result()
+
+
+def as_float(accumulate, *args):
+    return combinatorics.scaled_to_float(*scaled(accumulate, *args))
 
 
 def check(result, exact, bound, context):
@@ -316,8 +313,8 @@ def test_scaled_log2():
 
 
 def test_subset_minimum_sums_match_brute_force():
-    """All six closed forms, with and without marked elements, on 250
-    seeded random value sets of up to 8 elements."""
+    """Every closed form, with and without marked elements, on 250 seeded
+    random value sets of up to 8 elements."""
     rng = random.Random(SEED + 1)
     worst = dict.fromkeys(
         [
@@ -327,9 +324,6 @@ def test_subset_minimum_sums_match_brute_force():
             "size marked",
             "over size",
             "over size marked",
-            "marked share",
-            "containing",
-            "containing marked",
         ],
         0.0,
     )
@@ -399,41 +393,6 @@ def test_subset_minimum_sums_match_brute_force():
             RATIONAL_FORM,
             context,
         )
-        record(
-            "marked share",
-            scaled(
-                combinatorics.accumulate_marked_share_of_minimum_among_subsets,
-                values,
-                marked,
-            ),
-            brute(values, weight=marked_share, marked=marked),
-            RATIONAL_FORM,
-            context,
-        )
-        for index in range(n):
-            record(
-                "containing",
-                scaled(
-                    combinatorics.accumulate_minimum_among_subsets_containing,
-                    values,
-                    index,
-                ),
-                brute(values, containing=index),
-                CORRECTLY_ROUNDED,
-                (context, index),
-            )
-            record(
-                "containing marked",
-                scaled(
-                    combinatorics.accumulate_minimum_among_subsets_containing,
-                    values,
-                    index,
-                    marked,
-                ),
-                brute(values, containing=index, marked=marked),
-                CORRECTLY_ROUNDED,
-                (context, index),
-            )
     # Every form was exercised on a non-trivial sum.
     assert all(error > 0.0 for error in worst.values()), worst
 
@@ -454,29 +413,6 @@ def test_marked_sums_partition_the_unmarked_sum():
         assert parts.result() == whole
 
 
-def test_float_wrappers_agree_with_the_scaled_forms():
-    rng = random.Random(SEED + 3)
-    for _ in range(50):
-        values = [rng.uniform(0.0, 2.0) for _ in range(rng.randint(0, 30))]
-        assert combinatorics.sum_of_minimum_among_subsets(values) == math.ldexp(
-            *scaled(combinatorics.accumulate_minimum_among_subsets, values)
-        )
-        assert combinatorics.sum_of_minimum_over_size_among_subsets(
-            values
-        ) == math.ldexp(
-            *scaled(combinatorics.accumulate_minimum_over_size_among_subsets, values)
-        )
-        size = rng.randint(0, 6)
-        assert combinatorics.sum_of_minimum_of_size_among_subsets(
-            values, size
-        ) == math.ldexp(
-            *scaled(combinatorics.accumulate_minimum_of_size_among_subsets, values, size)
-        )
-    assert combinatorics.sum_of_minimum_among_subsets([]) == 0.0
-    assert combinatorics.sum_of_minimum_among_subsets([0.7]) == 0.0
-    assert combinatorics.sum_of_minimum_over_size_among_subsets([0.7]) == 0.0
-
-
 # --- Counts beyond float64 range, totals within it -----------------------
 
 
@@ -486,29 +422,51 @@ def test_small_value_times_unrepresentable_count_is_finite():
     representable (``2.0 ** 1025`` and ``C(1034, 517)`` overflow)."""
     value = 0.001
     n = 1025
-    got = combinatorics.sum_of_minimum_among_subsets([value] * n)
+    got = as_float(combinatorics.accumulate_minimum_among_subsets, [value] * n)
     exact = Fraction(value) * (2**n - n - 1)
     assert math.isfinite(got)
     assert got == float(exact)
 
     n, size = 1034, 517
     assert math.comb(n, size) > 2**1024
-    got = combinatorics.sum_of_minimum_of_size_among_subsets([value] * n, size)
+    form = combinatorics.accumulate_minimum_of_size_among_subsets
+    got = as_float(form, [value] * n, size)
     assert math.isfinite(got)
     assert got == float(Fraction(value) * math.comb(n, size))
 
     n = 1040
-    got = combinatorics.sum_of_minimum_over_size_among_subsets([value] * n)
+    form = combinatorics.accumulate_minimum_over_size_among_subsets
+    got = as_float(form, [value] * n)
     exact = Fraction(value) * sum(Fraction(math.comb(n, k), k) for k in range(2, n + 1))
     assert math.isfinite(got)
     assert ulps(*math.frexp(got), exact) <= RATIONAL_FORM
 
 
+def test_zeros_contribute_nothing_whatever_their_count():
+    ones = [1.0] * 1000
+    for form, *size in (
+        (combinatorics.accumulate_minimum_among_subsets,),
+        (combinatorics.accumulate_minimum_over_size_among_subsets,),
+        (combinatorics.accumulate_minimum_of_size_among_subsets, 550),
+    ):
+        assert scaled(form, [0.0] * 1100 + ones, *size) == scaled(form, ones, *size)
+
+
+def test_dividing_the_smallest_float_by_a_size_does_not_erase_it():
+    n = 1024
+    form = combinatorics.accumulate_minimum_over_size_among_subsets
+    exact = sum(Fraction(math.comb(n, k), k) for k in range(2, n + 1)) / 2**1074
+    assert ulps(*scaled(form, [math.ulp(0.0)] * n), exact) <= RATIONAL_FORM
+
+
 def test_totals_beyond_float64_saturate_to_inf():
     values = [1.0] * 1100
-    assert combinatorics.sum_of_minimum_among_subsets(values) == math.inf
-    assert combinatorics.sum_of_minimum_over_size_among_subsets(values) == math.inf
-    assert combinatorics.sum_of_minimum_of_size_among_subsets(values, 550) == math.inf
+    for form, *size in (
+        (combinatorics.accumulate_minimum_among_subsets,),
+        (combinatorics.accumulate_minimum_over_size_among_subsets,),
+        (combinatorics.accumulate_minimum_of_size_among_subsets, 550),
+    ):
+        assert as_float(form, values, *size) == math.inf
     # The same sums stay exact in scaled form: 2**1100 − 1101.
     mantissa, exponent = scaled(combinatorics.accumulate_minimum_among_subsets, values)
     assert ulps(mantissa, exponent, Fraction(2**1100 - 1101)) <= CORRECTLY_ROUNDED

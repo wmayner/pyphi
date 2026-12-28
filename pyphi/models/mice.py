@@ -16,7 +16,6 @@ from itertools import chain
 
 import numpy as np
 
-from pyphi import connectivity
 from pyphi import numerics
 from pyphi.direction import Direction
 from pyphi.display import LOW
@@ -32,15 +31,12 @@ from pyphi.models.explanation import Finding
 from pyphi.serializable import Serializable
 
 from . import cmp
-from .pandas import ToDictFromExplicitAttrsMixin
 from .pandas import ToPandasMixin
-from .ria import _ria_dict_attrs
 
 
 class MaximallyIrreducibleCauseOrEffect(
     Displayable,
     cmp.Orderable,
-    ToDictFromExplicitAttrsMixin,
     ToPandasMixin,
     Serializable,
 ):
@@ -83,8 +79,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def signed_phi(self):
         """φ before negative values are set to 0.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.signed_phi
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.signed_phi>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self._ria.signed_phi
 
@@ -92,8 +87,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def normalized_phi(self):
         """φ divided by the capacity of the connections that the partition cuts.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.normalized_phi
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.normalized_phi>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self._ria.normalized_phi
 
@@ -162,8 +156,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def repertoire(self):
         """The unpartitioned probabilities that φ is computed from.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.repertoire
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.repertoire>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self._ria.repertoire
 
@@ -241,8 +234,7 @@ class MaximallyIrreducibleCauseOrEffect(
     def partition_margin(self):
         """How far the nearest competing partition was from being chosen instead.
 
-        See :attr:`RepertoireIrreducibilityAnalysis.partition_margin
-        <pyphi.models.ria.RepertoireIrreducibilityAnalysis.partition_margin>`.
+        See :class:`~pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
         """
         return self.ria.partition_margin
 
@@ -334,22 +326,6 @@ class MaximallyIrreducibleCauseOrEffect(
             )
         return self._state_ties
 
-    def set_state_ties(self, ties):
-        """Record the tied states on this object and on those tied with it.
-
-        Parameters
-        ----------
-        ties : Iterable[MaximallyIrreducibleCauseOrEffect]
-            The whole group, including this object.
-        """
-        ties = tuple(ties)
-        self._state_ties = ties
-        # Update state ties on other tied objects
-        for tie in chain.from_iterable(
-            filter(None, [self.partition_ties, self.purview_ties])
-        ):
-            tie._state_ties = ties
-
     @property
     def num_state_ties(self):
         """How many other states tie with the one shown."""
@@ -372,22 +348,6 @@ class MaximallyIrreducibleCauseOrEffect(
                 ),
             )
         return self._partition_ties
-
-    def set_partition_ties(self, ties):
-        """Record the tied partitions on this object and on those tied with it.
-
-        Parameters
-        ----------
-        ties : Iterable[MaximallyIrreducibleCauseOrEffect]
-            The whole group, including this object.
-        """
-        ties = tuple(ties)
-        self._partition_ties = ties
-        # Update partition ties on other tied objects
-        for tie in chain.from_iterable(
-            filter(None, [self.state_ties, self.purview_ties])
-        ):
-            tie._partition_ties = ties
 
     @property
     def num_partition_ties(self):
@@ -489,20 +449,15 @@ class MaximallyIrreducibleCauseOrEffect(
         """A MICE is ``True`` if φ > 0."""
         return bool(self.ria)
 
-    _dict_attrs = _ria_dict_attrs
-
     def to_dict(self):
-        """Return the main properties of the cause or effect as a dictionary.
+        """Return the attributes of the cause or effect as a dictionary.
 
         Returns
         -------
         dict[str, Any]
-            Property names and values, with ``"is_mice"`` set to True to
-            distinguish it from the analysis of an arbitrary purview.
+            The attributes of :attr:`ria` and the :attr:`purview_margin`.
         """
-        dct = super().to_dict()
-        dct["is_mice"] = True
-        return dct
+        return {**self.ria.to_dict(), "purview_margin": self.purview_margin}
 
     def _pandas_record(self):
         record = self.ria._pandas_record()
@@ -511,46 +466,6 @@ class MaximallyIrreducibleCauseOrEffect(
         )
         record["effectively_tied"] = self.effectively_tied
         return record
-
-    def _relevant_connections(self, system):
-        """Return a matrix of the connections between the mechanism and the purview.
-
-        For a cause they run from the purview to the mechanism, and for an
-        effect from the mechanism to the purview.
-
-        Parameters
-        ----------
-        system : System
-            The system that the cause or effect belongs to.
-
-        Returns
-        -------
-        np.ndarray
-            An N × N matrix, where N is the size of the substrate. Entry
-            ``[i, j]`` is 1 if unit ``i`` is at the start and unit ``j`` at the
-            end of such a connection, and 0 otherwise.
-        """
-        _from, to = self.direction.order(self.mechanism, self.purview)
-        return connectivity.relevant_connections(system.substrate.size, _from, to)
-
-    def damaged_by_cut(self, system):
-        """Return whether the partition applied to a system affects this result.
-
-        Parameters
-        ----------
-        system : System
-            A system to which a partition has been applied.
-
-        Returns
-        -------
-        bool
-            True if ``system.partition`` cuts connections within the mechanism
-            or between the mechanism and the purview.
-        """
-        _from, to = self.direction.order(self.mechanism, self.purview)
-        return system.partition.splits_mechanism(
-            self.mechanism
-        ) or system.partition.cuts_connections(_from, to)
 
 
 class MaximallyIrreducibleCause(MaximallyIrreducibleCauseOrEffect):

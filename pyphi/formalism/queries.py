@@ -331,11 +331,8 @@ def _find_mip_single_state(
     )
     ties = selection.ties
     for tie in ties:
-        tie.set_partition_ties(ties)
-    winner = ties[0]
-    if selection.margin is not None:
-        winner.partition_margin = selection.margin
-    return winner
+        tie.set_partition_ties(ties, selection.margin)
+    return ties[0]
 
 
 def _sorted_units(nodes: Any) -> UnitIndices:
@@ -1317,10 +1314,9 @@ def evaluate_mechanism_partition_stride(
             candidates, default=_null(phi=0), partition_replay=replay, lex_key=lex_key
         )
     )
-    for tie in ties:
-        tie.set_partition_ties(ties)
     winner = ties[0]
     others = [c for c in candidates if c is not winner]
+    margin = None
     if (
         others
         and winner.normalized_phi is not None
@@ -1336,9 +1332,9 @@ def evaluate_mechanism_partition_stride(
 
             if float_ties_minimum(min_other, w):
                 gap = 0.0
-        winner.partition_margin = (
-            replay.margin(winner, others) if replay else max(0.0, gap)
-        )
+        margin = replay.margin(winner, others) if replay else max(0.0, gap)
+    for tie in ties:
+        tie.set_partition_ties(ties, margin)
     return winner, eval_indices, candidates
 
 
@@ -1545,11 +1541,8 @@ def evaluate_mechanism_partition_stride_summary(
     selection, summary = acc.finish(complete=complete, evaluated=evaluated)
     ties = selection.ties
     for tie in ties:
-        tie.set_partition_ties(ties)
-    winner = ties[0]
-    if selection.margin is not None:
-        winner.partition_margin = selection.margin
-    return winner, summary
+        tie.set_partition_ties(ties, selection.margin)
+    return ties[0], summary
 
 
 def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> Any:

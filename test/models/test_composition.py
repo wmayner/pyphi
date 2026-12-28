@@ -1,29 +1,29 @@
-"""Exact joint selection above the exhaustive reading limit."""
+"""The choice among tied causes and effects that gives the largest Φ."""
 
 import itertools
 import math
 import random
-import warnings
 
 import numpy as np
 import pytest
+from hypothesis import example
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
 import pyphi
+from pyphi import _work
 from pyphi import config
 from pyphi.conf import presets
+from pyphi.exceptions import WorkLimitExceeded
 from pyphi.models import _composition
-from pyphi.models import distinctions
-from pyphi.warnings import PyPhiWarning
 from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate
 from test.hypothesis_utils import example_budget
 
 
 def _enumerate(rows, tolerance):
-    """Enumerate both readings and relations directly, including self-relations."""
+    """Enumerate the combinations and their relations directly."""
     scores = {}
     for choice in itertools.product(*(range(len(row)) for row in rows)):
         selected = [row[j] for row, j in zip(rows, choice, strict=True)]
@@ -34,11 +34,29 @@ def _enumerate(rows, tolerance):
                 parts.extend([min(d for _, d, _ in subset)] * len(shared))
         scores[choice] = math.fsum(parts)
     maximum = max(scores.values())
-    return next(
+    return [
         choice
         for choice, score in scores.items()
         if math.isclose(score, maximum, rel_tol=tolerance, abs_tol=tolerance)
-    )
+    ]
+
+
+def _search(rows, max_work=None):
+    """Use the search, however few combinations there are."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_composition, "_MAX_COMBINATIONS", 0)
+        if max_work is not None:
+            patch.setattr(_composition, "_MAX_WORK", max_work)
+        return _composition.choose(rows)
+
+
+def _check(rows, precision):
+    with IIT_4_CONFIG, config.override(precision=precision):
+        tied = _enumerate(rows, 10.0**-precision)
+        assert _composition.choose(rows).maximizers == tied
+        found = _search(rows)
+        assert found.method == "exact"
+        assert found.maximizers == [found.choice] == tied[:1]
 
 
 @pytest.mark.parametrize("precision", [1, 13])
@@ -50,21 +68,14 @@ def test_matches_direct_enumeration(precision):
         density = rng.choice([0.0, 2.5e-14, 0.1, 0.125, 1 / 3, 1.0])
         return atoms, density, rng.randint(0, len(atoms)) * density
 
-    with IIT_4_CONFIG, config.override(precision=precision):
-        for trial in range(48):
-            rows = [
-                list(dict.fromkeys(option() for _ in range(rng.randint(1, 3))))
-                for _ in range(rng.randint(2, 5))
-            ]
-            if trial % 3 == 0:
-                rows[-1] = rows[0][::-1]
-            expected = _enumerate(rows, 10.0**-precision)
-            assert _composition.select(rows) == expected
-            table, denominator = _composition._integers(rows)
-            search = _composition._Search(table)
-            if search.terms:
-                counts = _composition._CountSearch(search)
-                assert counts.select(denominator) == expected
+    for trial in range(48):
+        rows = [
+            list(dict.fromkeys(option() for _ in range(rng.randint(1, 3))))
+            for _ in range(rng.randint(2, 5))
+        ]
+        if trial % 3 == 0:
+            rows[-1] = rows[0][::-1]
+        _check(rows, precision)
 
 
 @st.composite
@@ -80,131 +91,143 @@ def _reading(draw):
     return atoms, density, overlap * density
 
 
+A, B = frozenset({0}), frozenset({1})
+TIE = [(A, 1.0, 1.0), (B, 1.0, 1.0)]
+# Either row can have its first reading at a cost of 0.8 of the tolerance, but not both.
+SMALL = [(A | B, 8e-14, 0.0), (A | B, 8e-14, 8e-14)]
+# The first reading ties with a sum of 1, but not with the next larger number.
+NEARLY = 1 - 901 * 2.0**-53
+TINY = math.nextafter(2.0**-54, math.inf)
+
+
 @settings(max_examples=example_budget(25), deadline=None)
 @given(
     rows=st.lists(st.lists(_reading(), min_size=1, max_size=3), min_size=2, max_size=4),
     precision=st.integers(1, 15),
 )
-def test_joint_readings_match_enumeration_across_exponents(rows, precision):
-    with IIT_4_CONFIG, config.override(precision=precision):
-        expected = _enumerate(rows, 10.0**-precision)
-        assert _composition.select(rows) == expected
-        table, denominator = _composition._integers(rows)
-        search = _composition._Search(table)
-        if search.terms:
-            assert _composition._CountSearch(search).select(denominator) == expected
+@example(rows=[SMALL, SMALL], precision=13)
+@example(rows=[TIE, TIE], precision=13)
+@example(rows=[TIE, TIE[1:]], precision=13)
+@example(rows=[[(A, NEARLY, NEARLY), (A, 1.0, 1.0)], [(B, TINY, TINY)]], precision=13)
+def test_matches_enumeration_across_exponents(rows, precision):
+    _check(rows, precision)
 
 
-def test_full_budget_for_one_node(monkeypatch):
-    # The two scores are 6.8 and 5.75. Neither option dominates on
-    # density and support alone. Context settles the choice at the root.
-    rows = [
-        [(frozenset(range(4)), 0.75, 3.0)],
-        [(frozenset(range(5)), 0.8, 0.8), (frozenset({3, 4}), 2.0, 2.0)],
-    ]
-    monkeypatch.setattr(_composition, "_MAX_NODES", 1)
-    monkeypatch.setattr(_composition, "_MAX_WORK", 22)
-    with IIT_4_CONFIG, config.override(precision=13):
-        assert _composition.select(rows) == _enumerate(rows, 1e-13) == (0, 0)
-
-
-def _count_rows():
+def test_the_last_bit_of_a_sum_can_decide():
     def option(units, phi, overlap):
         density = phi / len(units)
-        return frozenset(map(ord, units)), density, overlap * density
+        return frozenset(units), density, overlap * density
 
-    # The sixth row has twelve nested supports disjoint from the rest.
-    # Its first option wins on self-relations. Projecting that row
-    # saves enough work to split counts after the row search stalls.
-    return [
-        [option("bce", 4, 1), option("bcde", 4, 1)],
-        [option("abd", 3, 1), option("ade", 3, 3)],
-        [option("abd", 1, 3), option("bc", 1, 2)],
-        [option("bde", 4, 1), option("abc", 4, 3)],
-        [option("a", 3, 1), option("d", 3, 1)],
-        [option("fghijklmnopq"[:i], 1, 1) for i in range(1, 13)],
-    ]
-
-
-@pytest.mark.parametrize(("precision", "second"), [(1, 0), (13, 1)])
-def test_counts_can_certify_a_choice_within_the_row_budget(
-    monkeypatch, precision, second
-):
-    rows = _count_rows()
-    monkeypatch.setattr(_composition, "_MAX_WORK", 6000)
-    with IIT_4_CONFIG, config.override(precision=precision):
-        expected = _enumerate(rows, 10.0**-precision)
-        assert expected == (1, second, 0, 0, 1, 0)
-        assert _composition.select(rows) == expected
-        # Nine row nodes and three count nodes settle the maximum.
-        # The canonical choice still has to fit in the same budget.
-        for limit, cap in (("_MAX_NODES", 12), ("_MAX_WORK", 2800)):
-            with monkeypatch.context() as limited:
-                limited.setattr(_composition, limit, cap)
-                assert _composition.select(rows) is None
-
-
-def test_counts_certify_the_first_tie_even_for_a_subnormal_term(monkeypatch):
-    # Three disjoint self-terms place the first score just above the
-    # midpoint between 111 and its successor. With the smallest term
-    # discarded, rounding to even breaks its tie with the maximum.
-    def native_score(rows, choice):
-        by_atom = {}
-        total = pyphi.combinatorics.ScaledSum()
-        for row, index in zip(rows, choice, strict=True):
-            atoms, density, self_phi = row[index]
-            total.add([self_phi])
-            for atom in atoms:
-                by_atom.setdefault(atom, []).append(density)
-        for densities in by_atom.values():
-            pyphi.combinatorics.accumulate_minimum_among_subsets(total, densities)
-        return pyphi.combinatorics.scaled_to_float(*total.result())
-
-    first = (0,) * 9
-    with IIT_4_CONFIG, config.override(precision=1):
-        for tail in (2.0**-241, 2.0**-250, math.ulp(0.0), 0.0):
-            rows = _count_rows() + [
-                [(frozenset({3 * i + j}), v, v) for j in range(3 if i == 0 else 2)]
-                for i, v in enumerate([271 / 3, 223 * 2.0**-54, tail])
-            ]
+    # The first combination has a sum of 111 plus half a unit in the last place plus a
+    # tiny term. With this term, the sum is rounded up and ties with the largest one.
+    # Without it, the sum is rounded to 111 and does not.
+    for tail in (2.0**-241, 2.0**-250, math.ulp(0.0), 0.0):
+        rows = [
+            [option("bce", 4, 1), option("bcde", 4, 1)],
+            [option("abd", 3, 1), option("ade", 3, 3)],
+            [option("abd", 1, 3), option("bc", 1, 2)],
+            [option("bde", 4, 1), option("abc", 4, 3)],
+            [option("a", 3, 1), option("d", 3, 1)],
+            [option("fghijklmnopq"[:i], 1, 1) for i in range(1, 13)],
+            [(frozenset({i}), 271 / 3, 271 / 3) for i in range(3)],
+            [(frozenset({i}), 223 * 2.0**-54, 223 * 2.0**-54) for i in range(3, 5)],
+            [(frozenset({i}), tail, tail) for i in range(6, 8)],
+        ]
+        with IIT_4_CONFIG, config.override(precision=1):
             table, denominator = _composition._integers(rows)
-            exact = _composition._score(table, first) / denominator
-            maximum = native_score(rows, (1, 1, 0, 0, 1, 0, 0, 0, 0))
-            assert native_score(rows, first) == exact
-            if tail:
-                assert exact == math.nextafter(111.0, math.inf)
-                assert pyphi.numerics.eq(exact, maximum)
-                with monkeypatch.context() as limited:
-                    limited.setattr(_composition, "_MAX_WORK", 6000)
-                    assert _composition.select(rows) == first
-            else:
-                # The zero input leaves a true halfway case.
-                assert exact == 111.0
-                assert not pyphi.numerics.eq(exact, maximum)
-                # Exhaustive enumeration of all 4,608 choices moves to row 5.
-                assert _composition.select(rows) == (0, 0, 0, 0, 1, 0, 0, 0, 0)
+            first = _composition._score(table, (0,) * 9) / denominator
+            assert first == (math.nextafter(111.0, math.inf) if tail else 111.0)
+            result = _composition.choose(rows)
+        assert result.method == "exact"
+        assert result.choice == (0, 0, 0, 0, 0 if tail else 1, 0, 0, 0, 0)
+
+
+def test_many_distinctions_share_a_unit():
+    # Only one distinction has a choice. With the shared unit, it is related to each
+    # nonempty set of the others.
+    fixed = [[(A, k / 1024, 0.0)] for k in range(1, 501)]
+    free = [(B, 1 / 1024, 0.0), (A, 1 / 1024, 0.0)]
+    with IIT_4_CONFIG:
+        assert _search([*fixed, free]).choice == (0,) * 500 + (1,)
+        assert _search([free, *fixed]).choice == (1,) + (0,) * 500
+
+
+def test_interchangeable_distinctions():
+    with IIT_4_CONFIG:
+        # Either unit is best if all share it. The first distinction chooses which one.
+        assert _search([TIE, TIE[::-1]] * 20).choice == (0, 1) * 20
+        # Both readings give each set of distinctions the same φ, and only the second
+        # adds a relation of each distinction with itself. With 63 distinctions, these
+        # terms are too small to make a difference.
+        row = [(frozenset(range(4)), 0.25, 0.0), (frozenset(range(2)), 0.5, 1.0)]
+        assert _search([row] * 31).choice == (1,) * 31
+        assert _search([row] * 63).choice == (0,) * 63
+
+
+def test_sums_can_be_too_large_for_a_float():
+    big = 1.4e308
+    units = [frozenset({i}) for i in range(6)]
+    with IIT_4_CONFIG:
+        for overlap in (0.0, big):
+            rows = [[(A, big, big), (B, big, big)], [(units[2], big, overlap)]]
+            assert _search(rows).choice == (0, 0)
+            assert _composition.choose(rows).choice == (0, 0)
+        # The bound on the sums is too large as well.
+        rows = [[(units[i], big, 0.0), (units[i + 1], big, 0.0)] for i in (0, 2, 4)]
+        assert _search(rows, max_work=0).gap is None
+
+
+def test_a_search_that_stops_reports_what_is_still_possible():
+    rng = random.Random(11)
+    rows = [
+        [
+            (frozenset(rng.sample(range(6), 3)), density, rng.randint(0, 3) * density)
+            for density in rng.choices([0.5, 0.75, 1.0], k=3)
+        ]
+        for _ in range(8)
+    ]
+    with IIT_4_CONFIG:
+        table, denominator = _composition._integers(rows)
+
+        def score(result):
+            return _composition._score(table, result.choice) / denominator
+
+        exact = _search(rows)
+        assert exact.gap is None
+        assert exact.nodes > 10
+        for limit in [*range(0, exact.work, exact.work // 40), exact.work - 1]:
+            stopped = _search(rows, max_work=limit)
+            assert stopped.method == "greedy"
+            assert stopped.maximizers == []
+            assert stopped.nodes < exact.nodes
+            assert stopped.work <= limit
+            assert score(stopped) <= score(exact) <= score(stopped) + stopped.gap
+        assert _search(rows, max_work=exact.work) == exact
+
+
+def test_searches_share_the_limit_of_a_request():
+    rows = [TIE, TIE]
+    with IIT_4_CONFIG:
+        work = _search(rows).work
+        with _work.using(_work.Budget({"Composition work units": 2 * work})):
+            for _ in range(2):
+                _search(rows)
+            with pytest.raises(WorkLimitExceeded, match="Composition work units"):
+                _search(rows)
 
 
 @pytest.mark.slow
-def test_majority_ring_counts_certify_the_full_candidate():
-    # Check the fixed candidate before Exclusion. Greedy selection on
-    # this menu gives only 7.17e13 bits of relations.
-    with (
-        config.override(
-            **presets.iit4_2026,
-            precision=13,
-            parallel=False,
-            progress_bars=False,
-            relation_computation="ANALYTICAL",
-        ),
-        warnings.catch_warnings(),
+def test_ring_of_seven_units():
+    # Choosing for one distinction after another gives relations with a sum of 7.17e13.
+    with config.override(
+        **presets.iit4_2026,
+        precision=13,
+        parallel=False,
+        progress_bars=False,
+        relation_computation="ANALYTICAL",
     ):
-        warnings.filterwarnings("error", ".*resolving greedily", PyPhiWarning)
-        sub = majority_ring_substrate(7, beta=0.3)
-        state = (0,) * 7
-        pyphi.estimate_analysis(sub, state, compute="ces")
-        system = pyphi.System(sub, state)
-        result = system.ces(sia=system.sia())
+        system = pyphi.System(majority_ring_substrate(7, beta=0.3), (0,) * 7)
+        result = system.ces()
         assert len(result.distinctions) == 113
         assert result.distinctions.resolution_method == "exact"
         assert result.sum_phi_relations == pytest.approx(91369120003055.25, rel=1e-13)
@@ -213,74 +236,38 @@ def test_majority_ring_counts_certify_the_full_candidate():
 
 
 @pytest.mark.slow
-def test_shifted_majority_ring_certifies_the_selected_complex(monkeypatch):
-    # Shift the outputs two places. Each unit receives from its three
-    # predecessors. The whole wins Exclusion strictly. Greedy selection
-    # then gives 3.69e23 instead of the maximum of 4.56e23.
-    with (
-        config.override(
-            **presets.iit4_2026,
-            precision=13,
-            parallel=False,
-            progress_bars=False,
-            relation_computation="ANALYTICAL",
-        ),
-        warnings.catch_warnings(),
+def test_ring_of_seven_units_with_inputs_from_one_side():
+    # Each unit has inputs from the three units before it. Choosing for one distinction
+    # after another gives a Φ of 3.69e23.
+    with config.override(
+        **presets.iit4_2026,
+        precision=13,
+        parallel=False,
+        progress_bars=False,
+        relation_computation="ANALYTICAL",
     ):
-        warnings.filterwarnings("error", ".*resolving greedily", PyPhiWarning)
         tpm = majority_ring_substrate(7, beta=0.3).tpm
         sources = [(i - 2) % 7 for i in range(7)]
         sub = pyphi.Substrate.from_factors(
             [tpm.compact_factor(i) for i in sources],
             parents=[tpm.parents(i) for i in sources],
         )
-        state = (0,) * 7
-        pyphi.estimate_analysis(sub, state, compute="ces")
-        (whole,) = sub.complexes(state)
+        (whole,) = sub.complexes((0,) * 7)
         assert whole.unit_indices == tuple(range(7))
         assert whole.phi == pytest.approx(0.11157260510959462, abs=1e-13)
         assert whole.exclusion_margin > 0.03
 
-        system = pyphi.System(sub, state)
-        raw = system.distinctions()
-        result = system.ces(sia=whole.sia, distinctions=raw)
+        result = pyphi.System(sub, (0,) * 7).ces(sia=whole.sia)
         assert len(result.distinctions) == 113
         assert result.distinctions.resolution_method == "exact"
         assert result.big_phi == pytest.approx(4.558943778569905e23, rel=1e-13)
-        # Each relation count occurs with seven rotations and both
-        # orientations of the full mechanism. Check the direction too.
+        # Fourteen combinations are equally good: seven rotations, each with two readings
+        # of the whole. The first in order is chosen.
         full = next(d for d in result.distinctions if len(d.mechanism) == 7)
         assert full.cause.purview == (0, 1, 3, 5)
         assert full.effect.purview == (0, 2, 4, 5)
         assert result.relations.num_relations() == 58_064_737_729_964_591_086_845_362
         assert result.relations.num_faces() == 831_934_392_047_904_217_775_838_778_876
-
-        # Exhaust the shared budget after finding the maximum but before
-        # proving which tied reading comes first. Do not silently accept
-        # the incumbent as an exact answer.
-        eligible = _composition._CountSearch._eligible
-
-        def exhaust(counts, gap):
-            counts.search.remaining = 0
-            return eligible(counts, gap)
-
-        monkeypatch.setattr(_composition._CountSearch, "_eligible", exhaust)
-        with (
-            config.override(allow_greedy_composition=True),
-            pytest.warns(PyPhiWarning, match="resolving greedily"),
-        ):
-            fallback = system.ces(sia=whole.sia, distinctions=raw)
-        assert fallback.distinctions.resolution_method == "greedy"
-        exact = result.distinctions.composition
-        evidence = fallback.distinctions.composition
-        assert 0 < evidence.search_nodes < exact.search_nodes
-        assert 0 < evidence.search_work < exact.search_work
-        assert exact.gap_upper_bound is None
-        gap = result.relations.sum_phi() - fallback.relations.sum_phi()
-        assert gap > 0
-        assert evidence.gap_upper_bound == math.nextafter(gap, math.inf)
-        assert fallback.sia.phi == result.sia.phi
-        assert fallback.big_phi == pytest.approx(3.686801013590745e23, rel=1e-13)
 
 
 def test_equal_relation_strengths_can_have_different_faces():
@@ -327,152 +314,20 @@ def test_equal_relation_strengths_can_have_different_faces():
         assert {r.relations.num_faces() for r in results} == {41, 57}
 
 
-@pytest.mark.parametrize("size", [499, 500])
-def test_many_fixed_readings_share_an_atom(size):
-    # Only the last reading can move. Choosing a adds one positive
-    # contribution for each nonempty subset of the fixed readings.
-    # At 500 fixed readings a full rescan needs 501 * 500 comparisons.
-    a, b = frozenset({0}), frozenset({1})
-    fixed = [[(a, k / 1024, 0.0)] for k in range(1, size + 1)]
-    free = [(b, 1 / 1024, 0.0), (a, 1 / 1024, 0.0)]
-    with IIT_4_CONFIG, config.override(precision=13):
-        assert _composition.select([*fixed, free]) == (0,) * size + (1,)
-        assert _composition.select([free, *fixed]) == (1,) + (0,) * size
-
-
-def test_fixed_hits_expire_after_their_own_threshold(monkeypatch):
-    a = frozenset({0})
-    table = [[(a, d, 0)] for d in [1, 1, 3]]
-    table.append([(a, 2, 0), (a, 4, 0)])
-    # Three fixed entries and two variable entries at four levels.
-    monkeypatch.setattr(_composition, "_MAX_EXPANSION", 11)
-    assert _composition._thresholds(table) == {
-        (4, ()): 1,
-        (2, ()): 1,
-        (1, ((3, (1,)),)): 1,
-        (0, ((3, (1,)),)): 1,
-    }
-    monkeypatch.setattr(_composition, "_MAX_EXPANSION", 10)
-    with pytest.raises(_composition._Uncertified):
-        _composition._thresholds(table)
-
-
-def test_global_tolerance_can_split_identical_dominated_rows(monkeypatch):
-    # Each earlier choice costs 0.8 epsilon. Either one can change, never
-    # both. Reanchoring on a prefix or choosing both rows together fails.
-    atoms = frozenset({0, 1})
-    d = 8e-14
-    row = [(atoms, d, 0.0), (atoms, d, d)]
-    rows = [row, row]
-    with IIT_4_CONFIG, config.override(precision=13):
-        assert _enumerate(rows, 1e-13) == (0, 1)
-        assert _composition.select(rows) == (0, 1)
-        # A proof of the maximum alone cannot certify the canonical choice.
-        monkeypatch.setattr(_composition, "_MAX_NODES", 1)
-        assert _composition.select(rows) is None
-
-
-def test_identical_free_rows_in_opposite_option_orders(monkeypatch):
-    # Either atom alone is optimal. The first row chooses which one.
-    row = [(frozenset({i}), 1.0, 1.0) for i in range(2)]
-    monkeypatch.setattr(_composition, "_MAX_NODES", 64)
-    with IIT_4_CONFIG, config.override(precision=13):
-        assert _composition.select([row, row[::-1]] * 20) == (0, 1) * 20
-
-
-@pytest.mark.parametrize(("copies", "index"), [(31, 1), (63, 0)])
-def test_common_union_uses_global_tolerance(monkeypatch, copies, index):
-    # Both common choices maximize every nonself subset. Only the second
-    # has self-relations. At 63 rows these terms vanish on rounding.
-    row = [(frozenset(range(4)), 0.25, 0.0), (frozenset(range(2)), 0.5, 1.0)]
-    monkeypatch.setattr(_composition, "_MAX_NODES", 0)
-    with IIT_4_CONFIG, config.override(precision=13):
-        assert _composition.select([row] * copies) == (index,) * copies
-
-
-def test_member_bound_checks_both_adjacent_maxima():
-    # The first option ties with 1.0 but not its immediate successor.
-    # The latter bounds the score if the tiny term could overlap.
-    a, b = frozenset({0}), frozenset({1})
-    f = 1.0 - 901 * 2.0**-53
-    t = math.nextafter(2.0**-54, math.inf)
-    rows = [[(a, f, f), (a, 1.0, 1.0)], [(b, t, t)]]
-    with IIT_4_CONFIG, config.override(precision=13):
-        assert pyphi.numerics.eq(f + t, 1.0)
-        assert not pyphi.numerics.eq(f + t, 1.0 + 2 * t)
-        assert _composition._least_member(*_composition._integers(rows)) is None
-        assert _composition.select(rows) == _enumerate(rows, 1e-13) == (0, 0)
-
-
-def test_member_bound_cannot_break_a_self_tie():
-    a, b = frozenset({0}), frozenset({1})
-    row = [(a, 1.0, 1.0), (b, 1.0, 1.0)]
-    with IIT_4_CONFIG, config.override(precision=13):
-        # Two maximizers. Choose the first, even if their unions differ.
-        assert _composition.select([row, row]) == (0, 0)
-        # The first assignment now misses the overlap. The self terms
-        # alone cannot prove the canonical winner.
-        rows = [row, [row[1]]]
-        assert _composition._least_member(*_composition._integers(rows)) is None
-        assert _composition.select(rows) == (1, 0)
-
-
-def test_member_bound_may_overflow_with_finite_maximum():
-    a, b, c = (frozenset({i}) for i in range(3))
-    big = 1.4e308
-    rows = [[(a, big, big), (b, big, big)], [(c, big, 0.0)]]
-    with IIT_4_CONFIG:
-        assert _composition._least_member(*_composition._integers(rows)) is None
-        assert _composition.select(rows) == (0, 0)
-        assert _composition.select([rows[0], [(c, big, big)]]) == (0, 0)
-
-
-def test_wide_exponent_range_and_rounding_ambiguity():
-    def single(i, value):
-        return [(frozenset({i}), value, value)]
-
-    with IIT_4_CONFIG:
-        # The small term breaks a rounding tie in the second example.
-        small = single(1, 2.0**-300)
-        assert _composition.select([single(0, 1.0), small]) == (0, 0)
-        assert _composition.select([single(0, 1.0), small, single(2, 2.0**-53)]) == (
-            0,
-            0,
-            0,
-        )
-        assert _composition.select([single(0, 1e308), single(1, 1e308)]) == (0, 0)
-        for invalid in (math.inf, math.nan, -0.01):
-            assert _composition.select([single(0, invalid)]) is None
-
-
-def test_same_winner_across_enumeration_limit_and_input_order(monkeypatch):
-    def readings(ds):
-        return [
-            (
-                d.mechanism,
-                distinctions._reading_key(d.cause),
-                distinctions._reading_key(d.effect),
-            )
-            for d in ds
-        ]
-
+def test_same_choice_below_and_above_the_enumeration_limit(monkeypatch):
     with config.override(
         **presets.iit4_2026, precision=13, progress_bars=False, parallel=False
     ):
         system = pyphi.System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
         state = system.sia().system_state
         raw = system.distinctions()
-        monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1280)
-        reference = raw.resolve_congruence(state)
-        assert reference.resolution_method == "exhaustive"
-        monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1279)
-        # The public bag constructor sorts its inputs. Supply the reverse
-        # listing directly so that restoring the caller's order is exercised.
-        selected, method = distinctions._choose_congruent_readings(
-            list(raw)[::-1], state
-        )
-        assert method == "exact"
-        assert readings(selected) == readings(reference)[::-1]
+        monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", 1280)
+        compared = raw.resolve_congruence(state)
+        assert compared.resolution_method == "exhaustive"
+        monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", 1279)
+        searched = raw.resolve_congruence(state)
+        assert searched.resolution_method == "exact"
+        assert searched == compared
 
 
 def _repeated_and(noise, swap):
@@ -494,8 +349,9 @@ def _repeated_and(noise, swap):
     "noise,expected", [(0.0, 9794.691666666668), (0.01, 8605.91358081793)]
 )
 def test_relabeling_recovers_the_joint_maximum(noise, expected):
-    # The 2023 circuit has 65,536 combinations. A greedy pass gives
-    # 6124.816666666667 in one order. The 2026 noisy variant has 32,768.
+    # The deterministic circuit has 65,536 combinations. Choosing for one distinction
+    # after another gives 6124.816666666667 in one order of the units. The noisy circuit
+    # has 32,768 combinations.
     preset = IIT_4_CONFIG if noise == 0 else config.override(**presets.iit4_2026)
     with (
         preset,
@@ -505,9 +361,7 @@ def test_relabeling_recovers_the_joint_maximum(noise, expected):
             precision=13,
             relation_computation="ANALYTICAL",
         ),
-        warnings.catch_warnings(),
     ):
-        warnings.filterwarnings("error", ".*resolving greedily", PyPhiWarning)
         for swap in (False, True):
             result = pyphi.analyze(_repeated_and(noise, swap), (0,) * 8)
             assert result.distinctions.resolution_method == "exact"
@@ -516,32 +370,3 @@ def test_relabeling_recovers_the_joint_maximum(noise, expected):
             copies = [d for d in result.distinctions if set(d.mechanism) <= {3, 4, 5, 6}]
             assert len(copies) == 15
             assert all(d.cause.purview == (int(not swap),) for d in copies)
-
-
-def test_search_stats_bound_a_stopped_search_and_survive_overflow(monkeypatch):
-    row = [(frozenset({0}), 1.0, 0.0), (frozenset({1}), 2.0, 0.0)]
-    rows = [row, row[::-1]]
-    with IIT_4_CONFIG:
-        monkeypatch.setattr(_composition, "_MAX_NODES", 0)
-        stats = _composition.SearchStats()
-        assert _composition.select(rows, stats=stats) is None
-        assert stats.nodes == 0
-        assert stats.upper == 2.0
-        assert stats.gap(0.0) >= 2.0
-        assert stats.gap(2.0) == 0.0
-        stats = _composition.SearchStats()
-        stats.tighten(1 << 1026, 1)
-        assert stats.gap(1.0) is None
-
-
-def test_composition_work_budget_is_shared_across_searches():
-    from pyphi import _work
-    from pyphi.exceptions import WorkLimitExceeded
-
-    budget = _work.Budget({"Composition work units": 4})
-    with _work.using(budget):
-        for _ in range(2):
-            _composition._Search([[(frozenset(), 0, 0)]]).debit(2)
-        with pytest.raises(WorkLimitExceeded, match="Composition work units"):
-            _composition._Search([[(frozenset(), 0, 0)]]).debit(1)
-    assert _work.current() is None

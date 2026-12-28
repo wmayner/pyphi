@@ -169,16 +169,6 @@ def test_normalization_factor_zero_cut_is_one():
         assert normalization_factor(NullCut((0, 1))) == 1
 
 
-def test_normalization_factor_none_partition_is_none():
-    # A null/unconstrained analysis carries no partition; normalization is
-    # undefined. This is now handled explicitly (was caught via AttributeError).
-    from pyphi.conf import config
-    from pyphi.models.state_specification import normalization_factor
-
-    with config.override(distinction_phi_normalization="NUM_CONNECTIONS_CUT"):
-        assert normalization_factor(None) is None
-
-
 def test_directed_joint_partition_severs_only_into_the_receiving_side():
     """ψ severs each part's mechanism only into the rest of the whole
     purview, never into mechanism nodes outside the part (asymmetric case:

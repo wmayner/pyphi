@@ -270,12 +270,9 @@ class Distinction(
         ValueError
             If ``direction`` is not a cause or effect direction.
         """
-        if direction is Direction.CAUSE:
+        if validate._coerce_direction(direction) is Direction.CAUSE:
             return self.cause
-        if direction is Direction.EFFECT:
-            return self.effect
-        validate.direction(direction)
-        return None
+        return self.effect
 
     __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
 
@@ -322,11 +319,7 @@ class Distinction(
         A list of two sets of
         :class:`~pyphi.models.state_specification.UnitState`.
         """
-        return [
-            # ``mice`` returns ``None`` only for an invalid direction.
-            set(self.mice(direction).purview_units)  # pyright: ignore[reportOptionalMemberAccess]
-            for direction in Direction.both()
-        ]
+        return [set(self.cause.purview_units), set(self.effect.purview_units)]
 
     @cached_property
     def purview_union(self):
@@ -479,8 +472,7 @@ class Distinction(
             cause-effect structure.
         """
         return all(
-            # ``mice`` returns ``None`` only for an invalid direction.
-            self.mice(direction).is_congruent(system_state[direction])  # pyright: ignore[reportOptionalMemberAccess]
+            self.mice(direction).is_congruent(system_state[direction])
             for direction in Direction.both()
         )
 

@@ -77,7 +77,7 @@ def test_untied_ria_has_no_reference_cycle() -> None:
     gc.disable()
     try:
         ria = RepertoireIrreducibilityAnalysis(
-            phi=0.5,
+            signed_phi=0.5,
             direction=Direction.CAUSE,
             mechanism=(0,),
             purview=(0,),

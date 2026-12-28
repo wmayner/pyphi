@@ -502,8 +502,8 @@ def _decode_state_spec(struct: Any, owner: Any = None) -> Any:
                 default=None,
             )
         ),
+        unit_labels=_dec_labels_of(struct),
     )
-    instance.unit_labels = _dec_labels_of(struct)
     if owner is None and struct.tie_peers is not None:
         peers = [_decode_state_spec(t, instance) for t in struct.tie_peers]
         if struct.tie_index is not None:
@@ -750,14 +750,23 @@ def _encode_ria_row(
 
 def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
     from pyphi.models.ria import RepertoireIrreducibilityAnalysis
+    from pyphi.models.state_specification import normalization_factor
 
     spec = struct.specified_state
+    partition = from_schema(struct.partition)
+    signed_phi = _dec_optional(struct.signed_phi)
+    if signed_phi is None:
+        signed_phi = from_schema(struct.phi)
+    signed_normalized_phi = _dec_optional(struct.signed_normalized_phi)
+    if signed_normalized_phi is None and _DEC_FRAME.get().derive_normalization:
+        signed_normalized_phi = float(signed_phi) * normalization_factor(partition)
     return RepertoireIrreducibilityAnalysis(
-        phi=from_schema(struct.phi),
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
         purview=tuple(struct.purview),
-        partition=from_schema(struct.partition),
+        partition=partition,
+        signed_phi=signed_phi,
+        signed_normalized_phi=signed_normalized_phi,
         repertoire=_dec_array(struct.repertoire),
         partitioned_repertoire=_dec_array(struct.partitioned_repertoire),
         specified_state=(
@@ -771,10 +780,7 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
         ),
         unit_labels=_dec_labels_of(struct),
         partition_margin=_dec_optional(struct.partition_margin),
-        signed_phi=_dec_optional(struct.signed_phi),
-        signed_normalized_phi=_dec_optional(struct.signed_normalized_phi),
         precision=struct.precision,
-        _derive_normalization=_DEC_FRAME.get().derive_normalization,
         selectivity=_dec_optional(struct.selectivity),
         reasons=_dec_reasons(struct.reasons),
     )

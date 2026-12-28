@@ -30,7 +30,7 @@ def round_trip(obj, fmt):
 
 def make_ria(direction, node):
     return RepertoireIrreducibilityAnalysis(
-        phi=0.3,
+        signed_phi=0.3,
         direction=direction,
         mechanism=(node,),
         purview=(1,),

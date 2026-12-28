@@ -1445,7 +1445,7 @@ def _exact_cause_specification_factored(
         repertoire=rep_scalar,
         unconstrained_repertoire=uc_scalar,
         runner_up_intrinsic_specification=reported_runner_up,
-        _unit_labels=unit_labels,
+        unit_labels=unit_labels,
     )
     if certified:
         spec.set_ties((spec,))
@@ -1612,7 +1612,7 @@ def _effect_specification_factored(
         unconstrained_repertoire=uc_scalar,
         runner_up_state=runner_state if runner_certified else None,
         runner_up_intrinsic_specification=runner_score if runner_certified else None,
-        _unit_labels=unit_labels,
+        unit_labels=unit_labels,
     )
     if certified:
         spec.set_ties((spec,))
@@ -1829,6 +1829,7 @@ def _factored_cut_result(
     """Search for a partition and build the analysis from the same unit ratios."""
     from . import SystemIrreducibilityAnalysis
     from . import normalization_factor
+    from .formalism import signed_normalized_phi
 
     units = ev.units
     unit_labels = system.unit_labels
@@ -1849,20 +1850,20 @@ def _factored_cut_result(
         raw_val = ev.directions[direction].score(severed)
         raw_dir_vals.append(raw_val)
         integration[direction] = RepertoireIrreducibilityAnalysis(
-            phi=raw_val,
+            signed_phi=raw_val,
             direction=direction,
             mechanism=units,
             purview=units,
             partition=winner_part,  # pyright: ignore[reportArgumentType]
-            repertoire=prob,
-            partitioned_repertoire=prob_cut,
+            repertoire=np.asarray(prob),
+            partitioned_repertoire=np.asarray(prob_cut),
             mechanism_state=system.proper_state,
             current_state=system.proper_state,
             specified_state=system_state.require(direction),
             unit_labels=unit_labels,
             selectivity=sel,
-            signed_normalized_phi=(
-                raw_val * norm if alphabet_sizes is not None else None
+            signed_normalized_phi=signed_normalized_phi(
+                raw_val, winner_part, direction, alphabet_sizes
             ),
         )
 

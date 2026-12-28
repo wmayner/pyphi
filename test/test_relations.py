@@ -4,7 +4,6 @@ import pickle
 import pytest
 
 import pyphi
-from pyphi import combinatorics
 from pyphi import config
 from pyphi import examples
 from pyphi import relations
@@ -12,26 +11,6 @@ from pyphi import serialize
 from pyphi.formalism import iit3
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
-
-
-def test_only_nonsubsets():
-    """Test only_nonsubsets (moved to pyphi.combinatorics)."""
-    result = combinatorics.only_nonsubsets(
-        [
-            {0},
-            {1},
-            {0, 1, 2},
-            {1, 2, 3},
-            {0, 2, 3, 4},
-            {1, 2, 3, 4},
-        ]
-    )
-    answer = [
-        {0, 1, 2},
-        {1, 2, 3, 4},
-        {0, 2, 3, 4},
-    ]
-    assert set(map(frozenset, result)) == set(map(frozenset, answer))
 
 
 def test_null_relations_is_empty():

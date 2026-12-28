@@ -1228,7 +1228,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "models_distinctions_resolve_congruence_jointly",
+      "source": "models_distinctions_choose_congruent_readings",
       "source_file": "pyphi/models/distinctions.py",
       "target": "papers_2023_iit_4_0_s1_tie_resolution",
       "weight": 1.0
@@ -1364,42 +1364,6 @@
       "confidence_score": 0.95,
       "relation": "implements",
       "source": "models_ria_repertoireirreducibilityanalysis",
-      "source_file": "pyphi/models/ria.py",
-      "target": "papers_small_phi_integration",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
-      "source": "models_ria_repertoireirreducibilityanalysis_normalized_phi",
-      "source_file": "pyphi/models/ria.py",
-      "target": "papers_small_phi_integration",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
-      "source": "models_ria_repertoireirreducibilityanalysis_phi",
-      "source_file": "pyphi/models/ria.py",
-      "target": "papers_2021_mechanism_integrated_information_phi",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.95,
-      "relation": "implements",
-      "source": "models_ria_repertoireirreducibilityanalysis_phi",
-      "source_file": "pyphi/models/ria.py",
-      "target": "papers_small_phi_integration",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
-      "source": "models_ria_repertoireirreducibilityanalysis_signed_phi",
       "source_file": "pyphi/models/ria.py",
       "target": "papers_small_phi_integration",
       "weight": 1.0
@@ -3323,9 +3287,9 @@
       "_origin": "ast",
       "community": 23,
       "file_type": "code",
-      "id": "models_distinctions_resolve_congruence_jointly",
-      "label": "_resolve_congruence_jointly()",
-      "norm_label": "_resolve_congruence_jointly()",
+      "id": "models_distinctions_choose_congruent_readings",
+      "label": "_choose_congruent_readings()",
+      "norm_label": "_choose_congruent_readings()",
       "source_file": "pyphi/models/distinctions.py"
     },
     {
@@ -3430,36 +3394,6 @@
       "label": "RepertoireIrreducibilityAnalysis",
       "norm_label": "repertoireirreducibilityanalysis",
       "source_file": "pyphi/models/ria.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 76,
-      "file_type": "code",
-      "id": "models_ria_repertoireirreducibilityanalysis_normalized_phi",
-      "label": ".normalized_phi()",
-      "norm_label": ".normalized_phi()",
-      "source_file": "pyphi/models/ria.py",
-      "symbol": "RepertoireIrreducibilityAnalysis.normalized_phi"
-    },
-    {
-      "_origin": "ast",
-      "community": 76,
-      "file_type": "code",
-      "id": "models_ria_repertoireirreducibilityanalysis_phi",
-      "label": ".phi()",
-      "norm_label": ".phi()",
-      "source_file": "pyphi/models/ria.py",
-      "symbol": "RepertoireIrreducibilityAnalysis.phi"
-    },
-    {
-      "_origin": "ast",
-      "community": 76,
-      "file_type": "code",
-      "id": "models_ria_repertoireirreducibilityanalysis_signed_phi",
-      "label": ".signed_phi()",
-      "norm_label": ".signed_phi()",
-      "source_file": "pyphi/models/ria.py",
-      "symbol": "RepertoireIrreducibilityAnalysis.signed_phi"
     },
     {
       "_origin": "ast",

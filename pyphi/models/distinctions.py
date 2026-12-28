@@ -23,12 +23,14 @@ collections are resolved as computed (see :doc:`/howto/earlier-versions`).
 
 from __future__ import annotations
 
-import bisect
+import itertools
 import math
-from collections import defaultdict
+import os
+import warnings
 from collections.abc import Iterable
 from collections.abc import Sequence
 from itertools import chain
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Self
@@ -37,7 +39,8 @@ import numpy as np
 
 from pyphi import utils
 from pyphi._composition_evidence import CompositionEvidence
-from pyphi.conf import fallback
+from pyphi._composition_evidence import Pair
+from pyphi._composition_evidence import ReadingOptions
 from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -45,10 +48,17 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
+from pyphi.provenance import _PACKAGE_ROOT
 from pyphi.provenance import _use_recorded_precision
 from pyphi.serializable import Serializable
+from pyphi.warnings import PyPhiWarning
 
+from . import _composition
 from . import cmp
+from .distinction import Distinction
+from .mice import MaximallyIrreducibleCause
+from .mice import MaximallyIrreducibleCauseOrEffect
+from .mice import MaximallyIrreducibleEffect
 from .pandas import ToPandasMixin
 from .pandas import records_to_frame
 from .state_specification import SystemStateSpecification
@@ -56,8 +66,6 @@ from .state_specification import SystemStateSpecification
 if TYPE_CHECKING:
     from pyphi.conf.snapshot import ConfigSnapshot
     from pyphi.scope import CESScope
-
-    from ._composition import SearchStats
 
 _DISTINCTION_COLUMNS = [
     "phi",
@@ -72,44 +80,6 @@ _DISTINCTION_COLUMNS = [
 
 def _concept_sort_key(concept):
     return (len(concept.mechanism), concept.mechanism)
-
-
-def defaultdict_set():
-    """Return a dictionary in which every missing key maps to a new empty set."""
-    return defaultdict(set)
-
-
-def _purview_inclusion(distinction_attr, distinctions, min_order, max_order):
-    purview_inclusion_by_order = defaultdict(defaultdict_set)
-    for distinction in distinctions:
-        for subset in map(
-            frozenset,
-            utils.powerset(
-                getattr(distinction, distinction_attr),
-                nonempty=True,
-                min_size=min_order,
-                max_size=max_order,
-            ),
-        ):
-            purview_inclusion_by_order[len(subset)][subset].add(distinction)
-    return purview_inclusion_by_order
-
-
-def _find_multiplicities(func, distinctions):
-    """Return a mapping from purviews to multiplicities of the values of ``func``."""
-    multiplicities = defaultdict_set()
-    for d in distinctions:
-        for direction in Direction.both():
-            multiplicities[d.purview(direction)].add(func(d.mice(direction)))
-    return multiplicities
-
-
-def _get_mechanism(mice):
-    return mice.mechanism
-
-
-def _get_state(mice):
-    return mice.specified_state.state
 
 
 DISTINCTION_HEADERS = ("Mechanism", "φ_d", "Cause purview", "Effect purview")
@@ -218,8 +188,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         self._scope = None if scope is not None and scope.is_unconstrained else scope
         # Normalize the order of the distinctions.
         self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
-        self._specifiers = None
-        self._purview_inclusion_by_order = defaultdict(defaultdict_set)
         self._sum_phi = None
         self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
 
@@ -574,90 +542,6 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         # Fallback to numeric indices as strings
         return tuple(list(map(str, mechanism)) for mechanism in self.mechanisms)
 
-    def purview_inclusion_of_intersection(self, min_order, max_order):
-        """Return the distinctions whose cause and effect both contain each set of units.
-
-        A unit counts only if the cause and the effect specify the same state
-        for it.
-
-        Parameters
-        ----------
-        min_order : int
-            The smallest number of units in a set.
-        max_order : int
-            The largest number of units in a set.
-
-        Returns
-        -------
-        dict[int, dict[frozenset[UnitState], set[Distinction]]]
-            For each number of units, a mapping from each set of that size to the
-            distinctions that contain it.
-        """
-        return _purview_inclusion(
-            "purview_intersection",
-            distinctions=self,
-            min_order=min_order,
-            max_order=max_order,
-        )
-
-    def _purview_inclusion_of_union(self, min_order, max_order):
-        return _purview_inclusion(
-            "purview_union", distinctions=self, min_order=min_order, max_order=max_order
-        )
-
-    def purview_inclusion(self, max_order=None):
-        """Yield each set of units in a cause or effect, with its distinctions.
-
-        A set belongs to a distinction when each of its units, in the given
-        state, is in the distinction's cause or its effect.
-
-        Parameters
-        ----------
-        max_order : int, optional
-            The largest number of units in a set. By default there is no limit,
-            and the number of sets grows exponentially with purview size.
-
-        Yields
-        ------
-        tuple[frozenset[UnitState], set[Distinction]]
-            The set of units with their states, and the distinctions it belongs
-            to.
-        """
-        if max_order is None or max_order not in self._purview_inclusion_by_order:
-            self._purview_inclusion_by_order.update(
-                # NOTE: We use the union of the cause/effect purviews
-                self._purview_inclusion_of_union(
-                    min_order=max(self._purview_inclusion_by_order, default=0) + 1,
-                    max_order=max_order,
-                )
-            )
-        max_order = fallback(max_order, float("inf"))
-        for order, mapping in self._purview_inclusion_by_order.items():
-            if order <= max_order:
-                yield from mapping.items()
-
-    def mechanism_multiplicities(self):
-        """Return the mechanisms that have each purview as their cause or effect.
-
-        Returns
-        -------
-        dict[tuple[int, ...], set[tuple[int, ...]]]
-            A mapping from each purview to a set of mechanisms. Causes and
-            effects are counted together.
-        """
-        return _find_multiplicities(_get_mechanism, self)
-
-    def state_multiplicities(self):
-        """Return the states that the distinctions specify for each purview.
-
-        Returns
-        -------
-        dict[tuple[int, ...], set[tuple[int, ...]]]
-            A mapping from each purview to a set of states. Causes and effects
-            are counted together.
-        """
-        return _find_multiplicities(_get_state, self)
-
     def resolve_congruence(
         self, system_state: SystemStateSpecification
     ) -> ResolvedDistinctions:
@@ -695,11 +579,12 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             if ``system_state`` lacks a cause or an effect, or they cover
             different units.
         UnresolvedCompositionError
-            If more than 4,096 combinations of tied readings have to be compared,
-            the exact search does not find the best one within its budget, and
+            If the ties can be combined in so many ways that the search for the
+            best combination reaches its limit, and
             ``config.infrastructure.allow_greedy_composition`` is off. The
-            error's ``distinctions`` attribute holds an approximate choice. With
-            that setting on, the approximate choice is returned with a warning.
+            error's ``distinctions`` attribute holds the best combination that
+            the search found. With that setting on, this combination is returned
+            with a warning.
 
         Notes
         -----
@@ -723,14 +608,11 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             self.check_composition()
             return self
         with _use_recorded_precision(self):
-            records: list[CompositionEvidence] = []
-            readings, method = _choose_congruent_readings(
-                list(self), system_state, records=records
-            )
+            readings, method, evidence = _choose_congruent_readings(self, system_state)
         result = ResolvedDistinctions(
             readings,
             resolution_method=method,
-            composition=records[0] if records else None,
+            composition=evidence,
             scope=self.scope,
             config=self.config,
             system_fingerprint=self.system_fingerprint,
@@ -738,592 +620,203 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         )
         if method == "greedy":
             result.check_composition()
+            warnings.warn(
+                "The causes and effects of the distinctions tie in so many ways that "
+                "the search for the combination with the largest Φ reached its limit. "
+                "The structure has the best combination found. Another one may have a "
+                "larger Φ",
+                PyPhiWarning,
+                skip_file_prefixes=(f"{_PACKAGE_ROOT}{os.sep}",),
+            )
         return result
 
 
-# Limit exhaustive enumeration of distinct contributions to the joint score.
-# A symmetric system can have many readings with the same contribution.
-_JOINT_READING_BOUND = 4096
+type _Pair = tuple[MaximallyIrreducibleCause, MaximallyIrreducibleEffect]
 
 
-def _reading_key(reading: Any) -> tuple:
+def _reading_key(mice: MaximallyIrreducibleCauseOrEffect) -> tuple:
     """Return the sort key of a cause or effect: its purview, then its state."""
-    spec = getattr(reading, "specified_state", None)
-    state = getattr(spec, "state", None) if spec is not None else None
-    return (tuple(reading.purview), repr(state))
+    return tuple(mice.purview), repr(mice.specified_state.state)
 
 
-def _pair_key(pair: tuple) -> tuple:
-    """Return the sort key of a cause and effect pair: the cause's, then the effect's."""
-    cause, effect = pair
-    return (_reading_key(cause), _reading_key(effect))
+def _congruent_pairs(
+    distinction: Distinction, system_state: SystemStateSpecification
+) -> list[_Pair]:
+    """Return each pair of a congruent cause and a congruent effect, in order.
 
-
-def _congruent_reading_options(
-    distinction: Any, system_state: SystemStateSpecification
-) -> tuple[list, list] | None:
-    """Return the distinction's congruent causes and congruent effects, in order.
-
-    Returns ``None`` when it has no congruent cause or no congruent effect, in
-    which case the distinction is not part of the structure.
+    If there is none, the distinction is not part of the structure.
     """
     from pyphi.resolve_ties import congruent_distinction_readings
 
-    options = {}
-    for direction in Direction.both():
-        mice = distinction.mice(direction)
-        if mice is None:
-            return None
-        readings = congruent_distinction_readings(
-            mice.state_ties, mice.purview_ties, system_state[direction]
-        )
-        if not readings:
-            return None
-        options[direction] = sorted(readings, key=_reading_key)
-    return options[Direction.CAUSE], options[Direction.EFFECT]
-
-
-def _build_reading_stats(
-    entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
-) -> list[list[tuple[frozenset[Any], float, float]]]:
-    """Return what each reading of each distinction contributes to Σφ_r.
-
-    A contribution is the set of units in the cause or effect, φ_d divided by
-    their number, and the φ of the relation of the distinction with itself.
-    """
-    result: list[list[tuple[frozenset[Any], float, float]]] = []
-    for _, pairs in entries:
-        stats_for_entry: list[tuple[frozenset[Any], float, float]] = []
-        for cause, effect in pairs:
-            cause_units = frozenset(cause.purview_units)
-            effect_units = frozenset(effect.purview_units)
-            union = cause_units | effect_units
-            if union:
-                # numerics: exact — definition φ_d = min(φ_c, φ_e).
-                phi_d = float(min(cause.phi, effect.phi))
-                density = phi_d / len(union)
-                overlap_len = len(cause_units & effect_units)
-                self_phi = float(overlap_len * density) if overlap_len else 0.0
-            else:
-                density = 0.0
-                self_phi = 0.0
-            stats_for_entry.append((union, density, self_phi))
-        result.append(stats_for_entry)
-    return result
-
-
-def _merge_equivalent_readings(
-    entries: list[tuple[Any, list[tuple[Any, Any]]]],
-    reading_stats: list[list[tuple[frozenset[Any], float, float]]],
-    variable: Sequence[int],
-) -> list[int]:
-    """Keep canonical representatives in place and return the variable indices."""
-    # Every cross-relation term depends only on atom membership and
-    # density. The remaining term is the self-relation. Equal triples
-    # therefore give equal scores in every context. Pairs are sorted by
-    # the determinism key, so keep the first member of each exact class.
-    # A tolerance comparison here would be unsafe across many relations.
-    for i in variable:
-        distinct: dict[tuple[frozenset[Any], float, float], int] = {}
-        for pos, stats in enumerate(reading_stats[i]):
-            distinct.setdefault(stats, pos)
-        if len(distinct) < len(reading_stats[i]):
-            d, pairs = entries[i]
-            entries[i] = (d, [pairs[pos] for pos in distinct.values()])
-            reading_stats[i] = list(distinct)
-    return [i for i in variable if len(entries[i][1]) > 1]
-
-
-def _atom_scaled(densities: Sequence[float]) -> tuple[float, int]:
-    """Return ``(mantissa, exponent)`` for one atom's subset-minimum sum."""
-    if len(densities) < 2:
-        return (0.0, 0)
-    from pyphi import combinatorics
-
-    atom_sum = combinatorics.ScaledSum()
-    combinatorics.accumulate_minimum_among_subsets(atom_sum, densities)
-    return atom_sum.result()
-
-
-def _combine_scaled(
-    atom_terms: Iterable[tuple[float, int]], self_phi_sum: float
-) -> tuple[float, int]:
-    """Combine per-atom ``(mantissa, exponent)`` terms and self-relation φ."""
-    from pyphi import combinatorics
-
-    total = combinatorics.ScaledSum()
-    mantissas: list[float] = []
-    exponents: list[int] = []
-    for mantissa, exponent in atom_terms:
-        if mantissa != 0.0:
-            mantissas.append(mantissa)
-            exponents.append(exponent)
-    if mantissas:
-        total.add(mantissas, shifts=exponents)
-    if self_phi_sum > 0.0:
-        total.add([self_phi_sum])
-    return total.result()
-
-
-def _resolve_greedy_incremental(
-    entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
-    reading_stats: Sequence[Sequence[tuple[frozenset[Any], float, float]]],
-    canonical: Sequence[int],
-    variable: Sequence[int],
-) -> list[int]:
-    """Pick indices greedily using incremental atom sums."""
-    import math
-
-    from pyphi.resolve_ties import _tied_with_extremum
-
-    choice_indices = [0] * len(entries)
-    atom_densities: defaultdict[Any, list[float]] = defaultdict(list)
-    self_phis = [0.0] * len(entries)
-    for idx in canonical:
-        union, density, self_phi = reading_stats[idx][0]
-        for atom in union:
-            bisect.insort(atom_densities[atom], density)
-        self_phis[idx] = self_phi
-    atom_scaled: dict[Any, tuple[float, int]] = {
-        atom: _atom_scaled(densities) for atom, densities in atom_densities.items()
-    }
-    for i in variable:
-        pairs = entries[i][1]
-        old_union, old_density, _ = reading_stats[i][choice_indices[i]]
-        for atom in old_union:
-            densities = atom_densities[atom]
-            densities.pop(bisect.bisect_left(densities, old_density))
-            atom_scaled[atom] = _atom_scaled(densities)
-        self_phis[i] = 0.0
-        base_self_phi = math.fsum(self_phis)
-
-        scaled_values = []
-        for r_idx in range(len(pairs)):
-            u_r, d_r, sp_r = reading_stats[i][r_idx]
-            overrides: dict[Any, tuple[float, int]] = {}
-            for atom in u_r:
-                base = atom_densities.get(atom)
-                if base:
-                    trial = list(base)
-                    bisect.insort(trial, d_r)
-                    overrides[atom] = _atom_scaled(trial)
-                else:
-                    overrides[atom] = (0.0, 0)
-            terms = [overrides.get(atom, scaled) for atom, scaled in atom_scaled.items()]
-            scaled_values.append(_combine_scaled(terms, base_self_phi + sp_r))
-        from pyphi.combinatorics import comparable_scores
-
-        values = comparable_scores(scaled_values)
-        # numerics: tolerant — selection among readings.
-        tied_indices = _tied_with_extremum(list(range(len(pairs))), values, max(values))
-        win_idx = min(
-            tied_indices,
-            key=lambda r_idx: (
-                _reading_key(pairs[r_idx][0]),
-                _reading_key(pairs[r_idx][1]),
+    causes, effects = (
+        sorted(
+            congruent_distinction_readings(
+                mice.state_ties, mice.purview_ties, system_state[direction]
             ),
+            key=_reading_key,
         )
-        choice_indices[i] = win_idx
-        win_union, win_density, win_sp = reading_stats[i][win_idx]
-        for atom in win_union:
-            densities = atom_densities[atom]
-            bisect.insort(densities, win_density)
-            atom_scaled[atom] = _atom_scaled(densities)
-        self_phis[i] = win_sp
-    return choice_indices
+        for direction, mice in (
+            (Direction.CAUSE, distinction.cause),
+            (Direction.EFFECT, distinction.effect),
+        )
+    )
+    return list(itertools.product(causes, effects))
 
 
-def _try_exact_joint(
-    entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
-    reading_stats: list[list[tuple[frozenset[Any], float, float]]],
-    canonical: Sequence[int],
-    variable: Sequence[int],
-    stats: SearchStats,
-) -> list | None:
-    """Search standard readings in canonical order and restore input order."""
-    import itertools
+def _contribution(
+    cause: MaximallyIrreducibleCause, effect: MaximallyIrreducibleEffect
+) -> _composition.Reading:
+    """Return what the relations of a distinction with this cause and effect depend on.
 
-    from . import _composition
-
-    # Prefix search works in index order. Require that this agrees
-    # strictly with the exhaustive tie key after merging representatives.
-    if not all(
-        _pair_key(a) < _pair_key(b)
-        for i in variable
-        for a, b in itertools.pairwise(entries[i][1])
-    ):
-        return None
-    selected = _composition.select([reading_stats[i] for i in canonical], stats=stats)
-    if selected is None:
-        return None
-    indices = dict(zip(canonical, selected, strict=True))
-    return [pairs[indices[i]] for i, (_, pairs) in enumerate(entries)]
+    These are the units of the two purviews in their states, φ_d divided by their
+    number, and the φ of the relation of the distinction with itself.
+    """
+    causes, effects = cause.purview_units, effect.purview_units
+    union = causes | effects
+    # numerics: exact — definition φ_d = min(φ_c, φ_e).
+    density = float(min(cause.phi, effect.phi)) / len(union)
+    return union, density, len(causes & effects) * density
 
 
-def _resolve_congruence_jointly(
-    distinctions: Sequence, system_state: SystemStateSpecification
-) -> list:
-    """Return the chosen readings in input order."""
-    return _choose_congruent_readings(distinctions, system_state)[0]
+def _reading(pair: _Pair) -> Pair:
+    """Return the purviews and states of a cause and an effect."""
+    cause, effect = (
+        (
+            tuple(map(int, mice.purview)),
+            tuple(map(int, mice.specified_state.state)),
+        )
+        for mice in pair
+    )
+    return cause, effect
 
 
-def _reading_groups(entries, variable, reading_stats):
-    # Keep score classes separate from structural identity. Retain the
-    # original pairs only for variable rows, before the optimizer merges them.
-    original = {}
-    for i in variable:
-        grouped = {}
-        for j, pair in enumerate(entries[i][1]):
-            key = reading_stats[i][j] if reading_stats else j
-            grouped.setdefault(key, []).append(pair)
-        original[i] = tuple(grouped.values())
-    return original
+def _unit_profiles(distinctions: list[Distinction]) -> list:
+    """Return in what each unit of a structure takes part, without naming the units.
 
-
-def _composition_record(
-    entries, original, variable, selected, method, maxima, resolved, build, stats, gap
-):
-    """Describe joint alternatives without expanding their Cartesian product."""
-    from itertools import chain
-
-    from pyphi._composition_evidence import ReadingOptions
+    Structures that differ only in the names of their units have the same profiles.
+    """
     from pyphi.automorphism import _unit_structure_profiles
 
-    def reading(mice):
-        state = getattr(getattr(mice, "specified_state", None), "state", None)
-        return tuple(map(int, mice.purview)), None if state is None else tuple(
-            map(int, state)
-        )
-
-    def identity(pair):
-        return reading(pair[0]), reading(pair[1])
-
-    options = tuple(
-        ReadingOptions(
-            tuple(map(int, entries[i][0].mechanism)),
-            tuple(tuple(map(identity, group)) for group in groups),
-        )
-        for i, groups in original.items()
-    )
-    choice = tuple(
-        next(j for j, group in enumerate(groups) if group[0] is selected[i])
-        for i, groups in original.items()
-    )
-    if maxima is None:
-        winners = () if method == "greedy" else (choice,)
-    else:
-        position = dict(zip(variable, range(len(variable)), strict=True))
-        winners = tuple(
-            tuple(combo[position[i]] if i in position else 0 for i in original)
-            for combo in maxima
-        )
-
-    def alternatives():
-        for winner in winners:
-            pairs = list(selected)
-            for i, j in zip(original, winner, strict=True):
-                pairs[i] = original[i][j][0]
-            if choice != winner:
-                yield pairs
-            for i, j in zip(original, winner, strict=True):
-                for peer in original[i][j][1:]:
-                    yield [*pairs[:i], peer, *pairs[i + 1 :]]
-
-    # A necessary invariant for isomorphism supplies cheap, conclusive
-    # witnesses. Bound this diagnostic independently of the score search.
-    from itertools import islice
-    from types import SimpleNamespace
-
-    def profile(items):
-        units = tuple(
-            sorted(
-                set(
-                    chain.from_iterable(
-                        (*d.mechanism, *d.cause.purview, *d.effect.purview)
-                        for d in items
-                    )
-                )
-            )
-        )
-        return sorted(
-            _unit_structure_profiles(SimpleNamespace(distinctions=items), units).values()
-        )
-
-    witness = None
-    from .distinction import Distinction
-
-    if resolved and isinstance(resolved[0], Distinction):
-        reference = None
-        for pairs in islice(alternatives(), 8):
-            if reference is None:
-                reference = profile(resolved)
-            if profile(build(pairs)) != reference:
-                witness = tuple(identity(pairs[i]) for i in original)
-                break
-    return CompositionEvidence(
-        options,
-        choice,
-        winners,
-        method in ("equivalent", "exhaustive"),
-        witness,
-        search_nodes=None if stats is None else stats.nodes,
-        search_work=None if stats is None else stats.work,
-        gap_upper_bound=gap,
-    )
-
-
-def _congruent_entries(distinctions, system_state):
-    """Collect eligible pairs, excluding mechanisms lacking either direction.
-
-    A distinction with φ_d = 0 is not part of a structure either (Albantakis et
-    al. 2023, Eq. 48).
-    """
-    entries = []
-    for distinction in filter(None, distinctions):
-        options = _congruent_reading_options(distinction, system_state)
-        if options is None:
-            continue  # no congruent reading: excluded from the structure
-        causes, effects = options
-        entries.append((distinction, [(c, e) for c in causes for e in effects]))
-
-    return entries
+    units = {
+        unit
+        for d in distinctions
+        for part in (d.mechanism, d.cause.purview, d.effect.purview)
+        for unit in part
+    }
+    structure = SimpleNamespace(distinctions=distinctions)
+    return sorted(_unit_structure_profiles(structure, tuple(units)).values())
 
 
 def _choose_congruent_readings(
-    distinctions: Sequence,
-    system_state: SystemStateSpecification,
-    *,
-    records: list[CompositionEvidence] | None = None,
-) -> tuple[list, str]:
+    distinctions: Distinctions, system_state: SystemStateSpecification
+) -> tuple[list[Distinction], str, CompositionEvidence | None]:
     """Choose one congruent cause and one congruent effect for each distinction.
 
     A tie in φ_d "may be resolved at the level of the cause-effect structure,
     by selecting the [cause or effect] that maximizes the system's structure
     integrated information Φ" (Albantakis et al. 2023, S1 Text). The relations
     of a distinction depend on the readings of the others, so the choice is
-    made over all combinations of tied readings at once. Combinations are
-    compared by the Σφ_r of the resulting structure, since Σφ_d is the same for
-    all of them. If several give the largest value, the first in order of
-    purview and state is taken.
+    made for all distinctions together. Combinations of readings are compared
+    by the Σφ_r of the resulting structure, since Σφ_d is the same for all of
+    them. If several give the largest value, the first in order of purview and
+    state is taken.
 
     Parameters
     ----------
-    distinctions : Sequence
+    distinctions : Distinctions
         The distinctions whose readings are to be resolved.
     system_state : SystemStateSpecification
         The system's specified cause and effect states, against which
         congruence is judged.
-    records : list[CompositionEvidence], optional
-        A list to which a record of the alternatives is appended.
 
     Returns
     -------
-    list
-        One distinction per input distinction that has a congruent reading
-        in both directions, in the order of ``distinctions``.
+    list of Distinction
+        One distinction for each given distinction that has a congruent cause
+        and a congruent effect.
     str
         How the choice was made; see
         :attr:`ResolvedDistinctions.resolution_method`.
+    CompositionEvidence or None
+        A record of the readings and of the best combinations. None if no
+        distinction has more than one reading.
 
     Notes
     -----
-    The selection does not depend on the order in which ``distinctions``
-    is listed. Candidates are formed, scored and compared with the
-    distinctions sorted by mechanism (by size, then lexicographically), so
-    the same combination always has the same score and the same sort key. The
-    tied combinations are those whose score is within
-    ``config.numerics.precision`` of the exact maximum
-    (:func:`pyphi.resolve_ties._tied_with_extremum`). Comparing with the exact
-    maximum guarantees that the Σφ_r of the selected structure is within
-    tolerance of it, which comparing with the first score encountered would
-    not.
-
-    With more than :data:`_JOINT_READING_BOUND` combinations, a branch and
-    bound search can find the same maximum and the same choice without scoring
-    them all. If its work budget runs out, a single pass resolves one
-    distinction at a time by the same rule. That result does not depend on the
-    order of the input either, but it need not attain the maximum.
+    Every combination whose Σφ_r equals the largest up to
+    ``config.numerics.precision`` counts as one of the best.
     """
-    import itertools
-    import math
-    import warnings
+    # A distinction with φ_d = 0 is not part of a structure either
+    # (Albantakis et al. 2023, Eq. 48).
+    entries = [
+        (distinction, pairs)
+        for distinction in filter(None, distinctions)
+        if (pairs := _congruent_pairs(distinction, system_state))
+    ]
 
-    entries = _congruent_entries(distinctions, system_state)
-
-    def build(choice_list: list, order: Sequence[int] | None = None) -> list:
-        indices = range(len(entries)) if order is None else order
+    def build(pairs: Iterable[_Pair]) -> list[Distinction]:
         return [
-            type(entries[i][0])(
-                mechanism=entries[i][0].mechanism,
-                cause=choice_list[i][0],
-                effect=choice_list[i][1],
-            )
-            for i in indices
+            Distinction(d.mechanism, cause, effect)
+            for (d, _), (cause, effect) in zip(entries, pairs, strict=True)
         ]
 
-    choices = [pairs[0] for _, pairs in entries]
+    tied = [i for i, (_, pairs) in enumerate(entries) if len(pairs) > 1]
+    if not tied:
+        return build(pairs[0] for _, pairs in entries), "unique", None
 
-    # The canonical order of the distinctions: by mechanism size, then
-    # lexicographically (position breaks a tie between equal mechanisms).
-    def mechanism_key(i: int) -> tuple:
-        mechanism = tuple(entries[i][0].mechanism)
-        return (len(mechanism), mechanism, i)
+    # Readings with the same contribution give the same Φ whatever the other
+    # readings are, so only the first of them is compared.
+    groups: list[dict[_composition.Reading, list[_Pair]]] = []
+    for _, pairs in entries:
+        same: dict[_composition.Reading, list[_Pair]] = {}
+        for pair in pairs:
+            same.setdefault(_contribution(*pair), []).append(pair)
+        groups.append(same)
+    best = _composition.choose([list(same) for same in groups])
+    readings = [list(same.values()) for same in groups]
 
-    canonical = sorted(range(len(entries)), key=mechanism_key)
-    variable = [i for i in canonical if len(entries[i][1]) > 1]
-    if not variable:
-        return build(choices), "unique"
+    def pairs_of(choice: Sequence[int]) -> list[_Pair]:
+        return [row[j][0] for row, j in zip(readings, choice, strict=True)]
 
-    from pyphi import combinatorics
-    from pyphi.relations import AnalyticalRelations
-    from pyphi.resolve_ties import _tied_with_extremum
+    def alternatives() -> Iterable[list[_Pair]]:
+        """Yield the other combinations with the largest Φ."""
+        for maximizer in best.maximizers:
+            pairs = pairs_of(maximizer)
+            if maximizer != best.choice:
+                yield pairs
+            for i in tied:
+                for equivalent in readings[i][maximizer[i]][1:]:
+                    yield [*pairs[:i], equivalent, *pairs[i + 1 :]]
 
-    # When using the standard AnalyticalRelations over unique-mechanism
-    # distinctions with standard RIA readings (always true for
-    # all_distinctions), score candidate readings directly over per-atom
-    # densities using the exact same ScaledSum accumulation as
-    # AnalyticalRelations.sum_phi() — avoiding rebuilding Distinction and
-    # AnalyticalRelations objects (and hashing RIA pairs) on every candidate.
-    use_direct = (
-        AnalyticalRelations.__module__ == "pyphi.relations"
-        and AnalyticalRelations.__name__ == "AnalyticalRelations"
-        and len({tuple(d.mechanism) for d, _ in entries}) == len(entries)
-        and all(
-            hasattr(c, "purview_units")
-            and hasattr(e, "purview_units")
-            and hasattr(c, "phi")
-            and hasattr(e, "phi")
-            for _, pairs in entries
-            for c, e in pairs
-        )
+    resolved = build(pairs_of(best.choice))
+    # There can be very many alternatives. Look for a different structure only
+    # among the first few of them.
+    profiles = _unit_profiles(resolved)
+    witness = next(
+        (
+            tuple(_reading(pairs[i]) for i in tied)
+            for pairs in itertools.islice(alternatives(), 8)
+            if _unit_profiles(build(pairs)) != profiles
+        ),
+        None,
     )
-    reading_stats = _build_reading_stats(entries) if use_direct else []
-    original = (
-        _reading_groups(entries, variable, reading_stats) if records is not None else {}
+    evidence = CompositionEvidence(
+        options=tuple(
+            ReadingOptions(
+                tuple(map(int, entries[i][0].mechanism)),
+                tuple(tuple(map(_reading, group)) for group in readings[i]),
+            )
+            for i in tied
+        ),
+        selected=tuple(best.choice[i] for i in tied),
+        maximizers=tuple(tuple(m[i] for i in tied) for m in best.maximizers),
+        complete=best.method in ("equivalent", "exhaustive"),
+        distinct_witness=witness,
+        search_nodes=best.nodes,
+        search_work=best.work,
+        gap_upper_bound=best.gap,
     )
-
-    def finish(selected, method, maxima=None, *, stats=None, gap=None):
-        resolved = build(selected)
-        if records is not None:
-            records.append(
-                _composition_record(
-                    entries,
-                    original,
-                    variable,
-                    selected,
-                    method,
-                    maxima,
-                    resolved,
-                    build,
-                    stats,
-                    gap,
-                )
-            )
-        return resolved, method
-
-    if use_direct:
-        variable = _merge_equivalent_readings(entries, reading_stats, variable)
-        if not variable:
-            return finish(choices, "equivalent")
-
-    def score_indices(choice_indices: Sequence[int]) -> combinatorics.Score:
-        if use_direct:
-            by_atom: defaultdict[Any, list[float]] = defaultdict(list)
-            self_phis: list[float] = []
-            for idx in canonical:
-                union, density, self_phi = reading_stats[idx][choice_indices[idx]]
-                for atom in union:
-                    by_atom[atom].append(density)
-                if self_phi > 0.0:
-                    self_phis.append(self_phi)
-            total = combinatorics.ScaledSum()
-            for densities in by_atom.values():
-                combinatorics.accumulate_minimum_among_subsets(total, densities)
-            total.add(self_phis)
-            return total.result()
-        choice_pairs = [entries[k][1][choice_indices[k]] for k in range(len(entries))]
-        resolved = ResolvedDistinctions(build(choice_pairs, canonical))
-        return float(AnalyticalRelations(resolved).sum_phi())
-
-    choice_indices = [0] * len(entries)
-    n_combos = math.prod(len(entries[i][1]) for i in variable)
-    if n_combos > _JOINT_READING_BOUND:
-        from pyphi.warnings import PyPhiWarning
-
-        from ._composition import SearchStats
-
-        stats = SearchStats() if use_direct else None
-        if stats is not None:
-            selected = _try_exact_joint(
-                entries, reading_stats, canonical, variable, stats
-            )
-            if selected is not None:
-                return finish(selected, "exact", stats=stats)
-
-        warnings.warn(
-            "Exact joint resolution could not certify a choice among "
-            f"{n_combos} tied reading combinations. PyPhi is resolving greedily "
-            "per distinction, which may not attain the Φ-maximal structure",
-            PyPhiWarning,
-            stacklevel=4,
-        )
-        if stats is not None:
-            greedy = _resolve_greedy_incremental(
-                entries, reading_stats, canonical, variable
-            )
-            gap = None
-            if records is not None and stats.upper is not None:
-                # The incremental greedy scores round individual atoms first.
-                # Evaluate the reported choice once with the analytical sum.
-                score = score_indices(greedy)
-                assert isinstance(score, tuple)
-                gap = stats.gap(combinatorics.scaled_to_float(*score))
-            return finish(
-                [pairs[j] for (_, pairs), j in zip(entries, greedy, strict=True)],
-                "greedy",
-                stats=stats,
-                gap=gap,
-            )
-        for i in variable:
-            pairs = entries[i][1]
-            values = []
-            for r_idx in range(len(pairs)):
-                candidate_indices = list(choice_indices)
-                candidate_indices[i] = r_idx
-                values.append(score_indices(candidate_indices))
-            values = combinatorics.comparable_scores(values)
-            # numerics: tolerant — selection among readings.
-            tied_indices = _tied_with_extremum(
-                list(range(len(pairs))), values, max(values)
-            )
-            win_idx = min(tied_indices, key=lambda r_idx: _pair_key(pairs[r_idx]))
-            choice_indices[i] = win_idx
-            choices[i] = pairs[win_idx]
-        return finish(choices, "greedy")
-
-    def combo_key(combo: tuple[int, ...]) -> tuple:
-        return tuple(
-            _pair_key(entries[i][1][r_idx])
-            for i, r_idx in zip(variable, combo, strict=True)
-        )
-
-    from pyphi import _work
-
-    _work.charge("Composition work units", n_combos * len(entries))
-    combos = list(itertools.product(*(range(len(entries[i][1])) for i in variable)))
-    scores = []
-    for combo in combos:
-        candidate_indices = list(choice_indices)
-        for i, r_idx in zip(variable, combo, strict=True):
-            candidate_indices[i] = r_idx
-        scores.append(score_indices(candidate_indices))
-    # numerics: tolerant — Φ-tier membership is a selection.
-    scores = combinatorics.comparable_scores(scores)
-    tied = _tied_with_extremum(combos, scores, max(scores))
-    winner = min(tied, key=combo_key)
-    for i, r_idx in zip(variable, winner, strict=True):
-        choices[i] = entries[i][1][r_idx]
-    return finish(choices, "exhaustive", tied)
+    return resolved, best.method, evidence
 
 
 class UnresolvedDistinctions(Distinctions):
@@ -1428,8 +921,8 @@ class ResolvedDistinctions(Distinctions):
         - ``"exhaustive"``: the Φ of every combination was compared.
         - ``"exact"``: a search proved which combination gives the largest Φ
           without comparing them all.
-        - ``"greedy"``: ties were resolved one distinction at a time, so another
-          combination may give a larger Φ.
+        - ``"greedy"``: the search reached its limit. This is the best
+          combination that it found, and another one may give a larger Φ.
         - ``None``: not recorded.
 
         See :doc:`/howto/tie-breaking`.

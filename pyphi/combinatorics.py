@@ -22,6 +22,7 @@ from collections import Counter
 from collections import defaultdict
 from collections.abc import Generator
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from typing import Any
 
@@ -100,8 +101,6 @@ def combinations_with_nonempty_intersection(
     sets: Sequence[frozenset],
     min_size: int = 0,
     max_size: int | None = None,
-    *,
-    required_prefix: int | None = None,
 ) -> Generator[frozenset[int]]:
     """Yield the combinations of two or more sets that have an element in common.
 
@@ -113,9 +112,6 @@ def combinations_with_nonempty_intersection(
         The smallest number of sets in a combination. It is never less than 2.
     max_size : int, optional
         The largest number of sets in a combination. By default there is no limit.
-    required_prefix : int, optional
-        If given, yield only the combinations that include at least one of the first
-        ``required_prefix`` sets.
 
     Yields
     ------
@@ -131,9 +127,6 @@ def combinations_with_nonempty_intersection(
     effective_min = max(2, min_size)
     upper = n if max_size is None else min(n, max_size)
     if upper < effective_min:
-        return
-    start_limit = n if required_prefix is None else min(n, max(0, required_prefix))
-    if start_limit == 0:
         return
 
     masks = _encode_set_bitmasks(sets)
@@ -153,7 +146,7 @@ def combinations_with_nonempty_intersection(
                 yield from _extend(i + 1, chosen, new_running)
                 chosen.pop()
 
-    for i in range(start_limit):
+    for i in range(n):
         if masks[i]:
             yield from _extend(i + 1, [i], masks[i])
 
@@ -182,29 +175,6 @@ def num_subsets_larger_than_one_element(n: int) -> int:
     if n < 0:
         raise ValueError(f"n must be nonnegative; got {n}")
     return (1 << n) - n - 1
-
-
-def saturating_pow2(exponents: Any) -> np.ndarray:
-    """Return powers of two as floats, with ``inf`` for those that are too large.
-
-    Parameters
-    ----------
-    exponents : array_like
-        The exponents. The power is exact for an integer from −1074 to 1023.
-
-    Returns
-    -------
-    numpy.ndarray
-        ``2.0 ** exponents``.
-
-    Notes
-    -----
-    Multiplying one of these powers by 0 gives ``nan`` if the power is ``inf``, and the
-    product with a small number is ``inf`` even if the true product is not too large. Use
-    :class:`ScaledSum` to add such products.
-    """
-    with np.errstate(over="ignore"):
-        return 2.0 ** np.asarray(exponents, dtype=float)
 
 
 #: Width of the first pass before checking whether tails can affect rounding.
@@ -529,16 +499,16 @@ def scaled_log2(mantissa: float, exponent: int) -> float:
 
 def _ascending(
     values: Any, marked: Any = None
-) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
     """Sort values in ascending order, and count the values after each one.
 
     Returns
     -------
     tuple
-        ``(ordered, above, is_marked, marked_above, order)``: the sorted values, the
-        number of values after each one, whether each one is marked, the number of marked
-        values after it, and the permutation that sorts the values. The third and
-        fourth are ``None`` if ``marked`` is. Equal values stay in their original order.
+        ``(ordered, above, is_marked, marked_above)``: the sorted values, the number of
+        values after each one, whether each one is marked, and the number of marked
+        values after it. The third and fourth are ``None`` if ``marked`` is. Equal values
+        stay in their original order.
     """
     array = np.asarray(values, dtype=float)
     if array.ndim != 1:
@@ -546,10 +516,10 @@ def _ascending(
     order = np.argsort(array, kind="stable")
     above = np.arange(array.size - 1, -1, -1, dtype=np.int64)
     if marked is None:
-        return array[order], above, None, None, order
+        return array[order], above, None, None
     is_marked = np.asarray(marked, dtype=bool).reshape(-1)[order]
     marked_above = np.cumsum(is_marked[::-1])[::-1] - is_marked
-    return array[order], above, is_marked, marked_above, order
+    return array[order], above, is_marked, marked_above
 
 
 def accumulate_minimum_among_subsets(
@@ -593,7 +563,7 @@ def accumulate_minimum_among_subsets(
     """
     if multiplicity < 1:
         raise ValueError(f"multiplicity must be >= 1; got {multiplicity}")
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     if ordered.size < 2:
         return
     if is_marked is None or marked_above is None:
@@ -640,7 +610,7 @@ def accumulate_minimum_of_size_among_subsets(
     ``i`` is the minimum of ``C(aᵢ, size − 1)`` subsets of this size. If ``i`` is not
     marked, ``C(aᵢ − sᵢ, size − 1)`` of these contain no marked value.
     """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     if size < 1 or size > ordered.size:
         return
     terms = []
@@ -679,7 +649,7 @@ def accumulate_minimum_by_size_among_subsets(
         Whether each value is marked. If given, only the subsets with at least one marked
         value count.
     """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     n_vals = ordered.size
     max_size = min(n_vals, len(totals) - 1)
     if max_size < 2:
@@ -766,7 +736,7 @@ def accumulate_minimum_over_size_among_subsets(
     count, the coefficient of ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked and
     ``K(aᵢ) − K(aᵢ − sᵢ)`` if not.
     """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    ordered, above, is_marked, marked_above = _ascending(values, marked)
     if ordered.size < 2:
         return
     if is_marked is None or marked_above is None:
@@ -778,106 +748,6 @@ def accumulate_minimum_over_size_among_subsets(
     _accumulate_inverse_size_weights(
         total, ordered[unmarked], (above - marked_above)[unmarked], sign=-1
     )
-
-
-def accumulate_marked_share_of_minimum_among_subsets(
-    total: ScaledSum, values: Any, marked: Any
-) -> None:
-    """Add each subset's minimum, times the marked fraction of the subset, to a sum.
-
-    If each minimum is divided equally among the elements of its subset, the added amount
-    is what the marked elements receive. Only subsets with more than one element count.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    marked : array_like of bool
-        Whether each value is marked.
-
-    Notes
-    -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, the coefficient of
-    ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked, or else 0, plus ``sᵢ · L(aᵢ)``. ``K`` is
-    given in :func:`accumulate_minimum_over_size_among_subsets`. ``L(a)`` is the sum of
-    ``1 / |S|`` over the subsets that contain ``i`` and one given later position:
-    ``L(a) = Σⱼ C(a − 1, j) / (j + 2) = ((a − 1) · 2^a + 1) / (a (a + 1))``, for ``j``
-    from 0 to ``a − 1``.
-    """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
-    if ordered.size < 2 or is_marked is None or marked_above is None:
-        return
-    _accumulate_inverse_size_weights(total, ordered[is_marked], above[is_marked])
-    shared = marked_above > 0
-    if not shared.any():
-        return
-    count = above[shared]
-    mantissas, exponents = np.frexp(ordered[shared])
-    weights = mantissas / (count * (count + 1))
-    multiplicity = marked_above[shared]
-    total.add(
-        weights,
-        shifts=exponents + count,
-        coefficients=(multiplicity * (count - 1)).tolist(),
-    )
-    total.add(weights, shifts=exponents, coefficients=multiplicity.tolist())
-
-
-def accumulate_minimum_among_subsets_containing(
-    total: ScaledSum, values: Any, index: int, marked: Any = None
-) -> None:
-    """Add the smallest value of every subset that contains a given element to a sum.
-
-    Only subsets with more than one element count. If ``marked`` is given, they must also
-    contain at least one marked value.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    index : int
-        The position in ``values`` of the element that every subset contains.
-    marked : array_like of bool, optional
-        Whether each value is marked.
-
-    Notes
-    -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, let ``p`` be the
-    position of the given element after sorting. The minimum is at ``p`` or at an earlier
-    position ``i``. In the second case the subset consists of ``i``, ``p`` and any of the
-    other ``aᵢ − 1`` later positions. The coefficients are therefore ``2^(aᵢ − 1)`` for
-    ``i < p`` and ``2^aₚ − 1`` for ``p``.
-
-    If a marked value is required and the given element is not marked, they are
-    ``2^(aᵢ − 1) − 2^(aᵢ − 1 − sᵢ)`` for an unmarked ``i < p`` and ``2^aₚ − 2^(aₚ − sₚ)``
-    for ``p``. For a marked ``i < p`` nothing changes.
-    """
-    ordered, above, is_marked, marked_above, order = _ascending(values, marked)
-    if ordered.size < 2:
-        return
-    position = int(np.flatnonzero(order == index)[0])
-    below = slice(0, position)
-    own = slice(position, position + 1)
-    if is_marked is None or marked_above is None or is_marked[position]:
-        total.add(ordered[below], shifts=above[below] - 1)
-        if above[position] > 0:
-            total.add(ordered[own], shifts=above[own])
-            total.add(-ordered[own])
-        return
-    reaches_mark = is_marked[below] | (marked_above[below] > 0)
-    total.add(ordered[below][reaches_mark], shifts=(above[below] - 1)[reaches_mark])
-    needs_mark = ~is_marked[below] & (marked_above[below] > 0)
-    total.add(
-        -ordered[below][needs_mark],
-        shifts=(above[below] - 1 - marked_above[below])[needs_mark],
-    )
-    if marked_above[position] > 0:
-        total.add(ordered[own], shifts=above[own])
-        total.add(-ordered[own], shifts=(above - marked_above)[own])
 
 
 # Every finite binary64 density is an integer multiple of 2**-1074.
@@ -976,278 +846,152 @@ def _subset_totals(
             yield i, restricted
 
 
-def sum_of_minimum_among_subsets(values: Sequence[float] | np.ndarray) -> float:
-    """Return the sum of the smallest values of all subsets with more than one element.
+def _shared_with_later(
+    sets: Iterable[frozenset], required_prefix: int | None
+) -> Iterator[np.ndarray]:
+    """Compare each of the first ``required_prefix`` sets with the sets after it.
 
-    Parameters
-    ----------
-    values : sequence of float
-        The values, which must not be negative.
-
-    Returns
-    -------
-    float
-        The sum of ``min(S)`` over all subsets ``S`` with ``|S| > 1``, or ``inf`` if it
-        is too large for a float.
+    Yields a matrix that tells which elements of the set (columns) each later set (rows)
+    contains.
     """
-    total = ScaledSum()
-    accumulate_minimum_among_subsets(total, values)
-    return scaled_to_float(*total.result())
+    sets = list(sets)
+    columns = {element: i for i, element in enumerate(frozenset().union(*sets))}
+    contains = np.zeros((len(sets), len(columns)), bool)
+    for row, elements in zip(contains, sets, strict=True):
+        row[[columns[element] for element in elements]] = True
+    for i in range(len(sets))[:required_prefix]:
+        yield contains[i + 1 :, np.flatnonzero(contains[i])]
 
 
-def sum_of_minimum_over_size_among_subsets(
-    values: Sequence[float] | np.ndarray,
-) -> float:
-    """Return the sum of ``min(S) / |S|`` over all subsets with more than one element.
+def _list_intersections(shared: np.ndarray) -> np.ndarray:
+    """Return how many elements the sets of each combination of rows have in common.
 
-    Parameters
-    ----------
-    values : sequence of float
-        The values, which must not be negative.
-
-    Returns
-    -------
-    float
-        The sum, or ``inf`` if it is too large for a float.
+    The bits of an index tell which rows are in the combination. The first entry is for
+    none of them and counts all elements.
     """
-    total = ScaledSum()
-    accumulate_minimum_over_size_among_subsets(total, values)
-    return scaled_to_float(*total.result())
+    common = np.ones((1, shared.shape[1]), bool)
+    for row in shared:
+        common = np.concatenate([common, common & row])
+    return common.sum(axis=1)
 
 
-def sum_of_minimum_of_size_among_subsets(values: Sequence[float], size: int) -> float:
-    """Return the sum of the smallest values of all subsets of a given size.
+def _count_subsets(shared: np.ndarray) -> Iterator[tuple[int, int, int]]:
+    """Count the subsets of the elements by how many of the rows contain them.
 
-    Parameters
-    ----------
-    values : sequence of float
-        The values, which must not be negative.
-    size : int
-        The number of elements in each subset.
-
-    Returns
-    -------
-    float
-        The sum, or ``inf`` if it is too large for a float.
+    Yields ``(k, m, number)`` if ``number`` subsets with ``k`` elements are contained in
+    exactly ``m`` rows.
     """
-    total = ScaledSum()
-    accumulate_minimum_of_size_among_subsets(total, values, size)
-    return scaled_to_float(*total.result())
+    rows, size = shared.shape
+    # Each subset is an index whose bits tell which elements are in it.
+    containing = np.bincount(shared @ (1 << np.arange(size)), minlength=1 << size)
+    for bit in range(size):
+        # A row with this element also contains the subsets without it.
+        halves = containing.reshape(-1, 2, 1 << bit)
+        halves[:, 0] += halves[:, 1]
+    sizes = np.bitwise_count(np.arange(1 << size)).astype(np.int64)
+    table = np.bincount(sizes * (rows + 1) + containing)
+    cells = np.flatnonzero(table)
+    for cell, number in zip(cells.tolist(), table[cells].tolist(), strict=True):
+        k, m = divmod(cell, rows + 1)
+        yield k, m, number
 
 
-def intersection_closure(sets: Iterable[frozenset]) -> set[frozenset]:
-    """Return all nonempty sets that are intersections of one or more of the given sets.
+def intersection_sizes(
+    sets: Iterable[frozenset], *, required_prefix: int | None = None
+) -> Iterator[list[int]]:
+    """Count the combinations of two or more sets by the size of their intersection.
+
+    Each combination is counted at the first of its sets.
 
     Parameters
     ----------
     sets : iterable of frozenset
-        The sets.
-
-    Returns
-    -------
-    set of frozenset
-        The given sets, except an empty one, and their intersections. If the sets have
-        ``k`` different elements in all, there can be up to ``2**k − 1``.
-    """
-    base = [frozenset(s) for s in sets if s]
-    closure: set[frozenset] = set()
-    frontier = set(base)
-    while frontier:
-        closure |= frontier
-        frontier = {
-            intersection
-            for p in frontier
-            for s in base
-            if (intersection := p & s) and intersection not in closure
-        }
-    return closure
-
-
-def _update_bitmask_closure(closure: set[int], new_masks: Iterable[int]) -> None:
-    """Add sets, given as bit masks, and all their intersections to a set of masks.
-
-    ``closure`` must already contain every intersection of its own elements. It is
-    changed in place.
-    """
-    added = [m for m in dict.fromkeys(new_masks) if m and m not in closure]
-    if not added:
-        return
-    existing = list(closure)
-    closure.update(added)
-    frontier: set[int] = set()
-    for idx, a in enumerate(added):
-        for c in existing:
-            if (inter := a & c) and inter not in closure:
-                frontier.add(inter)
-        for b in added[idx + 1 :]:
-            if (inter := a & b) and inter not in closure:
-                frontier.add(inter)
-    while frontier:
-        closure |= frontier
-        frontier = {
-            inter
-            for p in frontier
-            for a in added
-            if (inter := p & a) and inter not in closure
-        }
-
-
-def _bitmask_mobius_counts(
-    closure: Iterable[int], mask_counts: Counter[int]
-) -> dict[int, int]:
-    """Return :func:`exact_intersection_counts` for sets that are given as bit masks.
-
-    The counts of all strict supersets are subtracted from each mask's count (Möbius
-    inversion). Indices from each bit to the masks that contain it make the supersets
-    quick to find.
-    """
-    items_by_bit: defaultdict[int, set[int]] = defaultdict(set)
-    max_item_bits = 0
-    for s in mask_counts:
-        b = s.bit_count()
-        max_item_bits = max(max_item_bits, b)
-        mm = s
-        while mm:
-            lsb = mm & -mm
-            items_by_bit[lsb].add(s)
-            mm ^= lsb
-
-    closure_by_bits: defaultdict[int, list[int]] = defaultdict(list)
-    for p in closure:
-        b = p.bit_count()
-        if b <= max_item_bits:
-            closure_by_bits[b].append(p)
-
-    exact: dict[int, int] = {}
-    exact_by_bit: defaultdict[int, set[int]] = defaultdict(set)
-    exact_sum_by_bit: defaultdict[int, int] = defaultdict(int)
-    for b in range(max_item_bits, 0, -1):
-        p_list = closure_by_bits.get(b)
-        if not p_list:
-            continue
-        newly_added: list[tuple[int, int]] = []
-        for p in p_list:
-            if b == 1:
-                supersets = items_by_bit.get(p)
-                if not supersets:
-                    continue
-                m = sum(mask_counts[s] for s in supersets)
-                if m < 2:
-                    continue
-                sub = exact_sum_by_bit.get(p, 0)
-            else:
-                bits: list[int] = []
-                bit_sets: list[set[int]] = []
-                mm = p
-                ok = True
-                while mm:
-                    lsb = mm & -mm
-                    bs = items_by_bit.get(lsb)
-                    if not bs:
-                        ok = False
-                        break
-                    bits.append(lsb)
-                    bit_sets.append(bs)
-                    mm ^= lsb
-                if not ok:
-                    continue
-                bit_sets.sort(key=len)
-                m = sum(mask_counts[s] for s in bit_sets[0].intersection(*bit_sets[1:]))
-                if m < 2:
-                    continue
-                e_sets = [exact_by_bit.get(lsb) for lsb in bits]
-                if all(e_sets):
-                    nonempty = [s for s in e_sets if s is not None]
-                    nonempty.sort(key=len)
-                    sub = sum(exact[q] for q in nonempty[0].intersection(*nonempty[1:]))
-                else:
-                    sub = 0
-            count = ((1 << m) - m - 1) - sub
-            if count:
-                exact[p] = count
-                newly_added.append((p, count))
-        for p, count in newly_added:
-            mm = p
-            while mm:
-                lsb = mm & -mm
-                exact_by_bit[lsb].add(p)
-                exact_sum_by_bit[lsb] += count
-                mm ^= lsb
-    return exact
-
-
-def exact_intersection_counts(sets: Sequence[frozenset]) -> dict[frozenset, int]:
-    """Return, for each possible intersection, how many combinations of sets have it.
-
-    Parameters
-    ----------
-    sets : sequence of frozenset
         The sets. Equal sets count as different members of a combination.
+    required_prefix : int, optional
+        If given, count only the combinations that include at least one of the first
+        ``required_prefix`` sets.
 
-    Returns
-    -------
-    dict of frozenset to int
-        The number of combinations of two or more sets whose intersection is exactly this
-        set. An intersection that no combination has is left out, as is the empty set.
+    Yields
+    ------
+    list of int
+        For each set, or each of the first ``required_prefix``, how many of its
+        combinations with later sets have 0, 1, 2, … elements in common.
 
     Notes
     -----
-    If ``m`` of the sets contain ``P``, then ``2**m − m − 1`` combinations have an
-    intersection that contains ``P``. Subtracting the counts for all larger intersections
-    leaves the combinations whose intersection is exactly ``P`` (Möbius inversion).
+    For each set, either all combinations of the later sets are listed, or all subsets of
+    the set, whichever are fewer. If ``m`` later sets contain a subset ``P``, then
+    ``2**m − 1`` combinations have an intersection that contains ``P``. For all subsets
+    of ``k`` elements together, this is ``Σ_s C(s, k) N_s``, where ``N_s`` combinations
+    have exactly ``s`` elements in common. Inclusion and exclusion gives each ``N_s``.
     """
-    elem_to_bit: dict[Any, int] = {}
-    bit_to_elem: list[Any] = []
-    mask_counts: Counter[int] = Counter()
-    for s in sets:
-        if not s:
+    for shared in _shared_with_later(sets, required_prefix):
+        num_later, size = shared.shape
+        if num_later <= size:
+            common = _list_intersections(shared)[1:]
+            yield np.bincount(common, minlength=size + 1).tolist()
             continue
-        mask = 0
-        for elem in s:
-            bit = elem_to_bit.get(elem)
-            if bit is None:
-                bit = 1 << len(bit_to_elem)
-                elem_to_bit[elem] = bit
-                bit_to_elem.append(elem)
-            mask |= bit
-        mask_counts[mask] += 1
-    if not mask_counts:
-        return {}
-    closure: set[int] = set()
-    _update_bitmask_closure(closure, mask_counts)
-    exact_masks = _bitmask_mobius_counts(closure, mask_counts)
-    result: dict[frozenset, int] = {}
-    for mask, count in exact_masks.items():
-        elems = []
-        m = mask
-        while m:
-            lsb = m & -m
-            elems.append(bit_to_elem[lsb.bit_length() - 1])
-            m ^= lsb
-        result[frozenset(elems)] = count
-    return result
+        containing = [0] * (size + 1)
+        for k, m, number in _count_subsets(shared):
+            containing[k] += number * ((1 << m) - 1)
+        yield [
+            sum(
+                (-1) ** (k - s) * math.comb(k, s) * containing[k]
+                for k in range(s, size + 1)
+            )
+            for s in range(size + 1)
+        ]
 
 
-def only_nonsubsets(sets: Iterable[set]) -> list[set]:
-    """Return the sets that are not contained in any other of the given sets.
+def num_intersecting_combinations(
+    sets: Iterable[frozenset], *, required_prefix: int | None = None
+) -> int:
+    """Return how many combinations of two or more sets have an element in common.
 
     Parameters
     ----------
-    sets : iterable of set
-        The sets.
+    sets, required_prefix
+        As for :func:`intersection_sizes`.
+    """
+    return sum(
+        sum(numbers[1:])
+        for numbers in intersection_sizes(sets, required_prefix=required_prefix)
+    )
+
+
+def num_intersecting_combinations_by_size(
+    sets: Iterable[frozenset], *, required_prefix: int | None = None
+) -> dict[int, int]:
+    """Count the combinations that have an element in common by their number of sets.
+
+    Parameters
+    ----------
+    sets, required_prefix
+        As for :func:`intersection_sizes`.
 
     Returns
     -------
-    list of set
-        The sets that are left, from the largest to the smallest. Equal sets are listed
-        once.
+    dict of int to int
+        For each number of sets, starting at two, how many combinations there are.
+        Numbers without any are left out.
     """
-    sets = sorted(map(set, sets), key=len, reverse=True)
-    keep: list[set] = []
-    for a in sets:
-        if all(not a.issubset(b) for b in keep):
-            keep.append(a)
-    return keep
+    # {number of later sets: combinations with an element in common}
+    counts: Counter[int] = Counter()
+    # {m: Σ (−1)^(|P|−1) over the nonempty subsets P that m later sets contain}
+    signed: Counter[int] = Counter()
+    for shared in _shared_with_later(sets, required_prefix):
+        num_later, size = shared.shape
+        if num_later <= size:
+            intersecting = np.flatnonzero(_list_intersections(shared))
+            numbers = np.bincount(np.bitwise_count(intersecting)).tolist()
+            counts.update(dict(enumerate(numbers)))
+        else:
+            for k, m, number in _count_subsets(shared):
+                if k:
+                    signed[m] += number if k % 2 else -number
+    for n in range(1, max(signed, default=0) + 1):
+        counts[n] += sum(number * math.comb(m, n) for m, number in signed.items())
+    return {n + 1: counts[n] for n in sorted(counts) if n and counts[n]}
 
 
 def _set_partition_order(

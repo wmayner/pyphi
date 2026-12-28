@@ -11,15 +11,12 @@ its effect purview: those that it picks out most strongly and selectively.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import FrozenInstanceError
 from dataclasses import dataclass
-from functools import total_ordering
+from dataclasses import field
 from typing import TYPE_CHECKING
-from typing import Any
 
 from numpy.typing import ArrayLike
 
-from pyphi import numerics
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.display import Description
@@ -27,7 +24,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import tone_of
-from pyphi.measures.distribution import DistanceResult
+from pyphi.display.numbers import format_value
 from pyphi.registry import Registry
 from pyphi.serializable import Serializable
 from pyphi.validate import state_indices
@@ -39,11 +36,12 @@ from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
 
 if TYPE_CHECKING:
+    from pyphi.labels import UnitLabels
+
     from .partitions import _PartitionBase
 
 
-@total_ordering
-@dataclass(frozen=True, repr=False)
+@dataclass(frozen=True, order=True, repr=False)
 class UnitState(Displayable, ToPandasMixin):
     """A unit in a particular state.
 
@@ -68,20 +66,7 @@ class UnitState(Displayable, ToPandasMixin):
 
     index: int
     state: int
-    label: str | None = None
-
-    def __hash__(self) -> int:
-        return hash((self.index, self.state))
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, UnitState):
-            return NotImplemented
-        return (self.index, self.state) == (other.index, other.state)
-
-    def __lt__(self, other: object) -> bool:
-        if not isinstance(other, UnitState):
-            return NotImplemented
-        return (self.index, self.state) < (other.index, other.state)
+    label: str | None = field(default=None, compare=False)
 
     def _pandas_record(self):
         label = str(self.index) if self.label is None else self.label
@@ -95,8 +80,10 @@ class UnitState(Displayable, ToPandasMixin):
         return Description(title="UnitState", compact=compact)
 
 
-@dataclass(init=False, eq=False, repr=False)
-class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
+@dataclass(frozen=True, eq=False, repr=False)
+class StateSpecification(
+    Displayable, cmp.EqualByFields, ToDictMixin, ToPandasMixin, Serializable
+):
     """The state of a purview that a mechanism or a system specifies.
 
     ``distinction.cause.specified_state`` is one for a mechanism and
@@ -134,6 +121,8 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         there is no other state. If states tie, this is one of them.
     runner_up_intrinsic_specification : float or None
         The intrinsic specification of ``runner_up_state``.
+    unit_labels : UnitLabels or None
+        The labels of the units, used only for display.
 
     Notes
     -----
@@ -144,70 +133,22 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
     direction: Direction
     purview: tuple[int, ...]
     state: tuple[int, ...]
-    intrinsic_specification: float | DistanceResult
-    repertoire: ArrayLike
-    unconstrained_repertoire: ArrayLike
-    _ties: tuple[StateSpecification, ...] = ()
-    runner_up_state: tuple[int, ...] | None = None
-    runner_up_intrinsic_specification: float | DistanceResult | None = None
-    # Display-only node labels, stamped by the substrate/system layer (the
-    # kernel that builds this value stays label-free). Excluded from equality,
-    # hashing, to_dict, and serialization by the leading-underscore convention.
-    _unit_labels: Any = None
+    intrinsic_specification: float = field(hash=False)
+    repertoire: ArrayLike = field(hash=False)
+    unconstrained_repertoire: ArrayLike = field(hash=False)
+    runner_up_state: tuple[int, ...] | None = field(default=None, compare=False)
+    runner_up_intrinsic_specification: float | None = field(default=None, compare=False)
+    unit_labels: UnitLabels | None = field(default=None, compare=False)
+    _ties: tuple[StateSpecification, ...] = field(default=(), compare=False)
 
-    def __init__(
-        self,
-        direction: Direction,
-        purview: tuple[int, ...],
-        state: tuple[int, ...],
-        intrinsic_specification: float | DistanceResult,
-        repertoire: ArrayLike,
-        unconstrained_repertoire: ArrayLike,
-        _ties: tuple[StateSpecification, ...] = (),
-        runner_up_state: tuple[int, ...] | None = None,
-        runner_up_intrinsic_specification: float | DistanceResult | None = None,
-        _unit_labels: Any = None,
-    ) -> None:
-        if not isinstance(intrinsic_specification, DistanceResult):
-            intrinsic_specification = float(intrinsic_specification)
-        if runner_up_intrinsic_specification is not None and not isinstance(
-            runner_up_intrinsic_specification, DistanceResult
-        ):
-            runner_up_intrinsic_specification = float(runner_up_intrinsic_specification)
+    def __post_init__(self) -> None:
+        state, value = self.runner_up_state, self.runner_up_intrinsic_specification
         set_fields(
             self,
-            direction=direction,
-            purview=purview,
-            state=state_indices(state),
-            intrinsic_specification=intrinsic_specification,
-            repertoire=repertoire,
-            unconstrained_repertoire=unconstrained_repertoire,
-            _ties=_ties,
-            runner_up_state=(
-                None if runner_up_state is None else state_indices(runner_up_state)
-            ),
-            runner_up_intrinsic_specification=runner_up_intrinsic_specification,
-            _unit_labels=_unit_labels,
-        )
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name == "unit_labels":
-            # Display labels are attached by the layer that knows them, after
-            # the label-free kernel has built the specification.
-            if self._unit_labels is not None and value is not self._unit_labels:
-                raise FrozenInstanceError(
-                    "cannot assign to field 'unit_labels': this "
-                    "StateSpecification already has node labels"
-                )
-            set_fields(self, _unit_labels=value)
-            return
-        raise FrozenInstanceError(
-            f"cannot assign to field {name!r}: StateSpecification is immutable"
-        )
-
-    def __delattr__(self, name: str) -> None:
-        raise FrozenInstanceError(
-            f"cannot delete field {name!r}: StateSpecification is immutable"
+            state=state_indices(self.state),
+            intrinsic_specification=float(self.intrinsic_specification),
+            runner_up_state=None if state is None else state_indices(state),
+            runner_up_intrinsic_specification=None if value is None else float(value),
         )
 
     def set_ties(self, ties: Iterable[StateSpecification]) -> None:
@@ -220,19 +161,19 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         """
         set_fields(self, _ties=tuple(ties))
 
-    @property
-    def unit_labels(self) -> Any:
-        """The labels of the units, or ``None``.
+    def set_unit_labels(self, labels: UnitLabels) -> None:
+        """Give labels to the units of this state and of the states tied with it.
 
-        They are used only for display. They can be assigned once, on a
-        specification that has none.
+        Labels that are already there are kept.
+
+        Parameters
+        ----------
+        labels : UnitLabels
+            The labels of the units.
         """
-        return self._unit_labels
-
-    @unit_labels.setter
-    def unit_labels(self, value: Any) -> None:
-        # Routed through ``__setattr__``, which holds the rule.
-        self.__setattr__("unit_labels", value)
+        for tie in (self, *self._ties):
+            if tie.unit_labels is None:
+                set_fields(tie, unit_labels=labels)
 
     @property
     def purview_label(self) -> str:
@@ -242,7 +183,7 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`. Without
         labels, the unit indices take their place.
         """
-        return fmt.fmt_units(self.purview, self._unit_labels, self.state)
+        return fmt.fmt_units(self.purview, self.unit_labels, self.state)
 
     @property
     def ties(self) -> tuple[StateSpecification, ...]:
@@ -275,26 +216,6 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
     def __getitem__(self, i: int) -> int:
         return self.state[i]
 
-    def __eq__(self, other: object) -> bool:  # noqa: PLR0911
-        if not isinstance(other, StateSpecification):
-            return NotImplemented
-        if self.direction != other.direction:
-            return False
-        if self.purview != other.purview:
-            return False
-        if self.state != other.state:
-            return False
-        if not numerics.eq(self.intrinsic_specification, other.intrinsic_specification):
-            return False
-        if not cmp.numpy_aware_eq(self.repertoire, other.repertoire):
-            return False
-        return cmp.numpy_aware_eq(
-            self.unconstrained_repertoire, other.unconstrained_repertoire
-        )
-
-    def __hash__(self) -> int:
-        return hash((self.direction, self.purview, self.state))
-
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         direction_label = str(self.direction)
         tone = tone_of(self.direction)
@@ -310,6 +231,10 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
                         Row("Intrinsic specification", self.intrinsic_specification),
                     ),
                 ),
+            ),
+            compact=(
+                f"StateSpecification({direction_label}, {self.purview_label}, "
+                f"i_spec={format_value(self.intrinsic_specification)})"
             ),
         )
 
@@ -349,7 +274,7 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         ):
             rows.extend(
                 distribution_rows(
-                    self.direction, kind, self.purview, rep, self._unit_labels
+                    self.direction, kind, self.purview, rep, self.unit_labels
                 )
             )
         return records_to_frame(rows, columns=_DISTRIBUTION_COLUMNS)
@@ -370,36 +295,31 @@ distinction_phi_normalizations = DistinctionPhiNormalizationRegistry()
 
 
 @distinction_phi_normalizations.register("NONE")
-def _(partition: _PartitionBase | None) -> int:  # noqa: ARG001
+def _(partition: _PartitionBase) -> float:  # noqa: ARG001
     return 1
 
 
 @distinction_phi_normalizations.register("NUM_CONNECTIONS_CUT")
-def _(partition: _PartitionBase | None) -> int | float | None:
-    # A null/unconstrained analysis carries no partition; there is nothing to
-    # normalize against, so normalization is undefined (None).
-    if partition is None:
-        return None
+def _(partition: _PartitionBase) -> float:
     num = partition.num_connections_cut()
     # A partition that severs no connections has no normalization scale.
     return 1 / num if num else 1
 
 
-def normalization_factor(partition: _PartitionBase | None) -> int | float | None:
+def normalization_factor(partition: _PartitionBase) -> float:
     """Return the number by which φ is multiplied when partitions are compared.
 
     Parameters
     ----------
-    partition : JointPartition or None
+    partition : JointPartition
         A partition of a mechanism and purview.
 
     Returns
     -------
-    float or None
+    float
         1 divided by the number of connections cut under
         ``"NUM_CONNECTIONS_CUT"``, or 1 under ``"NONE"``; see
-        ``config.formalism.iit.distinction_phi_normalization``. ``None`` if
-        there is no partition to count connections in.
+        ``config.formalism.iit.distinction_phi_normalization``.
 
     Notes
     -----
@@ -453,6 +373,8 @@ class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializ
             raise ValueError(f"no specified system state for {direction}")
         return spec
 
+    __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
+
     def __getitem__(self, direction: Direction) -> StateSpecification | None:
         if direction == Direction.CAUSE:
             return self.cause
@@ -483,13 +405,15 @@ class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializ
                 sections.append(
                     Section(label=direction, tone=tone, rows=(Row("State", None),))
                 )
+        cause, effect = (
+            None if spec is None else spec.purview_label
+            for spec in (self.cause, self.effect)
+        )
         return Description(
             title="Specified System State",
             sections=tuple(sections),
+            compact=f"SystemStateSpecification(cause={cause}, effect={effect})",
         )
-
-    def __hash__(self) -> int:
-        return hash((self.cause, self.effect))
 
     def _to_pandas(self):
         from .pandas import _DISTRIBUTION_COLUMNS

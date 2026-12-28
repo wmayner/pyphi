@@ -111,15 +111,6 @@ class DomainModelsAndCmp:
         self.d1 = {f"k{i}": float(i) for i in range(20)}
         self.d2 = {f"k{i}": float(i) for i in range(20)}
 
-        sub5 = examples.rule154_substrate()
-        sys5 = pyphi.System(sub5, (0,) * sub5.size)
-        with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
-            self.mice5 = sys5.find_mice(Direction.CAUSE, (0, 1))
-        cm5 = np.zeros((5, 5), dtype=int)
-        cm5[0, 3] = 1
-        self.cut_sys5 = pyphi.System(
-            sub5, (0,) * sub5.size, partition=EdgeCut(tuple(range(5)), cm5)
-        )
 
     def time_state_spec_congruent_same_dir(self) -> None:
         self.sp1.is_congruent(self.sp2)
@@ -129,9 +120,6 @@ class DomainModelsAndCmp:
 
     def time_numpy_aware_eq_dict_20(self) -> None:
         cmp.numpy_aware_eq(self.d1, self.d2)
-
-    def time_mice_damaged_by_cut_5u(self) -> None:
-        self.mice5.damaged_by_cut(self.cut_sys5)
 
 
 class DisplayRendering:
