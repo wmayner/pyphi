@@ -640,4 +640,4 @@ def test_iit3_purview_labels_are_joined_as_mechanism_labels_are(iit3_xor_ces):
     labels = projection.unit_labels
     for endpoint in projection.endpoints:
         assert endpoint.specified_state is None
-        assert endpoint.label == "".join(labels.indices2labels(endpoint.purview))
+        assert endpoint.label == "".join(labels.coerce_to_labels(endpoint.purview))

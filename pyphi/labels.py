@@ -102,8 +102,10 @@ class UnitLabels(Sequence[str]):
     >>> labels = UnitLabels(("A", "IN"), (0, 1))
     >>> labels
     UnitLabels(('A', 'IN'))
-    >>> labels.labels2indices(["IN"])
+    >>> labels.coerce_to_indices(["IN"])
     (1,)
+    >>> labels.coerce_to_labels((1, 0))
+    ('IN', 'A')
     >>> UnitLabels("AB", (0, 1))
     UnitLabels(('A', 'B'))
     """
@@ -161,65 +163,11 @@ class UnitLabels(Sequence[str]):
 
         Raises
         ------
-        KeyError
+        ValueError
             If no unit has the index.
         """
-        return self._i2l[index]
-
-    def label2index(self, label: str) -> int:
-        """Return the index of the unit with this label.
-
-        Raises
-        ------
-        KeyError
-            If no unit has the label.
-        """
-        return self._l2i[label]
-
-    def labels2indices(self, labels: Sequence[str]) -> tuple[int, ...]:
-        """Return the indices of the units with these labels, in the same order.
-
-        Parameters
-        ----------
-        labels : Sequence[str]
-            The labels.
-
-        Returns
-        -------
-        tuple[int, ...]
-            The indices.
-
-        Raises
-        ------
-        ValueError
-            If no unit has one of the labels.
-        """
-        unknown = [label for label in labels if label not in self._l2i]
-        if unknown:
-            raise ValueError(
-                f"unknown unit labels {unknown}; the labels are {list(self.labels)}"
-            )
-        return tuple(self._l2i[label] for label in labels)
-
-    def indices2labels(self, indices: Sequence[int]) -> tuple[str, ...]:
-        """Return the labels of the units with these indices, in the same order.
-
-        Parameters
-        ----------
-        indices : Sequence[int]
-            The indices.
-
-        Returns
-        -------
-        tuple[str, ...]
-            The labels.
-
-        Raises
-        ------
-        KeyError
-            If no unit has one of the indices.
-        """
-        return tuple(self._i2l[index] for index in indices)
+        (label,) = self.coerce_to_labels((index,))
+        return label
 
     def coerce_to_indices(
         self,
@@ -308,7 +256,7 @@ class UnitLabels(Sequence[str]):
         TypeError, ValueError
             As for :meth:`coerce_to_indices`.
         """
-        return self.indices2labels(self._ordered_indices(nodes))
+        return tuple(self._i2l[index] for index in self._ordered_indices(nodes))
 
     @cached_property
     def _are_single_letters(self) -> bool:
@@ -368,31 +316,8 @@ class UnitLabels(Sequence[str]):
         >>> UnitLabels(["Ret", "V1"], (0, 1)).label_string((0, 1))
         'Ret,V1'
         """
-        labels: Sequence[str] = self.coerce_to_labels(nodes)
+        labels = self.coerce_to_labels(nodes)
         if state is not None:
-            labels = self.set_case_by_state(labels, state)
+            units = zip(labels, state, strict=True)
+            labels = [label_with_state(label, value) for label, value in units]
         return (self.separator if sep is None else sep).join(labels) or EMPTY_SET
-
-    def set_case_by_state(
-        self,
-        labels: Sequence[str | int],
-        states: Sequence[int],
-    ) -> list[str]:
-        """Return labels in the form that shows each unit's state.
-
-        Parameters
-        ----------
-        labels : Sequence[str or int]
-            The labels.
-        states : Sequence[int]
-            The state of each unit, in the same order.
-
-        Returns
-        -------
-        list[str]
-            Each label as :func:`label_with_state` writes it.
-        """
-        return [
-            label_with_state(label, state)
-            for label, state in zip(labels, states, strict=True)
-        ]

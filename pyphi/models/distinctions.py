@@ -570,7 +570,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         """
         labels = self._unit_labels()
         if labels is not None:
-            return tuple(list(labels.indices2labels(m)) for m in self.mechanisms)
+            return tuple(list(labels.coerce_to_labels(m)) for m in self.mechanisms)
         # Fallback to numeric indices as strings
         return tuple(list(map(str, mechanism)) for mechanism in self.mechanisms)
 
