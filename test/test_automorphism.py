@@ -6,7 +6,12 @@ from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
+from pyphi import Direction
+from pyphi import Substrate
+from pyphi import System
 from pyphi import automorphism as auto
+from pyphi import config
+from pyphi.conf import presets
 from test import example_substrates as es
 from test.hypothesis_utils import example_budget
 
@@ -100,6 +105,22 @@ def test_canonical_state_orbit_invariant(bits):
     assert auto.canonical_state(s_ax, s) == auto.canonical_state(s_xa, s_prime)
 
 
+def test_exchanging_units_exchanges_the_partitions_of_tied_states():
+    """A symmetry turns one tied state into another, so also the cut reported for it."""
+    # Each unit is 1 if both had the same state, so 0, 0 follows from 1, 0 and from 0, 1.
+    system = System(Substrate([[1, 1], [0, 0], [0, 0], [1, 1]]), (0, 0))
+    with config.override(
+        **presets.iit4_2023, mip_tie_resolution=("NORMALIZED_PHI", "PARTITION_LEX")
+    ):
+        mip = system.find_mip(Direction.CAUSE, (0, 1), (0, 1))
+    cuts = {
+        tie.specified_state.state: tie.partition.removed_edges()
+        for tie in mip.state_ties
+    }
+    assert set(cuts) == {(1, 0), (0, 1)}
+    assert cuts[1, 0] == {(1 - a, 1 - b) for a, b in cuts[0, 1]}
+
+
 def test_structure_signature_and_isomorphism():
     import pyphi
     from pyphi import examples
@@ -148,8 +169,6 @@ def test_isomorphism_rounding_follows_config_precision():
     import numpy as np
 
     from pyphi.automorphism import are_substrates_isomorphic
-    from pyphi.conf import config
-    from pyphi.substrate import Substrate
 
     tpm = np.array([[0.2, 0.5], [0.6, 0.3], [0.4, 0.8], [0.7, 0.1]])
     perturbed = tpm.copy()
@@ -204,7 +223,6 @@ def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
 def test_boundary_values_round_apart_but_are_within_tolerance():
     # The premise of the tests below.
     from pyphi import numerics
-    from pyphi.conf import config
 
     precision = config.numerics.precision
     assert round(_BELOW, precision) != round(_ABOVE, precision)
@@ -234,8 +252,6 @@ def test_structures_isomorphic_across_a_rounding_boundary():
 def _ring(on_probabilities):
     """Units in a ring. Each reads the one before it, and is ON with probability 0.7 if
     that one is OFF, and with its own probability if that one is ON."""
-    from pyphi.substrate import Substrate
-
     n = len(on_probabilities)
     return Substrate.from_factors(
         [np.array([[0.3, 0.7], [1 - p, p]]) for p in on_probabilities],
@@ -283,8 +299,6 @@ def test_structure_signature_separates_different_discrete_content():
 
 
 def test_structure_signature_follows_config_precision():
-    from pyphi.conf import config
-
     a = _fake_structure([0.25, 0.5], 0.125)
     b = _fake_structure([0.25 + 1e-10, 0.5], 0.125)
     with config.override(precision=6):
@@ -295,7 +309,6 @@ def test_structure_signature_follows_config_precision():
 
 def test_automorphisms_and_canonical_form_scale_on_sparse_rings():
     import pyphi
-    from pyphi.substrate import Substrate
     from pyphi.substrate_generator import build_substrate
 
     def ring_weights(n):
@@ -337,9 +350,6 @@ def test_automorphisms_and_canonical_form_scale_on_sparse_rings():
 
 
 def test_substrate_automorphisms_respects_config_precision():
-    from pyphi.conf import config
-    from pyphi.substrate import Substrate
-
     # Nearly symmetric 2-node substrate differing by 1e-13 between swapped nodes.
     tpm = np.array([[0.2, 0.2], [0.6, 0.4], [0.4, 0.6 + 1e-13], [0.8, 0.8]])
     sub = Substrate(tpm)

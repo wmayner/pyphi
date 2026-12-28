@@ -570,30 +570,41 @@ def _fallback_state_pair(
     return chosen, unresolved
 
 
+def _effect_perms(system: System) -> tuple[tuple[int, ...], ...] | None:
+    """Return the canonical orders of a system's units according to its effect TPM.
+
+    Returns ``None`` if there are more than ``_MAX_TIE_RELABELINGS``, or if the TPM is
+    too large.
+    """
+    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
+    from pyphi.substrate import Substrate
+
+    units = system.unit_indices
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    if not units or math.prod(sizes[u] for u in units) > _MAX_FORWARD_ARRAY_ENTRIES:
+        return None
+    tpm = system.proper_effect_marginal
+    substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
+    try:
+        return _canonical(substrate, config.numerics.precision, _MAX_TIE_RELABELINGS)[1]
+    except _TooManyRelabelingsError:
+        return None
+
+
 def _canonical_state_pair_choice(
     system: System, pairs: Sequence[_StatePair]
 ) -> tuple[_StatePair, bool]:
     """Return :func:`canonical_state_pair`, and whether input order decided it."""
-    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
-    from pyphi.substrate import Substrate
-
     if not pairs:
         raise ValueError("at least one candidate state pair is required")
     if len(pairs) == 1:
         return pairs[0], False
-    precision = config.numerics.precision
     current = system.proper_state
-    tpm = system.proper_effect_marginal
     # A direction without a state gets the same one in every pair.
     filled = {tuple(s or current for s in pair): pair for pair in pairs}
-    try:
-        if math.prod(tpm.alphabet_sizes) > _MAX_FORWARD_ARRAY_ENTRIES:
-            raise _TooManyRelabelingsError
-        substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
-        _, perms = _canonical(substrate, precision, _MAX_TIE_RELABELINGS)
-    except _TooManyRelabelingsError:
+    perms = _effect_perms(system)
+    if perms is None:
         return _fallback_state_pair(filled, current)
-
     images = [itemgetter(*perm) for perm in perms]
 
     @cache
@@ -606,19 +617,11 @@ def _canonical_state_pair_choice(
     if len(tied) == 1:
         return filled[tied[0]], False
 
-    factors = _essential_factors(system.proper_cause_marginal, precision)
-    frames = [
-        (
-            image(current),
-            _factored_essential_key(*factors, perm),
-            system.proper_cm[np.ix_(perm, perm)].tobytes(),
-        )
-        for image, perm in zip(images, perms, strict=True)
-    ]
-    frame = min(frames)
-    fixed = [image for image, f in zip(images, frames, strict=True) if f == frame]
-    chosen = filled[min(tied, key=lambda pair: min(tuple(map(i, pair)) for i in fixed))]
-    return chosen, False
+    perms = _canonical_frame_perms(system)
+    assert perms is not None
+    fixed = [itemgetter(*perm) for perm in perms]
+    first = min(tied, key=lambda pair: min(tuple(map(i, pair)) for i in fixed))
+    return filled[first], False
 
 
 def canonical_state_pair_unresolved(system: System, pairs: Sequence[_StatePair]) -> bool:
@@ -697,7 +700,7 @@ def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StateP
 def _canonical_frame_perms(
     system: System,
     *,
-    state_pair: _StatePair | None = None,
+    state_pair: _StatePair = (None, None),
     mechanism: tuple[int, ...] | None = None,
     purview: tuple[int, ...] | None = None,
     specified_state: Any = None,
@@ -705,71 +708,42 @@ def _canonical_frame_perms(
     """Return the unit orders that bring a system to its canonical form.
 
     There are several if the system has symmetries. The specified states, mechanism,
-    purview and state of a query narrow them down. Returns ``None`` if the system is
-    too large to find them.
+    purview and state of a query narrow them down. Returns ``None`` if
+    :func:`_effect_perms` does.
     """
-    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
-    from pyphi.substrate import Substrate
-
-    units = tuple(system.unit_indices)
-    if not units:
-        return None
-    sizes = system.substrate.factored_tpm.alphabet_sizes
-    if math.prod(int(sizes[u]) for u in units) > _MAX_FORWARD_ARRAY_ENTRIES:
-        return None
-
-    precision = config.numerics.precision
-    current = system.proper_state
-    tpm = system.proper_effect_marginal
-    try:
-        substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
-        _, perms = _canonical(substrate, precision, _MAX_TIE_RELABELINGS)
-    except _TooManyRelabelingsError:
-        return None
-
-    if len(perms) == 1:
+    perms = _effect_perms(system)
+    if perms is None or len(perms) == 1:
         return perms
 
-    factors = _essential_factors(system.proper_cause_marginal, precision)
-    eff_cm = np.asarray(system._effective_cm)[np.ix_(units, units)]
+    units = tuple(system.unit_indices)
+    # The states of each unit, and whether it is in the mechanism and in the purview.
+    columns = [
+        system.proper_state,
+        *(state for state in state_pair if state is not None),
+    ]
+    columns += [
+        [u in members for u in units]
+        for members in (mechanism, purview)
+        if members is not None
+    ]
+    if purview is not None and specified_state is not None:
+        state = getattr(specified_state, "state", specified_state)
+        by_unit = dict(zip(purview, state, strict=True))
+        columns.append([by_unit.get(u, -1) for u in units])
+    roles = list(zip(*columns, strict=True))
+    factors = _essential_factors(system.proper_cause_marginal, config.numerics.precision)
+    cm = np.asarray(system._effective_cm)[np.ix_(units, units)]
 
-    cause_state = None if state_pair is None else state_pair[0]
-    effect_state = None if state_pair is None else state_pair[1]
-    mech_vec = (
-        None if mechanism is None else tuple(1 if u in mechanism else 0 for u in units)
-    )
-    purv_vec = (
-        None if purview is None else tuple(1 if u in purview else 0 for u in units)
-    )
-    spec_vec: tuple[int, ...] | None = None
-    if specified_state is not None:
-        spec_purview = getattr(specified_state, "purview", None)
-        spec_state = getattr(specified_state, "state", None)
-        if spec_purview is not None and spec_state is not None:
-            by_unit = dict(zip(spec_purview, spec_state, strict=True))
-            spec_vec = tuple(int(by_unit.get(u, -1)) for u in units)
-
-    def _frame(perm: tuple[int, ...]) -> tuple[Any, ...]:
-        parts: list[Any] = [
-            tuple(current[p] for p in perm),
+    frames = [
+        (
+            [roles[u] for u in perm],
             _factored_essential_key(*factors, perm),
-            np.ascontiguousarray(eff_cm[np.ix_(perm, perm)]).tobytes(),
-        ]
-        if cause_state is not None:
-            parts.append(tuple(cause_state[p] for p in perm))
-        if effect_state is not None:
-            parts.append(tuple(effect_state[p] for p in perm))
-        if mech_vec is not None:
-            parts.append(tuple(mech_vec[p] for p in perm))
-        if purv_vec is not None:
-            parts.append(tuple(purv_vec[p] for p in perm))
-        if spec_vec is not None:
-            parts.append(tuple(spec_vec[p] for p in perm))
-        return tuple(parts)
-
-    frames = [_frame(perm) for perm in perms]
-    least = min(frames)
-    return tuple(perm for perm, f in zip(perms, frames, strict=True) if f == least)
+            cm[np.ix_(perm, perm)].tobytes(),
+        )
+        for perm in perms
+    ]
+    first = min(frames)
+    return tuple(perm for perm, f in zip(perms, frames, strict=True) if f == first)
 
 
 class CanonicalPartitionKey:
@@ -846,7 +820,7 @@ class CanonicalPartitionKey:
 def canonical_partition_key_fn(
     system: System,
     *,
-    state_pair: _StatePair | None = None,
+    state_pair: _StatePair = (None, None),
     mechanism: tuple[int, ...] | None = None,
     purview: tuple[int, ...] | None = None,
     specified_state: Any = None,
@@ -862,8 +836,9 @@ def canonical_partition_key_fn(
         partitions of the system.
     mechanism, purview : tuple[int, ...], optional
         The mechanism and purview, if the partitions are partitions of these.
-    specified_state : StateSpecification, optional
-        The state that the mechanism specifies.
+    specified_state : StateSpecification or tuple[int, ...], optional
+        The state that the mechanism specifies, as the state of each unit in
+        ``purview``.
 
     Returns
     -------
