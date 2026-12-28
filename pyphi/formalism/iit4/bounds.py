@@ -760,22 +760,29 @@ def _effect_perturbation_min_sender_sum(
 
     For ``m >= 2`` binary units in current state s this is
     ``min_i Σ_{j ≠ i} |p_j(1 | s) − p_j(1 | s⊕i)|``, where s⊕i is s with unit
-    i flipped and the background is fixed at its current state. For ``m == 1``
+    i flipped and the background is held in its state. For ``m == 1``
     it is ``|p(1 | 0) − p(1 | 1)|``, or 0 when the configuration gives single
-    units no φₛ. Returns ``None`` if ``system`` is cut, empty or non-binary.
+    units no φₛ. Returns ``None`` if ``system`` is partitioned, empty or
+    non-binary, or if some unit is neither in the system nor in its background.
     """
     units = tuple(system.unit_indices)
     m = len(units)
-    if getattr(system, "is_cut", False) or m == 0:
-        return None
     ftpm = system.substrate.factored_tpm
     sizes = ftpm.alphabet_sizes
-    if any(int(sizes[u]) != 2 for u in units):
+    if (
+        m == 0
+        or system.is_partitioned
+        or sorted((*units, *system.external_indices)) != list(range(len(sizes)))
+        or any(int(sizes[u]) != 2 for u in units)
+    ):
         return None
-    full_state = tuple(int(v) for v in system.state)
+    background = system.background_state
+    if background is None:
+        background = system.state
+    full_state = tuple(
+        int((system.state if u in units else background)[u]) for u in range(len(sizes))
+    )
     if m == 1:
-        if len(getattr(system, "partition_indices", units)) != 1:
-            return None
         return _effect_perturbation_singleton_variation(
             ftpm, units[0], full_state, exact=exact
         )
@@ -857,8 +864,8 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
         If the configuration is outside the confirmed domain, which requires
         the ``DIRECTED_SET_PARTITION`` scheme; if ``sia_tie_resolution`` does
         not minimize normalized or raw φ first; or if ``system`` is
-        partitioned, empty or non-binary, or is one macro unit made of several
-        micro units.
+        partitioned, empty or non-binary, or leaves out units that are not in
+        its background.
 
     Notes
     -----
@@ -882,14 +889,11 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
             "system_effect_perturbation_upper_bound requires sia_tie_resolution "
             f"to minimize NORMALIZED_PHI or PHI first; got {strategy0!r}"
         )
-    if getattr(system, "is_cut", False):
-        raise ValueError(
-            "system_effect_perturbation_upper_bound requires an unpartitioned system"
-        )
     min_sum = _effect_perturbation_min_sender_sum(system, exact=True)
     if min_sum is None:
         raise ValueError(
-            "system_effect_perturbation_upper_bound requires a nonempty binary system"
+            "system_effect_perturbation_upper_bound requires an unpartitioned, "
+            "nonempty system of binary units, with all other units in its background"
         )
     assert isinstance(min_sum, Fraction)
     m = len(system.unit_indices)
