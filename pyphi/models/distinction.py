@@ -6,6 +6,7 @@ IIT 3.0 calls the same object a *concept*.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
@@ -18,6 +19,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import tone_of
 from pyphi.display.mixin import FULL
 from pyphi.display.numbers import format_value
 from pyphi.serializable import Serializable
@@ -28,26 +30,19 @@ from .diff import ResultDiff
 from .diff import _diff_common
 from .explanation import Explanation
 from .explanation import binding_direction_finding
-from .frozen import Frozen
-from .frozen import set_fields
-from .pandas import ToDictFromExplicitAttrsMixin
+from .mice import MaximallyIrreducibleCause
+from .mice import MaximallyIrreducibleCauseOrEffect
+from .mice import MaximallyIrreducibleEffect
+from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
 
-_distinction_attributes = [
-    "phi",
-    "mechanism",
-    "mechanism_state",
-    "mechanism_label",
-    "cause",
-    "effect",
-]
 
-
+@dataclass(frozen=True, eq=False, repr=False)
 class Distinction(
-    Frozen,
     Displayable,
+    cmp.EqualByFields,
     cmp.OrderableByPhi,
-    ToDictFromExplicitAttrsMixin,
+    ToDictMixin,
     ToPandasMixin,
     Serializable,
 ):
@@ -77,17 +72,15 @@ class Distinction(
     Notes
     -----
     A distinction is true in a boolean test when φ_d > 0. ``<``, ``>`` and
-    ``max()`` compare φ_d. Two distinctions are equal when their mechanisms,
-    purviews, states, φ_d and repertoires are equal. Distinctions are immutable.
+    ``max()`` compare φ_d. Two distinctions are equal when their causes are equal
+    and their effects are equal. Distinctions are immutable.
     """
 
-    # Declared here because the constructor writes them with ``set_fields``.
-    mechanism: Any
-    cause: Any
-    effect: Any
+    mechanism: tuple[int, ...]
+    cause: MaximallyIrreducibleCause
+    effect: MaximallyIrreducibleEffect
 
-    def __init__(self, mechanism, cause, effect):
-        set_fields(self, mechanism=mechanism, cause=cause, effect=effect)
+    _dict_properties = ("phi", "mechanism_state", "mechanism_label")
 
     @property
     def effectively_tied(self) -> bool:
@@ -97,75 +90,36 @@ class Distinction(
         the one chosen, at the precision of the analysis. The distinction could
         then equally well have been another one.
         """
-        assert self.cause is not None
-        assert self.effect is not None
         return self.cause.effectively_tied or self.effect.effectively_tied
 
     def _describe(self, verbosity: int) -> Description:
-        cls = type(self).__name__
-        mechanism_label = getattr(self, "mechanism_label", None) or str(
-            getattr(self, "mechanism", "")
-        )
-        cause_phi = getattr(self.cause, "phi", None) if self.cause is not None else None
-        effect_phi = (
-            getattr(self.effect, "phi", None) if self.effect is not None else None
-        )
+        name = type(self).__name__
 
-        # Extract just the state tuple (not the full StateSpecification card)
-        _cause_spec = (
-            getattr(self.cause, "specified_state", None)
-            if self.cause is not None
-            else None
-        )
-        _effect_spec = (
-            getattr(self.effect, "specified_state", None)
-            if self.effect is not None
-            else None
-        )
-        cause_state = getattr(_cause_spec, "state", _cause_spec)
-        effect_state = getattr(_effect_spec, "state", _effect_spec)
+        def section(label: str, mice: MaximallyIrreducibleCauseOrEffect) -> Section:
+            specified = mice.specified_state
+            state = None if specified is None else specified.state
+            rows = [
+                Row("Purview", mice.purview_label),
+                Row("φ", mice.phi),
+                Row("Specified state", str(state)),
+            ]
+            if verbosity >= FULL:
+                margins = {
+                    "Purview margin": mice.purview_margin,
+                    "State margin": mice.state_margin,
+                }
+                rows += [Row(k, v) for k, v in margins.items() if v is not None]
+            return Section(label=label, tone=tone_of(mice.direction), rows=tuple(rows))
 
-        def _margin_rows(mice) -> tuple[Row, ...]:
-            if verbosity < FULL or mice is None:
-                return ()
-            rows = []
-            if mice.purview_margin is not None:
-                rows.append(Row("Purview margin", mice.purview_margin))
-            if mice.state_margin is not None:
-                rows.append(Row("State margin", mice.state_margin))
-            return tuple(rows)
-
+        mechanism = Row("Mechanism", self.mechanism_label)
         return Description(
-            title=cls,
+            title=name,
             sections=(
-                Section(
-                    rows=(
-                        Row("Mechanism", mechanism_label),
-                        Row("φ_d", self.phi),
-                    )
-                ),
-                Section(
-                    label="Cause",
-                    tone="cause",
-                    rows=(
-                        Row("Purview", self.cause_purview_label),
-                        Row("φ", cause_phi),
-                        Row("Specified state", str(cause_state)),
-                        *_margin_rows(self.cause),
-                    ),
-                ),
-                Section(
-                    label="Effect",
-                    tone="effect",
-                    rows=(
-                        Row("Purview", self.effect_purview_label),
-                        Row("φ", effect_phi),
-                        Row("Specified state", str(effect_state)),
-                        *_margin_rows(self.effect),
-                    ),
-                ),
+                Section(rows=(mechanism, Row("φ_d", self.phi))),
+                section("Cause", self.cause),
+                section("Effect", self.effect),
             ),
-            compact=f"{cls}({mechanism_label}, φ_d={format_value(self.phi)})",
+            compact=f"{name}({self.mechanism_label}, φ_d={format_value(self.phi)})",
         )
 
     @cached_property
@@ -175,8 +129,6 @@ class Distinction(
 
         The smaller of the φ of its cause and the φ of its effect.
         """
-        assert self.cause is not None
-        assert self.effect is not None
         # numerics: exact — φ is the minimum of the MIC and MIE φ.
         return min(self.cause.phi, self.effect.phi)
 
@@ -189,8 +141,6 @@ class Distinction(
             The direction with the smaller φ, followed by the findings of
             :meth:`explain` for that cause or effect.
         """
-        assert self.cause is not None
-        assert self.effect is not None
         precision = self.cause.precision
         binding = (
             self.cause
@@ -285,12 +235,12 @@ class Distinction(
     @property
     def cause_purview(self):
         """The cause purview, as unit indices."""
-        return getattr(self.cause, "purview", None)
+        return self.cause.purview
 
     @property
     def effect_purview(self):
         """The effect purview, as unit indices."""
-        return getattr(self.effect, "purview", None)
+        return self.effect.purview
 
     @property
     def cause_purview_label(self):
@@ -299,7 +249,7 @@ class Distinction(
         A unit is in upper case if its state is 1 (ON) and in lower case if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
-        return getattr(self.cause, "purview_label", None) or str(self.cause_purview)
+        return self.cause.purview_label
 
     @property
     def effect_purview_label(self):
@@ -308,42 +258,31 @@ class Distinction(
         A unit is in upper case if its state is 1 (ON) and in lower case if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
-        return getattr(self.effect, "purview_label", None) or str(self.effect_purview)
-
-    @cached_property
-    def both_purview_unit_sets(self):
-        """The units of the cause and those of the effect, in their specified states.
-
-        A list of two sets of
-        :class:`~pyphi.models.state_specification.UnitState`.
-        """
-        return [set(self.cause.purview_units), set(self.effect.purview_units)]
+        return self.effect.purview_label
 
     @cached_property
     def purview_union(self):
         """The units, in their specified states, in the cause or the effect."""
-        return set.union(*self.both_purview_unit_sets)
+        return self.cause.purview_units | self.effect.purview_units
 
     @cached_property
     def purview_intersection(self):
         """The units that the cause and the effect share, in the same specified state."""
-        return set.intersection(*self.both_purview_unit_sets)
+        return self.cause.purview_units & self.effect.purview_units
 
     @property
     def cause_repertoire(self):
         """The unpartitioned cause probabilities, as in ``cause.repertoire``."""
-        return getattr(self.cause, "repertoire", None)
+        return self.cause.repertoire
 
     @property
     def effect_repertoire(self):
         """The unpartitioned effect probabilities, as in ``effect.repertoire``."""
-        return getattr(self.effect, "repertoire", None)
+        return self.effect.repertoire
 
     @property
     def mechanism_state(self):
         """The current state of each unit in the mechanism."""
-        assert self.cause is not None
-        assert self.effect is not None
         if self.cause.mechanism_state != self.effect.mechanism_state:
             raise ValueError("Inconsistent cause and effect mechanism states!")
         return self.cause.mechanism_state
@@ -375,104 +314,25 @@ class Distinction(
         ValueError
             If ``direction`` is not a cause or effect direction.
         """
-        assert self.cause is not None
-        assert self.effect is not None
-        if direction == Direction.CAUSE:
-            return self.cause.purview
-        if direction == Direction.EFFECT:
-            return self.effect.purview
-        raise ValueError("invalid direction")
+        return self.mice(direction).purview
 
     @property
     def unit_labels(self):
         """The labels of the units, as a :class:`~pyphi.labels.UnitLabels`."""
-        assert self.cause is not None
-        assert self.effect is not None
         if self.cause.unit_labels != self.effect.unit_labels:
             raise ValueError("Inconsistent cause and effect node labels!")
         return self.cause.unit_labels
 
-    def _specified_state_keys(self) -> tuple:
-        """Strict-equality key for the specified cause/effect purview states.
-
-        ``None`` where a MICE (or its state specification) is absent, e.g.
-        on null distinctions.
-        """
-
-        def key(mice: Any) -> tuple[int, ...] | None:
-            spec = getattr(mice, "specified_state", None) if mice is not None else None
-            state = getattr(spec, "state", None) if spec is not None else None
-            return None if state is None else tuple(int(unit) for unit in state)
-
-        return (key(self.cause), key(self.effect))
-
-    def __eq__(self, other: object) -> bool:  # noqa: PLR0911
-        if not isinstance(other, Distinction):
-            return NotImplemented
-        if self.mechanism != other.mechanism:
-            return False
-        if self.mechanism_state != other.mechanism_state:
-            return False
-        if self.cause_purview != other.cause_purview:
-            return False
-        if self.effect_purview != other.effect_purview:
-            return False
-        # The specified purview states are part of a distinction's identity:
-        # two readings of the same purview specifying different states carry
-        # different cause-effect power (they support different relations and
-        # different structure Phi), matching the RIA layer, which compares
-        # and hashes its specified state.
-        if self._specified_state_keys() != other._specified_state_keys():
-            return False
-        if not numerics.eq(self.phi, other.phi):
-            return False
-        if not cmp.numpy_aware_eq(self.cause_repertoire, other.cause_repertoire):
-            return False
-        return cmp.numpy_aware_eq(self.effect_repertoire, other.effect_repertoire)
-
     @cached_property
-    def _cached_hash(self) -> int:
-        # Hash uses only strict-equality attrs from __eq__; phi and repertoires
-        # are tolerance-compared in __eq__ so they cannot appear here without
-        # violating the a == b -> hash(a) == hash(b) contract.
-        return hash(
-            (
-                self.mechanism,
-                self.mechanism_state,
-                self.cause_purview,
-                self.effect_purview,
-                self._specified_state_keys(),
-            )
-        )
+    def _hash(self) -> int:
+        return super().__hash__()
 
     def __hash__(self) -> int:
-        return self._cached_hash
+        return self._hash
 
     def __bool__(self):
         """A distinction is ``True`` if φ > 0."""
         return bool(self.cause) and bool(self.effect)
-
-    def is_congruent(self, system_state):
-        """Return whether the cause and effect agree with the system's specified state.
-
-        Parameters
-        ----------
-        system_state : SystemStateSpecification
-            The cause and effect states that the system specifies, such as
-            ``sia.system_state``.
-
-        Returns
-        -------
-        bool
-            True if the state specified for each unit of the cause purview is
-            that unit's state in the system's specified cause, and likewise for
-            the effect. Only congruent distinctions are part of the system's
-            cause-effect structure.
-        """
-        return all(
-            self.mice(direction).is_congruent(system_state[direction])
-            for direction in Direction.both()
-        )
 
     def eq_repertoires(self, other):
         """Return whether two distinctions have equal cause and effect repertoires.
@@ -490,12 +350,9 @@ class Distinction(
         bool
             True if both repertoires are equal.
         """
-        return np.array_equal(
-            self.cause_repertoire,  # pyright: ignore[reportArgumentType]
-            other.cause_repertoire,
-        ) and np.array_equal(
-            self.effect_repertoire,  # pyright: ignore[reportArgumentType]
-            other.effect_repertoire,
+        return all(
+            np.array_equal(self.mice(d).repertoire, other.mice(d).repertoire)  # pyright: ignore[reportArgumentType]
+            for d in Direction.both()
         )
 
     def emd_eq(self, other):
@@ -524,8 +381,6 @@ class Distinction(
             and self.eq_repertoires(other)
         )
 
-    _dict_attrs = _distinction_attributes
-
     def _pandas_record(self):
         # Structured data for analysis: node sets as plain label tuples and
         # every state as its own column. Display formatting (state casing) is
@@ -533,28 +388,19 @@ class Distinction(
         # ``distinction_table_row``.
         labels = self.unit_labels
 
-        def labelled(nodes):
-            if nodes is None:
-                return None
-            return (
-                tuple(labels.coerce_to_labels(nodes))
-                if labels is not None
-                else (tuple(nodes))
-            )
+        def units(indices):
+            return tuple(indices if labels is None else labels.coerce_to_labels(indices))
 
-        def specified_state(mice):
-            spec = getattr(mice, "specified_state", None)
-            state = getattr(spec, "state", None)
-            return None if state is None else tuple(state)
+        def state(mice):
+            specified = mice.specified_state
+            return None if specified is None else tuple(specified.state)
 
         return {
-            "phi": float(self.phi),
-            "mechanism": labelled(self.mechanism),
-            "mechanism_state": (
-                None if self.mechanism_state is None else tuple(self.mechanism_state)
-            ),
-            "cause_purview": labelled(self.cause_purview),
-            "cause_state": specified_state(self.cause),
-            "effect_purview": labelled(self.effect_purview),
-            "effect_state": specified_state(self.effect),
+            "phi": self.phi,
+            "mechanism": units(self.mechanism),
+            "mechanism_state": self.mechanism_state,
+            "cause_purview": units(self.cause_purview),
+            "cause_state": state(self.cause),
+            "effect_purview": units(self.effect_purview),
+            "effect_state": state(self.effect),
         }

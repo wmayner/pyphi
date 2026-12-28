@@ -101,13 +101,7 @@ def distinction_table_row(d: Any) -> tuple[Any, ...]:
         Its mechanism, φ_d, cause purview and effect purview, with units shown
         as labels when they are known.
     """
-    return (
-        getattr(d, "mechanism_label", None) or str(getattr(d, "mechanism", "")),
-        getattr(d, "phi", None),
-        getattr(d, "cause_purview_label", None) or str(getattr(d, "cause_purview", "")),
-        getattr(d, "effect_purview_label", None)
-        or str(getattr(d, "effect_purview", "")),
-    )
+    return (d.mechanism_label, d.phi, d.cause_purview_label, d.effect_purview_label)
 
 
 _UNSET: Any = object()
@@ -656,18 +650,13 @@ def _congruent_pairs(
     """
     from pyphi.resolve_ties import congruent_distinction_readings
 
-    causes, effects = (
-        sorted(
-            congruent_distinction_readings(
-                mice.state_ties, mice.purview_ties, system_state[direction]
-            ),
-            key=_reading_key,
+    def congruent[M: MaximallyIrreducibleCauseOrEffect](mice: M) -> list[M]:
+        readings = congruent_distinction_readings(
+            mice.state_ties, mice.purview_ties, system_state[mice.direction]
         )
-        for direction, mice in (
-            (Direction.CAUSE, distinction.cause),
-            (Direction.EFFECT, distinction.effect),
-        )
-    )
+        return sorted(readings, key=_reading_key)
+
+    causes, effects = congruent(distinction.cause), congruent(distinction.effect)
     return list(itertools.product(causes, effects))
 
 

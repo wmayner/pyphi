@@ -563,7 +563,11 @@ class _StubDistinction:
 
     @property
     def purview_union(self):
-        return set(self.cause.purview_units | self.effect.purview_units)
+        return self.cause.purview_units | self.effect.purview_units
+
+    @property
+    def purview_intersection(self):
+        return self.cause.purview_units & self.effect.purview_units
 
     def __repr__(self):
         return f"D{self.mechanism}"

@@ -140,7 +140,9 @@ def test_find_mice(computed, cut, direction, mechanism):
 
 def test_find_mice_empty(s):
     expected = [
-        mice_classes[direction].from_analysis(_null_ria(direction, (), ()))
+        mice_classes[direction].from_analysis(
+            _null_ria(direction, (), (), mechanism_state=())
+        )
         for direction in directions
     ]
     with _pin():

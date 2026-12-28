@@ -24,21 +24,6 @@ def try_to_dict(obj: object) -> dict[str, Any] | object:
     return obj
 
 
-class ToDictFromExplicitAttrsMixin:
-    """Base class that adds ``to_dict()``, for the attributes in ``_dict_attrs``."""
-
-    _dict_attrs: list[str]
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return the main attributes of the object as a dictionary.
-
-        Attributes that have a ``to_dict()`` method are converted too.
-        """
-        if hasattr(self, "_dict_attrs"):
-            return {attr: try_to_dict(getattr(self, attr)) for attr in self._dict_attrs}
-        raise NotImplementedError("no `_dict_attrs` attribute")
-
-
 class ToDictMixin:
     """Base class that adds ``to_dict()`` to a data class.
 

@@ -70,7 +70,7 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
     """
 
     purview_margin: float | None = field(default=None, compare=False)
-    _purview_ties: tuple[MaximallyIrreducibleCauseOrEffect, ...] | None = field(
+    _purview_ties: tuple[Self, ...] | None = field(
         default=None, init=False, compare=False
     )
 
@@ -144,7 +144,7 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
         return self.partition
 
     @property
-    def purview_ties(self) -> tuple[MaximallyIrreducibleCauseOrEffect, ...]:
+    def purview_ties(self) -> tuple[Self, ...]:
         """This cause or effect, and one for each other purview that ties with its own.
 
         These are the purviews that remain tied after every rule in

@@ -358,13 +358,9 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         if len(self) == 0:
             return frozenset()
         if self.is_self_relation:
-            distinction = next(iter(self))
-            return frozenset(
-                distinction.cause.purview_units & distinction.effect.purview_units
-            )
-        return frozenset.intersection(
-            *(frozenset(distinction.purview_union) for distinction in self)
-        )
+            (distinction,) = self
+            return distinction.purview_intersection
+        return frozenset.intersection(*(d.purview_union for d in self))
 
     @cached_property
     def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]  # Overrides OrderableByPhi.phi with cached_property
@@ -435,8 +431,8 @@ def _relation_size_func(purview_unions):
     """
 
     def cost(combination):
-        overlap = set.intersection(*(purview_unions[i] for i in combination))
-        return len(overlap) * len(combination)
+        first, *others = (purview_unions[i] for i in combination)
+        return len(first.intersection(*others)) * len(combination)
 
     return cost
 
@@ -542,9 +538,10 @@ def _combinations_with_nonempty_congruent_overlap(
     components : Distinctions
         The distinctions to find overlaps among.
     """
-    purview_unions = [frozenset(component.purview_union) for component in components]
     return combinatorics.combinations_with_nonempty_intersection(
-        purview_unions, min_size=min_degree, max_size=max_degree
+        [component.purview_union for component in components],
+        min_size=min_degree,
+        max_size=max_degree,
     )
 
 

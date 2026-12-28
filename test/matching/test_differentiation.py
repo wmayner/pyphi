@@ -11,12 +11,18 @@ import pyphi
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
+from pyphi.direction import Direction
 from pyphi.matching import Differentiation
 from pyphi.matching import PerceptualSystem
 from pyphi.matching.perception import Perception
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
+from pyphi.models.mice import MaximallyIrreducibleCause
+from pyphi.models.mice import MaximallyIrreducibleEffect
+from pyphi.models.partitions import JointPartition
+from pyphi.models.partitions import Part
+from pyphi.models.state_specification import StateSpecification
 from pyphi.relations import relations as compute_relations
 
 # --- Hand-computed checks on duck-typed stand-ins ---------------------------
@@ -173,17 +179,30 @@ def test_relations_are_identified_by_their_relata():
 def _real_distinction(phi, cause_repertoire=(0.75, 0.25)):
     """A ``Distinction`` over mechanism (0,) with disjoint purviews."""
 
-    def side(unit, repertoire):
-        return SimpleNamespace(
-            phi=phi,
+    def side(mice_class, direction, unit, repertoire):
+        return mice_class(
+            direction=direction,
+            mechanism=(0,),
             purview=(unit,),
+            partition=JointPartition(Part((0,), (unit,))),
+            signed_phi=phi,
             mechanism_state=(0,),
             repertoire=np.array(repertoire),
-            purview_units=frozenset({(unit, 0)}),
-            specified_state=SimpleNamespace(state=(0,)),
+            specified_state=StateSpecification(
+                direction=direction,
+                purview=(unit,),
+                state=(0,),
+                intrinsic_specification=1.0,
+                repertoire=None,
+                unconstrained_repertoire=None,
+            ),
         )
 
-    return Distinction((0,), side(0, cause_repertoire), side(1, (0.75, 0.25)))  # pyright: ignore[reportArgumentType]
+    return Distinction(
+        (0,),
+        side(MaximallyIrreducibleCause, Direction.CAUSE, 0, cause_repertoire),
+        side(MaximallyIrreducibleEffect, Direction.EFFECT, 1, (0.75, 0.25)),
+    )
 
 
 def _single_distinction_perception(distinction, perception=None):

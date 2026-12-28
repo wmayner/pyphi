@@ -3,6 +3,7 @@ import pytest
 
 from pyphi import Direction
 from pyphi import config
+from pyphi import utils
 from pyphi.conf import presets
 from pyphi.models import JointBipartition
 from pyphi.models import Part
@@ -266,6 +267,7 @@ def test_find_mip(direction, system, cut, mechanism, purview, expected):
                 direction=direction,
                 partition=expected_partition,
                 mechanism=mechanism,
+                mechanism_state=utils.state_of(mechanism, system.state),
                 purview=purview,
                 repertoire=expected["repertoire"],
                 partitioned_repertoire=expected_partitioned_repertoire,

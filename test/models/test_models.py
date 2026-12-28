@@ -18,16 +18,7 @@ EPSILON = 10 ** (-config.numerics.precision)
 # Helper functions for constructing PyPhi objects
 
 
-def ria(
-    phi=1.0,
-    direction=None,
-    mechanism=(),
-    purview=(),
-    partition=None,
-    repertoire=None,
-    partitioned_repertoire=None,
-    unit_labels=None,
-):
+def ria(phi=1.0, direction=None, mechanism=(), purview=(), partition=None, **kwargs):
     """Build a ``RepertoireIrreducibilityAnalysis``."""
     return models.RepertoireIrreducibilityAnalysis(
         signed_phi=phi,
@@ -35,9 +26,7 @@ def ria(
         mechanism=mechanism,
         purview=purview,
         partition=partition,
-        repertoire=repertoire,
-        partitioned_repertoire=partitioned_repertoire,
-        unit_labels=unit_labels,
+        **kwargs,
     )
 
 
@@ -1125,7 +1114,11 @@ def test_state_specification_eq_outside_tolerance():
     assert a != b
 
 
-def _make_distinction(phi_val: float = 1.0, repertoire_offset: float = 0.0):
+def _make_distinction(
+    phi_val: float = 1.0,
+    repertoire_offset: float = 0.0,
+    effect_phi: float | None = None,
+):
     """Helper: build a minimal Distinction with given phi and repertoire offset."""
     cause = mic(
         phi=phi_val,
@@ -1136,7 +1129,7 @@ def _make_distinction(phi_val: float = 1.0, repertoire_offset: float = 0.0):
         partitioned_repertoire=np.array([0.5, 0.5]),
     )
     effect = mie(
-        phi=phi_val,
+        phi=phi_val if effect_phi is None else effect_phi,
         direction=Direction.EFFECT,
         mechanism=(0,),
         purview=(0,),
@@ -1160,6 +1153,19 @@ def test_distinction_eq_outside_tolerance():
     assert a != b
 
 
+def test_distinctions_that_differ_in_the_larger_phi_are_different():
+    """φ_d is the smaller φ, so it doesn't show a difference in the larger one."""
+    a, b = (_make_distinction(phi_val=1.0, effect_phi=phi) for phi in (2.0, 3.0))
+    assert a.phi == b.phi
+    assert a != b
+
+
+def test_analyses_of_a_mechanism_in_different_states_are_different():
+    a, b, c = (ria(phi=1.0, mechanism_state=(state,)) for state in (0, 0, 1))
+    assert a == b
+    assert a != c
+
+
 def test_distinction_eq_repertoire_within_tolerance():
     """Distinction: repertoires differing by ~1e-15 compare equal."""
     a = _make_distinction(phi_val=1.0, repertoire_offset=0.0)
@@ -1176,10 +1182,10 @@ def test_distinction_hash_contract_within_tolerance():
 
 
 def test_distinction_hash_structural_only():
-    """Hash uses only (mechanism, mechanism_state, cause_purview, effect_purview).
+    """The hash uses only what is compared exactly, such as units and states.
 
-    Distinctions sharing structural attrs but differing in phi hash the same
-    even though they are not __eq__.
+    φ is compared within a tolerance, so distinctions that differ only in φ have
+    the same hash although they are not equal.
     """
     a = _make_distinction(phi_val=1.0)
     b = _make_distinction(phi_val=2.0)

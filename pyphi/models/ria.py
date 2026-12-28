@@ -14,6 +14,7 @@ from dataclasses import field
 from itertools import chain
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -189,9 +190,9 @@ class RepertoireIrreducibilityAnalysis(
     Notes
     -----
     An analysis is true in a boolean test when φ > 0. ``<``, ``>`` and ``max()``
-    compare φ. Two analyses are equal when they agree in direction, mechanism,
-    purview, specified state, φ and repertoire. The partition is not compared,
-    because several partitions can tie.
+    compare φ. Two analyses are equal when they agree in direction, mechanism and
+    its current state, purview, specified state, φ and repertoire. The partition is
+    not compared, because several partitions can tie.
     """
 
     direction: Direction
@@ -202,7 +203,7 @@ class RepertoireIrreducibilityAnalysis(
     signed_normalized_phi: float | None = field(default=None, compare=False)
     phi: float = field(init=False, hash=False)
     normalized_phi: float | None = field(init=False, compare=False)
-    mechanism_state: tuple[int, ...] | None = field(default=None, compare=False)
+    mechanism_state: tuple[int, ...] | None = None
     current_state: tuple[int, ...] | None = field(default=None, compare=False)
     specified_state: StateSpecification | None = None
     selectivity: float | None = field(default=None, compare=False)
@@ -216,10 +217,8 @@ class RepertoireIrreducibilityAnalysis(
         default_factory=lambda: config.numerics.precision, compare=False
     )
     unit_labels: UnitLabels | None = field(default=None, compare=False)
-    _state_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | None = field(
-        default=None, init=False, compare=False
-    )
-    _partition_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | None = field(
+    _state_ties: tuple[Self, ...] | None = field(default=None, init=False, compare=False)
+    _partition_ties: tuple[Self, ...] | None = field(
         default=None, init=False, compare=False
     )
 
@@ -414,7 +413,7 @@ class RepertoireIrreducibilityAnalysis(
         return self.specified_state.is_congruent(specified_state)
 
     @property
-    def state_ties(self) -> tuple[RepertoireIrreducibilityAnalysis, ...]:
+    def state_ties(self) -> tuple[Self, ...]:
         """This analysis, and one for each other state that ties with its own.
 
         States tie when the mechanism specifies them equally strongly and with
