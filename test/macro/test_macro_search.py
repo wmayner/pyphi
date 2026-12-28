@@ -1,5 +1,6 @@
 """Tests for pyphi.macro.search: bounded intrinsic-unit search (Eqs 16-20)."""
 
+import math
 import warnings
 from types import SimpleNamespace
 
@@ -21,12 +22,11 @@ from pyphi.macro.criteria import unit_integration
 from pyphi.macro.search import ComplexesResult
 from pyphi.macro.search import SearchBounds
 from pyphi.macro.search import _certified_ceiling
-from pyphi.macro.search import _certified_ceiling_modes
-from pyphi.macro.search import _compute_ceilings
 from pyphi.macro.search import _ii_ceiling
 from pyphi.macro.search import _is_micro
+from pyphi.macro.search import _requires_intrinsic_information
 from pyphi.macro.search import _resolve_prune
-from pyphi.macro.search import _strictly_below
+from pyphi.macro.search import _Search
 from pyphi.macro.search import _system_micro_indices
 from pyphi.macro.search import candidate_mappings
 from pyphi.macro.search import competing_systems
@@ -782,73 +782,6 @@ class TestMacroParallelConfig:
         assert overridden["parallel"] is True
 
 
-class TestEvaluateSystems:
-    """The shared batch-evaluation helper that drives parallelism."""
-
-    def _min_systems(self):
-        sub = min_substrate()
-        state = (0, 0)
-        tables = [(0, 0, 0, 1), (0, 1, 1, 1), (0, 1, 1, 0)]
-        return [
-            MacroSystem.from_micro(sub, (MacroUnit((0, 1), 1, t),), (state,))
-            for t in tables
-        ]
-
-    def test_in_process_matches_direct_sia_and_order(self):
-        from pyphi.macro.search import _evaluate_systems
-
-        systems = self._min_systems()
-        with config.override(**presets.iit4_2023):
-            reference = [s.sia().phi for s in systems]
-            memo = {}
-            _evaluate_systems(systems, memo, None)
-        assert [memo[s] for s in systems] == reference
-
-    def test_dedups_against_memo_and_within_batch(self):
-        from pyphi.macro.search import _evaluate_systems
-
-        systems = self._min_systems()
-        with config.override(**presets.iit4_2023):
-            memo = {systems[0]: 123.0}  # sentinel: must not recompute
-            _evaluate_systems([systems[0], systems[1], systems[1]], memo, None)
-        assert memo[systems[0]] == 123.0  # untouched
-        assert systems[1] in memo
-
-    def test_empty_input_is_noop(self):
-        from pyphi.macro.search import _evaluate_systems
-
-        memo = {}
-        _evaluate_systems([], memo, None)
-        _evaluate_systems([None, None], memo, None)
-        assert memo == {}
-
-    def test_parallel_path_matches_sequential(self):
-        from pyphi.macro.search import _evaluate_systems
-
-        systems = self._min_systems()
-        enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        with config.override(**presets.iit4_2023):
-            reference = [s.sia().phi for s in systems]
-            memo = {}
-            with config.override(parallel=True):
-                _evaluate_systems(systems, memo, enabled)
-        assert [memo[s] for s in systems] == reference
-
-    def test_thread_backend_matches_sequential_and_restores_config(self):
-        """Threads share the settings of the process, which must not change."""
-        from pyphi.macro.search import _evaluate_systems
-
-        systems = self._min_systems()
-        enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        with config.override(**presets.iit4_2023):
-            reference = [s.sia().phi for s in systems]
-            memo = {}
-            with config.override(parallel=True, parallel_backend="thread"):
-                _evaluate_systems(systems, memo, enabled)
-                assert config.infrastructure.parallel is True
-        assert [memo[s] for s in systems] == reference
-
-
 def _results_equal(a, b):
     """Field-identical ComplexesResult, including record order,
     bitwise phi, and gating metadata."""
@@ -930,15 +863,13 @@ class TestParallelEquivalenceRecursion:
 
 class TestParallelGating:
     def test_default_config_runs_in_process(self, monkeypatch):
-        # With the global switch off (the default), the driver must not
-        # dispatch to a process pool: map_reduce is never called
-        # (it is imported lazily from pyphi.parallel inside the helper).
-        import pyphi.parallel
+        # With the global switch off (the default), no workers are used.
+        from pyphi.parallel import scheduler
 
         def _boom(*args, **kwargs):
-            raise AssertionError("map_reduce should not run under global parallel=False")
+            raise AssertionError("no scheduler should be used under parallel=False")
 
-        monkeypatch.setattr(pyphi.parallel, "map_reduce", _boom)
+        monkeypatch.setattr(scheduler, "default_scheduler", _boom)
         with config.override(**presets.iit4_2023):
             result = complexes(
                 min_substrate(), (0, 0), bounds=SearchBounds(mappings="EXHAUSTIVE")
@@ -1197,14 +1128,14 @@ class TestCrossDoorEquivalence:
 class TestPruneResolution:
     def test_auto_is_certified_under_2026(self):
         with config.override(**presets.iit4_2026):
-            assert _certified_ceiling_modes() == (True, True)
+            assert _requires_intrinsic_information()
             assert _resolve_prune(None) == "certified"
 
     def test_auto_is_certified_under_2023_directed_set_partition(self):
         with config.override(**presets.iit4_2023):
             # Under 2023 GID the II ceiling is disabled (unsound), while the
             # single-sender effect-perturbation ceiling certifies pruning.
-            assert _certified_ceiling_modes() == (False, True)
+            assert not _requires_intrinsic_information()
             assert _resolve_prune(None) == "certified"
             assert _resolve_prune("certified") == "certified"
 
@@ -1217,7 +1148,6 @@ class TestPruneResolution:
     )
     def test_auto_off_and_explicit_certified_raises_when_no_bound_applies(self, extra):
         with config.override(**presets.iit4_2023, **extra):
-            assert _certified_ceiling_modes() == (False, False)
             assert _resolve_prune(None) == "off"
             with pytest.raises(ConfigurationError):
                 _resolve_prune("certified")
@@ -1226,7 +1156,7 @@ class TestPruneResolution:
         with config.override(
             **presets.iit4_2026, system_partition_scheme="DIRECTED_BIPARTITION"
         ):
-            assert _certified_ceiling_modes() == (True, False)
+            assert _requires_intrinsic_information()
             assert _resolve_prune(None) == "certified"
 
     def test_off_never_raises(self):
@@ -1270,23 +1200,20 @@ class TestIICeiling:
             assert float(system.sia(system_state=state).phi) == float(system.sia().phi)
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-    def test_compute_ceilings_merges_in_order(self, preset):
+    def test_search_keeps_the_bounds_of_systems_without_phi(self, preset):
         with config.override(**preset):
-            systems = self._cg_systems([(0,), (1,), (0, 1)])
-            ceilings = {}
-            _compute_ceilings(systems, ceilings, None)
-            assert list(ceilings) == systems
-            for system in systems:
-                assert ceilings[system][0] == _certified_ceiling(system)[0]
-                if preset is presets.iit4_2023:
-                    assert ceilings[system][1] is None
-
-
-def test_strictly_below():
-    assert _strictly_below(0.5, 1.0)
-    assert not _strictly_below(1.0, 1.0)
-    assert not _strictly_below(1.0 - 1e-15, 1.0)  # tolerance-equal
-    assert not _strictly_below(2.0, 1.0)
+            search = _Search(
+                Substrate(CG_TPM), (0, 0, 0, 0), SearchBounds(), None, None, None
+            )
+            systems = self._cg_systems([(0,), (1,), (0, 1), (0, 1, 2)])
+            search.evaluate(systems[-1:])
+            search.bound(systems)
+            assert search.ceiling(systems[-1]) == math.inf
+            for system in systems[:-1]:
+                ceiling = _certified_ceiling(system)[0]
+                assert search.ceiling(system) == ceiling
+                # φₛ cannot be anything but 0 if that is the bound.
+                assert search.phi(system) == (None if ceiling else 0.0)
 
 
 def _verdicts_equal(a, b):
@@ -1358,12 +1285,20 @@ class TestEq16Gate:
 
 
 def _complexes_equal(off, on):
+    """The complexes, margins and ties agree, and so does what is known of the rest."""
     assert len(off.complexes) == len(on.complexes)
     for a, b in zip(off.complexes, on.complexes, strict=True):
         assert a.unit_indices == b.unit_indices
         assert numerics.eq(float(a.sia.phi), float(b.sia.phi))
         assert a.macro_units == b.macro_units
+        assert a.exclusion_margin == pytest.approx(b.exclusion_margin)
     assert off.ties == on.ties
+    for a, b in zip(off.records, on.records, strict=True):
+        assert a.system == b.system
+        if b.phi is not None:
+            assert a.phi is None or numerics.eq(a.phi, b.phi)
+        elif a.phi is not None:
+            assert numerics.le(a.phi, b.ii_ceiling)
 
 
 class TestCertifiedComplexes:
@@ -1402,9 +1337,8 @@ class TestCertifiedComplexes:
             _complexes_equal(off, on)
             assert len(on.complexes) >= 2  # the fixture's two disjoint winners
 
-    def test_reducible_gated_candidates_are_not_listed_as_excluded(self):
-        # Under 'certified', candidates whose ii ceiling is 0 are certified
-        # reducible (φₛ = 0) and so are not rivals of the complex.
+    def test_reducible_candidates_are_not_listed_as_excluded(self):
+        # φₛ is 0 if the bound is, and then a candidate is no rival of the complex.
         tpm = np.array(
             [
                 [0.9, 0.0, 0.2],
@@ -1420,7 +1354,11 @@ class TestCertifiedComplexes:
         with config.override(**presets.iit4_2026):
             off, on = self._run(Substrate(tpm), (0, 0, 0))
             _complexes_equal(off, on)
-            assert on.complexes[0].excluded == off.complexes[0].excluded
+            reducible = [r for r in on.records if r.ii_ceiling == 0]
+            assert reducible
+            assert all(r.phi == 0 and not r.gated for r in reducible)
+            listed = {e.unit_indices for e in on.complexes[0].excluded}
+            assert listed.isdisjoint(r.system.unit_indices for r in reducible)
             # A candidate gated without its φₛ ever being computed.
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
@@ -1450,7 +1388,7 @@ class TestCertifiedComplexes:
                     assert record.ii_ceiling is not None
                     fp = set(_system_micro_indices(record.system.macro_units))
                     below_some_winner = any(
-                        set(indices) & fp and _strictly_below(record.ii_ceiling, phi)
+                        set(indices) & fp and numerics.lt(record.ii_ceiling, phi)
                         for indices, phi in accepted.items()
                     )
                     assert below_some_winner
@@ -1487,14 +1425,11 @@ class TestCertifiedComplexes:
                 assert record.phi is not None
                 assert not record.gated
 
-    def test_perturbation_bound_beats_ii_on_weakly_coupled_and_skips_ii(
-        self, monkeypatch
-    ):
+    def test_perturbation_bound_beats_ii_on_weakly_coupled_units(self, monkeypatch):
         """On Marshall Fig. 2B (dancing_couples(0.01)), the perturbation ceiling
-        is >10x tighter than the II ceiling on 3-unit subsets and gates systems
-        in both 2023 and 2026, skipping _ii_ceiling calls in 2026."""
+        is >10x tighter than the II ceiling on 3-unit subsets. It gates systems
+        in both 2023 and 2026, more of them than the II ceiling does by itself."""
         from pyphi.formalism.iit4 import bounds as _bounds
-        from pyphi.macro import search as _search
 
         substrate = dancing_couples(0.01)
         with config.override(**presets.iit4_2023):
@@ -1513,32 +1448,12 @@ class TestCertifiedComplexes:
             assert pert is not None
             assert pert < ii / 10.0
 
-            # Perturbation pre-screening reduces _ii_ceiling calls and evaluations
-            # vs II-only pruning.
-            orig_ii = _search._ii_ceiling
-            ii_calls = 0
-
-            def counted_ii(system):
-                nonlocal ii_calls
-                ii_calls += 1
-                return orig_ii(system)
-
-            monkeypatch.setattr(_search, "_ii_ceiling", counted_ii)
-            with_pert = complexes(substrate, SF_STATE, prune="certified", parallel=False)
-            calls_with_pert = ii_calls
-
-            ii_calls = 0
             monkeypatch.setattr(
-                _search, "_certified_ceiling_modes", lambda: (True, False)
+                _bounds, "_effect_perturbation_gating_ceiling", lambda _system: None
             )
-            ii_only = complexes(substrate, SF_STATE, prune="certified", parallel=False)
-            calls_ii_only = ii_calls
-
-            _complexes_equal(with_pert, ii_only)
-            assert calls_with_pert < calls_ii_only
-            assert sum(not r.gated for r in with_pert.records) <= sum(
-                not r.gated for r in ii_only.records
-            )
+            ii_only = complexes(substrate, SF_STATE, prune="certified")
+        _complexes_equal(off26, ii_only)
+        assert sum(r.gated for r in ii_only.records) < sum(r.gated for r in on26.records)
 
 
 # Minimal n = 2 witness refuting min(ii_c, ii_e) >= phi_s under the 2023
@@ -1571,7 +1486,7 @@ class TestCertifiedGateSoundnessGuard:
 
     def test_gid_uses_perturbation_not_ii_and_matches_off(self):
         with config.override(**presets.iit4_2023):
-            assert _certified_ceiling_modes() == (False, True)
+            assert not _requires_intrinsic_information()
             substrate = Substrate(GID_WITNESS_TPM)
             off = complexes(substrate, (0, 1), bounds=SearchBounds(), prune="off")
             on = complexes(substrate, (0, 1), bounds=SearchBounds(), prune="certified")
@@ -1665,32 +1580,6 @@ def test_macro_units_are_labelled_by_their_joined_micro_labels():
     assert tuple(system.substrate.unit_labels) == ("AB",)
 
 
-def test_certified_prune_reports_the_rivals_and_margins_of_a_full_evaluation():
-    """A candidate the certified cascade gates but whose φₛ was computed while
-    deriving the units is an ordinary rival, so the excluded lists and the
-    selection margins equal those of prune='off'."""
-    cm = np.array([[1, 1, 0, 1], [1, 0, 1, 0], [0, 1, 1, 1], [1, 0, 1, 0]])
-    rng = np.random.default_rng(21)
-    tables = [{} for _ in range(4)]
-    tpm = np.zeros((16, 4))
-    for i in range(16):
-        bits = [(i >> k) & 1 for k in range(4)]
-        for j in range(4):
-            key = tuple(bits[k] for k in range(4) if cm[k, j])
-            if key not in tables[j]:
-                tables[j][key] = rng.uniform(0.05, 0.95)
-            tpm[i, j] = tables[j][key]
-    substrate = Substrate(tpm, cm=cm)
-    state = (1, 0, 1, 1)
-    with config.override(**presets.iit4_2026):
-        certified = complexes(substrate, state, prune="certified", progress=False)
-        full = complexes(substrate, state, prune="off", progress=False)
-    assert len(certified.complexes) == len(full.complexes) == 2
-
-    assert certified.complexes == full.complexes
-    assert not any(e.gated for c in certified.complexes for e in c.excluded)
-
-
 @pytest.mark.parametrize(
     ("seed", "n", "extreme", "state", "bounds"),
     [
@@ -1709,15 +1598,8 @@ def test_certified_prune_reports_exact_exclusion_margins(
     with config.override(**presets.iit4_2026):
         certified = complexes(substrate, state, bounds=bounds, prune="certified")
         full = complexes(substrate, state, bounds=bounds, prune="off")
-    assert [c.unit_indices for c in certified.complexes] == [
-        c.unit_indices for c in full.complexes
-    ]
+    _complexes_equal(full, certified)
     assert any(f.exclusion_margin is not None for f in full.complexes)
-    for c, f in zip(certified.complexes, full.complexes, strict=True):
-        if f.exclusion_margin is None:
-            assert c.exclusion_margin is None
-        else:
-            assert c.exclusion_margin == pytest.approx(f.exclusion_margin)
 
 
 def test_depth_two_discovery_has_complete_competitor_sets():
@@ -1792,8 +1674,6 @@ def test_supplied_parent_must_have_intrinsic_children(preset, prune):
 
 
 def test_supplied_grandchild_is_checked_using_one_pool(monkeypatch):
-    from pyphi.macro import search
-
     substrate = Substrate(
         np.array([[0.05, 0.05], [0.25, 0.06], [0.06, 0.05], [0.95, 0.95]])
     )
@@ -1803,13 +1683,13 @@ def test_supplied_grandchild_is_checked_using_one_pool(monkeypatch):
     root = MacroUnit((parent,), 2, blackbox(1, 2, (0,)))
     bounds = SearchBounds(max_constituents=2, max_update_grain=2, max_depth=3)
     calls = []
-    derive = search._derive_units
+    units = _Search.units
 
-    def counted(*args, **kwargs):
-        calls.append(kwargs["within"])
-        return derive(*args, **kwargs)
+    def counted(self, within, **kwargs):
+        calls.append(within)
+        return units(self, within, **kwargs)
 
-    monkeypatch.setattr(search, "_derive_units", counted)
+    monkeypatch.setattr(_Search, "units", counted)
     with config.override(**presets.iit4_2026, precision=13):
         verdict = is_intrinsic_unit(substrate, root, history, bounds=bounds)
     assert calls == [(0, 1)]
@@ -1974,7 +1854,7 @@ def test_ceiling_uses_highest_specification_in_tied_state_family(monkeypatch):
     effect = SimpleNamespace(intrinsic_specification=0.5, ties=())
     state = SimpleNamespace(cause=cause, effect=effect)
     monkeypatch.setattr(
-        "pyphi.formalism.iit4.system_intrinsic_specification", lambda *_a, **_kw: state
+        "pyphi.macro.search.system_intrinsic_specification", lambda *_a, **_kw: state
     )
 
     with config.override(**presets.iit4_2026):
@@ -1982,9 +1862,9 @@ def test_ceiling_uses_highest_specification_in_tied_state_family(monkeypatch):
 
     incumbent = 0.4 + 1.5 * epsilon
     assert specification is state
-    assert _strictly_below(cause.intrinsic_specification, incumbent)
+    assert numerics.lt(cause.intrinsic_specification, incumbent)
     assert ceiling == higher.intrinsic_specification
-    assert not _strictly_below(ceiling, incumbent)
+    assert not numerics.lt(ceiling, incumbent)
 
 
 def _copy_nor_substrate():

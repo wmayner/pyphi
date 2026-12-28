@@ -72,8 +72,8 @@ class UnitVerdict:
     witness_phi : float or None
         φₛ of ``witness``.
     num_competitors : int
-        The number of competing systems, including those whose φₛ was not computed
-        because an upper bound showed that it is lower.
+        The number of competing systems, including those whose φₛ did not have to be
+        computed.
     failed_constituent : tuple[MacroUnit, UnitVerdict] or None
         If the reason is ``INVALID_CONSTITUENT``, the first constituent that does not
         meet the requirements, and its own verdict.
@@ -107,8 +107,8 @@ def judge_candidate(
     competitors : iterable of tuple[MacroSystem, float]
         The competing systems, each with its φₛ.
     num_gated : int, optional
-        The number of other competing systems, whose φₛ is known to be lower without
-        having been computed. They are only counted. The default is 0.
+        The number of other competing systems, whose φₛ was not computed because it
+        cannot change the verdict. They are only counted. The default is 0.
 
     Returns
     -------
