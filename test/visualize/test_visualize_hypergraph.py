@@ -519,6 +519,12 @@ def test_what_a_fold_is_shown_in():
     assert title.startswith("Φ-fold: 1 of 6 distinctions, 3 of 45 relations")
     with pytest.raises(ValueError, match="from another structure"):
         highlight_phi_fold(ces.induce(chosen), ces.fold(chosen))
+    # In another state, B and ABC also specify distinctions, but not the same ones.
+    with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
+        other = pyphi.System(examples.iit4_2023_fig1a_substrate(), (0, 0, 1)).ces()
+    assert all(d.mechanism in ces.distinctions for d in other.distinctions)
+    with pytest.raises(ValueError, match="from another structure"):
+        highlight_phi_fold(ces, other.fold(["B"]))
     for wrong in (ces, 3):
         with pytest.raises(TypeError, match=r"such as ces\.fold"):
             highlight_phi_fold(wrong)
