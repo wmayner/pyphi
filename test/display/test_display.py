@@ -14,6 +14,7 @@ from pyphi.display.description import Section
 from pyphi.display.description import Table
 from pyphi.display.numbers import format_column
 from pyphi.display.numbers import format_count
+from pyphi.display.numbers import format_duration
 from pyphi.display.numbers import format_value
 from pyphi.display.render.ascii import render as render_text
 from pyphi.display.render.html import _DARK
@@ -71,6 +72,23 @@ def test_zero_has_no_sign():
 )
 def test_counts_have_all_digits_up_to_a_limit(count, text):
     assert format_count(count) == text
+
+
+@pytest.mark.parametrize(
+    "seconds, text",
+    [
+        (0.003, "less than 2 seconds"),
+        (119, "119 seconds"),
+        (120, "2 minutes"),
+        (7_199, "120 minutes"),
+        (3 * 86_400, "3 days"),
+        (1e12, "31,688 years"),
+        (1e40, "3.2e+32 years"),
+        (float("inf"), "more than 1e+300 years"),
+    ],
+)
+def test_a_duration_in_words(seconds, text):
+    assert format_duration(seconds) == text
 
 
 def test_format_value_passes_through_non_numbers():

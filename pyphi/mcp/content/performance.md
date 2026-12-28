@@ -22,17 +22,18 @@ additional unit makes an analysis two to four times longer, and under IIT 3.0 ab
 Use `estimate_cost`, or `pyphi.estimate_analysis` in Python, with the same arguments as the
 analysis. It takes a few seconds and computes no φ. Then tell the user what to expect.
 
-- `estimated_seconds` is the time on one core. For φₛ it is usually right within a factor of
-  three. For a structure it is usually too high, often by a factor of ten or more, because
-  PyPhi can skip many purviews that the estimate counts. Use it to tell seconds from days.
+- `estimated_seconds` is the time on one core. For a structure it is usually right within a
+  factor of three. For φₛ it is the time of the slowest networks, and many others take only a
+  small part of it. Under IIT 3.0 it is usually two to six times too high. Use it to tell
+  seconds from days.
 - If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
   can be far too low. In Python, raise `limit`.
 - Ties are not included. If a symmetric system specifies several states equally well, even
   φₛ can take longer than estimated.
 
-`analyze` refuses work that could take hours: a complete analysis from about 7 binary units,
-and φₛ alone from 17. Pass `confirm_large=true` only if the user agrees after seeing the
-estimate. IIT 3.0 for 5 or 6 units isn't refused, although it takes minutes or hours.
+`analyze` refuses an analysis that is estimated to take more than two minutes. If all units are
+connected, this begins at 9 units for a complete analysis, at 17 for φₛ alone, and at 5 under
+IIT 3.0. Pass `confirm_large=true` only if the user agrees after seeing the estimate.
 
 ## Make it faster
 

@@ -56,9 +56,10 @@ estimate.estimated_seconds, estimate.walk_capped
 The time is for one state. For several states or systems, multiply it by their number.
 
 Use it to tell seconds from days, not to predict when a run will finish. In our
-measurements, the estimate for $\varphi_s$ was right within a factor of about three. The one
-for a Φ-structure was almost always too high, often by a factor of ten or more, because
-PyPhi can skip many purviews that the estimate includes. This example takes about 5 seconds.
+measurements, nine out of ten estimates for a Φ-structure were right within a factor of
+three. This example takes about 4 seconds. The estimate for $\varphi_s$ was right for the
+networks that take longest. For many others it was far too high, because the search ends as
+soon as it finds a partition with $\varphi = 0$.
 
 Now compare the Φ-structure with $\varphi_s$ alone:
 

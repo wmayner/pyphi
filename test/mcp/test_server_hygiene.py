@@ -25,7 +25,6 @@ from pyphi import examples
 from pyphi.analysis import AnalysisRequest
 from pyphi.mcp import _inspect
 from pyphi.mcp import server as srv
-from test.example_substrates import majority_ring_substrate
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
@@ -905,109 +904,8 @@ def test_a_collected_campaign_records_the_call_that_collects_it(basic_handle, tm
     )
 
 
-def test_the_guard_points_to_the_campaign_tools():
-    n = 17
-    substrate = majority_ring_substrate(n)
-    with pyphi.config.override(**pyphi.iit4_2026):
-        estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
-    with pytest.raises(ValueError) as excinfo:
-        srv._refuse_if_large(estimate, "sia", n)
-    message = str(excinfo.value)
-    assert "outlive the tool call" in message
-    assert "confirm_large=true" in message
-    assert "prepare_ces_campaign or prepare_campaign" in message
-
-
 def test_the_new_tools_are_registered_and_reject_unknown_arguments():
     tools = {tool.name: tool for tool in srv.mcp._tool_manager.list_tools()}
     assert {"list_results", "forget"} <= set(tools)
     assert tools["forget"].parameters["additionalProperties"] is False
     assert set(tools["forget"].parameters["properties"]) == {"refs", "all_results"}
-
-
-@pytest.mark.parametrize("formalism,n", [("iit4_2026", 5), ("iit3", 10)])
-@pytest.mark.parametrize("scoped", [False, True])
-def test_guard_charges_unrestricted_work_before_starting_it(
-    monkeypatch, formalism, n, scoped
-):
-    from pyphi.formalism import _distinctions
-    from pyphi.formalism import iit3
-
-    bit = np.bitwise_count(np.arange(2**n)) % 2
-    sub = pyphi.Substrate(np.broadcast_to((0.1 + 0.8 * bit)[:, None], (2**n, n)))
-    handle = _register(sub)
-
-    def stop(*args, **kwargs):
-        pytest.fail("admitted an oversized unrestricted sweep")
-
-    monkeypatch.setattr(_distinctions, "compute_distinctions", stop)
-    monkeypatch.setattr(iit3, "_compute_distinctions", stop)
-    # More than the mechanisms of one unit need, and less than all of them.
-    monkeypatch.setattr(srv, "_CES_UNIT_LIMIT", 50_000)
-    with pyphi.config.override(**getattr(pyphi, formalism), parallel=False):
-        request = (
-            {"compute": "ces", "scope": {"mechanisms": {"max_order": 1}}}
-            if scoped
-            else {"compute": "sia"}
-        )
-        expected = (
-            "per-cut concept" if formalism == "iit3" else "unrestricted Composition"
-        )
-        with pytest.raises(ValueError, match=expected):
-            srv.analyze(handle, [0] * n, parallel=False, **request)
-
-
-def test_state_pair_limit_precedes_mip_and_does_not_cache_partial_results(monkeypatch):
-    from pyphi.exceptions import WorkLimitExceeded
-    from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
-
-    sub = _noisy_xor_substrate()
-    handle = _register(sub)
-    with pyphi.config.override(**pyphi.iit4_2026):
-        est = pyphi.estimate_analysis(sub, compute="sia")
-        monkeypatch.setattr(srv, "_SIA_UNIT_LIMIT", est.system_partition_units)
-        with pytest.raises(WorkLimitExceeded, match="specified-state pairs") as failure:
-            srv.analyze(handle, [0] * 3, compute="sia", parallel=False)
-        assert (failure.value.required, failure.value.limit) == (2, 1)
-        result = srv.analyze(
-            handle, [0] * 3, compute="sia", parallel=False, confirm_large=True
-        )
-        assert not result["reused"]
-
-
-def test_scoped_and_unrestricted_sweeps_share_the_allowance(monkeypatch):
-    from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
-
-    sub = _noisy_xor_substrate()
-    handle = _register(sub)
-    with pyphi.config.override(**pyphi.iit4_2026):
-        estimate = pyphi.estimate_analysis(sub, compute="ces")
-        monkeypatch.setattr(srv, "_CES_UNIT_LIMIT", estimate.distinction_units)
-        with pytest.raises(ValueError, match="unrestricted Composition"):
-            srv.analyze(
-                handle,
-                [0] * 3,
-                compute="ces",
-                parallel=False,
-                scope={"mechanisms": {"max_order": 1}},
-            )
-        # An unrestricted CES consumes the captured sweep, so it fits.
-        assert not srv.analyze(handle, [0] * 3, compute="ces", parallel=False)["reused"]
-
-
-def test_concrete_relation_limit_before_expansion(monkeypatch):
-    from pyphi import relations
-    from pyphi.exceptions import WorkLimitExceeded
-    from pyphi.mcp import _guard
-
-    def no_expansion(*args, **kwargs):
-        pytest.fail("expanded an over-budget concrete relation set")
-
-    monkeypatch.setattr(_guard, "RELATION_LIMIT", 0)
-    monkeypatch.setattr(relations, "all_relations", no_expansion)
-    handle = _register(pyphi.examples.iit4_2023_fig1a_substrate())
-    with (
-        pyphi.config.override(**pyphi.iit4_2026, relation_computation="CONCRETE"),
-        pytest.raises(WorkLimitExceeded, match="concrete relations"),
-    ):
-        srv.analyze(handle, [0, 1, 1], compute="ces", parallel=False)
