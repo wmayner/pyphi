@@ -119,10 +119,13 @@ class UnitLabels(Sequence[str]):
         if labels is None:
             labels = default_labels(unit_indices)
 
-        self.labels: tuple[str, ...] = tuple(labels)
+        labels = tuple(labels)
         self.unit_indices: tuple[int, ...] = tuple(unit_indices)
 
-        validate.unit_labels(self.labels, self.unit_indices)
+        validate.unit_labels(labels, self.unit_indices)
+        # The strings of a NumPy array are strings of another type, which prints
+        # differently and cannot be saved.
+        self.labels: tuple[str, ...] = tuple(map(str, labels))
 
         # Dicts mapping indices to labels and vice versa
         self._l2i = dict(zip(self.labels, self.unit_indices, strict=False))
