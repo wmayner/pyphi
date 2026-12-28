@@ -240,25 +240,30 @@ def test_ties_that_rounding_would_break(case):
         _assert_agrees(partitions, expected, phi, phi.exact_phi(expected) / size, 0.0)
 
 
-def _equal_rates(n_units):
-    """Terms with which each target loses exactly as much as the most it can lose."""
+def _equal_rates(n_units, change=0.0):
+    """Terms with which each target loses as much as the most it can lose.
+
+    The factors can differ from that by a relative ``change``.
+    """
     weight = _weight(n_units)
     factors = np.repeat(2.0 ** -weight[None], n_units, axis=0)
+    factors *= 1 + change * np.random.default_rng(0).uniform(-1, 1, factors.shape)
     return PartitionPhi([_terms(factors)], weight)
 
 
+@pytest.mark.parametrize("change", [0.0, 3e-15])
 @pytest.mark.parametrize("case", [CASES[-3], CASES[13]], ids=_name)
-def test_too_many_ties(case):
+def test_too_many_ties(case, change):
     """If all partitions tie, the one that severs the most connections can be enough."""
     partitions, expected = case
-    phi = _equal_rates(partitions.n_targets)
+    phi = _equal_rates(partitions.n_targets, change)
     limit = len(expected)
     rows, complete = search.minimum_partitions(partitions, phi, limit=limit)
     assert complete
     assert len(rows) == limit
     with pytest.raises(search.TooManyPartitions):
         search.minimum_partitions(partitions, phi, limit=limit - 1)
-    rows, complete = search.minimum_partitions(partitions, phi, limit=1, largest=True)
+    rows, complete = search.minimum_partitions(partitions, phi, largest=True)
     assert not complete
     assert len(rows) == 2
     assert (rows[0] != rows[1]).any()
@@ -305,11 +310,12 @@ def test_largest_of_too_many_ties(case):
         directions = []
         values = np.full(len(expected), np.inf)
         for _ in range(1 + (case in SYSTEMS)):
-            # Every severed connection adds 1 to φ, but a few add 2. In every second
-            # table, one adds slightly more than the others, so that some nearly tie.
+            # Every severed connection adds 1 to φ, but a few add 2. In two of three
+            # tables, one adds slightly more than the others, so that some partitions
+            # nearly tie, or tie without being equal.
             cost = np.ones((partitions.n_targets, n_sources))
             cost.flat[rng.choice(cost.size, rng.integers(1, 4), replace=False)] = 2
-            cost.flat[rng.integers(cost.size)] += 2.0**-42 * (seed % 2)
+            cost.flat[rng.integers(cost.size)] += (0, 2.0**-32, 2.0**-48)[seed % 3]
             table = cost @ severed.T
             directions.append(_terms(2.0**-table))
             phi = table[np.arange(len(table)), expected].sum(axis=1)
