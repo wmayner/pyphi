@@ -19,16 +19,15 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
 import platform
 import re
 import shlex
 import sys
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from pyphi._files import write_text
 from pyphi.mcp import agents
 
 #: The clients that have commands for registering a server, and the name of the program.
@@ -267,33 +266,13 @@ def unregister(client: str, scope: str, directory: Path) -> list[str]:
 
 
 def _write_text(path: Path, text: str) -> None:
-    """Replace the contents of a file in one step.
+    """Replace the contents of a file in one step, and create its folder if needed.
 
-    If the process is interrupted, the file still has its earlier contents. If ``path``
-    is a symbolic link, the file that it points to is replaced. The permissions of an
-    existing file are kept.
+    If ``path`` is a symbolic link, the file that it points to is replaced.
     """
-    target = Path(os.path.realpath(path))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(
-        dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
-    )
-    temporary = Path(name)
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
-            stream.write(text)
-        if target.exists():
-            temporary.chmod(target.stat().st_mode & 0o7777)
-        else:
-            mask = os.umask(0)
-            os.umask(mask)
-            temporary.chmod(0o666 & ~mask)
-        # Path.replace is os.replace: atomic where both are on one file system.
-        temporary.replace(target)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            temporary.unlink()
-        raise
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_text(path, text)
 
 
 def desktop_config() -> Path:
