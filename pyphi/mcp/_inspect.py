@@ -178,8 +178,9 @@ def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
         ``collect_campaign``.
     path : str
         The part to read, as names of attributes joined by dots, with positions in
-        brackets: ``"sia"``, ``"ces.relations"`` or ``"ces.distinctions[0].cause"``. It
-        cannot name a method or a private attribute. Leave it empty for the whole result.
+        brackets: ``"sia"``, ``"ces.relations"`` or ``"ces.distinctions[0].cause"``. A
+        column of a table is named in the same way: ``"df.phi"``. It cannot name a method
+        or a private attribute. Leave it empty for the whole result.
 
     Returns
     -------
@@ -199,10 +200,13 @@ def inspect(result_ref: str, path: str = "") -> dict[str, Any]:
     value = json_value(obj)
     length = len(json.dumps(value, ensure_ascii=False))
     if length > _LONGEST_VALUE:
+        if hasattr(obj, "columns"):
+            parts = f"columns, as in '{path}.{obj.columns[0]}'"
+        else:
+            parts = f"items one by one, as in '{path}[0]'"
         raise ValueError(
             f"{path!r} is too long to return: {length:,} characters, and the limit is "
-            f"{_LONGEST_VALUE:,}. Read its items one by one, as in '{path}[0]', or "
-            "compute the result in a script."
+            f"{_LONGEST_VALUE:,}. Read its {parts}, or compute the result in a script."
         )
     return {**reply, "value": value}
 
