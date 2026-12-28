@@ -100,11 +100,8 @@ def test_raw_and_registered_calls_record_effective_settings(system):
         assert result.config.formalism.iit.version == "IIT_4_0_2023"
         assert result.config.formalism.iit.specification_measure == II
     for call in (formalism.build_ces, iit4.ces):
-        ces = call(
-            system, **measures, sia_kwargs={"partition_scheme": "DIRECTED_BIPARTITION"}
-        )
+        ces = call(system, **measures)
         assert ces.config == ces.sia.config
-        assert ces.config.formalism.iit.system_partition_scheme == "DIRECTED_BIPARTITION"
         assert ces.config.formalism.iit.version == "IIT_4_0_2023"
         with config.override(ces.config):
             assert system.ces() == ces
@@ -406,29 +403,6 @@ def test_compatible_mechanisms_can_be_reused_between_iit4_versions(system):
     assert system.ces(distinctions=loaded.distinctions) == expected
 
 
-@pytest.mark.parametrize("method", ["ANALYTICAL", "CONCRETE"])
-def test_precomputed_relations_must_use_the_resolved_distinctions(system, method):
-    build = FORMALISM_REGISTRY["IIT_4_0_2026"].build_ces
-    with config.override(relation_computation=method):
-        original = system.ces()
-        restored = serialize.loads(serialize.dumps(original))
-        reused = build(system, sia=original.sia, relations=restored.relations)
-        assert reused.relations is restored.relations
-        assert reused == original
-        other = System(system.substrate, system.state).ces()
-        with pytest.raises(ValueError, match=r"relations.*distinctions"):
-            build(system, sia=original.sia, relations=other.relations)
-        if method == "CONCRETE":
-            subset = restored.relations.filter(lambda relation: len(relation) == 1)
-            limited = build(system, sia=original.sia, relations=subset)
-            assert limited.relations is subset
-            assert serialize.loads(serialize.dumps(limited)) == limited
-        else:
-            fold = restored.fold([restored.distinctions[0]])
-            with pytest.raises(ValueError, match=r"relations.*distinctions"):
-                build(system, sia=original.sia, relations=fold.relations)
-
-
 def test_iit4_versions_can_select_different_tied_states():
     substrate = Substrate(
         [
@@ -592,14 +566,10 @@ def test_complex_ties_use_the_original_systems_and_their_sias(
             assert sia.config.formalism.iit.background_conditioning == pin
 
 
-def test_direct_ces_rejects_incomplete_direction_search(system):
-    with pytest.raises(ValueError, match=r"both.*cause.*effect"):
-        iit4.ces(
-            system,
-            system_measure=resolve_system_measure(II),
-            specification_measure=resolve_mechanism_measure(GID),
-            sia_kwargs={"directions": [Direction.CAUSE]},
-        )
+def test_a_structure_needs_an_analysis_of_both_directions(system):
+    sia = system.sia(directions=[Direction.CAUSE])
+    with pytest.raises(ValueError, match="both cause and effect"):
+        system.ces(sia=sia)
 
 
 @pytest.mark.parametrize(

@@ -20,15 +20,9 @@ from pyphi.conf.formalism import IITConfig
 from pyphi.direction import Direction
 from pyphi.models.distinctions import Distinctions
 from pyphi.models.state_specification import SystemStateSpecification
-from pyphi.relations import AnalyticalFoldRelations
-from pyphi.relations import AnalyticalRelations
-from pyphi.relations import ConcreteRelations
-from pyphi.relations import NullRelations
-from pyphi.relations import Relations
 
 if TYPE_CHECKING:
     from pyphi.conf.snapshot import ConfigSnapshot
-    from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi.system import System
 
 
@@ -211,8 +205,7 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
             f"system's units {system.unit_indices}"
         )
     state = sia.current_state
-    # Older IIT 3.0 analyses stored the whole substrate's state.
-    if state is not None and tuple(state) not in (system.proper_state, system.state):
+    if state is not None and tuple(state) != system.proper_state:
         raise ValueError(
             f"sia was computed in state {tuple(state)}, not this "
             f"system's state {system.proper_state}"
@@ -306,39 +299,3 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                 )
 
     _check_identity(system, "distinctions", distinctions)
-
-
-def check_relations(distinctions: ResolvedDistinctions, relations: Relations) -> None:
-    """Raise an error if relations do not belong to a set of distinctions.
-
-    Parameters
-    ----------
-    distinctions : ResolvedDistinctions
-        The distinctions.
-    relations : Relations
-        The relations.
-
-    Raises
-    ------
-    TypeError
-        If ``relations`` is not a :class:`~pyphi.relations.Relations` object.
-    ValueError
-        If they relate other distinctions, or are of the class
-        ``AnalyticalFoldRelations`` or ``NullRelations``.
-    """
-
-    if not isinstance(relations, Relations):
-        raise TypeError(
-            f"relations must be a Relations collection, got {type(relations).__name__}"
-        )
-    if isinstance(relations, (AnalyticalFoldRelations, NullRelations)):
-        raise ValueError("relations must describe the IIT 4.0 structure's distinctions")
-    if isinstance(relations, AnalyticalRelations):
-        # Saved structures reconstruct the summary from this same collection.
-        if relations.distinctions != distinctions:
-            raise ValueError("analytical relations use different resolved distinctions")
-    elif isinstance(relations, ConcreteRelations):
-        # An explicit degree cap can select a subset of the relations.
-        members = set(distinctions)
-        if any(not members.issuperset(relation) for relation in relations):
-            raise ValueError("concrete relations refer to absent resolved distinctions")

@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 from typing import ClassVar
-from typing import Literal
 
 import numpy as np
 
@@ -45,7 +44,7 @@ from pyphi.warnings import MechanismFallbackWarning
 
 from . import _large_systems
 from . import _mechanism_mip
-from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
+from . import ces as _ces
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
 from ._phi_terms import exact_phi
 
@@ -309,7 +308,6 @@ class _IIT4Formalism:
 
     name: ClassVar[str]
     applies_intrinsic_information_requirement: ClassVar[bool]
-    exact: ClassVar[Literal[True]] = True
     uses_system_phi_measure: ClassVar[bool] = True
     # Every measure name the formalism accepts in some role; the two sets
     # below say in which. ``INTRINSIC_INFORMATION`` is a system measure only:
@@ -322,7 +320,6 @@ class _IIT4Formalism:
     compatible_system_measures: ClassVar[frozenset[str]] = _SYSTEM_MEASURES
     # IIT 4.0's Φ is the sum of φ over distinctions and relations.
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset({"SUM_SMALL_PHI"})
-    partition_scheme: ClassVar[str | None] = "JOINT_PARTITION_ALL"
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None] = None
     compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None] = None
     compatible_sia_tie_strategies: ClassVar[frozenset[str] | None] = None

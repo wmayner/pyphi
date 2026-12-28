@@ -114,7 +114,7 @@ def test_2026_explicit_system_measure_immune_to_config_mechanism_measure(
     assert float(overridden.phi) == pytest.approx(float(baseline.phi))
 
 
-@pytest.mark.parametrize("name", ["sia", "phi", "ces", "conceptual_info", "concept"])
+@pytest.mark.parametrize("name", ["sia", "ces", "conceptual_info", "concept"])
 def test_iit3_functions_require_iit3(name):
     """Another selected version would compute the mechanisms by its own rules."""
     system = examples.basic_system()

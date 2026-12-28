@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 from typing import ClassVar
-from typing import Literal
 
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
@@ -37,7 +36,6 @@ class IIT3Formalism:
     """
 
     name: ClassVar[str] = "IIT_3_0"
-    exact: ClassVar[Literal[True]] = True
     uses_system_phi_measure: ClassVar[bool] = False
     compatible_measures: ClassVar[frozenset[str]] = frozenset(
         {
@@ -64,7 +62,6 @@ class IIT3Formalism:
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset(
         {"EMD", "SUM_SMALL_PHI"}
     )
-    partition_scheme: ClassVar[str | None] = "JOINT_BIPARTITION"
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None] = frozenset(
         {"DIRECTED_BIPARTITION", "DIRECTED_BIPARTITION_CUT_ONE"}
     )
