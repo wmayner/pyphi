@@ -37,7 +37,7 @@ for the 2.0 release candidates. Their markdown sources are under
 | `pyphi.actual.events(..., nodes)`; `indices=` on `true_events` / `extrinsic_events` | `subset=nodes`, keyword-only, on all three |
 | `pyphi.actual.directed_account(transition, direction)` | `pyphi.actual.account(transition, direction)` |
 | `transition.find_mice(...)` | `transition.find_causal_link(...)` |
-| `pyphi.convert.b2l`, `sbn2sbs`, and the other short names | the long names (`be2le`, `state_by_unit2state_by_state`, ...) |
+| `pyphi.convert.b2l`, `sbn2sbs`, and the other short names | the long names (`le_index2state`, `state_by_unit2state_by_state`, ...) |
 | `subsystem.cause_tpm` / `effect_tpm` (and `proper_*`) (4.0 branch) | `system.cause_marginal` / `effect_marginal` (and `proper_*_marginal`) |
 | `pyphi.jsonify` | `pyphi.serialize` / `pyphi.save` / `pyphi.load` |
 | `pyphi.utils.eq` / `is_positive` / `is_nonpositive` | `pyphi.numerics.eq` / `is_positive` / `is_nonpositive` |

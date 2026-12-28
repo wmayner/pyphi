@@ -41,8 +41,8 @@ from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
 from pyphi.core import repertoire_algebra as ra
 from pyphi.core._unit_tables import UnitTables
 from pyphi.core.tpm import _display
+from pyphi.core.tpm._unit_ops import marginalize_out
 from pyphi.core.tpm.factored import FactoredTPM
-from pyphi.core.tpm.factored import mean_axes_pairwise
 from pyphi.core.tpm.marginalization import CauseMarginals
 from pyphi.core.tpm.marginalization import cause_conditioned as _condition_cause
 from pyphi.core.tpm.marginalization import cause_marginal as _marginalize_cause
@@ -699,7 +699,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         for i in self.unit_indices:
             table, inputs = marginals.compact_factor(i), marginals.parents(i)
             free = tuple(axis for axis, p in enumerate(inputs) if p not in position)
-            tables.append(mean_axes_pairwise(table, free) if free else table)
+            tables.append(marginalize_out(table, free).squeeze(free))
             parents.append(tuple(position[p] for p in inputs if p in position))
         return FactoredTPM.from_factors(
             tables,

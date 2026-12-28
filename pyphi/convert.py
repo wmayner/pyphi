@@ -41,105 +41,6 @@ from .numerics import relatively_close
 from .utils import assume_integer
 
 
-def reverse_bits(i, n):
-    """Reverse the order of the lowest ``n`` bits of an integer.
-
-    Parameters
-    ----------
-    i : int
-        The integer. Bits above the lowest ``n`` are dropped.
-    n : int
-        The number of bits.
-
-    Returns
-    -------
-    int
-        The integer whose binary digits are those of ``i`` in reverse.
-
-    Raises
-    ------
-    ValueError
-        If ``n`` is negative.
-
-    Examples
-    --------
-    >>> reverse_bits(12, 7)
-    24
-    >>> reverse_bits(1, 2)
-    2
-    """
-    if n < 0:
-        raise ValueError(f"bit width n must be non-negative; got {n}")
-    result = 0
-    for _ in range(n):
-        result = (result << 1) | (i & 1)
-        i >>= 1
-    return result
-
-
-def be2le(i, n):
-    """Convert a state's number between big-endian and little-endian order.
-
-    The conversion is its own inverse, so ``be2le`` and ``le2be`` are the same
-    function.
-
-    Parameters
-    ----------
-    i : int
-        The number of a state in one order, in ``range(2**n)``.
-    n : int
-        The number of units.
-
-    Returns
-    -------
-    int
-        The number of the same state in the other order.
-    """
-    return reverse_bits(i, n)
-
-
-le2be = be2le
-
-
-def state2be_index(state):
-    """Return the number of a state of binary units in big-endian order.
-
-    In this order the last unit's state changes fastest from one state to the
-    next. PyPhi's TPMs use the other order: see :func:`state2le_index`.
-
-    Parameters
-    ----------
-    state : sequence of int
-        The state of each unit, 0 or 1.
-
-    Returns
-    -------
-    int
-        The state's number, counting from 0.
-
-    Raises
-    ------
-    ValueError
-        If an entry of ``state`` is not 0 or 1.
-
-    Examples
-    --------
-    >>> state2be_index((1, 0, 0, 0, 0))
-    16
-    >>> state2be_index((1, 1, 1, 0, 0, 0, 0, 0))
-    224
-    """
-    index = 0
-    for unit_state in state:
-        bit = int(unit_state)
-        if bit not in (0, 1):
-            raise ValueError(
-                f"state entries must be binary (0 or 1); got {unit_state!r}"
-            )
-        index = (index << 1) | bit
-    return index
-
-
 def state2le_index(state):
     """Return the number of a state of binary units in little-endian order.
 
@@ -215,34 +116,6 @@ def le_index2state(i, n_units):
             f"{2**n_units - 1}; got {i}"
         )
     return tuple(int(i >> n) & 1 for n in range(n_units))
-
-
-def be_index2state(i, n_units):
-    """Return the state of binary units that has a given number in big-endian order.
-
-    This is the inverse of :func:`state2be_index`. PyPhi's TPMs use the other
-    order: see :func:`le_index2state`.
-
-    Parameters
-    ----------
-    i : int
-        The state's number, counting from 0.
-    n_units : int
-        The number of units.
-
-    Returns
-    -------
-    tuple of int
-        The state of each unit, 0 or 1.
-
-    Examples
-    --------
-    >>> be_index2state(1, 5)
-    (0, 0, 0, 0, 1)
-    >>> be_index2state(7, 8)
-    (0, 0, 0, 0, 0, 1, 1, 1)
-    """
-    return le_index2state(i, n_units)[::-1]
 
 
 def be2le_state_by_state(tpm):
@@ -751,12 +624,12 @@ def state_by_unit2state_by_state(sbn):
 
 # The short names PyPhi 1.x defined for these functions.
 _SHORT_NAMES = {
-    "b2l": "be2le",
-    "l2b": "le2be",
+    "b2l": "state2le_index(numpy.unravel_index(i, (2,) * n))",
+    "l2b": "numpy.ravel_multi_index(le_index2state(i, n), (2,) * n)",
     "l2s": "le_index2state",
-    "b2s": "be_index2state",
+    "b2s": "numpy.unravel_index(i, (2,) * n)",
     "s2l": "state2le_index",
-    "s2b": "state2be_index",
+    "s2b": "numpy.ravel_multi_index(state, (2,) * len(state))",
     "b2l_sbs": "be2le_state_by_state",
     "l2b_sbs": "le2be_state_by_state",
     "to_md": "to_multidimensional",

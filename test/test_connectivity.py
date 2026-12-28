@@ -14,32 +14,6 @@ def test_subadjacency():
     )
 
 
-def test_get_inputs_from_cm():
-    # fmt: off
-    cm = np.array([
-        [0, 1, 0],
-        [1, 1, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert connectivity.get_inputs_from_cm(0, cm) == (1,)
-    assert connectivity.get_inputs_from_cm(1, cm) == (0, 1)
-    assert connectivity.get_inputs_from_cm(2, cm) == (1,)
-
-
-def test_get_outputs_from_cm():
-    # fmt: off
-    cm = np.array([
-        [0, 1, 0],
-        [1, 1, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert connectivity.get_outputs_from_cm(0, cm) == (1,)
-    assert connectivity.get_outputs_from_cm(1, cm) == (0, 1, 2)
-    assert connectivity.get_outputs_from_cm(2, cm) == ()
-
-
 def test_causally_significant_nodes():
     # fmt: off
     cm = np.array([

@@ -20,12 +20,6 @@ def test_le_index2state():
     assert convert.le_index2state(8, 4) == (0, 0, 0, 1)
 
 
-def test_be_index2state():
-    assert convert.be_index2state(7, 8) == (0, 0, 0, 0, 0, 1, 1, 1)
-    assert convert.be_index2state(1, 3) == (0, 0, 1)
-    assert convert.be_index2state(8, 4) == (1, 0, 0, 0)
-
-
 # fmt: off
 state_by_unit = np.array([
     [0, 0, 0],
@@ -417,42 +411,27 @@ def test_state_by_state2state_by_node_rejects_non_power_of_two():
         convert.state_by_state2state_by_unit(tpm)
 
 
-def test_reverse_bits_edge_cases_and_involution():
-    import pytest
-
-    assert convert.reverse_bits(0, 0) == 0
-    for n in range(1, 7):
-        for i in range(1 << n):
-            rev = convert.reverse_bits(i, n)
-            assert convert.reverse_bits(rev, n) == i
-            assert rev == int(bin(i)[2:].zfill(n)[::-1], 2)
-    with pytest.raises(ValueError, match="non-negative"):
-        convert.reverse_bits(0, -1)
-
-
 def test_state_index_roundtrip_and_validation():
     import pytest
 
-    assert convert.state2be_index(()) == 0
     assert convert.state2le_index(()) == 0
     # Accepts arbitrary iterables, not only sliceable sequences.
     assert convert.state2le_index(x for x in (1, 0, 1)) == 5
-    assert convert.state2be_index(x for x in (1, 0, 1)) == 5
 
     for n in range(1, 6):
         for i in range(1 << n):
             assert convert.state2le_index(convert.le_index2state(i, n)) == i
-            assert convert.state2be_index(convert.be_index2state(i, n)) == i
 
     for bad in ((2,), (0, -1)):
-        with pytest.raises(ValueError, match="binary"):
-            convert.state2be_index(bad)
         with pytest.raises(ValueError, match="binary"):
             convert.state2le_index(bad)
 
 
 def test_be2le_state_by_state_involution_dtype_and_validation():
     import pytest
+
+    def reverse_bits(i, n):
+        return int(f"{i:0{n}b}"[::-1], 2)
 
     rng = np.random.default_rng(123)
     for n in (0, 1, 2, 3, 4):
@@ -464,7 +443,7 @@ def test_be2le_state_by_state_involution_dtype_and_validation():
         # Check against naive elementwise bit-reversal.
         for i in range(size):
             for j in range(size):
-                assert converted[i, j] == mat[convert.be2le(i, n), convert.be2le(j, n)]
+                assert converted[i, j] == mat[reverse_bits(i, n), reverse_bits(j, n)]
         # Involution: applying twice recovers the original matrix.
         assert np.array_equal(convert.be2le_state_by_state(converted), mat)
 

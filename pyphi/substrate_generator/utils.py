@@ -122,25 +122,6 @@ def sigmoid(energy, temperature=1.0, field=0.0):
     return expit((energy - field) / temperature)
 
 
-def inverse_sigmoid(p, sum_w, field):
-    """Return the inverse temperature at which the logistic function equals ``p``.
-
-    This is ``1 / T`` for the ``T`` that solves ``σ((sum_w − field) / T) = p``. Use it to
-    choose the temperature at which a unit is ON with probability ``p`` when its
-    weighted input is ``sum_w``.
-
-    Parameters
-    ----------
-    p : float
-        The probability, between 0 and 1.
-    sum_w : float
-        The weighted input.
-    field : float
-        The external field.
-    """
-    return np.log(p / (1 - p)) / (sum_w - field)
-
-
 def map_to_floor_and_ceil(y, floor, ceiling):
     """Rescale a number from the range 0 to 1 to the range ``floor`` to ``ceiling``.
 

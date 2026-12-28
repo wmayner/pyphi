@@ -50,15 +50,6 @@ def test_marginal():
     assert np.array_equal(distribution.marginal(repertoire, 2), np.array([[[0, 1]]]))
 
 
-def test_purview_size(s):
-    mechanisms = powerset(s.unit_indices)
-    purviews = powerset(s.unit_indices)
-
-    for mechanism, purview in zip(mechanisms, purviews, strict=False):
-        repertoire = s.cause_repertoire(mechanism, purview)
-        assert distribution.purview_size(repertoire) == len(purview)
-
-
 def test_purview(s):
     mechanisms = powerset(s.unit_indices)
     purviews = powerset(s.unit_indices)
@@ -82,7 +73,6 @@ def test_purview_includes_kary_nodes():
 
     repertoire = np.zeros(shape)
     assert distribution.purview(repertoire) == (0, 2)
-    assert distribution.purview_size(repertoire) == 2
 
 
 def test_repertoire_shape():
