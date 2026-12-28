@@ -25,7 +25,6 @@ from pyphi import config
 from pyphi import examples
 from pyphi import serialize
 from pyphi.conf.snapshot import ConfigSnapshot
-from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.exceptions import StateUnreachableForwardsError
 from pyphi.labels import UnitLabels
 from pyphi.warnings import PyPhiWarning
@@ -143,18 +142,6 @@ def test_replacing_a_file_keeps_its_permissions_and_links(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == mode
 
 
-def test_tables_need_pyarrow(tmp_path, monkeypatch, parquet):
-    table, path = pd.DataFrame({"a": [1]}), tmp_path / "result.json"
-    saved = serialize.dumps(table)
-    serialize.save(1.0, path)
-    monkeypatch.setitem(sys.modules, "pyarrow", None)
-    with pytest.raises(MissingOptionalDependenciesError, match=r"pyphi\[parquet\]"):
-        serialize.save(table, path)
-    assert serialize.load(path) == 1.0
-    with pytest.raises(MissingOptionalDependenciesError, match=r"pyphi\[parquet\]"):
-        serialize.loads(saved)
-
-
 # ---- Arrays, tables and labels ----
 
 
@@ -187,33 +174,60 @@ def test_arrays_of_other_things_are_refused(values):
         serialize.dumps([np.array(values, dtype=kind)])
 
 
-@pytest.mark.parametrize(
-    "index",
-    [
-        None,
-        pd.Index([(0, 1), (1, 0), (1, 1)], name="cell", tupleize_cols=False),
-        pd.MultiIndex.from_arrays(
-            [["a", "a", "b"], [(0, 1), (0, 1, 2), (0, 1)]], names=["name", "subset"]
-        ),
-    ],
-    ids=["default", "tuples", "two levels"],
+COLUMNS = pd.DataFrame(
+    {
+        "phi": [0.5, np.nan, 1.25],
+        "n": np.array([3, 4, 5], "i2"),
+        "z": [1j, -0.0, 2],
+        "day": pd.to_datetime(["2026-12-28", None, "1969-07-20"]),
+        "state": [(1, 0), None, (0, 1)],
+        "purviews": [((0,), (0, 1)), (), ((1,),)],
+        "tied": [None, True, 1],
+        "other": [{0, 1}, {"a": 1}, np.arange(3)],
+    }
 )
-@pytest.mark.parametrize("engine", ["auto", "fastparquet"])
-def test_tables_keep_their_index_and_types(index, engine, parquet):
-    table = pd.DataFrame(
-        {
-            "phi": [0.5, np.nan, 1.25],
-            "n": [3, 4, 5],
-            "tied": [None, True, None],
-            "state": [(1, 0), None, (0, 1)],
-        },
-        index=index,
-    )
-    with pd.option_context("io.parquet.engine", engine):
-        loaded = serialize.loads(serialize.dumps(table))
-    assert list(differences(table, loaded)) == []
-    with pytest.raises(ValueError, match="reset_index"):
-        serialize.dumps(table.set_axis([10, 20, 30]))
+LEVELS = [["a", "a", "b"], [(0, 1), (0, 1, 2), (0, 1)]]
+TABLES = {
+    "whole": COLUMNS,
+    "some rows": COLUMNS.iloc[1:],
+    "reversed": COLUMNS.iloc[::-1],
+    "no rows": COLUMNS.iloc[:0],
+    "no columns": COLUMNS[[]],
+    "index of tuples": COLUMNS.set_index("state"),
+    "index of dates": COLUMNS.set_index("day"),
+    "index with two levels": COLUMNS.set_axis(
+        pd.MultiIndex.from_arrays(LEVELS, names=["name", None])
+    ),
+    "numbers as names": COLUMNS.set_axis(range(8), axis=1).rename_axis(columns="number"),
+    "equal names": COLUMNS.set_axis(["a"] * 8, axis=1),
+    "names with two levels": COLUMNS.iloc[:, :3].set_axis(
+        pd.MultiIndex.from_arrays(LEVELS), axis=1
+    ),
+    "tuples as names": COLUMNS.iloc[:, :2].set_axis(
+        pd.Index([(0,), (1,)], tupleize_cols=False), axis=1
+    ),
+}
+
+
+@pytest.mark.parametrize("name", TABLES)
+def test_tables_come_back_unchanged(name):
+    table = TABLES[name]
+    for format in ("json", "msgpack"):
+        loaded = serialize.loads(serialize.dumps(table, format=format), format=format)
+        pd.testing.assert_index_equal(loaded.index, table.index, exact=True)
+        pd.testing.assert_index_equal(loaded.columns, table.columns, exact=True)
+        assert list(loaded.dtypes) == list(table.dtypes)
+        for i in range(table.shape[1]):
+            before, after = table.iloc[:, i].tolist(), loaded.iloc[:, i].tolist()
+            assert list(differences(before, after)) == []
+
+
+@pytest.mark.parametrize("dtype", ["category", "Int64", "string"])
+def test_columns_of_other_types_are_refused(dtype):
+    table = pd.DataFrame({"kind": pd.Series([1, 2], dtype=dtype)})
+    for refused in (table, table.set_index("kind")):
+        with pytest.raises(TypeError, match=f"'kind' of a table has the type {dtype}"):
+            serialize.dumps(refused)
 
 
 def test_labels_can_be_replaced_when_loading(sia):
@@ -361,11 +375,14 @@ ARRAY = {
 }
 
 
+ONE_ROW = [["range", {"list": [0, 1, 1]}]]
 TABLE = {
     "type": "DataFrame",
-    "parquet": {"bytes": "AAAA"},
-    "index_columns": [],
-    "tuple_columns": [],
+    "data": [["float64", {"list": [0.5]}]],
+    "index": ONE_ROW,
+    "index_names": [None],
+    "columns": ONE_ROW,
+    "columns_names": [None],
 }
 
 
@@ -380,11 +397,14 @@ TABLE = {
         {"root": None, "objects": [ARRAY | {"shape": [2**40]}]},
         {"root": None, "objects": [ARRAY | {"dtype": "|O"}]},
         {"root": None, "objects": [ARRAY | {"dtype": "<M8[D]"}]},
-        {"root": None, "objects": [TABLE]},
+        {"root": None, "objects": [TABLE | {"data": [["phi", {"list": [0.5]}]]}]},
+        {"root": None, "objects": [TABLE | {"data": [["float64", {"list": [1, 2]}]]}]},
+        {"root": None, "objects": [TABLE | {"columns": []}]},
     ],
 )
-def test_senseless_content_is_refused(content, parquet):
-    assert serialize.loads(write({"root": {"ref": 0}, "objects": [ARRAY]})) == 0.0
+def test_senseless_content_is_refused(content):
+    for sensible in (ARRAY, TABLE):
+        serialize.loads(write({"root": {"ref": 0}, "objects": [sensible]}))
     with pytest.raises(ValueError, match="can't read it"):
         serialize.loads(write(content))
 

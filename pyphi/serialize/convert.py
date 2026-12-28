@@ -83,8 +83,6 @@ from pyphi.substrate import Substrate
 from pyphi.types import UnitIndices
 from pyphi.warnings import PyPhiWarning
 
-from . import frames
-
 if typing.TYPE_CHECKING:
     import pandas as pd
 
@@ -365,11 +363,84 @@ def _array(
     return array.copy(order="K") if writeable else array
 
 
-@_made_from("DataFrame", frames.table_parts)
+type _Column = tuple[str, np.ndarray | list[Any]]
+"""The type and the values of a column of a table, or of a level of its index."""
+
+
+def _column(values: pd.Series | pd.Index, name: Any) -> _Column:
+    import pandas as pd
+
+    dtype = values.dtype
+    if isinstance(values, pd.RangeIndex):
+        return "range", [values.start, values.stop, values.step]
+    if dtype in (np.dtype(object), pd.Series(dtype="str").dtype):
+        return str(dtype), values.tolist()
+    if not isinstance(dtype, np.dtype):
+        raise TypeError(
+            f"the column {name!r} of a table has the type {dtype}, which can't be "
+            "saved. Convert it with DataFrame.astype to numbers, text or objects"
+        )
+    # A date is stored as an integer, the time since 1970 in the unit of its type.
+    array = values.to_numpy().view("i8" if dtype.kind in "mM" else dtype)
+    array.flags.writeable = False  # The loaded table has a copy.
+    return str(dtype), array
+
+
+def _series(column: _Column, rows: pd.Index | None = None) -> pd.Series:
+    import pandas as pd
+
+    dtype, values = column
+    if isinstance(values, np.ndarray) and dtype.startswith(("datetime", "timedelta")):
+        values = values.view(dtype)
+    return pd.Series(values, rows, dtype=dtype)
+
+
+def _levels(index: pd.Index) -> tuple[_Column, ...]:
+    return tuple(
+        _column(index.get_level_values(i), name) for i, name in enumerate(index.names)
+    )
+
+
+def _index(levels: tuple[_Column, ...], names: tuple[Any, ...]) -> pd.Index:
+    import pandas as pd
+
+    parts = [
+        pd.RangeIndex(*level[1])
+        if level[0] == "range"
+        else pd.Index(_series(level), dtype=level[0], tupleize_cols=False)
+        for level in levels
+    ]
+    if len(parts) > 1:
+        return pd.MultiIndex.from_arrays(parts, names=names)
+    return parts[0].rename(names[0])
+
+
+@_made_from(
+    "DataFrame",
+    lambda x: {
+        "data": tuple(_column(values, name) for name, values in x.items()),
+        "index": _levels(x.index),
+        "index_names": tuple(x.index.names),
+        "columns": _levels(x.columns),
+        "columns_names": tuple(x.columns.names),
+        "attrs": x.attrs or None,
+    },
+)
 def _table(
-    parquet: bytes, index_columns: tuple[str, ...], tuple_columns: tuple[str, ...]
+    data: tuple[_Column, ...],
+    index: tuple[_Column, ...],
+    index_names: tuple[Any, ...],
+    columns: tuple[_Column, ...],
+    columns_names: tuple[Any, ...],
+    attrs: dict[Any, Any] | None,
 ) -> pd.DataFrame:
-    return frames.table(parquet, index_columns, tuple_columns)
+    import pandas as pd
+
+    rows = _index(index, index_names)
+    df = pd.DataFrame({i: _series(column, rows) for i, column in enumerate(data)}, rows)
+    df.columns = _index(columns, columns_names)
+    df.attrs = attrs or {}
+    return df
 
 
 # ---- What is known about each class ----

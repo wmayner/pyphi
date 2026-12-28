@@ -204,7 +204,6 @@ def test_single_config_workflow_results_record_config_snapshot(workflow_results)
     assert workflow_results["optimization"].provenance.seed == 7
 
 
-@pytest.mark.usefixtures("parquet")
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
 @pytest.mark.parametrize(
     "key", ["sweep", "trajectory", "section", "perturbation", "optimization"]
@@ -237,7 +236,6 @@ def test_perturbation_switch_distances_use_recorded_precision():
 # ---- Sweeps & trajectory analysis fixes -------------------------------------
 
 
-@pytest.mark.usefixtures("parquet")
 @pytest.mark.parametrize("compute", ["sia", "ces", None, "distinctions"])
 def test_all_skipped_sweep_and_trajectory_preserve_quantity_columns(compute):
     sub = examples.basic_substrate()

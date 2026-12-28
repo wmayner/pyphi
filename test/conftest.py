@@ -205,12 +205,6 @@ skip_if_no_emd_backend = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def parquet():
-    """Require the optional Parquet engine for tests that persist tables."""
-    pytest.importorskip("pyarrow")
-
-
 # Test fixtures from example substrates
 # =============================================================================
 

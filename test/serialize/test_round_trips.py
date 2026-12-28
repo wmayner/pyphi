@@ -24,8 +24,6 @@ from pyphi.serialize import convert
 from test.compare import differences
 from test.serialize import samples
 
-pytestmark = pytest.mark.usefixtures("parquet")
-
 STORED = sorted((Path(__file__).parents[1] / "data/serialize").iterdir())
 
 
@@ -98,8 +96,8 @@ def canonical(content: dict[str, Any]) -> tuple[Any, list[Any]]:
     """Return stored data in a form that every version of PyPhi gives.
 
     The objects are numbered in the order in which they are found if the attributes of
-    each are read alphabetically. Tables are left out, because their bytes depend on the
-    version of pyarrow, and so are settings, which later versions can have more of.
+    each are read alphabetically. Settings are left out, because later versions can have
+    more of them.
     """
     numbers: dict[int, int] = {}
     objects: list[Any] = []
@@ -110,7 +108,7 @@ def canonical(content: dict[str, Any]) -> tuple[Any, list[Any]]:
         if not isinstance(data, dict):
             return data
         if data.keys() != {"ref"}:
-            names = sorted(data.keys() - {"parquet", "options"})
+            names = sorted(data.keys() - {"options"})
             return {name: visit(data[name]) for name in names}
         old = data["ref"]
         if old not in numbers:

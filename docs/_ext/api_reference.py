@@ -29,7 +29,6 @@ INTERNAL_MODULES = frozenset(
         "pyphi.models.pandas",
         "pyphi.parallel.chunking",
         "pyphi.serialize.convert",
-        "pyphi.serialize.frames",
         "pyphi.visualize.ces",
         "pyphi.visualize.render",
         "pyphi.visualize.results",

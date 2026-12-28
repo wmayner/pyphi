@@ -40,7 +40,7 @@ class MissingOptionalDependenciesError(ModuleNotFoundError):
     """A feature needs an optional package that is not installed.
 
     The message gives the extra to install, such as ``pyphi[visualize]`` for
-    plots or ``pyphi[parquet]`` for saving tables.
+    plots or ``pyphi[parquet]`` for parquet files.
     """
 
     MSG: str = (

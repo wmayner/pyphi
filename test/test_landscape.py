@@ -204,7 +204,6 @@ def test_an_empty_grid_raises():
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-@pytest.mark.usefixtures("parquet")
 def test_section_round_trip(axis, tmp_path, suffix):
     with pyphi.config.override(**pyphi.iit4_2026):
         section = landscape_section(axis, STATE, [0.55, 0.7])
@@ -502,7 +501,6 @@ def test_an_all_skipped_section_has_every_column_and_displays(axis):
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-@pytest.mark.usefixtures("parquet")
 def test_an_all_skipped_section_round_trips(tmp_path, suffix):
     section = _never_reached(on_unreachable="skip")
     path = tmp_path / f"section{suffix}"
