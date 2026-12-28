@@ -200,9 +200,9 @@ is a guess, however long the recording is.
 ## Before you rely on it
 
 - **Cost.** The time is that of one analysis multiplied by `n_samples`. Each draw
-  also searches for the complex with the highest $\varphi_s$, which takes most of the time in
-  larger networks. `screen_margin=` can skip that search when the answer is not
-  in doubt. `parallel=True` spreads the draws over several cores.
+  is also searched for the complex with the highest $\varphi_s$, which takes most of the time
+  in larger networks. `find_complexes=False` leaves this out. `parallel=True` spreads the
+  draws over several cores.
 - **Data.** You need enough trials for every *state*, and the number of states
   doubles with each unit.
 - **More than two states per unit.** Give their number with `alphabet=`.

@@ -446,16 +446,16 @@ def test_landscape_section_and_perturb_reject_unknown_formalism_eagerly():
 
 
 def test_phi_posterior_reuses_complex_sia_and_matches_direct(monkeypatch):
-    """Unscreened phi_posterior reuses maximal_complex's SIA on irreducible
-    targets and matches direct System.sia() bit-for-bit across full and
-    proper-subset targets."""
+    """phi_posterior reuses maximal_complex's SIA on irreducible targets and
+    matches direct System.sia() bit-for-bit across full and proper-subset
+    targets."""
     sub = examples.iit4_2023_fig1a_substrate()
     traj = sub.simulate(STATE, timesteps=400, seed=9)
     post = estimate_substrate(traj, regime="observational")
 
     with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        # Count direct System.sia calls during unscreened phi_posterior vs
-        # maximal_complex alone.
+        # Count direct System.sia calls during phi_posterior vs maximal_complex
+        # alone.
         from pyphi.system import System
 
         sia_calls = {"n": 0}
@@ -486,51 +486,6 @@ def test_phi_posterior_reuses_complex_sia_and_matches_direct(monkeypatch):
         # maximal_complex; without reuse each draw would run 1 extra SIA on
         # the whole substrate (so 1 mean + 4*8 = 33 vs 1 mean + 4*7 = 29).
         assert total_calls_with_reuse < 1 + 4 * 8
-
-
-def test_phi_posterior_screen_reuses_reference_complex_and_matches_full():
-    """Screening on a substrate with a proper subcomplex winner computes the
-    exact same complex margin (including disjoint candidates) as full
-    irreducible_sias."""
-    # 4 units: two disconnected 2-unit interacting pairs so the maximal complex
-    # is a 2-unit subset and its complement has a disjoint irreducible runner-up!
-    w = np.array(
-        [
-            [0.0, 0.9, 0.0, 0.0],
-            [0.9, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 0.6],
-            [0.0, 0.0, 0.6, 0.0],
-        ]
-    )
-    sub = pyphi.substrate_generator.build_substrate(
-        [ising.probability] * 4, w, temperature=0.3
-    )
-    state = (1, 1, 1, 1)
-    # Build an exact-mean tight posterior from sub's TPM in little-endian order.
-    pon_le = np.zeros((16, 4))
-    for idx in range(16):
-        s = tuple((idx >> i) & 1 for i in range(4))
-        pon_le[idx] = sub.tpm.row(s)[:, 1]
-    tight = 500.0
-    post = SubstratePosterior(
-        alpha_on=tight * pon_le,
-        alpha_off=tight * (1.0 - pon_le),
-        regime="perturbational",
-        prior=0.5,
-        coverage=CoverageReport(counts=np.full(16, 500, dtype=np.int64), n_units=4),
-        unit_labels=None,
-        provenance=Provenance.capture(),
-    )
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        mean = post.mean_substrate()
-        all_phis = sorted(
-            (float(s.phi) for s in mean.irreducible_sias(state)), reverse=True
-        )
-        expected_margin = max(0.0, all_phis[0] - all_phis[1])
-        pp = phi_posterior(post, state, n_samples=2, seed=0, screen_margin=0.0)
-    assert pp.reference_complex in {(0, 1), (2, 3)}
-    assert pp.reference_margins is not None
-    assert pp.reference_margins["complex"] == pytest.approx(expected_margin, abs=1e-12)
 
 
 def test_phi_posterior_validates_state_eagerly():
