@@ -232,10 +232,10 @@ def test_sweep_repr_is_compact():
 
 
 def test_landscape_reprs_are_compact():
-    builder = pyphi.weight_axis(
+    builder = pyphi.weight_axes(
         "sigmoid",
         np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]]),
-        (0, 1),
+        [(0, 1)],
     )
     section = pyphi.landscape_section(
         builder, (1, 0, 0), np.linspace(0.1, 1.0, 6), progress=False

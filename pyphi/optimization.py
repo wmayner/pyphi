@@ -33,12 +33,10 @@ from scipy.optimize import differential_evolution
 from pyphi._progress import tqdm
 from pyphi._units import as_integer
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
-from pyphi._workflow import WeightAxis
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import run_batch
 from pyphi._workflow import same_value as _same
 from pyphi._workflow import scientific_config
-from pyphi._workflow import validate_weight_index as _weight_index
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf import presets
@@ -56,6 +54,8 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
+from pyphi.substrate_generator import _check_unit_function_kwargs
+from pyphi.substrate_generator import build_substrate
 from pyphi.sweeps import _quantity_frame
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
@@ -78,15 +78,51 @@ def _never_stops_early(quantity: Any) -> bool:
     return not (isinstance(quantity, str) and quantity in _CLAMPED_QUANTITIES)
 
 
+def _weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]:
+    """Return an entry ``(i, j)`` of a matrix of weights as integers."""
+    try:
+        i, j = index
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"a weight index must be a pair (i, j) of integers; got {index!r}"
+        ) from None
+    entry = as_integer("a weight index", i), as_integer("a weight index", j)
+    if not all(-size <= k < size for k, size in zip(entry, shape, strict=True)):
+        raise IndexError(
+            f"weight index {entry} is out of bounds for a weight matrix of shape {shape}"
+        )
+    return entry
+
+
+@dataclass(frozen=True)
+class _WeightAxes:
+    """What :func:`weight_axes` returns. Unlike a nested function, it can be pickled."""
+
+    unit_functions: Any
+    weights: NDArray[Any]
+    entries: tuple[tuple[int, int], ...]
+    kwargs: dict[str, Any]
+
+    def __call__(self, theta: Any) -> Any:
+        values = np.atleast_1d(np.asarray(theta, dtype=float))
+        if values.shape != (len(self.entries),):
+            raise ValueError(
+                f"expected a 1-D parameter vector of length {len(self.entries)}; "
+                f"got shape {np.shape(theta)}"
+            )
+        weights = self.weights.copy()
+        for entry, value in zip(self.entries, values, strict=True):
+            weights[entry] = value
+        return build_substrate(self.unit_functions, weights, **self.kwargs)
+
+
 def weight_axes(
     unit_functions: Any,
     weights: NDArray[Any],
     indices: Sequence[tuple[int, int]],
     **kwargs: Any,
 ) -> Callable[[NDArray[Any]], Any]:
-    """Return a builder that varies several connection weights of a substrate.
-
-    For a single weight, use :func:`pyphi.landscape.weight_axis`.
+    """Return a builder that varies connection weights of a substrate.
 
     Parameters
     ----------
@@ -104,9 +140,10 @@ def weight_axes(
     Returns
     -------
     callable
-        A function that takes an array with one weight for each entry of ``indices``
-        and returns the :class:`~pyphi.substrate.Substrate` with these weights. The
-        other weights are unchanged.
+        A function that takes an array with one weight for each entry of ``indices``,
+        or a number if there is only one entry, and returns the
+        :class:`~pyphi.substrate.Substrate` with these weights. The other weights are
+        unchanged.
 
     Raises
     ------
@@ -128,27 +165,26 @@ def weight_axes(
     Examples
     --------
     >>> import pyphi
-    >>> from pyphi.substrate_generator import ising
     >>> weights = [[0.0, 0.7], [0.7, 0.0]]
-    >>> builder = weight_axes(
-    ...     [ising.probability] * 2, weights, [(0, 1), (1, 0)], temperature=0.5
-    ... )
-    >>> round(pyphi.analyze(builder([0.8, 0.9]), (1, 1), compute="sia").phi, 3)
+    >>> both = weight_axes("ising", weights, [(0, 1), (1, 0)], temperature=0.5)
+    >>> round(pyphi.analyze(both([0.8, 0.9]), (1, 1), compute="sia").phi, 3)
     0.486
+    >>> one = weight_axes("ising", weights, [(0, 1)], temperature=0.5)
+    >>> section = pyphi.landscape_section(one, (1, 1), [0.4, 0.7, 1.0])
+    >>> section.df["phi"].round(3).tolist()
+    [0.257, 0.636, 0.482]
     """
-    from pyphi.substrate_generator import _check_unit_function_kwargs
-
     _check_unit_function_kwargs(unit_functions, kwargs)
-    base = np.array(weights, dtype=float)
-    entries = tuple(_weight_index(index, base.shape) for index in indices)
+    weights = np.array(weights, dtype=float)
+    if weights.ndim != 2:
+        raise ValueError(
+            "weights must be a matrix (weights[i, j] is the connection from "
+            f"unit i to unit j); got an array of shape {weights.shape}"
+        )
+    entries = tuple(_weight_index(index, weights.shape) for index in indices)
     if not entries:
         raise ValueError("indices must not be empty")
-    return WeightAxis(
-        unit_functions=unit_functions,
-        base=base,
-        entries=entries,
-        kwargs=dict(kwargs),
-    )
+    return _WeightAxes(unit_functions, weights, entries, kwargs)
 
 
 def _evaluate(

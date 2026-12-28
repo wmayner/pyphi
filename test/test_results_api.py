@@ -10,7 +10,6 @@ import pyphi
 from pyphi import examples
 from pyphi.models import CauseEffectStructure
 from pyphi.relations import NullRelations
-from pyphi.substrate_generator import ising
 
 
 def test_analysis_ces_has_one_type_under_every_version():
@@ -105,7 +104,7 @@ def test_relation_purview_is_always_frozenset():
 
 def _axis():
     weights = np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]])
-    return pyphi.weight_axis([ising.probability] * 3, weights, (0, 1), temperature=0.25)
+    return pyphi.weight_axes("ising", weights, [(0, 1)], temperature=0.25)
 
 
 def test_landscape_section_equality_and_hash():

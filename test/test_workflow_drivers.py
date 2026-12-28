@@ -31,7 +31,6 @@ from pyphi import phi_posterior
 from pyphi import serialize
 from pyphi import sweep
 from pyphi import weight_axes
-from pyphi import weight_axis
 from pyphi.conf import presets
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.models.pandas import ToPandasMixin
@@ -50,7 +49,7 @@ STATE = (1, 0, 0)
 
 
 def _axis_1d():
-    return weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, (0, 1), temperature=0.25)
+    return weight_axes("ising", FIG1A_WEIGHTS, [(0, 1)], temperature=0.25)
 
 
 def _axis_2d():
@@ -545,25 +544,6 @@ def test_phi_posterior_validates_state_eagerly():
         phi_posterior(post, (0, 2, 0), n_samples=2, seed=0)
 
 
-def test_weight_axis_and_weight_axes_interoperate_in_1d():
-    """A 1-D weight_axis works directly in optimize(), and a 1-entry
-    weight_axes works directly in landscape_section() and perturb()."""
-    a1 = _axis_1d()
-    a1_vec = weight_axes(
-        [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
-    )
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        sec_scalar = landscape_section(a1, STATE, [0.55, 0.7])
-        sec_vec = landscape_section(a1_vec, STATE, [0.55, 0.7])
-        assert sec_scalar == sec_vec
-        pert_scalar = perturb(a1, STATE, 0.7)
-        pert_vec = perturb(a1_vec, STATE, 0.7)
-        assert pert_scalar == pert_vec
-        opt_scalar = optimize(a1, STATE, [(0.2, 1.2)], seed=4, popsize=2, maxiter=0)
-        opt_vec = optimize(a1_vec, STATE, [(0.2, 1.2)], seed=4, popsize=2, maxiter=0)
-        assert opt_scalar == opt_vec
-
-
 def test_edge_probability_binary_fast_path_matches_general_tv():
     """The binary fast path matches the general (n_samples, n_states, 2)
     Dirichlet/TV computation bit-for-bit."""
@@ -641,7 +621,7 @@ def test_to_pandas_returns_defensive_copies():
         assert float(sw.df["phi"].iloc[0]) != -999.0
 
         w = np.array([[0.0, 1.0], [1.0, 0.0]])
-        axis = pyphi.weight_axis("ising", w, (0, 1), temperature=1.0)
+        axis = pyphi.weight_axes("ising", w, [(0, 1)], temperature=1.0)
         section = pyphi.landscape_section(axis, (0, 0), [0.5, 1.0], progress=False)
         sec_df = section.to_pandas()
         sec_df["phi"] = -999.0

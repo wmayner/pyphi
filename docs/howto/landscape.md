@@ -85,16 +85,16 @@ specifies, which partition is the minimum one, and which of the quantities is th
 
 ## Vary a connection weight
 
-If the units are functions of weighted sums, {func}`pyphi.weight_axis` writes the function
+If the units are functions of weighted sums, {func}`pyphi.weight_axes` writes the function
 for you. This is the network of Fig. 1A in the IIT 4.0 paper, as a function of the
-weight from A to B:
+weight from A to B, the entry (0, 1):
 
 ```{code-cell} python
 from pyphi.substrate_generator import ising
 
 weights = np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]])
 rules = [ising.probability] * 3
-figure_1a = pyphi.weight_axis(rules, weights, (0, 1), temperature=0.25)
+figure_1a = pyphi.weight_axes(rules, weights, [(0, 1)], temperature=0.25)
 
 pyphi.landscape_section(figure_1a, (1, 0, 0), np.linspace(0.4, 0.8, 41)).plot()
 ```
@@ -132,9 +132,7 @@ for weight in (0.700, 0.702):
 varies the weights from A to B and from B to A:
 
 ```{code-cell} python
-builder = pyphi.weight_axes(
-    [ising.probability] * 3, weights, [(0, 1), (1, 0)], temperature=0.25
-)
+builder = pyphi.weight_axes(rules, weights, [(0, 1), (1, 0)], temperature=0.25)
 best = pyphi.optimize(
     builder,
     state=(1, 0, 0),

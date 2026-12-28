@@ -366,8 +366,6 @@ def test_unit_function_keywords_are_checked():
     with pytest.raises(TypeError, match="Did you mean 'temperature'"):
         build_substrate(units, weights, temprature=0.25)
     with pytest.raises(TypeError, match="temprature"):
-        pyphi.weight_axis(units, weights, (0, 1), temprature=0.25)
-    with pytest.raises(TypeError, match="temprature"):
         pyphi.weight_axes(units, weights, [(0, 1)], temprature=0.25)
     # A keyword shared across a mix of unit functions is accepted when at
     # least one of them names it.

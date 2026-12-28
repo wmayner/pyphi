@@ -36,7 +36,6 @@ from pyphi.inference import estimate_substrate
 from pyphi.inference import phi_posterior
 from pyphi.landscape import landscape_section
 from pyphi.landscape import perturb
-from pyphi.landscape import weight_axis
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
@@ -161,7 +160,7 @@ def inferred_substrates() -> Iterator[Any]:
 def landscapes() -> Iterator[Any]:
     weights = np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]])
     units = [ising.probability] * 3
-    axis = weight_axis(units, weights, (0, 1), temperature=0.25)
+    axis = weight_axes(units, weights, [(0, 1)], temperature=0.25)
     axes = weight_axes(units, weights, [(0, 1), (1, 0)], temperature=0.25)
     with config.override(**pyphi.iit4_2023):
         yield landscape_section(axis, (1, 0, 0), [0.55, 0.6, 0.65])

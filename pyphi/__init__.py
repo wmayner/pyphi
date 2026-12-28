@@ -133,7 +133,6 @@ if TYPE_CHECKING:
     from .landscape import Perturbation as Perturbation
     from .landscape import landscape_section as landscape_section
     from .landscape import perturb as perturb
-    from .landscape import weight_axis as weight_axis
     from .optimization import OptimizationResult as OptimizationResult
     from .optimization import optimize as optimize
     from .optimization import weight_axes as weight_axes
@@ -155,7 +154,6 @@ _EXPORT_MODULES = {
     "Perturbation": ".landscape",
     "landscape_section": ".landscape",
     "perturb": ".landscape",
-    "weight_axis": ".landscape",
     "OptimizationResult": ".optimization",
     "optimize": ".optimization",
     "weight_axes": ".optimization",

@@ -8,8 +8,8 @@ large φₛ, use :func:`pyphi.optimize`. To vary the state or the system instead
 use :func:`pyphi.sweep`.
 
 The parameter is defined by a *builder*, a function that takes a number and
-returns the :class:`~pyphi.substrate.Substrate` for it. :func:`weight_axis` makes
-a builder that varies one connection weight. Any other function can be used too,
+returns the :class:`~pyphi.substrate.Substrate` for it. :func:`pyphi.weight_axes`
+makes a builder that varies a connection weight. Any other function can be used too,
 as in the example for :func:`landscape_section`. See :doc:`/howto/landscape` for
 a guide.
 
@@ -58,17 +58,13 @@ from itertools import accumulate
 from itertools import pairwise
 from typing import Any
 
-import numpy as np
 import pandas as pd
-from numpy.typing import NDArray
 
 from pyphi import numerics
-from pyphi._workflow import WeightAxis as _WeightAxis
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import same_table
 from pyphi._workflow import same_value as _same
 from pyphi._workflow import scientific_config
-from pyphi._workflow import validate_weight_index as _weight_index
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
@@ -103,74 +99,6 @@ def _check_quantity(quantity: Any, formalism: str | None) -> None:
         raise ValueError(
             f"quantity {quantity!r} is not available under {version}; use quantity='phi'"
         )
-
-
-def weight_axis(
-    unit_functions: Any,
-    weights: NDArray[Any],
-    index: tuple[int, int],
-    **kwargs: Any,
-) -> Callable[[float], Any]:
-    """Return a builder that varies one connection weight of a substrate.
-
-    Parameters
-    ----------
-    unit_functions : str, callable, or iterable of either
-        How each unit's input determines its probability of being ON, as in
-        :func:`pyphi.substrate_generator.build_substrate`.
-    weights : array_like
-        The square matrix of weights. ``weights[i, j]`` is the weight of the
-        connection from unit ``i`` to unit ``j``.
-    index : tuple of int
-        The entry ``(i, j)`` to vary.
-    **kwargs : Any
-        Parameters of the unit functions, such as ``temperature``.
-
-    Returns
-    -------
-    callable
-        A function that takes a weight and returns the
-        :class:`~pyphi.substrate.Substrate` with that weight at ``index`` and the
-        other weights unchanged.
-
-    Raises
-    ------
-    ValueError
-        If ``index`` is not a pair, or ``weights`` is not a matrix.
-    TypeError
-        If ``index`` does not contain integers, or no unit function takes one of
-        the keyword arguments.
-    IndexError
-        If ``index`` is outside ``weights``.
-
-    Notes
-    -----
-    With a weight of exactly 0, there is no connection. If the system is then not
-    strongly connected, ``signed_phi`` is 0, although it can be negative for weights
-    just above and below.
-
-    Examples
-    --------
-    >>> import pyphi
-    >>> from pyphi.substrate_generator import ising
-    >>> weights = [[0.0, 0.7], [0.7, 0.0]]
-    >>> builder = weight_axis([ising.probability] * 2, weights, (0, 1), temperature=0.5)
-    >>> section = pyphi.landscape_section(builder, (1, 1), [0.4, 0.7, 1.0])
-    >>> section.df["phi"].round(3).tolist()
-    [0.257, 0.636, 0.482]
-    """
-    from pyphi.substrate_generator import _check_unit_function_kwargs
-
-    _check_unit_function_kwargs(unit_functions, kwargs)
-    base = np.array(weights, dtype=float)
-    entry = _weight_index(index, base.shape)
-    return _WeightAxis(
-        unit_functions=unit_functions,
-        base=base,
-        entries=(entry,),
-        kwargs=dict(kwargs),
-        scalar=True,
-    )
 
 
 def _compare_signed_values(df: pd.DataFrame, precision: int) -> None:
@@ -352,7 +280,7 @@ def landscape_section(
     ----------
     builder : callable
         A function that takes a parameter value and returns a
-        :class:`~pyphi.substrate.Substrate`. :func:`weight_axis` makes one that
+        :class:`~pyphi.substrate.Substrate`. :func:`pyphi.weight_axes` makes one that
         varies a connection weight.
     state : sequence
         The state of the substrate, the same at every value.

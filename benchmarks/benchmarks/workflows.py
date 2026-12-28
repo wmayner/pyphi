@@ -75,8 +75,8 @@ class LandscapeAndOptimization:
                 disk_cache_results=False,
             )
         )
-        self.axis_1d = pyphi.weight_axis(
-            [ising.probability] * 3, _FIG1A_WEIGHTS, (0, 1), temperature=0.25
+        self.axis_1d = pyphi.weight_axes(
+            [ising.probability] * 3, _FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
         )
         self.axis_2d = pyphi.weight_axes(
             [ising.probability] * 3,
