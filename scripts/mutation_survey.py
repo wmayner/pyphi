@@ -300,7 +300,7 @@ def survey(path, lines, coverage_file, size, batch, previous, productive):
 
 def report(results, batch, history):
     totals = Counter(row["status"] for module in results for row in module["results"])
-    incomplete = set(totals) - {"killed", "survived", "uncovered", "fixture-error"}
+    incomplete = {"baseline-error", "error"} & set(totals)
     if totals and not incomplete:
         mutation_history.update(history, results, OUTPUT / "history.json")
     eligible = sum(m["eligible"] for m in results)

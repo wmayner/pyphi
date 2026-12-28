@@ -94,9 +94,11 @@ diff, selected tests, number of matching tests and outcome.
   Import-time and fixture-only execution can produce this result.
 - **Fixture error** means the edit disrupted an import, setup or teardown
   before a test established a failure. These cases need separate review.
+- **Timeout** means the tests passed on clean code but took too long with
+  the edit, for example because of an endless loop.
 
-Clean-run failures, timeouts and runner errors fail the survey and leave
-the previous history intact. A completed survey updates
+Clean-run failures and runner errors fail the survey and leave the
+previous history intact. A completed survey updates
 `mutants/survey/history.json`. Each edit is identified within its file by
 the function, source, replacement, columns and occurrence. Moving the
 code down a few lines preserves the ID. A rename or rewrite can create

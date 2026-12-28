@@ -314,9 +314,10 @@ def test_survey_tracks_regressions_without_promoting_an_incomplete_run(
     assert "Previously killed, now survived" in capsys.readouterr().out
     intact = path.read_bytes()
     with pytest.raises(SystemExit, match="Incomplete survey"):
-        record("timeout")
+        record("error")
     assert path.read_bytes() == intact
     assert record("fixture-error") == "survived"
+    assert record("timeout") == "survived"
     assert record("killed") == "survived"
     assert record("killed") == "killed"
     expected = history.productivity(history.seed())
