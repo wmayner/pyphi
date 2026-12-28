@@ -1509,13 +1509,6 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 cm[a, b] = 1
         return cm
 
-    def is_deterministic(self) -> bool:
-        """Return whether every transition probability is exactly 0 or 1.
-
-        If so, the current state of the substrate determines its next state.
-        """
-        return bool(np.all((self._flat == 0.0) | (self._flat == 1.0)))
-
     def permute_units(self, permutation: Sequence[int]) -> FactoredTPM:
         """Return the same TPM with its units in a different order.
 

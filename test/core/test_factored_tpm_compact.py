@@ -460,7 +460,6 @@ def test_large_sparse_tpm_is_built_and_queried(n):
 
     assert hash(tpm) == hash(FactoredTPM.from_factors(tables, parents))
     assert pickle.loads(pickle.dumps(tpm)) == tpm
-    assert not tpm.is_deterministic()
 
     reverse = tuple(reversed(range(n)))
     assert tpm.permute_units(reverse).permute_units(reverse) == tpm
