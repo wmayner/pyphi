@@ -173,6 +173,7 @@ These are part of {mod}`pyphi.conf` too:
    :recursive:
 
    pyphi.parallel
+   pyphi.parallel.get_num_processes
    pyphi.cache
    pyphi.log
    pyphi.mcp
