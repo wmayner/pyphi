@@ -56,16 +56,12 @@ def brute(values, weight=None, marked=None, containing=None, size=None):
             if containing is not None and containing not in subset:
                 continue
             minimum = min(exact[i] for i in subset)
-            total += minimum if weight is None else weight(subset, marks) * minimum
+            total += minimum if weight is None else weight(subset) * minimum
     return total
 
 
-def inverse_size(subset, marks):
+def inverse_size(subset):
     return Fraction(1, len(subset))
-
-
-def marked_share(subset, marks):
-    return Fraction(len(marks.intersection(subset)), len(subset))
 
 
 def random_values(rng, n):
@@ -327,7 +323,6 @@ def test_subset_minimum_sums_match_brute_force():
             "size marked",
             "over size",
             "over size marked",
-            "marked share",
             "containing",
             "containing marked",
         ],
@@ -396,17 +391,6 @@ def test_subset_minimum_sums_match_brute_force():
                 marked,
             ),
             brute(values, weight=inverse_size, marked=marked),
-            RATIONAL_FORM,
-            context,
-        )
-        record(
-            "marked share",
-            scaled(
-                combinatorics.accumulate_marked_share_of_minimum_among_subsets,
-                values,
-                marked,
-            ),
-            brute(values, weight=marked_share, marked=marked),
             RATIONAL_FORM,
             context,
         )

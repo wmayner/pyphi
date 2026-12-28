@@ -27,8 +27,6 @@ from pyphi.matching import exact_matching
 from pyphi.matching.matching import expected_differentiation
 from pyphi.matching.perception import DistinctionInstance
 from pyphi.matching.perception import Perception
-from pyphi.matching.perception import accumulate_mean_weighted_minimum_among_subsets
-from pyphi.matching.perception import closed_form_richness
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.relations import AnalyticalRelations
@@ -136,33 +134,6 @@ def test_richness_of_an_enumerated_structure_uses_its_own_relations(enumerated):
     )
     assert filtered.richness == pytest.approx(expected, rel=1e-13)
     assert filtered.richness < perception.richness
-
-
-@pytest.mark.parametrize("size", [2, 3, 7, 12])
-def test_mean_weighted_minimum_among_subsets(size):
-    rng = np.random.default_rng([SEED, size])
-    for _ in range(20):
-        values = rng.uniform(0.0, 2.0, size)
-        # Ties in the values must not matter.
-        values[rng.integers(size)] = values[rng.integers(size)]
-        weights = rng.uniform(0.0, 1.0, size)
-        expected = math.fsum(
-            min(values[list(s)]) * math.fsum(weights[list(s)]) / len(s)
-            for s in _subsets(size)
-        )
-        total = combinatorics.ScaledSum()
-        accumulate_mean_weighted_minimum_among_subsets(total, values, weights)
-        result = combinatorics.scaled_to_float(*total.result())
-        assert result == pytest.approx(expected, rel=1e-14)
-
-
-def test_mean_weighted_minimum_survives_counts_beyond_float_range():
-    # 1,200 equal values: 2**1200 subsets, each with minimum 1 and mean 1.
-    total = combinatorics.ScaledSum()
-    accumulate_mean_weighted_minimum_among_subsets(total, np.ones(1200), np.ones(1200))
-    mantissa, exponent = total.result()
-    assert exponent == 1201
-    assert mantissa == pytest.approx(0.5)
 
 
 # --- Perceptual differentiation (Eq. 19) ----------------------------------------
@@ -419,7 +390,10 @@ class _SyntheticStructure:
 
     def __init__(self, instances):
         self._instances = tuple(instances)
-        self.richness = closed_form_richness(self._instances)
+
+    @property
+    def richness(self):
+        return _brute_perceptual_differentiation([self])
 
 
 def _synthetic_structures(rng, n_structures, n_distinctions, atoms_of):

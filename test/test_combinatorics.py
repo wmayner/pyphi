@@ -1,6 +1,7 @@
 import itertools
 import math
 import random
+from fractions import Fraction
 
 import pytest
 from hypothesis import given
@@ -11,15 +12,9 @@ from pyphi import combinatorics
 
 def test_dividing_a_density_does_not_erase_its_subset_contribution():
     n = 1024
-    values = [math.ulp(0.0)] * n
-    total = combinatorics.ScaledSum()
-    combinatorics.accumulate_marked_share_of_minimum_among_subsets(
-        total, values, [True] + [False] * (n - 1)
-    )
-    # Symmetry gives each element one nth of all non-singleton minima.
-    expected = ((1 << n) - 1 - n) / (n << 1074)
-    assert combinatorics.scaled_to_float(*total.result()) == expected
-    assert combinatorics.sum_of_minimum_over_size_among_subsets(values) > 0
+    total = combinatorics.sum_of_minimum_over_size_among_subsets([math.ulp(0.0)] * n)
+    inverse_sizes = sum(Fraction(math.comb(n, size), size) for size in range(2, n + 1))
+    assert total == pytest.approx(float(inverse_sizes / (1 << 1074)), rel=1e-14, abs=0)
 
 
 pair_indices_answers = [

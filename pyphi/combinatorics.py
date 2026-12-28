@@ -780,51 +780,6 @@ def accumulate_minimum_over_size_among_subsets(
     )
 
 
-def accumulate_marked_share_of_minimum_among_subsets(
-    total: ScaledSum, values: Any, marked: Any
-) -> None:
-    """Add each subset's minimum, times the marked fraction of the subset, to a sum.
-
-    If each minimum is divided equally among the elements of its subset, the added amount
-    is what the marked elements receive. Only subsets with more than one element count.
-
-    Parameters
-    ----------
-    total : ScaledSum
-        The sum to add to.
-    values : array_like of float
-        The values, which must not be negative.
-    marked : array_like of bool
-        Whether each value is marked.
-
-    Notes
-    -----
-    In the notation of :func:`accumulate_minimum_among_subsets`, the coefficient of
-    ``vᵢ`` is ``K(aᵢ)`` if ``i`` is marked, or else 0, plus ``sᵢ · L(aᵢ)``. ``K`` is
-    given in :func:`accumulate_minimum_over_size_among_subsets`. ``L(a)`` is the sum of
-    ``1 / |S|`` over the subsets that contain ``i`` and one given later position:
-    ``L(a) = Σⱼ C(a − 1, j) / (j + 2) = ((a − 1) · 2^a + 1) / (a (a + 1))``, for ``j``
-    from 0 to ``a − 1``.
-    """
-    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
-    if ordered.size < 2 or is_marked is None or marked_above is None:
-        return
-    _accumulate_inverse_size_weights(total, ordered[is_marked], above[is_marked])
-    shared = marked_above > 0
-    if not shared.any():
-        return
-    count = above[shared]
-    mantissas, exponents = np.frexp(ordered[shared])
-    weights = mantissas / (count * (count + 1))
-    multiplicity = marked_above[shared]
-    total.add(
-        weights,
-        shifts=exponents + count,
-        coefficients=(multiplicity * (count - 1)).tolist(),
-    )
-    total.add(weights, shifts=exponents, coefficients=multiplicity.tolist())
-
-
 def accumulate_minimum_among_subsets_containing(
     total: ScaledSum, values: Any, index: int, marked: Any = None
 ) -> None:
