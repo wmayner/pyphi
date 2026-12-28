@@ -303,12 +303,16 @@ def _from_unit_states(
     return np.asarray(tables / tables.sum(axis=-1, keepdims=True), dtype=np.float64)
 
 
-def _validate_units(substrate: Substrate, units: tuple[MacroUnit, ...]) -> None:
-    if not units:
-        raise ValueError("at least one macro unit is required")
+def _require_binary(substrate: Substrate) -> None:
     sizes = substrate.factored_tpm.alphabet_sizes
     if any(size != 2 for size in sizes):
         raise ValueError(f"the substrate must be binary; got alphabet sizes {sizes}")
+
+
+def _validate_units(substrate: Substrate, units: tuple[MacroUnit, ...]) -> None:
+    if not units:
+        raise ValueError("at least one macro unit is required")
+    _require_binary(substrate)
     n = substrate.size
     claimed: set[int] = set()
     for unit in units:
