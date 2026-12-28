@@ -52,6 +52,17 @@ from .utils import iter_with_default
 
 T = TypeVar("T")
 
+PHI_STRATEGIES = frozenset(
+    {
+        "PHI",
+        "NEGATIVE_PHI",
+        "NORMALIZED_PHI",
+        "NEGATIVE_NORMALIZED_PHI",
+        "SIGNED_NORMALIZED_PHI",
+    }
+)
+"""Strategies that compare φ, so that rounding can decide whether two values tie."""
+
 POSITIVE_BEATS_ZERO = frozenset({"PHI", "NORMALIZED_PHI"})
 """Strategies for which a positive largest value never ties with zero in IIT 4.0."""
 
@@ -358,14 +369,7 @@ def resolve[T](
         extremum = operation(keys)
         if (
             partition_replay is not None
-            and name
-            in {
-                "PHI",
-                "NEGATIVE_PHI",
-                "NORMALIZED_PHI",
-                "NEGATIVE_NORMALIZED_PHI",
-                "SIGNED_NORMALIZED_PHI",
-            }
+            and name in PHI_STRATEGIES
             and extremum is not None
         ):
             import numpy as np
@@ -384,14 +388,7 @@ def resolve[T](
         elif exact_partition:
             if (
                 operation is min
-                and name
-                in {
-                    "PHI",
-                    "NEGATIVE_PHI",
-                    "NORMALIZED_PHI",
-                    "NEGATIVE_NORMALIZED_PHI",
-                    "SIGNED_NORMALIZED_PHI",
-                }
+                and name in PHI_STRATEGIES
                 and isinstance(extremum, Real)
             ):
                 from .formalism.iit4._partition_scores import float_ties_minimum

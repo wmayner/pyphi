@@ -66,15 +66,6 @@ def _float_ties_minimum(value: float, minimum: float) -> bool:
     return value - minimum <= _REL_TIE_TOL * abs(minimum)
 
 
-_REPLAY_STRATEGIES = frozenset(
-    {
-        "PHI",
-        "NEGATIVE_PHI",
-        "NORMALIZED_PHI",
-        "NEGATIVE_NORMALIZED_PHI",
-        "SIGNED_NORMALIZED_PHI",
-    }
-)
 _EXACT_ONLY_STRATEGIES = frozenset(
     {
         "PURVIEW_SIZE",
@@ -82,7 +73,7 @@ _EXACT_ONLY_STRATEGIES = frozenset(
         "PARTITION_LEX",
     }
 )
-_BUILTIN_STRATEGIES = _REPLAY_STRATEGIES | _EXACT_ONLY_STRATEGIES | {"NONE"}
+_BUILTIN_STRATEGIES = resolve_ties.PHI_STRATEGIES | _EXACT_ONLY_STRATEGIES | {"NONE"}
 
 
 def _normalize_strategy(strategy: str | Sequence[str]) -> tuple[str, ...]:
@@ -968,12 +959,12 @@ class _ExactSelectionAccumulator[T]:
         has_replay = replay is not None or replay_spec is not None
         self._has_replay = has_replay
         self._primary_name: str | None = self._effective[0] if self._effective else None
-        self._primary_numeric = self._primary_name in _REPLAY_STRATEGIES
+        self._primary_numeric = self._primary_name in resolve_ties.PHI_STRATEGIES
         self._primary_uses_replay = has_replay and self._primary_numeric
         self._lex_tie_break = (
             bool(self._effective)
             and self._effective[-1] == "PARTITION_LEX"
-            and all(name in _REPLAY_STRATEGIES for name in self._effective[:-1])
+            and all(name in resolve_ties.PHI_STRATEGIES for name in self._effective[:-1])
         )
         # Once a nonnegative primary (NORMALIZED_PHI/PHI) hits exact 0.0, it can
         # never decrease; if level 1 is SIGNED_NORMALIZED_PHI, prune against it

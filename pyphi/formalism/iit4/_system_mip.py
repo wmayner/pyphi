@@ -63,6 +63,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import combinatorics
+from pyphi import resolve_ties
 from pyphi._progress import tqdm
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
@@ -117,17 +118,7 @@ Counting directed partitions rather than set partitions bounds the memory that
 a block needs, because a set partition with k parts has about 3ᵏ of them.
 """
 
-_SUPPORTED_STRATEGIES = frozenset(
-    {
-        "NORMALIZED_PHI",
-        "NEGATIVE_NORMALIZED_PHI",
-        "SIGNED_NORMALIZED_PHI",
-        "PHI",
-        "NEGATIVE_PHI",
-        "PARTITION_LEX",
-        "NONE",
-    }
-)
+_SUPPORTED_STRATEGIES = resolve_ties.PHI_STRATEGIES | {"PARTITION_LEX", "NONE"}
 """The ``sia_tie_resolution`` components that the search reproduces."""
 
 _CAUSE, _EFFECT = 0, 1
