@@ -797,7 +797,9 @@ def test_matching_shows_each_trial_and_the_means(analysis):
     lengths, chosen = (trace for trace in fig.data if trace.xaxis == "x2")
     assert dict(zip(lengths.x, lengths.y, strict=True)) == result.gap_by_length
     assert (chosen.x[0], chosen.y[0]) == (result.window_length, result.value)
-    assert f"standard error {result.standard_error:.3g}" in fig.layout.title.text
+    title = fig.layout.title.text
+    assert f"standard error {result.standard_error:.3g}" in title
+    assert f"windows of {result.window_length} stimuli in sequences of 3" in title
 
 
 def test_exact_matching_shows_the_expected_values(analysis):
