@@ -1358,9 +1358,9 @@ class System(Displayable, ToPandasMixin, Serializable):
             to be the one that this method would compute. Whether it is optimal is not
             checked.
         partitions : Iterable of DirectedBipartition, optional
-            The partitions to evaluate, in place of all partitions of the scheme. None
-            is evaluated if φₛ is 0 for another reason (``sia.reasons``), such as that
-            the system isn't strongly connected.
+            The partitions to evaluate, in place of all partitions of the scheme. They
+            are evaluated even if the system isn't strongly connected, and φₛ is then
+            the value over the one with the smallest normalized φ.
         partition_scheme : str, optional
             Which partitions to consider, in place of
             ``config.formalism.iit.system_partition_scheme``.

@@ -1569,8 +1569,7 @@ def sia(
         ``config.formalism.iit.system_partition_scheme``.
     partitions : Iterable, optional
         The partitions to evaluate, in place of those of the scheme. They are
-        evaluated one at a time. None is evaluated if φₛ is 0 for another reason,
-        such as that the system isn't strongly connected.
+        evaluated one at a time, also if the system isn't strongly connected.
     system_state : SystemStateSpecification, optional
         The specified states. By default they are computed. The units and states
         given are checked, but not that they are the ones the system specifies.
@@ -1689,6 +1688,9 @@ def _search_sia(
         )
 
     reason = reason_for_zero_phi(system.cm, system.unit_indices)
+    # Partitions that are given are evaluated whatever the connections are.
+    if partitions is not None and reason is NullResultReason.NO_STRONG_CONNECTIVITY:
+        reason = None
     if reason is not None:
         return null_sia([reason])
 
