@@ -1590,23 +1590,16 @@ def account(
     EFFECT (1,) (1,) 0.415
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
+    seen: Seen = {}
     return _active_ac_formalism().evaluate_account(
         transition,
         direction,
-        mechanisms=mechanisms,
-        purviews=purviews,
+        mechanisms=unit_groups(transition._coerce_units, mechanisms, seen),
+        purviews=unit_groups(transition._coerce_units, purviews, seen),
         allow_neg=allow_neg,
-        **_run_options(parallel, progress),
+        parallel=parallel,
+        progress=progress,
     )
-
-
-def _run_options(parallel, progress):
-    """The ``parallel`` and ``progress`` options that were given."""
-    return {
-        name: value
-        for name, value in (("parallel", parallel), ("progress", progress))
-        if value is not None
-    }
 
 
 def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progress=None):
@@ -1642,7 +1635,7 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
     return _active_ac_formalism().evaluate_system(
-        transition, direction, **_run_options(parallel, progress)
+        transition, direction, parallel=parallel, progress=progress
     )
 
 
