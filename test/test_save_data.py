@@ -53,6 +53,23 @@ def test_format_stem(params, run_label, stem):
     assert provenance.format_stem("study", params, run_label) == stem
 
 
+def test_long_parameters_are_shortened_in_the_name_only(tmp_path):
+    """They must not keep the data of a finished computation from being saved."""
+    params = {"grid": np.linspace(0, 1, 101).tolist(), "seed": 42}
+    path = save_data({}, tmp_path, "study", params=params)
+    assert path.name == "study_grid-0p0--0p01--0p02--0p03--0p04--0p_seed42.json"
+    assert read_metadata(path)["params"] == params
+    params |= {f"parameter{i}": i for i in range(100)}
+    path = save_data({}, tmp_path, "study", params=params, run_label="pilot")
+    assert path.name.endswith("_pilot.json")
+    assert read_metadata(path)["params"] == params
+
+
+def test_the_name_of_a_file_has_no_folder(tmp_path):
+    with pytest.raises(ValueError, match="without a folder"):
+        save_data({}, tmp_path, "sub/study")
+
+
 def test_unique_path_gives_a_name_that_is_free(tmp_path):
     folder = tmp_path / "a" / "b"
     for name in ("run.json", "run_v2.json", "run_v3.json"):
