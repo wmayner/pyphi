@@ -412,8 +412,7 @@ def generate_substrate(
         ``"naka_rushton"``. The error for an unknown name lists all of them.
     weights : list of list of float
         ``weights[i][j]`` is the weight of the connection from unit i to unit j, or 0 if
-        there is none. Use a weight of 1 for the inputs of a logic gate. With other
-        weights, ``"and"``, ``"or"`` and ``"parity"`` compute something else.
+        there is none. Logic gates ignore the size of the weights.
     unit_labels : list of str, optional
         A name for each unit. By default, A, B, C and so on, or u0, u1 and so on if there
         are more than 26 units.

@@ -46,9 +46,8 @@ the current version of IIT, because it has only one possible next state. If the 
 describes such gates, tell them, and suggest probabilities such as 0.9 and 0.1. Keep the
 gates perfect only to reproduce a result from an earlier version of IIT.
 
-`generate_substrate` adds the noise with `params={"floor": 0.1, "ceiling": 0.9}` for the rules
-`"or_gate"`, `"and_gate"`, `"xor"`, `"copy"` and `"majority"`. The rules `"or"`, `"and"` and
-`"parity"` have no such setting.
+`generate_substrate` adds the noise with `params={"floor": 0.1, "ceiling": 0.9}` for all logic
+gates, such as `"or"`, `"and"`, `"xor"`, `"copy"` and `"majority"`.
 
 ## What the matrix has to be
 

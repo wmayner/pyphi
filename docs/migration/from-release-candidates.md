@@ -41,6 +41,12 @@ Compute a result again if one of these applies to it.
   state-by-state TPM, and it rejects a TPM whose units depend on each other within a time
   step even if the probabilities involved are tiny. Check posteriors of rare states, TPMs
   over several steps, and connections that you inferred from small differences.
+- **Networks from rules.** In `build_substrate`, the gates `"and"`, `"or"`, `"nand"`, `"nor"`,
+  `"parity"` and `"nparity"` ignore the size of the weights now. With weights other than 1,
+  they used to be other gates. For example, `"or"` with two weights of 0.5 was ON only if both
+  inputs were ON. The old rules for `"and"` and `"or"` are called `"logical_and"` and
+  `"logical_or"`. The rule `"sor"` ignored its `floor`. In `create_substrate`, units that you
+  numbered from 1 instead of 0 got the wrong inputs. This is an error now.
 - **Perception and matching.** Whether a stimulus triggers a distinction now depends on the
   *relative* increase in probability, so rare events can count. Stimuli are checked for
   their length, their unit order and the state of each unit.
@@ -114,6 +120,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `Node`, `NodeLabels`, `node_labels`, `node_indices`, `n_nodes`, `from_nodes`/`to_nodes`, `state_by_node`, `single_micro_nodes_with_selfloops_have_phi`; `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units` | `Unit` (`substrate.units`) / `UnitState` (`system.units`), `UnitLabels`, `unit_labels`, `unit_indices`, `n_units`, `from_units`/`to_units`, `state_by_unit`, `single_micro_units_with_selfloops_have_phi`; `macro_units` on `MacroSystem`, `Complex`, and `ExcludedCandidate`. Saved v1–v3 files still load |
 | `candidates=` positional on `Substrate.complexes`, `maximal_complex`, `all_sias`, `irreducible_sias`, and on the same functions in `pyphi.substrate` | keyword-only; it also accepts subsets of units, and the module-level functions take `formalism=` |
 | `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
+| `create_substrate(..., labels=)` | `unit_labels=` |
+| the gates `"and_gate"` and `"or_gate"` of `build_substrate` | `"and"` and `"or"`, which take any number of inputs |
 | `System.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
 | `system.distinctions(True)` | `system.distinctions(congruent=True)`; `congruent` is keyword-only, and a positional argument raises a `TypeError` |
 

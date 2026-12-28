@@ -6,9 +6,11 @@ import numpy as np
 import pytest
 
 from pyphi import Substrate
+from pyphi.substrate_generator import MECHANISMS
 from pyphi.substrate_generator import UNIT_FUNCTIONS
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import build_tpm
+from pyphi.substrate_generator import create_substrate
 from pyphi.substrate_generator import ising
 from pyphi.substrate_generator import mechanisms
 from pyphi.substrate_generator import unit_functions
@@ -18,24 +20,49 @@ from pyphi.substrate_generator import unit_functions
 W3 = np.array([[0, 1, 1], [1, 0, 1], [1, 1, 0]])
 
 
-@pytest.mark.parametrize(
-    "s1,s2,expected_or,expected_and,expected_parity",
-    [
-        (0, 0, False, False, False),  # twi = 0
-        (1, 0, True, False, True),  # twi = 1
-        (0, 1, True, False, True),  # twi = 1
-        (1, 1, True, True, False),  # twi = 2 (>=2 inputs; even parity)
-    ],
-)
-def test_logical_unit_functions(s1, s2, expected_or, expected_and, expected_parity):
-    state = (0, s1, s2)  # state[0] is irrelevant to element 0 (W[0,0] == 0)
-    assert unit_functions.logical_or_function(0, W3, state) == expected_or
-    assert unit_functions.logical_and_function(0, W3, state) == expected_and
-    assert unit_functions.logical_parity_function(0, W3, state) == expected_parity
-    # Negations are the logical complements.
-    assert unit_functions.logical_nor_function(0, W3, state) == (not expected_or)
-    assert unit_functions.logical_nand_function(0, W3, state) == (not expected_and)
-    assert unit_functions.logical_nparity_function(0, W3, state) == (not expected_parity)
+# Whether each gate is ON, given the states of its inputs.
+GATES = {
+    "and": all,
+    "or": any,
+    "nand": lambda inputs: not all(inputs),
+    "nor": lambda inputs: not any(inputs),
+    "parity": lambda inputs: sum(inputs) % 2 == 1,
+    "nparity": lambda inputs: sum(inputs) % 2 == 0,
+}
+
+
+@pytest.mark.parametrize("gate", GATES)
+@pytest.mark.parametrize("n", [0, 1, 2, 3])
+def test_gates_read_only_the_states_of_their_inputs(gate, n):
+    """Both builders make the same gate of any number of inputs, whatever the
+    weights of these inputs are."""
+    noise = {"floor": 0.1, "ceiling": 0.8}
+    expected = np.empty((2,) * 4 + (4,))
+    for state in np.ndindex(2, 2, 2, 2):
+        expected[state] = noise["ceiling" if GATES[gate](state[:n]) else "floor"]
+    weights = np.zeros((4, 4))
+    weights[:n] = np.array([0.5, -2.0, 1.0])[:n, np.newaxis]
+    assert np.array_equal(build_tpm(gate, weights, **noise), expected)
+    spec = {"mechanism": gate, "inputs": tuple(range(n)), "params": noise}
+    for substrate in (
+        build_substrate(gate, weights, **noise),
+        create_substrate([spec] * 4),
+    ):
+        assert np.array_equal(substrate.joint_tpm()[..., 1], expected)
+
+
+def test_threshold_gates_compare_the_weighted_input():
+    """``"logical_or"`` compares it with 1, and ``"logical_and"`` with the number of
+    positive weights, so weak inputs add up and a negative weight inhibits."""
+    weak = np.array([[0.0, 0.5], [0.0, 0.5]])
+    inhibited = np.array([[0.0, 1.0], [0.0, -1.0]])
+    for weights, name, expected in (
+        (weak, "logical_or", [[0, 0], [0, 1]]),
+        (weak, "logical_and", [[0, 0], [0, 0]]),
+        (inhibited, "logical_or", [[0, 0], [1, 0]]),
+        (inhibited, "logical_and", [[0, 0], [1, 0]]),
+    ):
+        assert build_tpm(name, weights)[..., 1].tolist() == expected
 
 
 def test_naka_rushton():
@@ -83,26 +110,8 @@ def test_ising_constant_log_odds_survives_input_cancellation():
         assert sub.factored_tpm.factors[0][*on, 1] == expected
 
 
-def test_unit_functions_registry_keys():
-    # The original weighted-threshold logical gates and core unit functions.
-    base = {
-        "ising",
-        "boolean",
-        "gaussian",
-        "naka_rushton",
-        "or",
-        "and",
-        "parity",
-        "nor",
-        "nand",
-        "nparity",
-    }
-    assert base <= set(UNIT_FUNCTIONS)
-    # The ported substrate_modeler mechanisms are also registered (under names
-    # not already taken, so "and"/"or" keep their weighted-threshold meaning).
-    assert {"sigmoid", "resonator", "sor", "gabor", "mismatch_corrector"} <= set(
-        UNIT_FUNCTIONS
-    )
+def test_a_name_means_the_same_in_both_builders():
+    assert MECHANISMS.items() <= UNIT_FUNCTIONS.items()
 
 
 # 2-node ring W[[0,1],[1,0]]: total_weighted_input(0, state)=state[1];
@@ -379,11 +388,7 @@ def test_parameters_for_all_units_equal_parameters_bound_to_each(mechanism, para
             build_substrate(functions, weights, **kwargs)
 
 
-def test_unit_function_aliases_and_domain_validation():
-    assert UNIT_FUNCTIONS["logical_and"] is UNIT_FUNCTIONS["and"]
-    assert UNIT_FUNCTIONS["logical_or"] is UNIT_FUNCTIONS["or"]
-    assert "and_gate" in UNIT_FUNCTIONS and "or_gate" in UNIT_FUNCTIONS
-
+def test_unit_function_domain_validation():
     assert type(unit_functions.logical_and_function(0, W3, (0, 1, 1))) is bool
     assert type(unit_functions.logical_or_function(0, W3, (0, 0, 1))) is bool
 
@@ -404,10 +409,6 @@ def test_mechanisms_and_weights_validation_and_vectorized_parity():
 
     with pytest.raises(ValueError, match="exactly 1 input"):
         mechanisms.copy_gate(0, W3, (0, 1, 1), inputs=[1, 2])
-    with pytest.raises(ValueError, match="exactly 2 input"):
-        mechanisms.and_gate(0, W3, (0, 1, 1), inputs=[1])
-    with pytest.raises(ValueError, match="exactly 2 input"):
-        mechanisms.or_gate(0, W3, (0, 1, 1), inputs=[0, 1, 2])
     with pytest.raises(ValueError, match="exactly 2 input"):
         mechanisms.xor_gate(0, W3, (0, 1, 1), inputs=[1])
     with pytest.raises(ValueError, match="at least 1 input"):

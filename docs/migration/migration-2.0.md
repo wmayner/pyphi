@@ -356,7 +356,7 @@ repository. Everything above applies to it too, and these names changed in addit
 | `pyphi.config.IIT_VERSION` | `pyphi.config.formalism.iit.version` |
 | `PhiStructure` | `pyphi.models.CauseEffectStructure` |
 | `pyphi.new_big_phi` (`phi_structure`, `sia`) | `pyphi.formalism.iit4` (`ces`, `sia`) |
-| `pyphi.network_generator` | `pyphi.substrate_generator` |
+| `pyphi.network_generator` | `pyphi.substrate_generator`. The gates `"or"`, `"and"`, `"parity"` and their negations ignore the size of the weights now. The old `"or"` and `"and"` are `"logical_or"` and `"logical_and"` |
 | `pyphi.metrics` | `pyphi.measures` |
 | `ria.purview_state`, `mice.purview_state` (the current state of the purview units) | `ria.current_state`, `mice.current_state`; the state a mechanism specifies is `mice.specified_state.state` |
 | `state_specification.intrinsic_information` | `state_specification.intrinsic_specification`. `sia.intrinsic_information` is a different quantity, ii(s), and keeps its name |

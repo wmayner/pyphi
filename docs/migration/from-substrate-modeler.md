@@ -44,7 +44,7 @@ substrate = create_substrate(
         1: {"mechanism": "copy", "inputs": (2,)},
         2: {"mechanism": "xor", "inputs": (0, 1)},
     },
-    labels=("A", "B", "C"),
+    unit_labels=("A", "B", "C"),
 )
 
 analysis = pyphi.analyze(substrate, (1, 0, 0), formalism="IIT_3_0")
@@ -61,7 +61,7 @@ IIT 4.0, and the values have a different meaning ({doc}`/howto/earlier-versions`
 | `substrate_modeler` | PyPhi 2.0 |
 | --- | --- |
 | `Unit(index=j, inputs=I, mechanism=M, params=P)` | `j: {"mechanism": M, "inputs": I, "params": P}` |
-| a unit's `label` | `labels=` of `create_substrate` |
+| a unit's `label` | `unit_labels=` of `create_substrate` |
 | a unit's `state` and `input_state` | not needed |
 | `CompositeUnit` | `j: {"composite": [...], "mechanism_combination": ...}`, see below |
 | `Substrate([u0, u1, ...], state=...)` | `create_substrate({0: ..., 1: ...})` |

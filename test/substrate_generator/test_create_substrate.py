@@ -21,7 +21,7 @@ def test_returns_substrate_with_expected_shape_and_labels():
             1: {"mechanism": "and", "inputs": (0, 2)},
             2: {"mechanism": "xor", "inputs": (0, 1)},
         },
-        labels=("X", "Y", "Z"),
+        unit_labels=("X", "Y", "Z"),
     )
     assert isinstance(sub, Substrate)
     assert sub.size == 3

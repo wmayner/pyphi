@@ -531,11 +531,10 @@ def copy_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
 
 
 def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
-    """Return the probability that an AND gate with two inputs is ON.
+    """Return the probability that an AND gate is ON.
 
-    It is ``ceiling`` when both inputs are ON and ``floor`` otherwise. In
-    :func:`~pyphi.substrate_generator.build_substrate` this gate is called
-    ``"and_gate"``, and ``"and"`` is a gate with any number of inputs.
+    It is ``ceiling`` when all inputs are ON, or if there are none, and ``floor``
+    otherwise.
 
     Parameters
     ----------
@@ -553,24 +552,15 @@ def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
         it, in index order.
     **kwargs : Any
         Ignored.
-
-    Raises
-    ------
-    ValueError
-        If the unit does not have exactly two inputs.
     """
     ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("and", ins, 2)
-    present = (state[ins[0]], state[ins[1]])
-    return ceiling if present == (1, 1) else floor
+    return ceiling if all(state[i] for i in ins) else floor
 
 
 def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
-    """Return the probability that an OR gate with two inputs is ON.
+    """Return the probability that an OR gate is ON.
 
-    It is ``floor`` when both inputs are OFF and ``ceiling`` otherwise. In
-    :func:`~pyphi.substrate_generator.build_substrate` this gate is called
-    ``"or_gate"``, and ``"or"`` is a gate with any number of inputs.
+    It is ``ceiling`` when at least one input is ON and ``floor`` otherwise.
 
     Parameters
     ----------
@@ -588,24 +578,126 @@ def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **k
         it, in index order.
     **kwargs : Any
         Ignored.
-
-    Raises
-    ------
-    ValueError
-        If the unit does not have exactly two inputs.
     """
     ins = _ordered_inputs(element, weights, inputs)
-    _require_input_count("or", ins, 2)
-    present = (state[ins[0]], state[ins[1]])
-    return floor if present == (0, 0) else ceiling
+    return ceiling if any(state[i] for i in ins) else floor
+
+
+def nand_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
+    """Return the probability that a NAND gate, the negation of an AND gate, is ON.
+
+    It is ``ceiling`` when at least one input is OFF and ``floor`` otherwise.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : Sequence[int]
+        Current state of every unit in the substrate, 0 or 1.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    ins = _ordered_inputs(element, weights, inputs)
+    return ceiling if not all(state[i] for i in ins) else floor
+
+
+def nor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
+    """Return the probability that a NOR gate, the negation of an OR gate, is ON.
+
+    It is ``ceiling`` when no input is ON and ``floor`` otherwise.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : Sequence[int]
+        Current state of every unit in the substrate, 0 or 1.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    ins = _ordered_inputs(element, weights, inputs)
+    return ceiling if not any(state[i] for i in ins) else floor
+
+
+def parity_gate(
+    element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs
+):
+    """Return the probability that a parity gate is ON.
+
+    It is ``ceiling`` when an odd number of inputs are ON and ``floor`` otherwise. With
+    two inputs, this is an XOR gate.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : Sequence[int]
+        Current state of every unit in the substrate, 0 or 1.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    ins = _ordered_inputs(element, weights, inputs)
+    return ceiling if sum(state[i] for i in ins) % 2 == 1 else floor
+
+
+def nparity_gate(
+    element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs
+):
+    """Return the probability that the negation of a parity gate is ON.
+
+    It is ``ceiling`` when an even number of inputs, or none, are ON, and ``floor``
+    otherwise.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : Sequence[int]
+        Current state of every unit in the substrate, 0 or 1.
+    floor, ceiling : float, optional
+        Lowest and highest probability. Default 0 and 1.
+    inputs : Sequence[int], optional
+        Indices of the units it reads. By default, those with a nonzero weight to
+        it, in index order.
+    **kwargs : Any
+        Ignored.
+    """
+    ins = _ordered_inputs(element, weights, inputs)
+    return ceiling if sum(state[i] for i in ins) % 2 == 0 else floor
 
 
 def xor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Return the probability that an XOR gate with two inputs is ON.
 
     It is ``ceiling`` when exactly one input is ON and ``floor`` otherwise. For more
-    inputs, use ``"parity"`` in :func:`~pyphi.substrate_generator.build_substrate`,
-    which is ON when an odd number of inputs are ON.
+    inputs, use :func:`parity_gate`, which is ON when an odd number of inputs are ON.
 
     Parameters
     ----------
@@ -1116,7 +1208,11 @@ MECHANISMS = {
     "copy": copy_gate,
     "and": and_gate,
     "or": or_gate,
+    "nand": nand_gate,
+    "nor": nor_gate,
     "xor": xor_gate,
+    "parity": parity_gate,
+    "nparity": nparity_gate,
     "democracy": democracy,
     "majority": majority,
     "weighted_mean": weighted_mean,

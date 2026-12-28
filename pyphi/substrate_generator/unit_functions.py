@@ -1,11 +1,11 @@
 # substrate_generator/unit_functions.py
-"""Logic gates for any number of inputs, and other functions of the weighted input.
+"""Unit functions that take the inputs of a unit from a matrix of weights.
 
-These are unit functions, which :func:`~pyphi.substrate_generator.build_substrate`
-takes by name: each returns the probability that unit ``element`` is ON at the
-next step when the current state of the substrate is ``state``. The weighted input
-of a unit is the sum of the weights of its inputs that are ON.
-:mod:`pyphi.substrate_generator.mechanisms` has more unit functions.
+:func:`~pyphi.substrate_generator.build_substrate` takes them by name: each returns
+the probability that unit ``element`` is ON at the next step when the current state of
+the substrate is ``state``. The weighted input of a unit is the sum of the weights of
+its inputs that are ON. :mod:`pyphi.substrate_generator.mechanisms` has the functions
+that both builders take, among them the logic gates.
 """
 
 import numpy as np
@@ -16,9 +16,11 @@ from . import utils
 def logical_or_function(element, weights, state, **kwargs):
     """Return True when the unit's weighted input is at least 1.
 
-    With input weights of 1, this is an OR gate with any number of inputs. Its name in
-    :func:`~pyphi.substrate_generator.build_substrate` is ``"or"`` or
-    ``"logical_or"``.
+    With input weights of 1, this is an OR gate. An input with a weight below 1 turns the
+    unit ON only together with others, and one with a negative weight inhibits it. For a
+    gate that ignores the size of the weights, use
+    :func:`~pyphi.substrate_generator.mechanisms.or_gate`. The name of this function in
+    :func:`~pyphi.substrate_generator.build_substrate` is ``"logical_or"``.
 
     Parameters
     ----------
@@ -38,10 +40,12 @@ def logical_or_function(element, weights, state, **kwargs):
 def logical_and_function(element, weights, state, **kwargs):
     """Return True when the unit's weighted input reaches its number of positive weights.
 
-    With input weights of 1, this is an AND gate with any number of inputs. A unit
-    without inputs is always ON. Its name in
-    :func:`~pyphi.substrate_generator.build_substrate` is ``"and"`` or
-    ``"logical_and"``.
+    With input weights of 1, this is an AND gate, and a unit without inputs is always ON.
+    With larger weights, fewer inputs are enough. With smaller ones, the unit can be OFF
+    although all inputs are ON. An input with a negative weight inhibits it. For a gate
+    that ignores the size of the weights, use
+    :func:`~pyphi.substrate_generator.mechanisms.and_gate`. The name of this function in
+    :func:`~pyphi.substrate_generator.build_substrate` is ``"logical_and"``.
 
     Parameters
     ----------
@@ -58,92 +62,6 @@ def logical_and_function(element, weights, state, **kwargs):
     # Convention: i,j means i -> j
     num_inputs = (weights[:, element] > 0).sum()
     return bool(utils.total_weighted_input(element, weights, state) >= num_inputs)
-
-
-def logical_parity_function(element, weights, state, **kwargs):
-    """Return True when the unit's weighted input, modulo 2, is at least 1.
-
-    With input weights of 1, the unit is ON when an odd number of inputs are ON; with
-    two inputs this is an XOR gate. Its name in
-    :func:`~pyphi.substrate_generator.build_substrate` is ``"parity"``.
-
-    Parameters
-    ----------
-    element : int
-        Index of the unit.
-    weights : numpy.ndarray
-        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
-        ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
-    **kwargs : Any
-        Ignored.
-    """
-    return bool(utils.total_weighted_input(element, weights, state) % 2 >= 1)
-
-
-def logical_nor_function(element, weights, state, **kwargs):
-    """Return True when the unit's weighted input is less than 1.
-
-    The negation of :func:`logical_or_function`. Its name in
-    :func:`~pyphi.substrate_generator.build_substrate` is ``"nor"``.
-
-    Parameters
-    ----------
-    element : int
-        Index of the unit.
-    weights : numpy.ndarray
-        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
-        ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
-    **kwargs : Any
-        Ignored.
-    """
-    return not logical_or_function(element, weights, state)
-
-
-def logical_nand_function(element, weights, state, **kwargs):
-    """Return True when the weighted input is less than the number of positive weights.
-
-    The negation of :func:`logical_and_function`. Its name in
-    :func:`~pyphi.substrate_generator.build_substrate` is ``"nand"``.
-
-    Parameters
-    ----------
-    element : int
-        Index of the unit.
-    weights : numpy.ndarray
-        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
-        ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
-    **kwargs : Any
-        Ignored.
-    """
-    return not logical_and_function(element, weights, state)
-
-
-def logical_nparity_function(element, weights, state, **kwargs):
-    """Return True when the unit's weighted input, modulo 2, is less than 1.
-
-    The negation of :func:`logical_parity_function`: with input weights of 1, the unit
-    is ON when an even number of inputs, or none, are ON. Its name in
-    :func:`~pyphi.substrate_generator.build_substrate` is ``"nparity"``.
-
-    Parameters
-    ----------
-    element : int
-        Index of the unit.
-    weights : numpy.ndarray
-        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
-        ``j``.
-    state : Sequence[int]
-        Current state of every unit in the substrate, 0 or 1.
-    **kwargs : Any
-        Ignored.
-    """
-    return not logical_parity_function(element, weights, state)
 
 
 def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs):

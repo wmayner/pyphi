@@ -23,7 +23,7 @@ for the 2.0 release candidates. Their markdown sources are under
 | `pyphi.node.Node`, `subsystem.nodes` | `pyphi.Unit` (`substrate.units`) and `pyphi.UnitState` (`system.units`) |
 | `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices` |
 | `network.tpm` (an array) | `substrate.tpm` (a `FactoredTPM`; `np.asarray(substrate.tpm)` is the state-by-unit array for binary units) |
-| `pyphi.network_generator` (4.0 branch) | `pyphi.substrate_generator` |
+| `pyphi.network_generator` (4.0 branch) | `pyphi.substrate_generator`; the gates `"or"`, `"and"`, `"parity"` and their negations now ignore the size of the weights, and the old `"or"` and `"and"` are `"logical_or"` and `"logical_and"` |
 | `pyphi.compute.phi(...)` / `pyphi.compute.ces(...)` | `pyphi.analyze(...)` |
 | `from pyphi import new_big_phi` (4.0 branch) | `from pyphi.formalism import iit4` |
 | `pyphi.new_big_phi.phi_structure` (4.0 branch) | `pyphi.formalism.iit4.ces` |
@@ -417,6 +417,13 @@ read this section before anything else.
   compared, so a tie could be missed. For a noisy OR gate, an rc could report
   both inputs together, although each input alone has the same α. 2.0.0
   reports one of them, and `extended_purview` lists both.
+- Recompute results for networks that `build_substrate` made with `"and"`,
+  `"or"`, `"nand"`, `"nor"`, `"parity"` or `"nparity"` and weights other than 1.
+  These gates now ignore the size of the weights. In release candidates, `"or"`
+  with two weights of 0.5 was ON only if both inputs were ON. `"logical_and"` and
+  `"logical_or"` are the old `"and"` and `"or"`. The rule `"sor"` now uses its
+  `floor`, which was ignored. `create_substrate` gave the wrong inputs to units
+  whose keys start at 1, which is an error now.
 - Under IIT 3.0, φ and Φ are no longer rounded to 6 decimal places, so they
   change by about 10⁻⁶ (2.3125 instead of 2.312499 for the basic example).
 - For mixed alphabets, each severed link now costs the base-2 logarithm
@@ -534,6 +541,8 @@ read this section before anything else.
 | `Node`, `NodeLabels`, `node_labels`, `node_indices`, `n_nodes`, `from_nodes`/`to_nodes`, `state_by_node`, `single_micro_nodes_with_selfloops_have_phi`; `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units` | `Unit` (`substrate.units`) / `UnitState` (`system.units`), `UnitLabels`, `unit_labels`, `unit_indices`, `n_units`, `from_units`/`to_units`, `state_by_unit`, `single_micro_units_with_selfloops_have_phi`; `macro_units` on `MacroSystem`, `Complex`, and `ExcludedCandidate`. Saved v1–v3 files still load |
 | `actual.events(..., nodes)`; `indices=` on `true_events` / `extrinsic_events`; `major_complex=` | `subset=` (keyword-only); `maximal_complex=` |
 | `reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
+| `create_substrate(..., labels=)` | `unit_labels=` |
+| `"and_gate"`, `"or_gate"` in `build_substrate` | `"and"`, `"or"` |
 | positional `partition` / `noise_background` on `Transition`; positional index tuples on `PerceptualSystem`, `TriggeredTPM`, `build_triggered_tpm`; positional `candidates` on `Substrate.complexes` and relatives (also the `pyphi.substrate` functions, which now take `formalism=`); positional `allow_neg` on `Transition.find_causal_link` / `find_mip`; positional `mechanisms` / `purviews` / `allow_neg` on `actual.directed_account` | keyword-only |
 | `parallel_kwargs={...}` on `analyze`, `Substrate.complexes`, `pyphi.macro` search functions | `parallel=True/False/None` and `progress=`; tune with `config.override` on the `infrastructure` per-level options |
 | `seed=` on `sweep`, `campaign.prepare`, `campaign.prepare_ces` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |

@@ -79,39 +79,29 @@ $f$ and $c$
 | `"weighted_mean"` | $f + (c - f)\big(\tfrac12 + \sum_i w_i x_i / (2 n \sum_i w_i)\big)$ | `floor`, `ceiling` |
 | `"gaussian"` | $\exp\big(-\tfrac12 (\sum_i w_i x_i - \mu)^2 / s^2\big)$ | $\mu$: `mu` (0). $s$: `sigma` (0.5). |
 | `"naka_rushton"` | $y^e / (y^e + \theta)$, where $y = \sum_i w_i s_i$ | $e$: `exponent` (2). $\theta$: `threshold` (1). |
+| `"logical_or"` | 1 if $\sum_i w_i s_i \ge 1$, otherwise 0 | |
+| `"logical_and"` | 1 if $\sum_i w_i s_i \ge$ the number of positive weights, otherwise 0 | |
 
 `"sigmoid"` with `determinism` $= 1/T$ and `threshold` $= h$ is the same as `"ising"`. The
-larger `determinism` is, the closer the unit is to a deterministic threshold. `"ising"`,
-`"gaussian"` and `"naka_rushton"` are available only in `build_substrate`.
+larger `determinism` is, the closer the unit is to a deterministic threshold. If all weights
+are 1, `"logical_or"` and `"logical_and"` are the gates `"or"` and `"and"` below. Only
+`"sigmoid"` and `"weighted_mean"` are available in `create_substrate`.
 
 ## Logic gates
 
-:::{warning}
-`"and"` and `"or"` mean different things in the two functions. In `build_substrate`, they
-take any number of inputs, use the weights, and have no noise. In `create_substrate`, they
-take exactly two inputs and have the parameters `floor` and `ceiling`. The two-input
-versions are called `"and_gate"` and `"or_gate"` in `build_substrate`.
-:::
-
-For `build_substrate`, with any number of inputs and no parameters. The descriptions apply
-if all weights are 1.
-
-| Name | On when | With other weights |
-| --- | --- | --- |
-| `"or"`, `"logical_or"` | at least one input is ON | $\sum_i w_i s_i \ge 1$ |
-| `"and"`, `"logical_and"` | all inputs are ON | $\sum_i w_i s_i \ge$ the number of positive weights |
-| `"parity"` | an odd number of inputs are ON | $(\sum_i w_i s_i) \bmod 2 \ge 1$ |
-| `"nor"`, `"nand"`, `"nparity"` | `"or"`, `"and"` or `"parity"` would be OFF | the condition for that gate is false |
-
-For both functions, with noise. These ignore the weights. The probability of being ON is
-$c$ if the condition holds, and $f$ if it doesn't.
+A gate depends only on which of its inputs are ON. The size of the weights makes no
+difference. The probability of being ON is $c$ if the condition holds, and $f$ if it doesn't.
 
 | Name | Inputs | Condition |
 | --- | --- | --- |
 | `"copy"` | 1 | the input is ON |
-| `"and"` (`"and_gate"` in `build_substrate`) | 2 | both are ON |
-| `"or"` (`"or_gate"` in `build_substrate`) | 2 | at least one is ON |
+| `"and"` | any number | all are ON |
+| `"nand"` | any number | at least one is OFF |
+| `"or"` | any number | at least one is ON |
+| `"nor"` | any number | none is ON |
 | `"xor"` | 2 | exactly one is ON |
+| `"parity"` | any number | an odd number of them are ON |
+| `"nparity"` | any number | an even number of them are ON |
 | `"majority"` | any number | more than half are ON |
 
 `"democracy"` is a graded version of `"majority"`: the probability is

@@ -51,25 +51,10 @@ UNIT_FUNCTIONS = {
     "boolean": unit_functions.boolean_function,
     "gaussian": unit_functions.gaussian,
     "naka_rushton": unit_functions.naka_rushton,
-    "or": unit_functions.logical_or_function,
-    "and": unit_functions.logical_and_function,
     "logical_or": unit_functions.logical_or_function,
     "logical_and": unit_functions.logical_and_function,
-    "parity": unit_functions.logical_parity_function,
-    "nor": unit_functions.logical_nor_function,
-    "nand": unit_functions.logical_nand_function,
-    "nparity": unit_functions.logical_nparity_function,
-    "and_gate": _mechanisms.and_gate,
-    "or_gate": _mechanisms.or_gate,
+    **MECHANISMS,
 }
-
-# Register the ported substrate_modeler mechanisms under any name not already
-# bound by the weighted-threshold logical gates above (so ``"and"``/``"or"``
-# keep their existing meaning in :func:`build_substrate`, while ``"and_gate"``
-# and ``"or_gate"`` expose the two-input truth-table gates unambiguously).
-UNIT_FUNCTIONS.update(
-    {name: func for name, func in MECHANISMS.items() if name not in UNIT_FUNCTIONS}
-)
 
 _BUILTIN_UNIT_FUNCS = frozenset(UNIT_FUNCTIONS.values())
 _BUILTIN_MECHANISM_FUNCS = frozenset(MECHANISMS.values())
@@ -256,25 +241,10 @@ def _vec_logical(
     grid: NDArray[np.int8],
 ) -> NDArray[np.float64]:
     twi = grid.astype(np.float64) @ w_p
-    if base in (
-        unit_functions.logical_or_function,
-        unit_functions.logical_nor_function,
-    ):
-        res = twi >= 1
-        if base is unit_functions.logical_nor_function:
-            res = ~res
-    elif base in (
-        unit_functions.logical_and_function,
-        unit_functions.logical_nand_function,
-    ):
-        res = twi >= int((w_col > 0).sum())
-        if base is unit_functions.logical_nand_function:
-            res = ~res
-    else:
-        res = (twi % 2) >= 1
-        if base is unit_functions.logical_nparity_function:
-            res = ~res
-    return res.astype(np.float64)
+    threshold = 1
+    if base is unit_functions.logical_and_function:
+        threshold = int((w_col > 0).sum())
+    return (twi >= threshold).astype(np.float64)
 
 
 def _vec_naka_rushton(
@@ -392,11 +362,17 @@ def _vec_gate(
         _mechanisms._require_input_count("copy", ins, 1)
         out = np.where(grid[:, cols[0]] == 1, ceiling, floor)
     elif base is _mechanisms.and_gate:
-        _mechanisms._require_input_count("and", ins, 2)
-        out = np.where((grid[:, cols[0]] == 1) & (grid[:, cols[1]] == 1), ceiling, floor)
+        out = np.where(grid[:, cols].all(axis=1), ceiling, floor)
     elif base is _mechanisms.or_gate:
-        _mechanisms._require_input_count("or", ins, 2)
-        out = np.where((grid[:, cols[0]] == 0) & (grid[:, cols[1]] == 0), floor, ceiling)
+        out = np.where(grid[:, cols].any(axis=1), ceiling, floor)
+    elif base is _mechanisms.nand_gate:
+        out = np.where(grid[:, cols].all(axis=1), floor, ceiling)
+    elif base is _mechanisms.nor_gate:
+        out = np.where(grid[:, cols].any(axis=1), floor, ceiling)
+    elif base is _mechanisms.parity_gate:
+        out = np.where(grid[:, cols].sum(axis=1) % 2 == 1, ceiling, floor)
+    elif base is _mechanisms.nparity_gate:
+        out = np.where(grid[:, cols].sum(axis=1) % 2 == 0, ceiling, floor)
     elif base is _mechanisms.xor_gate:
         _mechanisms._require_input_count("xor", ins, 2)
         out = np.where(grid[:, cols[0]] != grid[:, cols[1]], ceiling, floor)
@@ -411,14 +387,7 @@ def _vec_gate(
 
 
 _LOGICAL_UNIT_FUNCS = frozenset(
-    {
-        unit_functions.logical_or_function,
-        unit_functions.logical_nor_function,
-        unit_functions.logical_and_function,
-        unit_functions.logical_nand_function,
-        unit_functions.logical_parity_function,
-        unit_functions.logical_nparity_function,
-    }
+    {unit_functions.logical_or_function, unit_functions.logical_and_function}
 )
 
 _GATE_UNIT_FUNCS = frozenset(
@@ -426,7 +395,11 @@ _GATE_UNIT_FUNCS = frozenset(
         _mechanisms.copy_gate,
         _mechanisms.and_gate,
         _mechanisms.or_gate,
+        _mechanisms.nand_gate,
+        _mechanisms.nor_gate,
         _mechanisms.xor_gate,
+        _mechanisms.parity_gate,
+        _mechanisms.nparity_gate,
         _mechanisms.democracy,
         _mechanisms.majority,
     }
@@ -660,14 +633,13 @@ def build_substrate(
     - ``"sigmoid"`` and ``"ising"`` are logistic functions of the weighted input,
       with each input's state as −1 or +1. The first has a slope
       (``determinism``), the second a ``temperature``, its inverse.
-    - ``"or"``, ``"and"`` and ``"parity"``, with their negations ``"nor"``,
-      ``"nand"`` and ``"nparity"``, are logic gates for any number of inputs of
-      weight 1.
     - ``"gaussian"`` and ``"naka_rushton"`` are other functions of the weighted
-      input, and ``"boolean"`` is an arbitrary truth table.
-    - Every mechanism in :mod:`pyphi.substrate_generator.mechanisms` can be named
-      too. Its two-input AND and OR gates are called ``"and_gate"`` and
-      ``"or_gate"`` here, and ``"and"`` and ``"or"`` in :func:`create_substrate`.
+      input. ``"logical_or"`` and ``"logical_and"`` compare it with a threshold.
+    - ``"or"``, ``"and"`` and ``"parity"``, with their negations ``"nor"``,
+      ``"nand"`` and ``"nparity"``, are logic gates for any number of inputs. They
+      ignore the size of the weights. ``"boolean"`` is an arbitrary truth table.
+    - The others are described in :mod:`pyphi.substrate_generator.mechanisms`.
+      :func:`create_substrate` takes these and the logic gates too.
 
     Examples
     --------
@@ -863,8 +835,6 @@ def _unit_function(spec: Mapping[str, Any]) -> Callable:
 def create_substrate(
     unit_params: Mapping[int, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
     unit_labels: Sequence[str] | UnitLabels | None = None,
-    *,
-    labels: Sequence[str] | UnitLabels | None = None,
 ) -> Substrate:
     """Build a substrate of binary units from one specification per unit.
 
@@ -902,8 +872,6 @@ def create_substrate(
           Optional.
     unit_labels : Sequence[str] or UnitLabels, optional
         The units' labels, in order. Defaults to ``A, B, C, ...``.
-    labels : Sequence[str] or UnitLabels, optional
-        Another name for ``unit_labels``. Give only one of the two.
 
     Returns
     -------
@@ -915,8 +883,7 @@ def create_substrate(
     TypeError
         If a specification has an unknown key or no ``"inputs"``, if ``"params"`` or
         ``"combination_params"`` has a name that the mechanism or combination does
-        not take or lacks one that it requires, if an input is not an integer, or if
-        both ``unit_labels`` and ``labels`` are given.
+        not take or lacks one that it requires, or if an input is not an integer.
     ValueError
         If the name of a mechanism or combination is unknown, if the keys of a
         mapping or the inputs are not unit indices, or if ``input_weights`` does not
@@ -970,22 +937,19 @@ def create_substrate(
             cm[j, j] = 1
         functions.append(_unit_function(spec))
 
-    if unit_labels is not None and labels is not None:
-        raise TypeError("pass unit_labels, not both unit_labels and labels")
-    resolved_labels = unit_labels if unit_labels is not None else labels
-    if resolved_labels is None:
-        resolved_labels = _default_labels(n)
-    elif not isinstance(resolved_labels, UnitLabels):
-        resolved_labels = UnitLabels(tuple(resolved_labels), range(n))
+    if unit_labels is None:
+        unit_labels = _default_labels(n)
+    elif not isinstance(unit_labels, UnitLabels):
+        unit_labels = UnitLabels(tuple(unit_labels), range(n))
     # The matrix handed to the unit functions carries a weight of 1 on every
     # connection. Only a weighted mechanism without ``input_weights`` reads it.
     weight_matrix = cm.astype(float)
     is_sparse = any(int(cm[:, j].sum()) < n for j in range(n))
     if is_sparse and all(_spec_uses_only_builtins(spec) for spec in specs):
         factored = _build_factored_tpm(functions, weight_matrix, cm, {})
-        return Substrate.from_factored(factored, cm=cm, unit_labels=resolved_labels)
+        return Substrate.from_factored(factored, cm=cm, unit_labels=unit_labels)
     tpm = build_tpm(functions, weight_matrix)
-    return Substrate(tpm, cm=cm, unit_labels=resolved_labels)
+    return Substrate(tpm, cm=cm, unit_labels=unit_labels)
 
 
 def random_substrate(
