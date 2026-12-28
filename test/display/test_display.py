@@ -586,6 +586,24 @@ def test_system_state_specification_is_card():
     assert 'class="pyphi-card"' in sys_state._repr_html_()
 
 
+def test_specified_states_low_verbosity_compact():
+    from pyphi.models.state_specification import SystemStateSpecification
+
+    system_state = _basic_system().sia().system_state
+    cause = system_state.cause
+    with pyphi.config.override(repr_verbosity=0):
+        assert repr(cause) == (
+            "StateSpecification(CAUSE, "
+            f"{cause.purview_label}, i_spec={cause.intrinsic_specification})"
+        )
+        assert repr(system_state) == (
+            f"SystemStateSpecification(cause={cause.purview_label}, "
+            f"effect={system_state.effect.purview_label})"
+        )
+        one_side = SystemStateSpecification(cause=cause, effect=None)
+        assert repr(one_side).endswith("effect=None)")
+
+
 # ---------------------------------------------------------------------------
 # Task 15: Actual-causation and relations display
 # ---------------------------------------------------------------------------

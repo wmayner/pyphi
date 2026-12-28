@@ -27,6 +27,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import tone_of
+from pyphi.display.numbers import format_value
 from pyphi.measures.distribution import DistanceResult
 from pyphi.registry import Registry
 from pyphi.serializable import Serializable
@@ -311,6 +312,10 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
                     ),
                 ),
             ),
+            compact=(
+                f"StateSpecification({direction_label}, {self.purview_label}, "
+                f"i_spec={format_value(self.intrinsic_specification)})"
+            ),
         )
 
     def is_congruent(self, other: StateSpecification) -> bool:
@@ -485,9 +490,14 @@ class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializ
                 sections.append(
                     Section(label=direction, tone=tone, rows=(Row("State", None),))
                 )
+        cause, effect = (
+            None if spec is None else spec.purview_label
+            for spec in (self.cause, self.effect)
+        )
         return Description(
             title="Specified System State",
             sections=tuple(sections),
+            compact=f"SystemStateSpecification(cause={cause}, effect={effect})",
         )
 
     def __hash__(self) -> int:
