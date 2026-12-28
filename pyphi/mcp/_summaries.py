@@ -241,8 +241,8 @@ def result_summary(result: Any, formalism: str | None = None) -> dict[str, Any]:
     if summary.get("mip_search") == "UPPER_BOUND" and sia.partition_score is not None:
         summary["partition_score"] = float(sia.partition_score)
         summary["bound_target"] = (
-            "smallest normalized φ of any partition for the reported s*, "
-            "before the ii(s) requirement"
+            "smallest normalized φ of any partition for the reported specified "
+            "state, before the ii(s) requirement"
         )
     add_float("system_phi", sia, "phi")
     add_float("cause_phi", getattr(sia, "cause", None), "phi")

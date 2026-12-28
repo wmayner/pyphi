@@ -956,12 +956,12 @@ class SystemIrreducibilityAnalysis(
         )
 
     def _upper_bound_search_label(self) -> str:
-        cert = self.specified_state_certified
-        if cert is True:
-            return "UPPER_BOUND (heuristic MIP; certified exact s*)"
-        if cert is False:
-            return "UPPER_BOUND (heuristic MIP & s*)"
-        return "UPPER_BOUND (heuristic)"
+        state = {
+            True: "; the specified state is certain",
+            False: "; the specified state is not certain",
+            None: "",
+        }[self.specified_state_certified]
+        return f"UPPER_BOUND (heuristic{state})"
 
     def _search_rows(self) -> list[Row]:
         """Return the rows of a card about a search that was not exhaustive."""
@@ -974,16 +974,12 @@ class SystemIrreducibilityAnalysis(
         return rows
 
     def _upper_bound_search_finding(self) -> str:
+        label = self._upper_bound_search_label()
         if self.partition_score is None:
-            return self._upper_bound_search_label()
-        state = {
-            True: "factored s* certified exact",
-            False: "heuristic specified state s*",
-            None: "no factored certificate recorded",
-        }[self.specified_state_certified]
+            return label
         values = "φₛ and normalized φₛ" if self._applies_requirement() else "φₛ"
         return (
-            f"UPPER_BOUND ({state}). For the reported s*, the smallest normalized φ "
+            f"{label}. For the reported specified state, the smallest normalized φ "
             "of any partition, before the ii(s) requirement, is at most "
             f"{self.partition_score:.8g}. The exact {values} can be larger or smaller "
             "than reported."

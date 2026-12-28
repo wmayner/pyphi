@@ -596,8 +596,8 @@ def test_factored_sia_matches_dense_upper_bound_sia(preset):
             rel_tol=1e-11,
             abs_tol=1e-11,
         )
-        assert "certified exact s*" in str(fact)
-        assert "factored s* certified exact" in str(fact.explain())
+        assert "the specified state is certain" in str(fact)
+        assert "the specified state is certain" in str(fact.explain())
 
 
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
@@ -665,7 +665,7 @@ def test_factored_effect_uncertified_flag_when_budget_hit():
 def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
     """End-to-end ``pyphi.analyze(..., compute='sia')`` reaches 70+ sparse units
     (past both the 2**24 dense repertoire limit and NumPy's 64-axis cap),
-    with certified exact s*, compact display, pandas export, and save/load."""
+    with a certain specified state, compact display, pandas export, and save/load."""
     sub = _noisy_copy_cycle_substrate(70, eps=0.002)
     state = (1,) * 70
     with config.override(
@@ -680,9 +680,9 @@ def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
     assert sia70.partition_margin is None
     assert float(sia70.phi) > 0.0
     assert float(sia70.normalized_phi) > 0.0
-    assert "certified exact s*" in str(sia70)
+    assert "the specified state is certain" in str(sia70)
     assert len(str(sia70)) < 15_000
-    assert "factored s* certified exact" in str(sia70.explain())
+    assert "the specified state is certain" in str(sia70.explain())
     # Pandas export and msgpack round-trip work cleanly on 0-D scalar repertoires
     _ = sia70.system_state.cause.to_pandas()
     path = tmp_path / "sia70.msgpack"
