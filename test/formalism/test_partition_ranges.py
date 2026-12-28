@@ -127,9 +127,9 @@ def test_tied_partitions_keep_their_order():
         expected = query()
         partitions = list(mechanism_partitions(units, units, system.unit_labels))
         ties = [partitions.index(tie.partition) for tie in expected.partition_ties]
-        assert ties == [3, 34]
+        assert ties == [9, 40]
         # The second one is the first in its range.
-        found = divided(query, "mechanism", 0, 34)
+        found = divided(query, "mechanism", 0, 40)
         assert_same_mip(found, expected)
 
 

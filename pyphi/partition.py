@@ -19,8 +19,10 @@ from __future__ import annotations
 import functools
 import inspect
 import itertools
-from collections.abc import Generator, Iterable, Iterator, Sequence
-from itertools import chain, product
+from collections.abc import Generator
+from collections.abc import Iterable
+from collections.abc import Iterator
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -28,52 +30,17 @@ from numpy.typing import NDArray
 
 from . import combinatorics
 from .cache import cache
-from .conf import config, fallback
+from .conf import config
 from .direction import Direction
-from .models.partitions import (
-    JointBipartition,
-    TotalCut,
-    EdgeCut,
-    DirectedSetPartition,
-    JointPartition,
-    Part,
-    DirectedBipartition,
-    JointTripartition,
-)
+from .models.partitions import DirectedBipartition
+from .models.partitions import DirectedSetPartition
+from .models.partitions import EdgeCut
+from .models.partitions import JointBipartition
+from .models.partitions import JointPartition
+from .models.partitions import JointTripartition
+from .models.partitions import Part
+from .models.partitions import TotalCut
 from .registry import Registry
-
-
-def bipartition_indices(N: int) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
-    """Return every way to split ``range(N)`` into two parts.
-
-    Exchanging the two parts does not give a new split.
-
-    Parameters
-    ----------
-    N : int
-        The number of elements.
-
-    Returns
-    -------
-    list[tuple[tuple[int, ...], tuple[int, ...]]]
-        The two parts of each split. One part of the first split is empty.
-
-    Examples
-    --------
-    >>> bipartition_indices(3)
-    [((), (0, 1, 2)), ((0,), (1, 2)), ((1,), (0, 2)), ((0, 1), (2,))]
-    """
-    result = []
-    if N <= 0:
-        return result
-
-    for i in range(2 ** (N - 1)):
-        part = [[], []]
-        for n in range(N):
-            bit = (i >> n) & 1
-            part[bit].append(n)
-        result.append((tuple(part[1]), tuple(part[0])))
-    return result
 
 
 def bipartition(seq: Sequence, nontrivial: bool = False) -> list[tuple[tuple, tuple]]:
@@ -99,43 +66,12 @@ def bipartition(seq: Sequence, nontrivial: bool = False) -> list[tuple[tuple, tu
     >>> bipartition((1, 2, 3))
     [((), (1, 2, 3)), ((1,), (2, 3)), ((2,), (1, 3)), ((1, 2), (3,))]
     """
-    indices = bipartition_indices(len(seq))
-    if nontrivial:
-        indices = indices[1:]
-    return [
-        (tuple(seq[i] for i in part0_idx), tuple(seq[j] for j in part1_idx))
-        for part0_idx, part1_idx in indices
-    ]
-
-
-def directed_bipartition_indices(
-    N: int,
-) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
-    """Return every way to divide ``range(N)`` into a first and a second part.
-
-    Parameters
-    ----------
-    N : int
-        The number of elements.
-
-    Returns
-    -------
-    list[tuple[tuple[int, ...], tuple[int, ...]]]
-        The first and second part of each split. One part is empty in the first
-        and the last split.
-
-    Examples
-    --------
-    >>> directed_bipartition_indices(2)
-    [((), (0, 1)), ((0,), (1,)), ((1,), (0,)), ((0, 1), ())]
-    """
-    indices = bipartition_indices(N)
-    # Reverse each bipartition to create directed versions
-    # Type annotation: tuple slicing [::-1] creates proper 2-element tuples
-    reversed_indices: list[tuple[tuple[int, ...], tuple[int, ...]]] = [
-        (idx[1], idx[0]) for idx in indices[::-1]
-    ]
-    return indices + reversed_indices
+    splits = []
+    for bits in range(bool(nontrivial), 2 ** (len(seq) - 1) if seq else 0):
+        first = tuple(x for i, x in enumerate(seq) if bits >> i & 1)
+        second = tuple(x for i, x in enumerate(seq) if not bits >> i & 1)
+        splits.append((first, second))
+    return splits
 
 
 def directed_bipartition(
@@ -160,47 +96,8 @@ def directed_bipartition(
     >>> directed_bipartition(("A", "B"))
     [((), ('A', 'B')), (('A',), ('B',)), (('B',), ('A',)), (('A', 'B'), ())]
     """
-    indices = directed_bipartition_indices(len(seq))
-    if nontrivial:
-        # The first and last partitions have an empty part; skip them before
-        # indexing into ``seq``.
-        indices = indices[1:-1]
-    return [
-        (tuple(seq[i] for i in part0_idx), tuple(seq[j] for j in part1_idx))
-        for part0_idx, part1_idx in indices
-    ]
-
-
-def bipartition_of_one(seq):
-    """Yield every split of a sequence into one element and the others.
-
-    Parameters
-    ----------
-    seq : Iterable
-        The sequence to split.
-
-    Yields
-    ------
-    tuple[tuple, tuple]
-        The single element and the others.
-    """
-    seq = list(seq)
-    for i, elt in enumerate(seq):
-        yield ((elt,), tuple(seq[:i] + seq[(i + 1) :]))
-
-
-def reverse_elements(seq):
-    """Yield each element of a sequence with its own order reversed.
-
-    For a sequence of splits, this exchanges the two parts of each one.
-
-    Parameters
-    ----------
-    seq : Iterable[Sequence]
-        The elements to reverse.
-    """
-    for elt in seq:
-        yield elt[::-1]
+    splits = bipartition(seq, nontrivial)
+    return splits + [(b, a) for a, b in reversed(splits)]
 
 
 def directed_bipartition_of_one(seq):
@@ -215,64 +112,26 @@ def directed_bipartition_of_one(seq):
 
     Returns
     -------
-    Iterator[tuple[tuple, tuple]]
+    list[tuple[tuple, tuple]]
         The first and second part of each split.
 
     Examples
     --------
-    >>> list(directed_bipartition_of_one((1, 2, 3)))  # doctest: +NORMALIZE_WHITESPACE
+    >>> directed_bipartition_of_one((1, 2, 3))  # doctest: +NORMALIZE_WHITESPACE
     [((1,), (2, 3)), ((2,), (1, 3)), ((3,), (1, 2)),
      ((2, 3), (1,)), ((1, 3), (2,)), ((1, 2), (3,))]
     """
-    bipartitions = [b for b in bipartition_of_one(seq) if b[0] and b[1]]
-    # For two elements the reversed splits coincide with the originals;
-    # yield each bipartition once.
-    seen = set()
-    return (
-        b
-        for b in chain(bipartitions, reverse_elements(bipartitions))
-        if not (b in seen or seen.add(b))
-    )
-
-
-def directed_tripartition_indices(
-    N: int,
-) -> list[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]]:
-    """Return every way to divide ``range(N)`` into a first, second and third part.
-
-    Parameters
-    ----------
-    N : int
-        The number of elements.
-
-    Returns
-    -------
-    list[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]]
-        The three parts of each split. Parts can be empty.
-
-    Examples
-    --------
-    >>> directed_tripartition_indices(1)
-    [((0,), (), ()), ((), (0,), ()), ((), (), (0,))]
-    """
-    result = []
-    if N <= 0:
-        return result
-
-    base = [0, 1, 2]
-    for key in product(base, repeat=N):
-        part = [[], [], []]
-        for i, location in enumerate(key):
-            part[location].append(i)
-
-        result.append(tuple(tuple(p) for p in part))
-
-    return result
+    seq = tuple(seq)
+    if len(seq) < 2:
+        return []
+    splits = [((x,), seq[:i] + seq[i + 1 :]) for i, x in enumerate(seq)]
+    # For two elements, the reversed splits are the same ones.
+    return list(dict.fromkeys(splits + [(b, a) for a, b in splits]))
 
 
 def directed_tripartition(
     seq: Sequence,
-) -> Generator[tuple[tuple, tuple, tuple], None, None]:
+) -> Generator[tuple[tuple, tuple, tuple]]:
     """Yield every way to divide a sequence into a first, second and third part.
 
     Parameters
@@ -292,160 +151,14 @@ def directed_tripartition(
      ((5,), (2,), ()), ((), (2, 5), ()), ((), (2,), (5,)),
      ((5,), (), (2,)), ((), (5,), (2,)), ((), (), (2, 5))]
     """
-    for a, b, c in directed_tripartition_indices(len(seq)):
-        yield (
-            tuple(seq[i] for i in a),
-            tuple(seq[j] for j in b),
-            tuple(seq[k] for k in c),
-        )
-
-
-# Knuth's algorithm for k-partitions of a set
-# codereview.stackexchange.com/questions/1526/finding-all-k-subset-partitions
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-def _visit(n, a, k, collection):
-    # pylint: disable=missing-docstring
-    ps = [[] for i in range(k)]
-    for j in range(n):
-        ps[a[j + 1]].append(collection[j])
-    return ps
-
-
-def _f(mu, nu, sigma, n, a, k, collection):
-    # flake8: noqa
-    # pylint: disable=missing-docstring
-    if mu == 2:
-        yield _visit(n, a, k, collection)
-    else:
-        yield from _f(mu - 1, nu - 1, (mu + sigma) % 2, n, a, k, collection)
-    if nu == mu + 1:
-        a[mu] = mu - 1
-        yield _visit(n, a, k, collection)
-        while a[nu] > 0:
-            a[nu] = a[nu] - 1
-            yield _visit(n, a, k, collection)
-    elif nu > mu + 1:
-        if (mu + sigma) % 2 == 1:
-            a[nu - 1] = mu - 1
-        else:
-            a[mu] = mu - 1
-        if (a[nu] + sigma) % 2 == 1:
-            yield from _b(mu, nu - 1, 0, n, a, k, collection)
-        else:
-            yield from _f(mu, nu - 1, 0, n, a, k, collection)
-        while a[nu] > 0:
-            a[nu] = a[nu] - 1
-            if (a[nu] + sigma) % 2 == 1:
-                yield from _b(mu, nu - 1, 0, n, a, k, collection)
-            else:
-                yield from _f(mu, nu - 1, 0, n, a, k, collection)
-
-
-def _b(mu, nu, sigma, n, a, k, collection):
-    # flake8: noqa
-    # pylint: disable=missing-docstring
-    if nu == mu + 1:
-        while a[nu] < mu - 1:
-            yield _visit(n, a, k, collection)
-            a[nu] = a[nu] + 1
-        yield _visit(n, a, k, collection)
-        a[mu] = 0
-    elif nu > mu + 1:
-        if (a[nu] + sigma) % 2 == 1:
-            yield from _f(mu, nu - 1, 0, n, a, k, collection)
-        else:
-            yield from _b(mu, nu - 1, 0, n, a, k, collection)
-        while a[nu] < mu - 1:
-            a[nu] = a[nu] + 1
-            if (a[nu] + sigma) % 2 == 1:
-                yield from _f(mu, nu - 1, 0, n, a, k, collection)
-            else:
-                yield from _b(mu, nu - 1, 0, n, a, k, collection)
-        if (mu + sigma) % 2 == 1:
-            a[nu - 1] = 0
-        else:
-            a[mu] = 0
-    if mu == 2:
-        yield _visit(n, a, k, collection)
-    else:
-        yield from _b(mu - 1, nu - 1, (mu + sigma) % 2, n, a, k, collection)
-
-
-def k_partitions(collection, k):
-    """Return every way to divide a collection into ``k`` nonempty parts.
-
-    The order of the parts does not matter: each division is given once.
-
-    Parameters
-    ----------
-    collection : Iterable
-        The elements to divide.
-    k : int
-        The number of parts.
-
-    Returns
-    -------
-    Iterable[list[list]]
-        The parts of each division. Empty if there are fewer than ``k`` elements.
-
-    Examples
-    --------
-    >>> list(k_partitions(range(3), 2))
-    [[[0, 1], [2]], [[0], [1, 2]], [[0, 2], [1]]]
-
-    Notes
-    -----
-    The order in which the divisions are generated follows Knuth's algorithm for
-    set partitions.
-    """
-    collection = list(collection)
-    n = len(collection)
-
-    # Special cases
-    if n == 0 or k < 1 or k > n:
-        return []
-    if k == 1:
-        return [[collection]]
-    if k == n:
-        return [[[item] for item in collection]]
-
-    a = [0] * (n + 1)
-    for j in range(1, k + 1):
-        a[n - k + j] = j - 1
-    return _f(k, n, 0, n, a, k, collection)
-
-
-def _k_partition_key(blocks: tuple[tuple[int, ...], ...], n: int) -> tuple[int, ...]:
-    """Return a lexicographic key in :func:`k_partitions` order for fixed k.
-
-    Blocks and their elements must be sorted. Read Knuth's recursion
-    from the last unit back. In the forward traversal a new block
-    comes first, then attachments to blocks k−1 down to 0. A new block
-    passes the parity of k on to the shorter prefix. An attachment
-    uses that parity and its label to pick the next traversal direction.
-    The backward traversal reverses every branch.
-    """
-    labels = [-1] * n
-    for label, block in enumerate(blocks):
-        for unit in block[1:]:
-            labels[unit] = label
-    k = len(blocks)
-    parity = 0
-    direction = 1
-    key = []
-    for label in reversed(labels):
-        if label == -1:
-            key.append(0)
-            parity ^= k % 2
-            k -= 1
-        else:
-            key.append(direction * (k - label))
-            if (label + parity) % 2:
-                direction = -direction
-            parity = 0
-    return tuple(key)
+    if not seq:
+        return
+    for places in itertools.product(range(3), repeat=len(seq)):
+        parts = [], [], []
+        for x, place in zip(seq, places, strict=True):
+            parts[place].append(x)
+        first, second, third = map(tuple, parts)
+        yield first, second, third
 
 
 # Concrete partitions producing PyPhi models
@@ -635,7 +348,7 @@ def joint_bipartitions(
     numerators = bipartition(mechanism)
     denominators = directed_bipartition(purview)
 
-    for n, d in product(numerators, denominators):
+    for n, d in itertools.product(numerators, denominators):
         if (n[0] or d[0]) and (n[1] or d[1]):
             yield JointBipartition(
                 Part(n[0], d[0], unit_labels=unit_labels),
@@ -775,18 +488,19 @@ def _joint_assignments(
     # The extra empty mechanism block can take at most one purview
     # block. Thus only k-1, k and k+1 purview blocks are possible.
     for r in range(k - 1, min(k + 1, len(purview)) + 1):
-        for grouping in k_partitions(purview, r):
-            # Nonempty blocks are disjoint. Sorting them before
-            # permuting preserves the original lexicographic order.
+        for grouping in combinatorics.set_partitions(purview, max_blocks=r):
+            if len(grouping) < r:
+                continue
+            # The parts are disjoint, so sorting them first gives the
+            # assignments in lexicographic order.
             choices = sorted(map(tuple, grouping))
             if r <= k:
                 choices.insert(0, ())
+            # With r < k, both empty purviews are needed. One must be
+            # paired with the final empty mechanism.
+            last = ((),) if r < k else ()
             for assignment in itertools.permutations(choices):
-                if r < k:
-                    # Both empty purviews are needed. One must be
-                    # paired with the final empty mechanism.
-                    assignment += ((),)
-                yield assignment
+                yield assignment + last
 
 
 # System partitions
@@ -892,7 +606,7 @@ system_partition_types = SystemPartitionRegistry()
 
 
 def _sever_first_from_second(bipartitions, unit_labels):
-    """Return the partitions that sever the connections from each first part to the second.
+    """Return partitions that sever the connections from each first part to the second.
 
     The direction is always ``Direction.EFFECT``, which has no influence on the
     connections severed or on φ.
@@ -1013,7 +727,9 @@ def _cut_matrices(n, symmetric=False):
     upper = np.triu_indices(n, k=1)
     lower = None if symmetric else np.tril_indices(n, k=-1)
     # Skip first all-zero combination since they are all zeros
-    for combination in itertools.islice(product([0, 1], repeat=repeat), 1, None):
+    for combination in itertools.islice(
+        itertools.product([0, 1], repeat=repeat), 1, None
+    ):
         cm = np.zeros((n, n), dtype=int)
         if symmetric:
             # Fill the upper triangle and mirror it: ``triu_indices`` and
