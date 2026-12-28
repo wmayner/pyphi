@@ -1,6 +1,7 @@
 """Tests for the unified object-display model (pyphi.display)."""
 
 import re
+import time
 
 import numpy as np
 import pytest
@@ -21,6 +22,7 @@ from pyphi.display.render.html import _DARK
 from pyphi.display.render.html import _LIGHT
 from pyphi.display.render.html import render as render_html
 from pyphi.formalism.iit4 import NullCauseEffectStructure
+from pyphi.formalism.iit4.bounds import number_of_possible_relations
 from test.conftest import IIT_4_CONFIG
 
 
@@ -70,6 +72,14 @@ def test_zero_has_no_sign():
 )
 def test_counts_have_all_digits_up_to_a_limit(count, text):
     assert format_count(count) == text
+
+
+def test_a_count_with_very_many_digits_is_written_quickly():
+    """For example, the number of possible relations in a system of 20 units."""
+    count = number_of_possible_relations(20)
+    start = time.process_time()
+    assert format_count(count) == "~3.37e+315652"
+    assert time.process_time() - start < 1
 
 
 @pytest.mark.parametrize(
