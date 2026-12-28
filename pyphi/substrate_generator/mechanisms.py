@@ -324,14 +324,13 @@ def sor_gate(
     pattern_selection=(),
     ceiling=1.0,
     floor=0.0,
-    selectivity=2.0,
     inputs=None,
     **kwargs,
 ):
     """Return the probability that a detector of chosen input patterns is ON.
 
     It is ``ceiling`` when the states of the inputs are one of the patterns in
-    ``pattern_selection``, and 0 otherwise. The name, ``"sor"``, is short for
+    ``pattern_selection``, and ``floor`` otherwise. The name, ``"sor"``, is short for
     "selective OR".
 
     Parameters
@@ -345,13 +344,9 @@ def sor_gate(
         Current state of every unit in the substrate, 0 or 1.
     pattern_selection : Iterable[Sequence[int]], optional
         The patterns that turn the unit ON, each with one state (0 or 1) per
-        input, in the order of ``inputs``. With none (the default) the unit is
-        always OFF.
-    ceiling : float, optional
-        Probability of being ON when a pattern is present. Default 1.
-    floor, selectivity : float, optional
-        Accepted but not used: without a pattern the probability is 0, whatever
-        their values.
+        input, in the order of ``inputs``. Default none.
+    ceiling, floor : float, optional
+        Probability of being ON with and without a pattern. Default 1 and 0.
     inputs : Sequence[int], optional
         Indices of the units it reads. By default, those with a nonzero weight to
         it, in index order.
@@ -362,11 +357,16 @@ def sor_gate(
     ------
     ValueError
         If a pattern does not have one state for each input.
+
+    Notes
+    -----
+    With ``ceiling=0.99`` and ``floor=0.01``, this is the function of the
+    configuration detectors in Mayner, Juel & Tononi (2024), Eqs. 27 and 28.
     """
     ins = _ordered_inputs(element, weights, inputs)
     patterns = _pattern_set("sor", pattern_selection, len(ins))
     present = tuple(state[i] for i in ins)
-    return ceiling if present in patterns else 0.0
+    return ceiling if present in patterns else floor
 
 
 def mismatch_pattern_detector(
