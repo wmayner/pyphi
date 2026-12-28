@@ -739,19 +739,17 @@ def _in_thread(function: Callable[..., Any]) -> Callable[..., Any]:
     FastMCP would call it on its event loop. The server could then not answer any other
     request, or cancel this one, before the function returns. An answer that is not text
     becomes JSON on one line. FastMCP would write each number of a list on its own line,
-    and integers with all their digits.
+    and integers with all their digits. Only the images of a plot are left to FastMCP.
     """
 
     @functools.wraps(function)
-    async def call(**arguments: Any) -> str:
-        answer = json_value(
-            await anyio.to_thread.run_sync(
-                functools.partial(function, **arguments), abandon_on_cancel=True
-            )
+    async def call(**arguments: Any) -> Any:
+        answer = await anyio.to_thread.run_sync(
+            functools.partial(function, **arguments), abandon_on_cancel=True
         )
-        if isinstance(answer, str):
+        if function is plot or isinstance(answer, str):
             return answer
-        return json.dumps(answer, ensure_ascii=False)
+        return json.dumps(json_value(answer), ensure_ascii=False)
 
     return call
 
@@ -762,9 +760,7 @@ def _tool(function: Callable[..., Any]) -> Tool:
     FastMCP would ignore them. A call with a misspelled argument, such as ``subsets`` for
     ``subset``, would then use the default value and return a wrong result.
     """
-    # Matplotlib can't draw in several threads at a time.
-    call = function if function is plot else _in_thread(function)
-    tool = Tool.from_function(call, structured_output=False)
+    tool = Tool.from_function(_in_thread(function), structured_output=False)
     model = tool.fn_metadata.arg_model
     model.model_config["extra"] = "forbid"
     model.model_rebuild(force=True)
@@ -780,6 +776,8 @@ mcp = FastMCP(
     instructions=content.load("primer"),
     tools=[_tool(function) for function in TOOLS],
 )
+# FastMCP has no argument for the version. Clients would see that of the MCP package.
+mcp._mcp_server.version = pyphi.__version__  # pyright: ignore[reportPrivateUsage]
 for _prompt in prompts.PROMPTS:
     mcp.prompt()(_prompt)
 for _topic, _description in content.topics().items():

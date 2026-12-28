@@ -227,11 +227,11 @@ def explain(result_ref: str, path: str = "") -> dict[str, Any]:
     Returns
     -------
     dict
-        ``card``, the explanation as text, and ``findings``, the same as a list. The
-        findings include the minimum partition, the next best partition and the
-        difference between them, whether the cause side or the effect side has the
-        smaller φ, whether intrinsic information limits φₛ, which choices are tied, and
-        why φ is 0 if no search was needed.
+        ``findings``, a list with a ``label`` and a ``value`` for each. They include the
+        minimum partition, the next best partition and the difference between them,
+        whether the cause side or the effect side has the smaller φ, whether intrinsic
+        information limits φₛ, which choices are tied, and why φ is 0 if no search was
+        needed.
     """
     obj = resolve_path(get_result(result_ref), path)
     explain_fn = getattr(obj, "explain", None)
@@ -257,7 +257,6 @@ def explain(result_ref: str, path: str = "") -> dict[str, Any]:
             }
             for finding in explanation.findings
         ],
-        "card": str(explanation),
     }
 
 

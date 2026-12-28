@@ -82,7 +82,7 @@ anyone's experience.
 ## In PyPhi
 
 ```python
-substrate = pyphi.Substrate(tpm, cm=cm)            # the network
+substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))   # the network
 analysis = pyphi.analyze(substrate, state)         # φₛ and Φ of all of its units
 analysis = pyphi.analyze(substrate, state, subset=("A", "B"))   # or of some of them
 complexes = substrate.complexes(state)             # the sets that exist as wholes

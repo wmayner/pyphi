@@ -6,14 +6,48 @@ These exercise :mod:`pyphi.mcp.content`, which does not import the optional
 
 import pydoc
 import re
+import textwrap
 from pathlib import Path
 
+import numpy as np
+import pytest
+
 import pyphi
+from pyphi import examples
 from pyphi.conf.formalism import FormalismConfig
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.conf.numerics import NumericsConfig
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.mcp import content
+
+
+@pytest.mark.parametrize("name", [*content.topics(), "skill"])
+def test_examples_run(name, tmp_path, monkeypatch):
+    if name == "migration":
+        pytest.skip("shows code of version 1")
+    if name == "skill":
+        text = (Path(content.__file__).parent / "skills/pyphi/SKILL.md").read_text()
+    else:
+        text = content.load(name)
+    # What an example uses without defining it.
+    tpm = np.array([[b | c, a & c, a ^ b] for a, b, c in pyphi.utils.all_states(3)])
+    names = {
+        "pyphi": pyphi,
+        "np": np,
+        "tpm": tpm,
+        "cm": 1 - np.eye(3, dtype=int),
+        "labels": ("A", "B", "C"),
+        "substrate": pyphi.Substrate(tpm, unit_labels=("A", "B", "C")),
+        "state": (1, 0, 0),
+        "states": [(1, 0, 0), (0, 0, 1)],
+        "seed": 0,
+        "n_trials": 2,
+        "results": {"phi": [0.5, 1.5]},
+    }
+    monkeypatch.chdir(tmp_path)
+    with pyphi.config.override(progress_bars=False):
+        for example in re.findall(r"```python\n(.*?)```", text, re.DOTALL):
+            exec(textwrap.dedent(example), names)
 
 
 def test_reproducible_work_is_a_topic():
@@ -54,10 +88,7 @@ def test_an_iit3_analysis_of_a_three_state_unit_runs():
     """The statement the gotchas make, run: the p53-Mdm2 example has a
     three-state unit, and IIT 3.0 analyzes it with the earth mover's
     distance."""
-    import pytest
-
     pytest.importorskip("ot")
-    from pyphi import examples
 
     substrate = examples.gomez_p53_mdm2_substrate()
     assert max(substrate.factored_tpm.alphabet_sizes) == 3
@@ -82,12 +113,6 @@ def test_gotchas_describe_what_a_connectivity_matrix_can_get_wrong():
 def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
     """Extra connections change nothing; a missing connection is an error
     that names it, under the default configuration."""
-    import numpy as np
-    import pytest
-
-    import pyphi
-    from pyphi import examples
-
     base = examples.basic_substrate()
     tpm = base.factored_tpm
     cm = np.array(base.cm)
@@ -123,11 +148,6 @@ def test_gotchas_say_what_to_read_when_the_relation_sum_overflows():
 
 
 def test_a_structure_is_indexed_by_mechanism_labels_as_documented():
-    import pytest
-
-    import pyphi
-    from pyphi import examples
-
     with pyphi.config.override(progress_bars=False, **pyphi.iit4_2023):
         ces = pyphi.analyze(examples.basic_substrate(), (1, 1, 0)).ces
     assert tuple(ces["A", "B"].mechanism) == (0, 1)
@@ -179,8 +199,6 @@ def test_visualization_topic_says_which_view_the_relation_limit_applies_to():
 
 
 def test_primer_lists_every_tool_the_server_registers():
-    import pytest
-
     pytest.importorskip("mcp")
     from pyphi.mcp import server
 

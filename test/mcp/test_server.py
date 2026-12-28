@@ -947,8 +947,8 @@ def test_explain_tool_on_analysis_sia_and_distinction_paths(basic_handle):
     root = srv.explain(ref)
     assert root["path"] == "(root)"
     assert root["type"] == "Analysis"
-    assert root["findings"]
-    assert root["card"]
+    # A card with the same content would make the reply twice as long.
+    assert root.keys() == {"path", "type", "subject", "level", "findings"}
     json.dumps(root, allow_nan=False)
 
     sia = srv.explain(ref, "sia")

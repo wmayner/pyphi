@@ -5,6 +5,8 @@ import subprocess
 import sys
 import time
 from queue import LifoQueue
+from threading import Event
+from threading import Semaphore
 
 import psutil
 import pytest
@@ -16,6 +18,8 @@ from mcp import McpError
 from mcp import types
 from mcp.shared.memory import create_connected_server_and_client_session
 
+import pyphi
+from pyphi import visualize
 from pyphi.mcp import _worker
 
 #: An analysis that takes minutes, for five units with all connections.
@@ -116,6 +120,52 @@ def test_an_analysis_does_not_block_the_server_and_ends_when_it_is_cancelled(
             )
         assert "cancelled" in str(errors[0])
         await anyio.to_thread.run_sync(wait_until, lambda: not workers())
+
+    in_session(steps)
+
+
+def test_plots_are_drawn_one_at_a_time_while_the_server_answers(in_session, monkeypatch):
+    drawing, answered = Semaphore(), Event()
+    plot_tpm = visualize.plot_tpm
+
+    def slow_plot(substrate):
+        # Matplotlib can't draw in several threads at a time.
+        assert drawing.acquire(blocking=False)
+        assert answered.wait(30)
+        figure = plot_tpm(substrate)
+        drawing.release()
+        return figure
+
+    monkeypatch.setattr(visualize, "plot_tpm", slow_plot)
+
+    async def steps(client):
+        await client.call_tool("load_example", {"name": "basic"})
+        answers = []
+
+        async def plot():
+            arguments = {"target": "sub1", "kind": "tpm"}
+            answers.append(await client.call_tool("plot", arguments))
+
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(plot)
+            tasks.start_soon(plot)
+            held = await client.call_tool("list_results", {})
+            assert content(held)["results"] == []
+            assert not answers
+            answered.set()
+        for answer in answers:
+            assert [part.type for part in answer.content] == ["text", "image"]
+
+    in_session(steps)
+
+
+def test_the_server_reports_the_version_of_pyphi(in_session):
+    async def steps(client):
+        reply = await client.initialize()
+        assert (reply.serverInfo.name, reply.serverInfo.version) == (
+            "pyphi",
+            pyphi.__version__,
+        )
 
     in_session(steps)
 
