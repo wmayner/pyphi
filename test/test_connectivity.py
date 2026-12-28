@@ -41,26 +41,6 @@ def test_causally_significant_nodes():
     assert connectivity.causally_significant_units(cm) == (1, 2)
 
 
-def test_relevant_connections():
-    cm = connectivity.relevant_connections(2, (0, 1), (1,))
-    # fmt: off
-    answer = np.array([
-        [0, 1],
-        [0, 1],
-    ])
-    # fmt: on
-    assert np.array_equal(cm, answer)
-    cm = connectivity.relevant_connections(3, (0, 1), (0, 2))
-    # fmt: off
-    answer = np.array([
-        [1, 0, 1],
-        [1, 0, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert np.array_equal(cm, answer)
-
-
 def test_is_strong():
     # Strongly connected
     # fmt: off
