@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 
+from pyphi._progress import tqdm
 from pyphi.campaign.backends.base import resolve_task_ids
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import load_artifact
@@ -28,7 +29,6 @@ from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
-from pyphi.parallel.backends.progress import LocalProgressBar
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
@@ -204,12 +204,8 @@ class DaskBackend:
             )
             future_to_tid[fut] = tid
 
-        pbar = (
-            LocalProgressBar(total=len(ids), desc=f"Campaign Dask ({campaign.kind})")
-            if self.progress
-            else None
-        )
-        try:
+        label = f"Campaign Dask ({campaign.kind})"
+        with tqdm(total=len(ids), desc=label, disable=not self.progress) as progress_bar:
             for fut in distributed.as_completed(list(future_to_tid)):
                 tid = future_to_tid[fut]
                 try:
@@ -218,10 +214,6 @@ class DaskBackend:
                     reason = "".join(_traceback.format_exception(exc))
                     output = CampaignTaskOutput.from_error(tid, reason)
                 checkpoint_output(output, outputs_dir)
-                if pbar is not None:
-                    pbar.update(1)
-        finally:
-            if pbar is not None:
-                pbar.close()
+                progress_bar.update()
 
         return campaign.sync()

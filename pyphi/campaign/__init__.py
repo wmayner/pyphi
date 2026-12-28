@@ -607,8 +607,8 @@ def run(
     *,
     task_ids: Sequence[int] | None = None,
     workers: int | None = None,
-    mode: Literal["process", "thread", "sequential"] = "process",
-    progress: bool = True,
+    mode: Literal["process", "thread", "sequential"] | None = None,
+    progress: bool | None = None,
 ) -> CampaignStatus:
     """Run the tasks of a campaign that are not done, locally or with Dask.
 
@@ -626,12 +626,11 @@ def run(
         The tasks to run, counting from 0. Tasks that are done run again. By
         default, all failed and pending tasks run.
     workers : int, optional
-        The number of tasks to run at once, up to the number of CPUs available.
-        By default, as many as possible. ``workers``, ``mode`` and ``progress``
-        are used only when ``backend`` is None or ``"local"``.
+        For a local run, the number of tasks to run at once, up to the number of
+        CPUs available. By default, as many as possible.
     mode : {"process", "thread", "sequential"}, optional
-        Whether to run the tasks in separate processes (the default), in
-        threads, or one after another in this process.
+        For a local run, whether to run the tasks in separate processes (the
+        default), in threads, or one after another in this process.
     progress : bool, optional
         Whether to show a progress bar. Default True.
 
@@ -645,7 +644,8 @@ def run(
     ------
     TypeError
         If ``backend`` is HTCondor or Slurm. Use :meth:`.Campaign.stage` or
-        :meth:`.Campaign.submit` with those.
+        :meth:`.Campaign.submit` with those. Also if ``workers``, ``mode`` or
+        ``progress`` is combined with a backend object, which has its own.
     """
     return Campaign.open(directory).run(
         backend=backend,

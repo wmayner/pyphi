@@ -12,7 +12,6 @@ from typing import Literal
 import pandas as pd
 
 from pyphi.campaign.backends import CampaignBackend
-from pyphi.campaign.backends import LocalBackend
 from pyphi.campaign.backends import resolve_backend
 from pyphi.campaign.collector import calibrate_metrics
 from pyphi.campaign.collector import collect as _collect
@@ -554,8 +553,8 @@ class Campaign(Displayable, ToPandasMixin):
         *,
         task_ids: Sequence[int] | None = None,
         workers: int | None = None,
-        mode: Literal["process", "thread", "sequential"] = "process",
-        progress: bool = True,
+        mode: Literal["process", "thread", "sequential"] | None = None,
+        progress: bool | None = None,
     ) -> CampaignStatus:
         """Run the tasks that are not done, locally or with Dask.
 
@@ -573,13 +572,11 @@ class Campaign(Displayable, ToPandasMixin):
             The tasks to run, counting from 0. Tasks that are done run again. By
             default, all failed and pending tasks run.
         workers : int, optional
-            The number of tasks to run at once, up to the number of CPUs
-            available. By default, as many as possible. ``workers``, ``mode``
-            and ``progress`` are used only when ``backend`` is None or
-            ``"local"``.
+            For a local run, the number of tasks to run at once, up to the
+            number of CPUs available. By default, as many as possible.
         mode : {"process", "thread", "sequential"}, optional
-            Whether to run the tasks in separate processes (the default), in
-            threads, or one after another in this process.
+            For a local run, whether to run the tasks in separate processes (the
+            default), in threads, or one after another in this process.
         progress : bool, optional
             Whether to show a progress bar. Default True.
 
@@ -592,14 +589,14 @@ class Campaign(Displayable, ToPandasMixin):
         Raises
         ------
         TypeError
-            If ``backend`` is HTCondor or Slurm.
+            If ``backend`` is HTCondor or Slurm, or if ``workers``, ``mode`` or
+            ``progress`` is combined with a backend object, which has its own.
         """
-        if backend is None or (
-            isinstance(backend, str) and backend.strip().lower() == "local"
-        ):
-            resolved: Any = LocalBackend(workers=workers, mode=mode, progress=progress)
-        else:
-            resolved = resolve_backend(backend)
+        options = {"workers": workers, "mode": mode, "progress": progress}
+        resolved = resolve_backend(
+            "local" if backend is None else backend,
+            **{name: value for name, value in options.items() if value is not None},
+        )
         run_fn = getattr(resolved, "run", None)
         if run_fn is None:
             raise TypeError(

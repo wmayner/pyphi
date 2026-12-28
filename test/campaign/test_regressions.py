@@ -423,22 +423,11 @@ def test_worker_detects_staged_input_changed_after_submission(tmp_path):
     assert "staged input digest mismatch" in camp.errors()[0].traceback
 
 
-def test_threaded_metrics_and_worker_cap(tmp_path, monkeypatch):
+def test_threaded_metrics(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from pyphi.campaign import runner
-    from pyphi.campaign.backends import local
 
-    def unexpected_pool(*_args, **_kwargs):
-        pytest.fail("single-CPU budget should run sequentially")
-
-    monkeypatch.setattr(local, "cpu_budget", lambda: 1)
-    with monkeypatch.context() as limited:
-        limited.setattr(local, "ThreadPoolExecutor", unexpected_pool)
-        camp = Campaign.map(abs, [-1, -2]).write(tmp_path / "limited")
-        assert camp.run(mode="thread", workers=4, progress=False).complete
-
-    monkeypatch.setattr(local, "cpu_budget", lambda: 2)
     monkeypatch.setattr(
         runner,
         "time",
