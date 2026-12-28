@@ -89,41 +89,76 @@ def elimination_order(
 
     Notes
     -----
-    To find the best order is NP-hard. There are two rules: the next unit is the one with
-    the smallest table, or the one that connects the fewest states of units that weren't
-    connected. The second is tried only if the first makes large tables, and then the
-    order with fewer entries is returned.
+    To find the best order is NP-hard. Three rules are tried. The first takes the unit
+    with the smallest table next, the second the one that connects the fewest states of
+    units that weren't connected. The third goes from the ends of the network to the
+    units that are kept, which is best if the units are on a grid and have inputs from
+    the four next to them. If the first makes only small tables, the others are not
+    tried. Otherwise the order with the fewest entries is returned.
     """
     neighbors: dict[int, set[int]] = {}
     for scope in scopes:
         for unit in scope:
             neighbors.setdefault(unit, set()).update(scope)
 
-    first = _greedy_order(neighbors, sizes, max_entries, keep, smallest_table=True)
-    if first is not None and first.entries <= _FEW_ENTRIES:
-        return first
-    second = _greedy_order(neighbors, sizes, max_entries, keep, smallest_table=False)
-    if first is None or second is None:
-        return first or second
-    return min(first, second, key=lambda order: order.entries)
+    orders: list[Order] = []
+    for rule in ("table", "links", "distance"):
+        order = _order(neighbors, sizes, max_entries, keep, rule)
+        if order is not None:
+            if rule == "table" and order.entries <= _FEW_ENTRIES:
+                return order
+            orders.append(order)
+    return min(orders, key=lambda order: order.entries, default=None)
 
 
-def _greedy_order(
+def _distances(
+    neighbors: Mapping[int, set[int]], keep: Collection[int]
+) -> dict[int, float]:
+    """Return how far each unit is from those that are kept, along the network.
+
+    The units are put in a row in which neighbors are close together (Cuthill & McKee
+    1969). If none is kept, the distance is that from the first in the row.
+    """
+
+    def degree(unit: int) -> tuple[int, int]:
+        return len(neighbors[unit]), unit
+
+    row: dict[int, int] = {}
+    for start in sorted(neighbors, key=degree):
+        if start in row:
+            continue
+        found = {start}
+        component = [start]
+        for unit in component:  # which gets longer on the way
+            new = sorted(neighbors[unit] - found, key=degree)
+            found.update(new)
+            component += new
+        for unit in component:
+            row[unit] = len(row)
+    kept = [row[unit] for unit in keep if unit in row]
+    middle = sum(kept) / len(kept) if kept else 0
+    return {unit: abs(place - middle) for unit, place in row.items()}
+
+
+def _order(
     neighbors: Mapping[int, set[int]],
     sizes: Mapping[int, int],
     max_entries: int,
     keep: Collection[int],
-    smallest_table: bool,
+    rule: str,
 ) -> Order | None:
-    """Return the order by one of the two rules, if its tables are small enough."""
+    """Return the order by one of the three rules, if its tables are small enough."""
     left = {unit: set(scope) for unit, scope in neighbors.items()}
+    distances = _distances(neighbors, keep) if rule == "distance" else {}
 
     def entries(unit: int) -> int:
         return math.prod(sizes[other] for other in left[unit])
 
-    def rank(unit: int) -> tuple[int, ...]:
+    def rank(unit: int) -> tuple[float, ...]:
         """Return what decides when a unit is eliminated. The smallest comes first."""
-        if smallest_table:
+        if rule == "distance":
+            return -distances[unit], unit
+        if rule == "table":
             return entries(unit), unit
         # Weigh the connections that eliminating the unit makes between its neighbors.
         scope = left[unit]
@@ -147,7 +182,7 @@ def _greedy_order(
         for other in scope:
             left[other] = (left[other] | scope) - {unit}
         # The second rule also depends on how the neighbors are connected.
-        changed = scope if smallest_table else scope.union(*(left[u] for u in scope))
+        changed = scope.union(*(left[u] for u in scope)) if rule == "links" else scope
         ranks.update({other: rank(other) for other in changed if other in ranks})
     return Order(tuple(order), total)
 

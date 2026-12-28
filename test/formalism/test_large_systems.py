@@ -464,10 +464,10 @@ def test_a_large_noisy_system_with_a_very_small_phi():
 @pytest.mark.parametrize("search", ["EXACT", "UPPER_BOUND"])
 def test_a_grid_that_is_too_densely_connected(search):
     """The error says what can't be computed."""
-    grid, state = noisy_copy_grid(10)
+    grid, state = noisy_copy_grid(12)
     with (
         config.override(**settings("iit4_2026", True, mip_search=search)),
-        pytest.raises(ValueError, match="states specified by these 100 units"),
+        pytest.raises(ValueError, match="states specified by these 144 units"),
     ):
         System(grid, state).sia()
 
@@ -490,7 +490,7 @@ def test_estimated_entries(monkeypatch):
     # A unit is eliminated together with at most four others.
     assert entries <= 25 * 2**5
     assert _large_systems.elimination_entries(ring, tuple(range(20))) is None
-    assert _large_systems.elimination_entries(noisy_copy_grid(10)[0], range(100)) is None
+    assert _large_systems.elimination_entries(noisy_copy_grid(12)[0], range(144)) is None
     monkeypatch.setattr(_large_systems, "MAX_COMPARED_STATES", 1)
     dense = dense_substrate(6)
     assert _large_systems.elimination_entries(dense, tuple(range(6))) == 2**6 + 2**5 + (

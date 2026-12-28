@@ -89,9 +89,11 @@ always possible up to these numbers, and took up to 15 seconds:
 | 100 | 3 |
 
 It is easier if units are connected only with others nearby. Rings and chains can have any
-length. {func}`pyphi.estimate_analysis` includes the average in its time, as
-`background_seconds`. If a table would take more than 1 GiB, both the estimate and the
-analysis raise an {class}`~pyphi.exceptions.IntractableCauseInversionError`.
+length. On a square grid in which each unit has inputs from itself and the four next to it,
+the average took 1 second for 100 units and 17 seconds for 144.
+{func}`pyphi.estimate_analysis` includes the average in its time, as `background_seconds`. If
+a table would take more than 1 GiB, both the estimate and the analysis raise an
+{class}`~pyphi.exceptions.IntractableCauseInversionError`.
 
 You then need a simpler model of what surrounds the system:
 

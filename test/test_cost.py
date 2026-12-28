@@ -720,10 +720,10 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
 
 
 def test_high_treewidth_grid_exceeds_the_factored_search_limit():
-    """A 10×10 grid exceeds the elimination budget despite its small factors."""
+    """A 12×12 grid exceeds the elimination budget despite its small factors."""
     from pyphi.scope import CESScope
 
-    grid, _ = noisy_copy_grid(10)
+    grid, _ = noisy_copy_grid(12)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         sia = estimate_analysis(grid, compute="sia")
         distinctions = estimate_analysis(
@@ -733,7 +733,7 @@ def test_high_treewidth_grid_exceeds_the_factored_search_limit():
     assert sia.specified_state_evaluations == 2 * (1 << grid.size)
     assert distinctions.specified_state_evaluations == sia.specified_state_evaluations
     assert distinctions.walk_capped is False
-    assert distinctions.mechanisms == comb(100, 1) + comb(100, 2)
+    assert distinctions.mechanisms == comb(144, 1) + comb(144, 2)
 
 
 @pytest.mark.parametrize("version", ["IIT_4_0_2026", "IIT_3_0"])
