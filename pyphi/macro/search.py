@@ -504,9 +504,10 @@ def _other_systems(own: MacroSystem | None, systems) -> list[MacroSystem]:
 
 
 def _assemble_systems(pool, background_cap: int):
-    """Nonempty unit sets with pairwise-disjoint stakes (Eq. 19).
+    """The sets of units of a pool that can form a system (Eq. 19).
 
-    Yields tuples in depth-first inclusion order over ``pool``.
+    No two units of a set have a micro constituent or an apportioned background unit in
+    common, and at most ``background_cap`` background units are apportioned in all.
     """
     out: list[tuple[MacroUnit, ...]] = []
 
@@ -629,10 +630,7 @@ def _trivial_verdict(phi) -> UnitVerdict:
 
 
 def _is_micro(unit: MacroUnit) -> bool:
-    """Micro for gating purposes: one micro constituent at grain 1.
-
-    Eqs. 16-17 gate macroing only; micro units are axiomatically valid.
-    """
+    """Whether a unit is a micro unit, which does not have to meet Eqs. 16 and 17."""
     return len(unit.micro_constituents) == 1 and unit.micro_grain == 1
 
 
@@ -1176,13 +1174,7 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
         return records_to_frame(rows, columns=columns)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        n_micro = sum(
-            len(u.constituents) == 1
-            and isinstance(u.constituents[0], int)
-            and u.update_grain == 1
-            and u.mapping == (0, 1)
-            for u in self.units
-        )
+        n_micro = sum(map(_is_micro, self.units))
         n_derived = len(self.units) - n_micro
         n_valid = sum(v.verdict.valid for v in self.verdicts)
         rows = (
