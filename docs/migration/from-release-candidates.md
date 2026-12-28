@@ -1,0 +1,176 @@
+(upgrading-from-rc)=
+# Upgrade from a release candidate
+
+This page is for code and results from the release candidates of PyPhi 2.0, rc1 to rc4.
+Files that they saved still load. Some analyses give different values now, some calls raise
+an error, and many names have changed without an alias.
+
+(audit-earlier-analyses)=
+## Results to compute again
+
+Compute a result again if one of these applies to it.
+
+- **φ close to zero, or tied partitions, under IIT 4.0.** Any positive φ now counts, however
+  small it is, so a system with a very small $\varphi_s$ can be a complex. A partition that
+  makes no difference always wins over one with a small effect.
+- **Units with different numbers of states.** A cut connection now counts as log₂ *k*
+  bits when partitions are normalized, where *k* is the number of states of the unit it
+  comes from. In rc4 every connection counted the same. The minimum partition can change,
+  and with it the distinctions, the relations and Φ.
+- **`subset=` or `formalism=` passed to a method, in rc1 to rc3.** `Substrate.sia`,
+  `complexes`, `maximal_complex`, `irreducible_sias`, `all_sias` and `System.sia` ignored
+  both. They analyzed the whole substrate, with the version of IIT that was configured.
+- **A version of IIT set on its own, in rc3.** Writing
+  `pyphi.config["formalism.iit.version"] = "IIT_4_0_2023"` changed the version recorded with
+  the results, but not the measures they were computed with. This is an error now. Use
+  `formalism="IIT_4_0_2023"` or the preset.
+- **Searches over grains.** The search no longer discards systems that can be reached only
+  through the past of the background. It compares a candidate unit only with units that
+  update at least as often as it does (Marshall et al. 2026, Eq. 17). Candidates with
+  $\varphi_s = 0$ no longer take part in exclusion. It can therefore find other complexes.
+- **Complexes among your own `candidates=`, in rc3.** If you gave a system twice, for
+  example as `(1, 2)` and `(2, 1)`, the two copies excluded each other, and the search could
+  miss the complex. `candidates=("A", "B")` is now one candidate with two units, where rc3
+  read it as two candidates.
+- **Very small transition probabilities.** PyPhi now keeps them exactly when it converts a
+  state-by-state TPM, and it rejects a TPM whose units depend on each other within a time
+  step even if the probabilities involved are tiny. Check posteriors of rare states, TPMs
+  over several steps, and connections that you inferred from small differences.
+- **Perception and matching.** Whether a stimulus triggers a distinction now depends on the
+  *relative* increase in probability, so rare events can count. Stimuli are checked for
+  their length, their unit order and the state of each unit.
+
+Then check how certain a structure is. `ces.reading_status` is `"indeterminate"` if several
+different structures have the same Φ, and the one you get is only a representative
+({doc}`/howto/tie-breaking`).
+
+## Results that look different
+
+- **Tables.** `to_pandas()` always gives a `DataFrame` with a plain index. For a single
+  object it has one row, where it used to be a `Series`, so read a value with
+  `df["phi"].iloc[0]`. The `mechanism` of a distinction and the θ of a landscape are columns
+  now, and `set_index("mechanism")` restores the old form.
+- **`SweepResult.df`** always starts with the columns `substrate`, `formalism`, `subset` and
+  `state`, where a sweep over several of them used to have a `MultiIndex`. `subset` contains
+  sorted unit indices. `subsets=("A", "B")` is one subset with two units. If you give a
+  subset or a version twice, it runs once, but a repeated state gives a row each time. The
+  result of your own `compute` function is in the column `value`.
+- **States.** A purview's label shows the state that the mechanism specifies, where rc3
+  showed the current state. Under IIT 3.0, `sia.current_state` is the state of the system,
+  where rc3 gave the state of the whole substrate.
+- **Partitions** have the same short description in all tables, such as
+  `2 parts: {AB,C}; cut C→A, C→B`.
+- **`sia.runner_up`** is `None` if the search stopped early at a partition with
+  $\varphi_s = 0$, because it can't know the second-best partition then. For the current
+  version of IIT, its values are those before the requirement for intrinsic information.
+  `gap` is new and is `None` in older files.
+- **Labels of macro units** are the labels of their constituents, such as `AB`, instead of
+  `n0` and `n1`.
+- **An empty purview** can have the reason `TPM_REDUCIBLE`, which means that the
+  transition probabilities already rule out every candidate.
+- **Ties between many partitions** are stored in a compact form. Use
+  `ria.partition_ties.size` for their number.
+
+## Calls that are errors now
+
+- **Unknown arguments.** Methods that ignored an argument they didn't know now raise a
+  `TypeError`. This includes the tools of the MCP server and misspelled options of a unit
+  function in `build_substrate`.
+- **Unknown or impossible settings** raise a `ConfigurationError` when you write them, where
+  rc3 raised a `KeyError` or accepted them. Examples are a wrong option name, an unregistered
+  measure, and `parallel_workers = 0`.
+- **Changed presets.** `pyphi.iit3`, `pyphi.iit4_2023` and `pyphi.iit4_2026` can't be
+  modified. Copy one with `dict(pyphi.iit3)` and pass it to `config.override`. `formalism=`
+  accepts only the original presets, where rc3 ignored your changes.
+- **States that can't occur.** `System.sia()` and `System.ces()` raise
+  `StateUnreachableForwardsError`, where rc3 gave Φ = 0. {doc}`/reference/errors` explains it.
+- **Results from another system.** `ces(sia=..., distinctions=...)` checks that what you pass
+  was computed for the same system. If it comes from an older file, which can't show this,
+  add `allow_unverified=True`.
+- **Structures that can't be determined** raise `UnresolvedCompositionError`, unless you
+  accept an approximation with `allow_greedy_composition=True`.
+- **A string as a subset.** Write `subset=("A", "B")`, because `subset="AB"` is an error.
+- **IIT 3.0 quantities.** `cause_info`, `effect_info` and `cause_effect_info` raise a
+  `TypeError` outside IIT 3.0, unless you give a `repertoire_distance=`.
+- **`background_conditioning="CONDITION_CURRENT_STATE"`** can't be used in a search over
+  grains, because the cause probabilities of a macro system aren't defined for it.
+
+## Names and arguments
+
+### Systems and substrates
+
+| Release candidates | 2.0 |
+| --- | --- |
+| `System.from_substrate(substrate, state, nodes)` | `System(substrate, state, subset=nodes)` |
+| `System(substrate, state, node_indices)`, positional or as `node_indices=`; `Substrate.sia(state, indices)` and `ces`, positional or as `indices=` | `subset=`, keyword-only. The `TypeError` says so |
+| `Node`, `NodeLabels`, `node_labels`, `node_indices`, `n_nodes`, `from_nodes`/`to_nodes`, `state_by_node`, `single_micro_nodes_with_selfloops_have_phi`; `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units` | `Unit` (`substrate.units`) / `UnitState` (`system.units`), `UnitLabels`, `unit_labels`, `unit_indices`, `n_units`, `from_units`/`to_units`, `state_by_unit`, `single_micro_units_with_selfloops_have_phi`; `macro_units` on `MacroSystem`, `Complex`, and `ExcludedCandidate`. Saved v1–v3 files still load |
+| `candidates=` positional on `Substrate.complexes`, `maximal_complex`, `all_sias`, `irreducible_sias`, and on the same functions in `pyphi.substrate` | keyword-only; it also accepts subsets of units, and the module-level functions take `formalism=` |
+| `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |
+| `System.apply_cut`, `TransitionSystem.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition`. The `AttributeError` gives the new name |
+| `system.distinctions(True)` | `system.distinctions(congruent=True)`; `congruent` is keyword-only, and a positional argument raises a `TypeError` |
+
+### Results and tables
+
+| Release candidates | 2.0 |
+| --- | --- |
+| `StateSpecification.intrinsic_information`, `runner_up_intrinsic_information` | `intrinsic_specification`, `runner_up_intrinsic_specification` |
+| `System.intrinsic_information(...)`, `pyphi.core.repertoire_algebra.intrinsic_information`, `pyphi.formalism.iit4.system_intrinsic_information` | `System.intrinsic_specification`, `repertoire_algebra.intrinsic_specification`, `iit4.system_intrinsic_specification` |
+| `ria.purview_state`, `mice.purview_state`, and the `purview_state` column of `to_pandas()` | `current_state` |
+| `Distinctions(concepts=...)`, `.concepts` | `Distinctions(distinctions=...)`; the object is a sequence of distinctions, so iterate or index it |
+| `analysis.ces` under IIT 3.0 was a `ResolvedDistinctions` (`len(analysis.ces)`, `analysis.ces.phis`) | always a `CauseEffectStructure`; the distinctions are `analysis.ces.distinctions` |
+| `pyphi.models.Concept`, `System.null_concept`, and the short `pyphi.convert` names (`b2l`, `sbn2sbs`, ...), which rc3 kept as aliases | removed. {doc}`migration-2.0` has the new names |
+| `SystemIrreducibilityAnalysis.to_pandas()` column `system` | `subset` |
+| `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` |
+| `AnalysisEstimate.compute == "full"` | `None`, as the `compute=` argument spells the full analysis |
+| Matplotlib helpers returned a graph, a figure, axes or a tuple depending on the helper | all return `(fig, ax)`; `plot_repertoires` no longer returns the repertoires and `plot_system` no longer returns a graph |
+
+### Workflows
+
+| Release candidates | 2.0 |
+| --- | --- |
+| `pyphi.analyze`, `pyphi.sweep` and `pyphi.optimize` as modules (`from pyphi.sweep import SweepResult`) | the modules are `pyphi.analysis`, `pyphi.sweeps` and `pyphi.optimization`; the classes are also `pyphi.Analysis`, `pyphi.SweepResult` and `pyphi.OptimizationResult`. The functions keep their top-level names |
+| `analyze(..., parallel_kwargs={...})`; `parallel_kwargs=` on `Substrate.complexes` and the `pyphi.macro` search functions | `parallel=True`, `False` or `None`, and `progress=`. Finer tuning goes through the per-level options in `config.infrastructure`, with `pyphi.config.override`. `bounds=` and `prune=` on the search functions are keyword-only |
+| `sweep(..., seed=)`, `campaign.prepare(..., seed=)`, `campaign.prepare_ces(..., seed=)` | removed, because no random numbers are drawn; record a seed with the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
+| `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (the full analysis), as in `analyze` |
+| `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal`. Saved results load |
+| `optimize(..., objective=)`; `OptimizationResult.objective_name` | `quantity=` (a callable is still accepted; `objective=` raises a `TypeError`); `quantity_name`. Saved results load. `best_objective` and the `objective` column of the trajectory keep their names |
+| `analyze_trajectory(..., unreachable=...)` and `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` across workflows |
+| `pyphi.estimate_analysis`, `pyphi.phi_posterior` | take `formalism=`; `phi_posterior` also takes `progress=` |
+| `SubstratePosterior.sample(...)` with neither or both of `seed` and `rng` raised a `ValueError` | raises a `TypeError` |
+| `dynamics.simulate(tpm, initial_state, timesteps, clamp, rng, seed)` and `dynamics.mean_dynamics(tpm, repetitions, seed)` with `seed` or `rng` positional; `rng` won when both were given | `seed=` and `rng=` are keyword-only on both, and giving both raises a `TypeError` |
+
+### Macro systems
+
+| Release candidates | 2.0 |
+| --- | --- |
+| `MacroSystem.from_substrate(...)`, which always raised a `TypeError` | `MacroSystem.from_micro(...)` |
+| `MacroSystem(substrate, state, node_indices, ...)` | `MacroSystem(substrate, state, macro_units=..., ...)` with `subset=` keyword-only; `MacroSystem.from_micro` is preferred |
+| `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None, limit=1_000_000)`; `limit` is keyword-only on both |
+| `DecompositionVerdict(constituents, background_apportionment, verdict)` | a required `micro_grain` field (the candidate's update grain τ) comes before `verdict`, and `intrinsic_units(...).verdicts` holds one verdict per decomposition and update grain, where rc3 held one per decomposition |
+
+### Actual causation and perception
+
+| Release candidates | 2.0 |
+| --- | --- |
+| `TransitionSystem.from_substrate(substrate, before_state, after_state, cause_indices, effect_indices, direction, partition)` | `TransitionSystem(...)` with the same arguments |
+| `pyphi.actual.events(..., nodes)`, and `indices=` on `true_events` and `extrinsic_events` | `subset=` on all three, keyword-only |
+| `major_complex=` on `true_events` and `extrinsic_events` | `maximal_complex=` |
+| `Transition(..., partition, noise_background)` positional; `PerceptualSystem(substrate, system_indices, sensory_indices)`; `TriggeredTPM(array, sensory_indices, ...)`; `build_triggered_tpm(substrate, sensory_indices, ...)` | `partition=`, `noise_background=`, `system_indices=` and `sensory_indices=` are keyword-only |
+| `allow_neg` positional on `Transition.find_causal_link` and `find_mip`; `mechanisms`, `purviews` and `allow_neg` positional on `actual.directed_account` | keyword-only |
+| `actual.sia(..., **kwargs)` and the `System` mechanism queries (`find_mip`, `find_mice`, `cause_mip`, ...) with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize` and `sequential_threshold`. Anything else raises a `TypeError` |
+
+### Configuration, examples and imports
+
+| Release candidates | 2.0 |
+| --- | --- |
+| `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (rc1–rc4) | removed (flat kwargs dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
+| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
+| `examples.fig1a_substrate()`, `fig4_substrate()`, `fig4_system()`, and the rest of the unprefixed 2014 examples | `examples.iit3_2014_fig1a_substrate()`, `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, and so on |
+| `from pyphi import *` bound `TransitionSystem` and the internal modules `cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi.actual import TransitionSystem`, `from pyphi import utils`) |
+
+## Files
+
+PyPhi 2.0 writes version 5 of the file format and reads versions 1 to 5. Older installations
+can't read version 5, so upgrade them before you share new files. Older files lack some
+information about ties. It stays unknown after loading, so compute the result again if
+you need it.

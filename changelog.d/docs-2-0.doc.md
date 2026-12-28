@@ -1,4 +1,1 @@
-The 1.x migration example preserves the selected subsystem and IIT 3.0
-formalism. The guides explain zero φₛ from specificity, cut normalization
-for mixed alphabets and the settings used by actual causation. Updated
-release examples, notebook links, campaign instructions and API references.
+Rewrote the documentation and the docstrings. New guides show how to estimate a substrate from data, simulate dynamics, study perception and matching, compare results, and add your own measure, partitions or tie rule. New reference pages list the symbols, the built-in unit rules and the errors, and compare PyPhi's values with those published in the IIT papers. The results on the pages are computed when the site is built. The migration guide keeps the subsystem and the IIT 3.0 settings of a 1.x calculation, and a separate page covers upgrades from a release candidate.

@@ -22,9 +22,9 @@ also provides the `migration` topic and the `migrate_code` prompt.
 Revisit analyses with weak connections, mixed alphabets, rare transitions
 or ambiguous cause and effect readings. A small positive minimum can now
 qualify a complex. An indeterminate structure can have several readings
-with the same Φ and different relation faces. See [Auditing earlier
-analyses](docs/migration/migration-2.0.md#auditing-earlier-analyses) for
-the changes that can affect scientific results.
+with the same Φ and different relation faces. See [Upgrade from a release
+candidate](docs/migration/from-release-candidates.md#results-to-compute-again)
+for the changes that can affect scientific results.
 
 Upgrade readers before sharing new files. PyPhi 2.0.0 writes format 5
 and reads formats 1 through 5. Older files cannot supply evidence they
