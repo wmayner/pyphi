@@ -599,8 +599,8 @@ def sweep(
         The states to analyze: every state of each substrate (``"all"``), one
         state, or several, such as the rows of a 2-D array. A state has one entry
         per unit of the whole substrate, as in :class:`~pyphi.system.System`. A
-        state given more than once has one row each time, so averages over the rows
-        of a random sample are averages over the sample.
+        state given more than once is analyzed once and has one row each time, so
+        averages over the rows of a random sample are averages over the sample.
     subsets : {"full", "all"}, sequence, or iterable of sequences, optional
         The systems to analyze: the whole substrate (``"full"``, the default),
         every nonempty subset of its units (``"all"``), one subset, or several. A
@@ -668,19 +668,23 @@ def sweep(
     skip = _skips_unreachable(on_unreachable, states, subsets)
     labeled = _normalize_substrates(substrates)
     cells = _enumerate_cells(labeled, states, subsets, _normalize_formalisms(formalisms))
-    requests = _requests(dict(labeled), cells, compute=compute, scope=scope)
-    results = run_batch(
+    # A state that is given several times has a row for each, but is analyzed once.
+    distinct = list(dict.fromkeys(cells))
+    requests = _requests(dict(labeled), distinct, compute=compute, scope=scope)
+    computed = run_batch(
         partial(_run_request, skip=skip),
         requests,
         parallel=parallel,
         progress=progress,
         desc="sweep",
     )
+    results = dict(zip(distinct, computed, strict=True))
     compute = requests[0].compute
     active = config.formalism.iit.version
     keys, analyzed, skipped = [], [], []
-    for (label, formalism, subset, state), result in zip(cells, results, strict=True):
-        key = (label, formalism or active, subset, state)
+    for cell in cells:
+        label, formalism, subset, state = cell
+        key, result = (label, formalism or active, subset, state), results[cell]
         if isinstance(result, _Skipped):
             skipped.append(key)
         else:
