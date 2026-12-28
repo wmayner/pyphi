@@ -177,6 +177,13 @@ class TestFormerNames:
         with pytest.raises(AttributeError, match="parallel_partition_evaluation"):
             _ = config.PARALLEL_CUT_EVALUATION
 
+    @pytest.mark.parametrize(
+        "name", ["PARALLEL_CUT_EVALUATION", "parallel_complex_evaluation"]
+    )
+    def test_an_option_that_was_a_bool_shows_the_mapping_that_it_takes(self, name):
+        with pytest.raises(ValueError, match=r"mapping, such as \{'parallel': False\}"):
+            setattr(config, name, False)
+
     def test_removed_option_says_so(self):
         with pytest.raises(ConfigurationError, match="enable_logging"):
             config.LOG_STDOUT_LEVEL = "INFO"

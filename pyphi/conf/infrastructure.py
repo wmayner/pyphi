@@ -370,7 +370,10 @@ class InfrastructureConfig:
             if type(value) is FrozenMap and value._dict.keys() == _PARALLEL_LEVEL_KEYS:
                 continue  # already normalized (defaults and snapshots)
             if not isinstance(value, Mapping):
-                raise ValueError(f"{name} must be a Mapping; got {type(value).__name__}")
+                raise ValueError(
+                    f"{name} takes a mapping, such as {{'parallel': False}}; "
+                    f"got {value!r}"
+                )
             default = _PARALLEL_LEVEL_DEFAULTS[name]
             unknown = sorted(set(value) - _PARALLEL_LEVEL_KEYS)
             if unknown:

@@ -249,6 +249,8 @@ def unknown_option_hint(name: str) -> str:
         hint = f"It is now {' and '.join(map(repr, paths))}."
         if "formalism.iit.version" in paths:
             hint += " " + version_advice()
+        elif paths[0].endswith("_evaluation"):
+            hint += " It takes a mapping, such as {'parallel': False}."
         return hint
     if key in REMOVED_FIELDS:
         reason = REMOVED_FIELDS[key]
