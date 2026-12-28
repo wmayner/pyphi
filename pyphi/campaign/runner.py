@@ -161,10 +161,14 @@ def _run_ces_shard(
             _queries.search_purviews, system, Direction[spec.direction], spec.mechanism
         )
         if isinstance(spec, PurviewRangeShardSpec):
-            # Each process of the task searches some of the purviews.
-            workers = config.infrastructure.parallel_workers
-            shares = [spec.purviews[i::workers] for i in range(workers)]
-            return _outcomes(search_purviews, [share for share in shares if share])
+            # The processes of the task divide the purviews. There is one outcome for all
+            # of them, so another attempt can have another number of processes.
+            search = partial(
+                search_purviews,
+                parallel=config.infrastructure.parallel,
+                sequential_threshold=2,
+            )
+            return _outcomes(search, [spec.purviews])
         query = partial(search_purviews, [spec.purview])
         return _outcomes(partial(evaluate_range, query, "mechanism"), [spec.partitions])
 

@@ -261,7 +261,8 @@ def _merge_distinctions(
         the mechanisms that were not completely evaluated.
     """
     computed: dict[tuple[int, ...], Any] = {}
-    found: dict[tuple[tuple[int, ...], str], list[Any]] = {}
+    # For each mechanism and direction, what was found in each group of purviews
+    found: dict[tuple[tuple[int, ...], str], dict[tuple[Any, ...], Any]] = {}
     ranges: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
     missing: set[tuple[int, ...]] = set()
     for spec, output in tasks:
@@ -274,9 +275,8 @@ def _merge_distinctions(
         if output is None or not output.succeeded:
             missing.add(spec.mechanism)
         elif isinstance(spec, PurviewRangeShardSpec):
-            found.setdefault((spec.mechanism, spec.direction), []).extend(
-                entry.result for entry in output.entries
-            )
+            parts = found.setdefault((spec.mechanism, spec.direction), {})
+            parts[spec.purviews] = output.entries[0].result
         else:
             key = spec.mechanism, spec.direction, spec.purview
             ranges.setdefault(key, []).append(output.entries[0].result)
@@ -290,8 +290,8 @@ def _merge_distinctions(
                 mechanism,
                 [purview],
             )
-            part = combine_ranges(query, "mechanism", outcomes)
-            found.setdefault((mechanism, direction), []).append(part)
+            parts = found.setdefault((mechanism, direction), {})
+            parts[(purview,)] = combine_ranges(query, "mechanism", outcomes)
 
     for mechanism in dict.fromkeys(mechanism for mechanism, _ in found):
         if mechanism in missing:
@@ -301,10 +301,15 @@ def _merge_distinctions(
             axis = scope.purview_axis(direction, mechanism)
             purviews = axis.potential_purviews(system, direction, mechanism)
             if purviews:
-                parts = found[mechanism, direction.name]
+                parts = found.get((mechanism, direction.name), {})
+                if missed := set(purviews).difference(*parts):
+                    raise RuntimeError(
+                        f"the purviews {sorted(missed)} for the {direction} of "
+                        f"mechanism {mechanism} are in no task"
+                    )
                 maxima.append(
                     _queries.find_mice(
-                        system, direction, mechanism, purviews, parts=parts
+                        system, direction, mechanism, purviews, parts=parts.values()
                     )
                 )
         computed[mechanism] = (
