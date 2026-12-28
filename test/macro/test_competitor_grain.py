@@ -1,6 +1,8 @@
-"""The competitor set of Eq. 17 holds only systems whose units have an update
-grain, in micro updates, of at most the candidate's own (Marshall et al. 2026,
-f(U^J, W^J, τ_J))."""
+"""The competitor set f(U^J, W^J, τ_J) of Marshall et al. (2026), Eq. 17. The units of
+a competitor have an update grain, in micro updates, of at most the candidate's own,
+and their background apportionments lie inside the candidate's."""
+
+import itertools
 
 import numpy as np
 import pytest
@@ -12,6 +14,7 @@ from pyphi.macro import SearchBounds
 from pyphi.macro import coarse_grain
 from pyphi.macro import complexes
 from pyphi.macro import intrinsic_units
+from pyphi.macro import micro_unit
 from pyphi.macro.search import competing_systems
 from pyphi.substrate import Substrate
 
@@ -85,3 +88,48 @@ def test_unit_valid_at_its_own_grain_is_not_rejected_by_slower_competitors():
     assert [float(c.phi) for c in result.complexes] == pytest.approx(
         [0.30400618689010006, 0.011318656964009828], abs=1e-12
     )
+
+
+@pytest.mark.parametrize("background", [(), (2,)])
+@pytest.mark.parametrize("grain", [1, 2])
+def test_competitors_use_only_background_that_the_unit_has(grain, background):
+    """The competitors of a unit over {0, 1}, listed from the definition."""
+    bounds = SearchBounds(
+        max_constituents=2,
+        max_update_grain=2,
+        max_depth=1,
+        apportionment="ENUMERATE",
+        max_background=1,
+    )
+    substrate = Substrate(np.random.default_rng(0).integers(1, 32, (8, 3)) / 32)
+    history = ((0, 0, 0), (0, 0, 0))
+    ever_on = tuple(int(any(s)) for s in itertools.product((0, 1), repeat=2 * grain))
+    candidate = MacroUnit((0, 1), grain, ever_on, background)
+    with pyphi.config.override(**pyphi.iit4_2026):
+        units = intrinsic_units(substrate, history, bounds=bounds).units
+        competitors = competing_systems(
+            substrate, candidate, history, bounds=bounds, prune="off"
+        )
+
+    def systems(allowed):
+        """The systems whose units take background units only from ``allowed``."""
+        inside = [
+            unit
+            for unit in dict.fromkeys(units)
+            if set(unit.micro_constituents) < {0, 1}
+            and set(unit.background_apportionment) <= set(allowed)
+            and unit.micro_grain <= grain
+        ]
+        pairs = [
+            {a, b}
+            for a, b in itertools.combinations(inside, 2)
+            if a.micro_constituents != b.micro_constituents
+            and not set(a.background_apportionment) & set(b.background_apportionment)
+        ]
+        # The candidate is made of the two micro units, so it doesn't compete with them.
+        parts = {micro_unit(0), micro_unit(1)}
+        return {frozenset(s) for s in [{u} for u in inside] + pairs if s != parts}
+
+    assert {frozenset(s.macro_units) for s in competitors} == systems(background)
+    if grain == 2:
+        assert systems(()) < systems((2,))

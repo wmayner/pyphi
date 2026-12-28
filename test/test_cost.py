@@ -726,9 +726,8 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     assert "factored elimination" in str(est100)
     assert est100.walk_capped is False
     assert est100.mechanisms == comb(100, 1) + comb(100, 2) + comb(100, 3)
-    assert est100.purview_evaluations is not None and est100.purview_evaluations > 0
-    assert est100.specified_state_evaluations is not None
-    assert est100.specified_state_evaluations < 20_000
+    assert est100.purview_evaluations == 27_000
+    assert est100.specified_state_evaluations == 6_204
 
     # Congruence uses the same elimination tables even without a MIP search.
     dists = estimate_analysis(
@@ -806,6 +805,18 @@ def test_iit3_sia_prices_per_cut_ces():
     assert est_full.system_partition_units == (
         est_full.system_partitions * est_full.distinction_units
     )
+
+
+def test_iit3_cuts_cost_all_distinctions_whatever_the_scope():
+    # A cut is compared by all distinctions of the system. A scope restricts only
+    # those in the result.
+    with IIT_3_CONFIG:
+        full = estimate_analysis(_dense3(), compute="full")
+        scoped = estimate_analysis(
+            _dense3(), compute="full", scope=CESScope.up_to_order(1)
+        )
+    assert scoped.distinction_units < full.distinction_units
+    assert scoped.system_partition_units == full.system_partition_units
 
 
 def test_pair_work_units_ssot_and_upper_bound_monotonicity():

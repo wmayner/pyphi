@@ -70,31 +70,21 @@ uncertified answer for every input.
 
 ## Performance regressions the φ goldens cannot see
 
-`uv run pytest -m perf` runs the wall-time checks in
-`test/integration/test_perf_budget.py`. Run these checks without
-coverage. Keep numerical assertions alongside the timings. Include cases
-that vary system size independently of mechanism size.
+Tests don't measure time. The nightly benchmarks in `benchmarks/` do, and compare
+each night with the one before. For a large case, test the result against a formula
+or a symmetry, as in `test_majority_ring_matches_its_closed_form`, and vary the size
+of the system independently of the size of a mechanism.
 
-Measure the timed callable on fresh systems, warm up once, then record the
-median of seven runs in milliseconds. Keep the output checks independent
-of calibration. Investigate a regression before changing a reference.
-The budget is six times the reference with a 100 ms minimum. Only a
-missed budget triggers retries, and three misses fail the test.
+`test/integration/test_perf_counters.py` counts the calls into `pyphi/` that some
+analyses make, and fails when one makes 5% more than the number stored there. This
+shows repeated work, and caches that no longer find their entries. It can't show that
+the same calls have become slower. When a change is meant to alter the numbers,
+`just call-counts` prints new ones.
 
-`test/integration/test_perf_counters.py` pins deterministic cProfile call
-counts for the frames in `test/golden/perf.py::FRAMES`, which cover two
-regression classes. *Redundant work* — the same operation performed more often
-than necessary — is counted at PyPhi frames. *Cost per operation* — the same
-operations, each more expensive — is counted at the frames dictionary collision
-handling passes through (`Mapping.__eq__`, `FrozenMap.__getitem__`), because a
-cache-key type whose hash stops separating distinct keys leaves every PyPhi
-count identical while making each cache operation a linear scan. A new
-cache-key type must also be declared in
-`test/data_structures/test_hash_quality.py`, whose companion test instruments
-registered caches at admission during real analyses and checks arguments on
-misses of module-level `functools` caches. A coarse performance gate also
-counts all calls into `pyphi/`, allowing 5% above each baseline, including
-macro search, complexes, and `analyze()`.
+Declare a new cache-key type in `test/data_structures/test_hash_quality.py`. If its
+hash stops separating different keys, every lookup becomes a linear scan. A companion
+test instruments registered caches at admission during real analyses and checks
+arguments on misses of module-level `functools` caches.
 
 The suite shares pure combinatorial caches and content-keyed repertoire
 entries. Use fresh systems and explicit cache scopes for tests that

@@ -4,6 +4,8 @@ import pytest
 
 from pyphi import Direction
 from pyphi import config
+from pyphi.combinatorics import directed_set_partition_count
+from pyphi.combinatorics import joint_partition_count
 from pyphi.combinatorics import set_partitions as partitions
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import JointBipartition
@@ -444,6 +446,20 @@ def test_system_partition_schemes_yield_unique_cuts(scheme, n):
     parts = list(system_partition_types[scheme](tuple(range(n))))
     keys = [p.lex_key() for p in parts]
     assert len(keys) == len(set(keys))
+
+
+@pytest.mark.parametrize(
+    ("n", "count"), [(1, 1), (2, 3), (3, 22), (4, 150), (5, 1_061), (6, 7_896)]
+)
+def test_number_of_directed_set_partitions(n, count):
+    assert sum(1 for _ in directed_set_partitions(range(n))) == count
+    assert directed_set_partition_count(n) == count
+
+
+@pytest.mark.parametrize(("m", "p", "count"), [(6, 4, 40_341), (11, 1, 2_047)])
+def test_number_of_joint_partitions(m, p, count):
+    assert sum(1 for _ in all_joint_partitions(range(m), range(p))) == count
+    assert joint_partition_count(m, p) == count
 
 
 def test_directed_bipartition_of_one_single_element_yields_nothing():

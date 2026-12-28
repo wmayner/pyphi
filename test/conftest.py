@@ -1,3 +1,4 @@
+import importlib.util
 import socket
 from concurrent.futures import wait
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from pyphi import Substrate
 from pyphi import actual
 from pyphi import config
 from pyphi.conf import presets
+from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 
 from . import example_substrates
 
@@ -159,60 +161,36 @@ def pytest_addoption(parser):
     )
 
 
-def pytest_configure(config):
-    """Register the golden and performance markers."""
-    config.addinivalue_line(
-        "markers",
-        "golden: Golden reference test comparing full structure against JSON fixture",
-    )
-    config.addinivalue_line(
-        "markers",
-        "perf: Check wall time and outputs without coverage instrumentation",
-    )
-
-
 def pytest_assertrepr_compare(op, left, right):
-    """Custom assertion messages for SIA comparisons.
-
-    Provides detailed diff output when SystemIrreducibilityAnalysis
-    objects are compared, showing exactly which attributes differ.
-    """
-    # Import here to avoid circular imports
-    try:
-        from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
-    except ImportError:
-        return None
-
-    # Check if we're comparing two SIA objects
-    if (
-        isinstance(left, SystemIrreducibilityAnalysis)
-        and isinstance(right, SystemIrreducibilityAnalysis)
-        and op == "=="
+    """Show the attributes in which two system analyses differ."""
+    if op != "==" or not all(
+        isinstance(x, SystemIrreducibilityAnalysis) for x in (left, right)
     ):
-        try:
-            from .test_helpers import diff_sia_results
-
-            diff_output = diff_sia_results(left, right)
-            return [
-                "Comparing SystemIrreducibilityAnalysis objects:",
-                *diff_output.split("\n"),
-            ]
-        except (ImportError, AttributeError):
-            # If test_helpers not available, fall back to default
-            return None
-
-    return None
+        return None
+    lines = ["Two system analyses differ:"]
+    for name in (
+        "phi",
+        "normalized_phi",
+        "signed_phi",
+        "signed_normalized_phi",
+        "partition",
+        "cause",
+        "effect",
+        "system_state",
+        "current_state",
+        "unit_indices",
+        "intrinsic_differentiation",
+    ):
+        a, b = getattr(left, name), getattr(right, name)
+        if a != b:
+            lines += f"{name}: {a} != {b}".splitlines()
+    return lines
 
 
 # Check if the EMD backend (POT) is available
 # =============================================================================
 
-try:
-    import ot  # noqa: F401
-
-    EMD_BACKEND_AVAILABLE = True
-except ImportError:
-    EMD_BACKEND_AVAILABLE = False
+EMD_BACKEND_AVAILABLE = importlib.util.find_spec("ot") is not None
 
 # Skip decorator for EMD tests
 skip_if_no_emd_backend = pytest.mark.skipif(

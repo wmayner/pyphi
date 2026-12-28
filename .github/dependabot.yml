@@ -8,7 +8,7 @@ updates:
     groups:
       # These versions must also match their pre-commit hooks.
       developer-tools:
-        patterns: ["jupytext", "pyright", "ruff", "towncrier"]
+        patterns: ["jupytext", "ruff", "towncrier"]
       locked-dependencies:
         patterns: ["*"]
   - package-ecosystem: github-actions

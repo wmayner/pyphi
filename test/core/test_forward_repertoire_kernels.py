@@ -22,6 +22,8 @@ from pyphi import examples
 from pyphi.conf import presets
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
+from pyphi.formalism.iit4 import _cause_purviews
+from pyphi.formalism.iit4 import _effect_purviews
 from pyphi.utils import powerset
 
 
@@ -621,6 +623,45 @@ def test_binary_top_two_can_share_the_same_last_letter(next_weight):
     assert math.exp(mass) == pytest.approx(weights.sum())
 
 
+@pytest.mark.parametrize("values", ["few", "many"])
+def test_contract_log_posteriors_matches_enumeration_in_random_networks(values):
+    """The two largest probabilities, also where several variables share a neighbor.
+
+    With only a few different values, the largest probability is often tied.
+    """
+    rng = np.random.default_rng(0)
+    for _ in range(150):
+        variables = [("m", i) for i in range(int(rng.integers(3, 8)))]
+        sizes = {v: int(rng.integers(2, 4)) for v in variables}
+        factors = []
+        for _ in range(int(rng.integers(len(variables) - 1, 2 * len(variables)))):
+            picked = rng.choice(
+                len(variables), size=int(rng.integers(1, 3)), replace=False
+            )
+            scope = tuple(variables[i] for i in picked)
+            shape = [sizes[v] for v in scope]
+            table = (
+                rng.random(shape)
+                if values == "many"
+                else rng.choice([1, 0.5, 0.25], shape)
+            )
+            factors.append((table, scope))
+        ones = [(np.ones(sizes[v]), (v,)) for v in variables]
+        operands = [x for a, scope in factors + ones for x in (a, [i for _, i in scope])]
+        joint = np.einsum(*operands, range(len(variables)))
+        posterior = joint / joint.sum()
+        runner_up, largest = np.sort(posterior, axis=None)[-2:]
+
+        result = ra.contract_log_posteriors(factors, sizes)
+        assert result is not None
+        first, second, assignment, log_sum = result
+        assert math.exp(first) == pytest.approx(largest, rel=1e-12)
+        assert math.exp(second) == pytest.approx(runner_up, rel=1e-12)
+        assert math.exp(log_sum) == pytest.approx(joint.sum(), rel=1e-12)
+        state = tuple(assignment[v] for v in variables)
+        assert posterior[state] == pytest.approx(largest, rel=1e-12)
+
+
 def test_contract_log_posteriors_mixed_axes_and_free_variable():
     """Match all 24 assignments with reversed axes and a disconnected input."""
     x, y, z, free = (("m", i) for i in range(4))
@@ -688,6 +729,50 @@ def test_effect_probability_respects_the_given_mechanism_state(system):
             Direction.EFFECT, mechanism, purview, outcome, mechanism_state=state
         )
         assert actual == expected[outcome]
+
+
+def _parity_case(state):
+    """Nine units that read the parity of all nine, and all of their purviews.
+
+    Unit i is on with probability (2i + 1)/32 after an even number of active units, and
+    with 1 minus that after an odd number.
+    """
+    even_on = np.arange(1, 18, 2) / 32
+    odd = np.array([i.bit_count() % 2 for i in range(1 << 9)])[:, None]
+    substrate = Substrate(np.where(odd, 1 - even_on, even_on))
+    units = tuple(range(9))
+    system = System(substrate, (state,) * 9)
+    return even_on, system, units, tuple(powerset(units, nonempty=True))
+
+
+def test_effect_repertoires_of_parity_units():
+    """With all units off, the parity is even. On average, half of the states are odd."""
+    with config.override(**presets.iit4_2026):
+        even_on, system, units, purviews = _parity_case(state=0)
+        repertoires = _effect_purviews.by_purview(system, units, purviews)
+        for purview in purviews:
+            constrained, unconstrained = repertoires(purview)
+            on = even_on[list(purview)]
+            states = np.indices((2,) * len(purview)).reshape(len(purview), -1).T
+            # These products have few digits, so they are exact.
+            expected = np.where(states, on, 1 - on).prod(axis=1)
+            np.testing.assert_array_equal(constrained.ravel(), expected)
+            np.testing.assert_array_equal(
+                unconstrained.ravel(), (expected + expected[::-1]) / 2
+            )
+
+
+def test_cause_repertoires_of_parity_units():
+    """If one input is unknown, every unit is on with probability 1/2."""
+    with config.override(**presets.iit4_2026):
+        even_on, system, units, purviews = _parity_case(state=1)
+        forward = _cause_purviews.by_purview(system, units, purviews)
+        assert forward is not None
+        parity = np.indices((2,) * len(units)).sum(axis=0) % 2
+        whole = np.where(parity, (1 - even_on).prod(), even_on.prod()).ravel()
+        for purview in purviews:
+            expected = whole if purview == units else np.full(1 << len(purview), 0.5**9)
+            np.testing.assert_array_equal(forward(purview).ravel(), expected)
 
 
 @pytest.mark.parametrize("n", [2, 64])

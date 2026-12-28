@@ -487,9 +487,9 @@ def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
 
     # ``Relation`` is lazy (phi/faces are cached properties), so each mapped
     # item is nearly free (~µs) and parallel dispatch cost is dominated by
-    # pickling the relations back — measured never to pay at any size
-    # (benchmarks/b18_dispatch_gate.py), which is what the high
-    # ``parallel_relation_evaluation`` sequential_threshold default encodes.
+    # pickling the relations back. With 11 workers, 1,024 to 4,096 relations
+    # took 2.4 to 4.9 times as long as in one process, which is why
+    # ``parallel_relation_evaluation`` is off by default.
     # If relation evaluation gains real per-item cost (e.g. an eager or
     # expensive phi), force that work inside this worker and remeasure;
     # note eager phi also caches ~1 kB/relation (phi + purview) on objects

@@ -101,6 +101,17 @@ def test_nothing_is_computed_with_another_version(tmp_path, monkeypatch):
     assert CALLS == [1, 2]
 
 
+def test_a_map_task_must_have_a_result_for_each_item(tmp_path):
+    camp = Campaign.map(record_call, [1, 2, 3], jobs=1).write(tmp_path / "camp")
+    assert camp.run(mode="sequential", progress=False).complete
+    path = output_path(camp.directory, 0)
+    output = serialize.load(path)
+    serialize.save(replace(output, entries=output.entries[:2]), path)
+    assert camp.status().failed == (0,)
+    (error,) = camp.errors()
+    assert "2 results" in error.traceback
+
+
 def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
     directory = tmp_path / "camp"
     substrate = examples.basic_substrate()

@@ -105,6 +105,23 @@ def test_unreachable_state_raises():
         _cause_marginal_factored(factored, state=(1, 1), unit_indices=(0, 1))
 
 
+@pytest.mark.parametrize(
+    "marginal", [_cause_marginal_factored, marginalization.cause_marginal_compact]
+)
+def test_unreachable_state_raises_among_very_small_probabilities(marginal):
+    # The second unit affects all others. When it is OFF, two of them are OFF next with
+    # probabilities whose product is smaller than any float, and a third is always ON.
+    # When it is ON, the last one is always ON.
+    rare = [[1e-200, 1], [1, 0]]
+    factors = [rare, [0.5, 0.5], rare, [[0, 1], [1, 0]], [[1, 0], [0, 1]]]
+    tpm = FactoredTPM.from_factors(
+        [np.array(f, dtype=float) for f in factors],
+        parents=[(1,), (), (1,), (1,), (1,)],
+    )
+    with pytest.raises(exceptions.StateUnreachableBackwardsError):
+        marginal(tpm, (0, 0, 0, 0, 0), (0,))
+
+
 def _grid_parents(m=3):
     # Each input occurs together with every other in a row-column union.
     return [

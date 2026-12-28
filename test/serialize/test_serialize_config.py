@@ -1,7 +1,6 @@
 """Round-tripping of the config snapshot attached to result objects."""
 
 import functools
-import gc
 import json
 from dataclasses import fields
 from pathlib import Path
@@ -162,22 +161,6 @@ def carrier(version, configs=lambda obj: [obj.config]):
         return build
 
     return register
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _release_carriers():
-    """Drop the built results when this module finishes.
-
-    While an ``Analysis`` is alive, a later analysis of an equal substrate
-    makes a different number of ``FrozenMap`` calls, which are among the call
-    counts that ``test/integration/test_perf_counters.py`` pins. Holding the
-    results for the whole session would make that test depend on whether this
-    module ran before it.
-    """
-    yield
-    for build, _, _ in CARRIERS.values():
-        build.cache_clear()
-    gc.collect()
 
 
 def _iit4_2023():

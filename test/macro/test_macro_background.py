@@ -507,3 +507,42 @@ def test_one_exterior_input_with_large_unused_system(monkeypatch):
     with config.override(**presets.iit4_2026):
         for tpm in macro_tpms(sub, (*extra, gate), ((0,) * n,)):
             np.testing.assert_array_equal(tpm.factor(len(extra))[..., 1], d)
+
+
+def test_background_that_only_receives_from_the_unit():
+    """A pair drives twenty other units and receives nothing from them."""
+    n = 22
+    p = np.array([[0.75, 0.25], [0.25, 0.75]])
+    q = np.array([[0.875, 0.125], [0.125, 0.875]])
+    sub = Substrate.from_factors(
+        [p, q, *([p] * (n - 2))],
+        parents=[(1,), (0,), *((i - 1,) for i in range(2, n))],
+    )
+    gate = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+    with config.override(**presets.iit4_2026):
+        cause, effect = macro_tpms(sub, (gate,), ((0,) * n,))
+    # The AND gate is off in three equally likely states. After them, it is on with
+    # probability 1/32, 7/32 and 3/32. It is on in the state 11 alone.
+    for tpm in (cause, effect):
+        np.testing.assert_allclose(
+            tpm.factors[0][:, 1], [11 / 96, 21 / 32], atol=5e-16, rtol=0
+        )
+
+
+def test_distant_inputs_that_observed_xors_make_equal():
+    """Nineteen XORs that are off fix both ends of a chain to the same past state."""
+    n = 22
+    p = np.array([[0.75, 0.25], [0.25, 0.75]])
+    q = np.array([[0.875, 0.125], [0.125, 0.875]])
+    xor = np.eye(2)[[[0, 1], [1, 0]]]
+    sub = Substrate.from_factors(
+        [p, q, *([xor] * (n - 3)), np.array([0.5, 0.5])],
+        parents=[(n - 1,), (2,), *((i + 1, i) for i in range(2, n - 1)), ()],
+    )
+    gate = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+    with config.override(**presets.iit4_2026):
+        cause, effect = macro_tpms(sub, (gate,), ((0,) * n,))
+    # The past in which all are off is 21 times as likely as the one in which all are
+    # on. The AND gate turns on after them with probability 1/32 and 21/32.
+    np.testing.assert_allclose(cause.factor(0)[:, 1], 21 / 352, rtol=0, atol=5e-16)
+    np.testing.assert_allclose(effect.factor(0)[:, 1], 1 / 32, rtol=0, atol=5e-16)

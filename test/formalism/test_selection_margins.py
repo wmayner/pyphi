@@ -19,6 +19,7 @@ from pyphi.partition import system_partitions
 from pyphi.substrate import Substrate
 from pyphi.system import System
 from test.conftest import IIT_4_CONFIG
+from test.golden.scale import scale_case
 
 
 @pytest.fixture(autouse=True)
@@ -598,3 +599,16 @@ def test_card_counts_state_ties_apart_from_partition_ties():
     rows = _mip_rows(sia)
     assert rows["Tied MIPs"] == 0
     assert rows["Tied specified states"] == 1
+
+
+def test_partitions_that_differ_by_less_than_rounding_are_ranked():
+    """A ring of five noisy copies, in which φ is about 6e-13."""
+    sia = scale_case("near_tie")()
+    assert sia.system_state.cause.state == sia.system_state.effect.state == (1,) * 5
+    # Of the 1,061 partitions, ten that cut 6 connections and ten that cut 12 have the
+    # same smallest normalized φ. The latter have more φ. The next value is larger by
+    # 3e-18.
+    assert sia.partition.num_connections_cut() == 12
+    assert sia.partition_margin == 0.0
+    assert sia.runner_up.gap == pytest.approx(3.336902609334857e-18, rel=1e-13, abs=0)
+    assert sia.phi == pytest.approx(5.769371133357109e-13, rel=1e-13, abs=0)

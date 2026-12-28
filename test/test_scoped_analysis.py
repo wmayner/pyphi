@@ -16,6 +16,7 @@ from pyphi.scope import CESScope
 from pyphi.scope import enumerate_scoped_mechanisms
 from test.example_substrates import noisy_copy_ring
 from test.example_substrates import noisy_copy_substrate
+from test.golden.scale import scale_case
 
 
 def _make_grid(
@@ -294,6 +295,8 @@ class TestScopedAnalyzeAPI:
         assert "Φ (scoped LB)" in str(scoped.ces)
         assert "|M| ≤ 2" in str(scoped.ces)
         findings = {f.kind: f for f in scoped.explain().findings}
+        assert findings["big_phi"].label == "Structure Φ (certified lower bound)"
+        assert "Structure Φ" in [f.label for f in full.explain().findings]
         assert "scope" in findings
         assert scoped.ces.big_phi_is_lower_bound
         assert dict(findings["scope"].detail)["certified_lower_bound"] is True
@@ -458,6 +461,7 @@ class TestScopedAnalyzeAPI:
             assert len(d.effect.purview) <= cap
         assert "Φ (scoped)" in str(ces)
         findings = {f.kind: f for f in ces.explain().findings}
+        assert findings["big_phi"].label == "Structure Φ (scoped)"
         assert dict(findings["scope"].detail)["certified_lower_bound"] is False
 
     def test_scoped_iit3(self):
@@ -524,6 +528,13 @@ class TestScopedAnalyzeAPI:
 
 
 class TestPast64UnitsPartialPhiStructure:
+    def test_each_unit_of_a_copy_ring_specifies_its_two_neighbors(self):
+        """64 units, each a copy of the one before it."""
+        distinctions = scale_case("compact_scope")()
+        assert [
+            (d.mechanism, d.cause.purview, d.effect.purview, d.phi) for d in distinctions
+        ] == [((i,), ((i - 1) % 64,), ((i + 1) % 64,), 1.0) for i in range(64)]
+
     def test_70u_ring_exact_congruent_distinctions_and_upper_bound_ces(self):
         sub, state = noisy_copy_ring(70)
         scope = CESScope.up_to_order(2)

@@ -79,8 +79,6 @@ def collect(workers: int) -> Path:
     path = (OUTPUT / ".coverage").resolve()
     command = [
         *PYTEST,
-        "-m",
-        "not perf",
         "-n",
         str(workers),
         "--dist=loadfile",

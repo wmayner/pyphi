@@ -1,3 +1,6 @@
+import math
+from collections import defaultdict
+
 import numpy as np
 
 from pyphi import examples
@@ -196,9 +199,7 @@ def test_packing_never_mixes_memory_classes():
 
 def test_memory_classes_stratify_purview_ranges():
     """Purview-range shards carry the memory of their own purviews, not the
-    global maximum."""
-    import math as _math
-
+    global maximum. There are only as many as the work in each group needs."""
     from pyphi.cost import round_memory_bytes
     from pyphi.cost import shard_memory_bytes
 
@@ -211,10 +212,15 @@ def test_memory_classes_stratify_purview_ranges():
     ranges = [s for s in specs if s.payload_kind == "purview_range"]
     assert ranges
     alphabet = _system().substrate.factored_tpm.alphabet_sizes
+    units = defaultdict(list)
     for s in ranges:
         for p in s.purviews:
-            cells = _math.prod(alphabet[u] for u in p)
+            cells = math.prod(alphabet[u] for u in p)
             assert round_memory_bytes(shard_memory_bytes(cells)) == s.memory_bytes
+        units[s.mechanism, s.direction, s.memory_bytes].append(s.units)
+    assert any(len(group) > 1 for group in units.values())
+    for group in units.values():
+        assert len(group) == math.ceil(sum(group) / 200)
 
 
 def test_plan_bounds_the_purview_enumeration(monkeypatch):

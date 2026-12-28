@@ -88,18 +88,16 @@ doctests. Use `uv run --no-sync pytest -m slow --slow` for the remaining expensi
 checks. Pin φ values to a complete formalism preset, for example
 `IIT_3_CONFIG` or `IIT_4_CONFIG` from `test/conftest.py`.
 
-Run `uv run --no-sync pytest -m perf` without coverage to isolate the default
-wall-time checks. They also verify the computed results. See
-`test/AGENTS.md` for the measurement procedure and the separate
-deterministic call-count checks.
+The tests don't compare times; the nightly benchmarks in `benchmarks/` do.
+`test/integration/test_perf_counters.py` counts the calls that some analyses make
+and fails if they make more than before.
 
 Run `just coverage-report` to measure branch coverage and write
 `htmlcov/index.html` and `coverage.xml`. Use `just coverage` to open the
 HTML report as well. These recipes use a separate Python 3.14 environment
 in `.venv-coverage` so the default development interpreter stays in place.
-Like the Ubuntu coverage job, they use `sys.monitoring` and exclude
-timing checks. To investigate an unexpected hit, repeat the report with
-`COVERAGE_CORE=ctrace just coverage-report`.
+Like the Ubuntu coverage job, they use `sys.monitoring`. To investigate an
+unexpected hit, repeat the report with `COVERAGE_CORE=ctrace just coverage-report`.
 
 For a bug fix, reproduce the failure on the old version and keep a fast
 regression test in the default suite. The checklist in `test/AGENTS.md`
@@ -174,14 +172,11 @@ type-checked with Pyright. Docstrings follow the NumPy style. New code carries
 type hints. To run the same checks as CI:
 
 ```bash
-SKIP=pyright uv run --no-sync pre-commit run --all-files
+uv run --no-sync pre-commit run --all-files
 uv run --no-sync pyright pyphi
 ```
 
-The Pyright hook can't see the optional packages and reports errors for the
-modules that import them, so CI skips it.
-
-Update the Jupytext, Pyright, Ruff and Towncrier hook revisions in
+Update the Jupytext, Ruff and Towncrier hook revisions in
 `.pre-commit-config.yaml` together with the corresponding `uv.lock`
 versions. Dependabot groups these tools separately. Run all hooks twice
 when changing them. Check the first diff, including paired notebook

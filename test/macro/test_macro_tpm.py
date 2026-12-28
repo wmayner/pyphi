@@ -26,6 +26,7 @@ from pyphi.system import System
 from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_ring_substrate
 from test.golden.scale import pair_units
+from test.golden.scale import scale_case
 from test.hypothesis_utils import POSITIVE_LEVELS
 from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
@@ -648,3 +649,30 @@ def test_background_weights_cause_leading_system_axes_and_tiny_likelihood():
     weights_tiny = _background_weights_cause(ftpm_tiny, (0, 1), (1,) * n)
     assert abs(float(weights_tiny.sum()) - 1.0) < 1e-14
     np.testing.assert_allclose(weights_tiny, 1.0 / (2 ** (n - 2)), rtol=0, atol=1e-15)
+
+
+def test_eight_pairs_average_over_the_states_of_their_constituents():
+    """Each pair is on when both of its units are, and reads itself and two others."""
+    cause, effect = scale_case("macro_pairs")()
+    assert cause == effect
+    assert cause.n_units == 8
+    # The probability that both units turn on, averaged over the three states in which
+    # a pair is off and the one in which it is on.
+    local = np.array(
+        [
+            [
+                [0.1115200249115253, 0.1599099500083553],
+                [0.875508049460558, 0.910799440040286],
+            ],
+            [
+                [0.1599099500083553, 0.2249053957923929],
+                [0.910799440040286, 0.9475134129135959],
+            ],
+        ]
+    )
+    for i in range(8):
+        axes = ((i - 1) % 8, i, (i + 1) % 8)
+        on = np.moveaxis(cause.factor(i)[..., 1], axes, (-3, -2, -1))
+        np.testing.assert_allclose(
+            on, np.broadcast_to(local, (2,) * 8), rtol=0, atol=1e-14
+        )

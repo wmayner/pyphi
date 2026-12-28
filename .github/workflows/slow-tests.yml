@@ -1,6 +1,7 @@
 name: slow-tests
 
-# Exercise the remaining exhaustive cases alongside the default suite.
+# Run the tests that are too slow for every pull request. The Tests workflow
+# runs all the others on every commit to main.
 
 on:
   schedule:
@@ -70,14 +71,12 @@ jobs:
       - name: Set up Python 3.13
         run: uv python install 3.13
 
-      # The dev group includes IPython and the notebook packages, so the demo
-      # notebook's re-execution check runs here instead of skipping itself.
       - name: Install dependencies
         run: uv sync --locked --python 3.13 --group dev --all-extras
 
       # -rs lists every skipped test with its reason at the end of the log.
-      - name: Run full suite with slow tests
-        run: uv run --no-sync pytest --slow --tb=short -v -rs
+      - name: Run the slow tests
+        run: uv run --no-sync pytest -m slow --slow --tb=short -v -rs
 
   # Run fresh examples even if the commit has already passed the slow suite.
   properties:

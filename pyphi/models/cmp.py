@@ -165,6 +165,8 @@ class Orderable:
     def __eq__(self, other: object) -> bool:
         raise NotImplementedError
 
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
+
     def __ne__(self, other: object) -> bool:
         return not self == other
 

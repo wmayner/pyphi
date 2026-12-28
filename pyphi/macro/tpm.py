@@ -628,10 +628,7 @@ def _projected_background(factored, earliest, keep):
         if not total:
             raise exceptions.StateUnreachableBackwardsError(earliest)
         scale = int(_BACKGROUND_SCALE)
-        posterior = np.fromiter(
-            (int(w) * scale / total for w in weights), dtype=np.float64
-        )
-        return posterior
+        return np.fromiter((int(w) * scale / total for w in weights), dtype=np.float64)
 
     # Track exponents separately for wider products. Carry the scale
     # through the division so small posterior tails survive the sum.

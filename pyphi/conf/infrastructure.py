@@ -166,8 +166,9 @@ class InfrastructureConfig:
     See :doc:`the guide to parallel computation </howto/parallel>`."""
     # Each level's sequential_threshold is the dispatch gate (workloads
     # below it run sequentially) and encodes that level's typical per-item
-    # cost: parallel dispatch amortizes at roughly 0.5-1 s of total work
-    # (measured in benchmarks/b18_dispatch_gate.py). System partitions,
+    # cost: parallel dispatch amortizes at roughly 0.5-1 s of total work.
+    # (With 11 workers, purviews that take 0.7 s in one process took 0.2 s,
+    # and mechanism partitions that take 0.16 s took longer.) System partitions,
     # purviews, distinctions, complexes, and macro systems cost ~1 ms - 10 s
     # per item, so they default to parallel=True (gated by the master switch).
     # Mechanism partitions (~50 µs) showed no parallel benefit below 8192

@@ -453,3 +453,19 @@ def test_one_step_rounds_constituent_product_once(background):
             rows = [[k * d, p] + [0.25] * int(background)] * (1 << n)
             for f in _factors(Substrate(np.array(rows)), (unit,), ((0,) * n,)):
                 np.testing.assert_array_equal(f[:, 1], expected)
+
+
+def test_three_readings_of_a_majority_on_a_noisy_ring():
+    """Five of six units, each copying the one before it with probability 3/4."""
+    inputs = (np.arange(64)[:, None] >> np.array([5, 0, 1, 2, 3, 4])) & 1
+    substrate = Substrate(0.25 + inputs * 0.5)
+    majority = tuple(int(x.bit_count() >= 3) for x in range(32))
+    child = MacroUnit(tuple(range(5)), 1, majority)
+    unit = MacroUnit((child,), 3, (0, 1, 0, 0, 1, 0, 1, 1))
+    with config.override(**presets.iit4_2026):
+        cause, effect = _factors(substrate, (unit,), ((0,) * 6, (0,) * 6, (1,) * 6))
+    # Sums over paths in integers. The sixth unit is in the background: its past state
+    # has weights 3/4 and 1/4, and its present state is known. Half of the 2**15
+    # sequences of the other five units belong to each state of the macro unit.
+    on = np.array([[1083607, 1149289], [1172086, 1230346]]) / 2**21
+    np.testing.assert_array_equal([cause, effect], np.stack([1 - on, on], axis=-1))
