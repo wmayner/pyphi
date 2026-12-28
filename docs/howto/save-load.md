@@ -106,8 +106,7 @@ path.name
 It never replaces a file. If you run the script again, the name ends in `_v2`. With `format="npz"`
 it saves NumPy arrays, and with `format="parquet"` a table.
 
-{func}`~pyphi.provenance.read_metadata` returns the parameters and the record from each of these
-files:
+{func}`~pyphi.provenance.read_metadata` returns the parameters and the record from such a file:
 
 ```{code-cell} python
 provenance.read_metadata(path)["params"]

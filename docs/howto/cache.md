@@ -36,6 +36,14 @@ start it again, and the finished rows are not computed a second time.
 A saved result is used only if the system, its state, the settings and the version of PyPhi are
 all the same. To delete the saved results, delete the folder.
 
+If a result depends on {doc}`a function of your own <extend>`, such as a measure or a tie rule,
+PyPhi can't see whether the function has changed. It warns you and doesn't save the result,
+unless you give the function a version. Change the version whenever you change the function:
+
+```python
+my_measure.__pyphi_cache_id__ = "version 1"
+```
+
 This works for {func}`pyphi.analyze` and {func}`pyphi.sweep`. It has no effect on
 {meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>` or if you compute only the
 distinctions. If you work on PyPhi itself, nothing is saved while your copy of the code has
@@ -45,10 +53,9 @@ The folder is only a cache. To keep a result that matters to you, {doc}`save it 
 
 ## Limit the memory
 
-When PyPhi uses half of the available memory, its caches stop growing, and new entries replace
-old ones. In a container, a cluster job or a Dask worker, the available memory is what the
-container, job or worker may use. To leave more for others, lower the percentage, or give a
-number of bytes for each process:
+When PyPhi uses half of the available memory, its caches stop growing. In a container, a cluster
+job or a Dask worker, the available memory is what the container, job or worker may use. To leave
+more for others, lower the percentage, or give a number of bytes for each process:
 
 ```{code-cell} python
 pyphi.config.memory_ceiling_percentage = 25
@@ -68,10 +75,9 @@ out of memory:
 - **Use fewer worker processes** (`pyphi.config.parallel_workers`). Each has its own caches.
 - **Give each unit its own table.** If each unit has only a few inputs, tables over these
   inputs are much smaller than one over all units ({doc}`large-systems`).
-- **Empty the caches after each system** when you analyze many of them, with
-  `pyphi.config.clear_system_caches_after_computing_sia = True`.
-- **Turn off the largest cache** with `pyphi.config.cache_repertoires = False`. This makes the
-  calculation slower.
+- **Empty the caches of a system** with `system.clear_caches()` when you are done with it, if you
+  create many {class}`~pyphi.system.System` objects and keep them. {func}`pyphi.analyze` and
+  {func}`pyphi.sweep` do this for you.
 
 ## See what the caches contain
 
@@ -87,7 +93,7 @@ table[["hits", "misses"]].nlargest(5, "hits")
 ```
 
 `pyphi.cache.clear_all()` empties the caches in memory. Do this before you measure how long
-a calculation takes, because a second run would otherwise be much faster than the first.
+a calculation takes. Otherwise a second run can be up to 10% faster than the first.
 
 ## Where to go next
 

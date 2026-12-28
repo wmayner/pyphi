@@ -149,6 +149,9 @@ An override applies only to the thread that opened it. If you start threads your
 override inside each of them. A plain assignment, such as `pyphi.config.precision = 10`, applies
 to all threads. PyPhi's own worker processes and threads get the settings of the call that
 started them, and so do `asyncio` tasks that you create inside the block.
+
+In a generator function, end the block before each `yield`. Otherwise the settings also apply to
+the code that uses the generator.
 :::
 
 ## Where to go next
