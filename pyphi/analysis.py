@@ -859,7 +859,6 @@ def analyze_trajectory(
     from pyphi.conf._helpers import check_progress_flag
     from pyphi.sweeps import _extract_row
     from pyphi.sweeps import _quantity_frame
-    from pyphi.sweeps import _quantity_schema
     from pyphi.sweeps import _run_cells
     from pyphi.sweeps import _Skipped
 
@@ -921,12 +920,9 @@ def analyze_trajectory(
             "reachable": [state in unique for state in path],
         }
     )
-    columns, numeric_columns = _quantity_schema(compute)
     distinct_list = list(distinct)
     unique_quantities = _quantity_frame(
-        [records[state] for state in distinct_list],
-        columns=columns,
-        numeric_columns=numeric_columns,
+        [records[state] for state in distinct_list], compute
     )
     if path:
         state_to_idx = {state: i for i, state in enumerate(distinct_list)}

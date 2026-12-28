@@ -529,7 +529,7 @@ def _collect_sweep(
     for cell, result in zip(keys, raw, strict=True):
         with config.override(**execution_overrides(manifest.config_overrides, cell[1])):
             rows.append(_extract_row(result, compute))
-    df = _build_df(_label_formalism(keys, manifest), rows)
+    df = _build_df(_label_formalism(keys, manifest), rows, compute)
     return SweepResult(df=df, results=raw, skipped=_label_formalism(skipped, manifest))
 
 
@@ -671,7 +671,7 @@ def _collect_ces(
     )
 
     labeled_cells = _label_formalism(cells, manifest)
-    df = _build_df(labeled_cells, rows)
+    df = _build_df(labeled_cells, rows, manifest.ces_compute)
     skipped = _label_formalism(
         [_cell_key(cell) for cell in manifest.skipped_cells], manifest
     )

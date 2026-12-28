@@ -12,12 +12,10 @@ state once. To vary a parameter of the substrate, use
 
 from __future__ import annotations
 
-import math
 import time
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
-from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import product
@@ -31,7 +29,6 @@ from pyphi import utils
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import append_provenance_section
 from pyphi._workflow import formalism_preset as _formalism_preset  # noqa: F401
-from pyphi._workflow import optional_margin as _optional_margin
 from pyphi._workflow import run_batch
 from pyphi.analysis import _normalize_compute
 from pyphi.analysis import _run_compute
@@ -41,7 +38,6 @@ from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
-from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -51,7 +47,6 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.quality import ReadingQuality
 from pyphi.models.quality import SystemQuality
 from pyphi.models.quality import reading_quality
-from pyphi.models.quality import system_quality
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
@@ -107,9 +102,22 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     The values that follow depend on ``compute``. With ``"sia"`` they are:
 
     - ``phi``: φₛ, the system integrated information. Under IIT 3.0, that
-      version's Φ.
+      version's Φ, which comes only with ``is_irreducible`` and ``partition``.
     - ``normalized_phi``: φₛ divided by the capacity of the minimum partition.
+    - ``signed_phi``, ``signed_normalized_phi``: the same values before a negative
+      number is replaced by 0. Where φₛ = 0, the search can stop before it has
+      found the minimum partition. These values then belong to the partition at
+      which it stopped, unless you set ``shortcircuit_sia=False``.
     - ``is_irreducible``: whether φₛ is positive at the configured precision.
+    - ``cause_phi``, ``effect_phi``, ``intrinsic_information``: the cause
+      integration φ_c and the effect integration φ_e, both signed, and the
+      intrinsic information ii(s).
+    - ``binding``: which of these three is the smallest and so determines φₛ, as
+      ``"cause"``, ``"effect"`` or ``"intrinsic_information"``. Equal terms are
+      joined by ``"+"``. ii(s) is included only if the intrinsic-information
+      requirement applies.
+    - ``partition``, ``cause_state``, ``effect_state``: the minimum partition and
+      the specified states of the system.
     - ``partition_margin``, ``cause_state_margin``, ``effect_state_margin``: how
       far the next best candidate was from being selected as the minimum partition,
       the specified cause state or the specified effect state.
@@ -463,59 +471,37 @@ def _run_cell(
         raise
 
 
-def _row_sia(result: Any) -> dict[str, Any]:
-    # Selection margins exist only on IIT 4.0 SIAs; other formalisms' cells
-    # carry None in those columns.
-    state_margins = getattr(result, "state_margins", None)
-    return {
-        "phi": float(result.phi),
-        "normalized_phi": float(getattr(result, "normalized_phi", float("nan"))),
-        "is_irreducible": bool(result),
-        "partition_margin": _optional_margin(getattr(result, "partition_margin", None)),
-        "cause_state_margin": _optional_margin(
-            state_margins[Direction.CAUSE] if state_margins is not None else None
-        ),
-        "effect_state_margin": _optional_margin(
-            state_margins[Direction.EFFECT] if state_margins is not None else None
-        ),
-        "effectively_tied": getattr(result, "effectively_tied", None),
-        **system_quality(result),
-    }
-
-
-_SIA_NUMERIC_COLUMNS = (
-    "phi",
-    "normalized_phi",
-    "partition_margin",
-    "cause_state_margin",
-    "effect_state_margin",
-)
 _SIA_COLUMNS = (
     "phi",
     "normalized_phi",
+    "signed_phi",
+    "signed_normalized_phi",
     "is_irreducible",
+    "cause_phi",
+    "effect_phi",
+    "intrinsic_information",
+    "binding",
+    "partition",
+    "cause_state",
+    "effect_state",
     "partition_margin",
     "cause_state_margin",
     "effect_state_margin",
     "effectively_tied",
     *SystemQuality.__annotations__,
 )
-_STRUCTURE_NUMERIC_COLUMNS = (
+_STRUCTURE_COLUMNS = (
     "phi",
     "normalized_phi",
     "big_phi",
     "n_distinctions",
     "sum_phi_d",
     "sum_phi_r",
-)
-_STRUCTURE_COLUMNS = (
-    *_STRUCTURE_NUMERIC_COLUMNS,
     *SystemQuality.__annotations__,
     *ReadingQuality.__annotations__,
     "mechanism_mip_search",
     "big_phi_is_lower_bound",
 )
-_DISTINCTIONS_NUMERIC_COLUMNS = ("n_distinctions", "sum_phi_d")
 _DISTINCTIONS_COLUMNS = (
     "n_distinctions",
     "sum_phi_d",
@@ -523,17 +509,35 @@ _DISTINCTIONS_COLUMNS = (
     "system_fingerprint",
     *ReadingQuality.__annotations__,
 )
+_NUMERIC_COLUMNS = frozenset(
+    {
+        "phi",
+        "normalized_phi",
+        "signed_phi",
+        "signed_normalized_phi",
+        "cause_phi",
+        "effect_phi",
+        "intrinsic_information",
+        "partition_margin",
+        "cause_state_margin",
+        "effect_state_margin",
+        "big_phi",
+        "n_distinctions",
+        "sum_phi_d",
+        "sum_phi_r",
+    }
+)
 
 
-def _quantity_schema(compute: Any) -> tuple[tuple[str, ...], frozenset[str]]:
-    """Return ``(ordered_columns, numeric_columns)`` for built-in ``compute`` modes."""
+def _columns(compute: Any) -> tuple[str, ...]:
+    """The columns of a built-in computation. A function has no fixed ones."""
     if compute == "sia":
-        return _SIA_COLUMNS, frozenset(_SIA_NUMERIC_COLUMNS)
+        return _SIA_COLUMNS
     if compute is None or compute == "ces":
-        return _STRUCTURE_COLUMNS, frozenset(_STRUCTURE_NUMERIC_COLUMNS)
+        return _STRUCTURE_COLUMNS
     if compute == "distinctions":
-        return _DISTINCTIONS_COLUMNS, frozenset(_DISTINCTIONS_NUMERIC_COLUMNS)
-    return (), frozenset()
+        return _DISTINCTIONS_COLUMNS
+    return ()
 
 
 def _row_structure(result: Any) -> dict[str, Any]:
@@ -560,7 +564,7 @@ def _row_distinctions(result: Any) -> dict[str, Any]:
 
 def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
     if compute == "sia":
-        return _row_sia(result)
+        return result._pandas_record()
     if compute is None or compute == "ces":
         return _row_structure(result)
     if compute == "distinctions":
@@ -613,60 +617,36 @@ def _run_cells(
     )
 
 
-def _quantity_frame(
-    rows: list[dict[str, Any]],
-    *,
-    columns: Sequence[str] = (),
-    numeric_columns: frozenset[str] = frozenset(),
-) -> pd.DataFrame:
+def _quantity_frame(rows: list[dict[str, Any]], compute: Any) -> pd.DataFrame:
     """Build the result columns shared by sweeps, campaigns and trajectories.
 
-    Pandas fills absent keys with NaN even in object columns such as
-    booleans and bytes. Use the same missing value that Parquet restores
-    in those columns. Numeric columns keep their NaNs. When every row is
-    empty (for example all states skipped) and ``columns`` is supplied,
-    those columns are preserved with float ``nan`` for numeric entries and
-    ``None`` for object entries.
+    The table of a built-in computation always has the same columns. A missing value
+    is NaN in a column of numbers and None in any other, as Parquet restores it.
     """
-    if not rows or all(not row for row in rows):
-        n = len(rows)
-        if columns:
-            return pd.DataFrame(
-                {
-                    col: (
-                        pd.Series([math.nan] * n, dtype=float)
-                        if col in numeric_columns
-                        else pd.Series([None] * n, dtype=object)
-                    )
-                    for col in columns
-                }
-            )
-        return pd.DataFrame(index=pd.RangeIndex(n))
-    quantities = pd.DataFrame(rows)
-    for col in quantities.columns:
-        if quantities[col].dtype == object:
-            quantities[col] = [
-                None if isinstance(v, float) and math.isnan(v) else v
-                for v in quantities[col]
-            ]
-    return quantities
+    columns = _columns(compute)
+    if columns:
+        rows = [{name: row.get(name) for name in columns} for row in rows]
+    frame = pd.DataFrame(
+        rows, columns=pd.Index(columns) if columns else None, index=range(len(rows))
+    )
+    for name, values in frame.items():
+        if values.dtype != object:
+            continue
+        if columns and name in _NUMERIC_COLUMNS:
+            frame[name] = values.astype(float)
+        else:
+            frame[name] = values.where(values.notna(), None)
+    return frame
 
 
 def _build_df(
-    keys: list[tuple[Any, str, tuple, tuple]],
-    rows: list[dict[str, Any]],
-    *,
-    columns: Sequence[str] = (),
-    numeric_columns: frozenset[str] = frozenset(),
+    keys: list[tuple[Any, str, tuple, tuple]], rows: list[dict[str, Any]], compute: Any
 ) -> pd.DataFrame:
     """The table of a sweep: one column per axis, then the computed values."""
     axes = pd.DataFrame(
         {name: [key[i] for key in keys] for i, name in enumerate(_AXIS_NAMES)}
     )
-    return pd.concat(
-        [axes, _quantity_frame(rows, columns=columns, numeric_columns=numeric_columns)],
-        axis=1,
-    )
+    return pd.concat([axes, _quantity_frame(rows, compute)], axis=1)
 
 
 def sweep(
@@ -805,9 +785,8 @@ def sweep(
                 raw.append(result)
 
     rows = [_extract_row(result, compute) for result in raw]
-    columns, numeric_columns = _quantity_schema(compute)
     return SweepResult(
-        df=_build_df(keys, rows, columns=columns, numeric_columns=numeric_columns),
+        df=_build_df(keys, rows, compute),
         results=raw,
         skipped=skipped,
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),

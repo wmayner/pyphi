@@ -514,8 +514,8 @@ read this section before anything else.
   `intrinsic_specification` column; `Complex.to_pandas()` adds
   `unit_indices`; `Analysis.to_pandas()` starts with `formalism`, `subset`,
   `state` (the substrate's state, as in sweep rows) and `current_state` (the
-  subset's); the `partition` column of landscape and optimization tables uses
-  the SIA string (`2 parts: {AB,C}; cut C→A, C→B`, `None` for no partition).
+  subset's); sweep, landscape and optimization tables describe a SIA with the
+  same columns, whose `partition` uses the SIA string (`2 parts: {AB,C}; cut C→A, C→B`, `None` for no partition).
   Tables saved by a release candidate load as they were saved. The `Complex`
   card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
   longer counts candidates excluded without computing φₛ, which a "Gated
@@ -539,6 +539,7 @@ read this section before anything else.
 | `seed=` on `sweep`, `campaign.prepare`, `campaign.prepare_ces` | removed; use the `pyphi.provenance` writers (`save_dataframe(..., seed=)`) |
 | `optimize(direction=)`, `OptimizationResult.direction` | `goal=`, `.goal` |
 | `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; saved results load; `best_objective` and the trajectory `objective` column keep their names |
+| `OptimizationResult.config_snapshot`, `settings["selection"]`, `settings["verified_mip_search"]` | `OptimizationResult.config`; saved results load |
 | `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None, limit=1_000_000)`; `limit` keyword-only on both |
 | `actual.sia(..., **kwargs)` and `System` mechanism queries with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize`, `sequential_threshold`; anything else is a `TypeError` |
 | `SubstratePosterior.sample` with neither or both of `seed` and `rng` raised `ValueError` | raises `TypeError` |

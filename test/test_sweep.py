@@ -182,20 +182,22 @@ def test_sweep_progress_false_silences_sequential_path():
     assert seen == [False]
 
 
-def test_sia_rows_carry_selection_margins():
-    substrate = examples.basic_substrate()
+def test_sia_rows_describe_the_analysis():
+    substrate = examples.iit4_2023_fig1a_substrate()
     state = (1, 0, 0)
-    result = sweep(substrate, states=[state])
-    row = result.df.iloc[0]
-    sia = System(substrate, state).sia()
-    assert math.isclose(row["partition_margin"], float(sia.partition_margin))
-    assert math.isclose(
-        row["cause_state_margin"], float(sia.state_margins[Direction.CAUSE])
-    )
-    assert math.isclose(
-        row["effect_state_margin"], float(sia.state_margins[Direction.EFFECT])
-    )
-    assert bool(row["effectively_tied"]) == sia.effectively_tied
+    with config.override(**presets.iit4_2026):
+        row = sweep(substrate, states=[state]).df.iloc[0]
+        sia = System(substrate, state).sia()
+    assert row["phi"] == row["signed_phi"] == sia.phi > 0
+    assert row["is_irreducible"]
+    assert row["intrinsic_information"] == sia.intrinsic_information
+    for name, direction in (("cause", Direction.CAUSE), ("effect", Direction.EFFECT)):
+        assert row[f"{name}_phi"] == sia[direction].signed_phi
+        assert row[f"{name}_state"] == tuple(sia.system_state[direction].state)
+        assert row[f"{name}_state_margin"] == sia.state_margins[direction]
+    assert row[f"{row['binding']}_phi"] == row["phi"]
+    assert row["partition_margin"] == sia.partition_margin
+    assert not row["effectively_tied"]
 
 
 def test_iit3_sia_rows_have_no_margins():

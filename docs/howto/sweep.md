@@ -95,7 +95,7 @@ analysis. `compute` changes this:
 
 | `compute` | The table contains |
 | --- | --- |
-| `"sia"` | $\varphi_s$, and {doc}`how close the result was <tie-breaking>` to being different |
+| `"sia"` | $\varphi_s$, the minimum partition, the specified states, and {doc}`how close the result was <tie-breaking>` to being different |
 | `"distinctions"` | The number of distinctions and the sum of their $\varphi$ |
 | `None` | Everything: $\varphi_s$, Φ, the number of distinctions, and the sums over distinctions and relations |
 | A function | What the function returns for each system |
@@ -109,24 +109,21 @@ The complete result behind each row is `full[0]`, `full[1]` and so on. Here, eac
 `Analysis`, as {func}`pyphi.analyze` returns it.
 
 A function gets a {class}`~pyphi.system.System`. If it returns a number, the number is in the
-column `value`. This one gives the intrinsic information of the system, which is one of the
-{ref}`terms <what-determines-phi-s>` that $\varphi_s$ is made of:
+column `value`. This one gives the $\varphi$ of the distinction that A and B specify together:
 
 ```{code-cell} python
-def intrinsic_information(system):
-    return system.sia().intrinsic_information
+def phi_of_ab(system):
+    return system.distinction(("A", "B")).phi
 
 
-result = pyphi.sweep(substrate, states="all", compute=intrinsic_information)
-result.df[["state", "value"]]
+result = pyphi.sweep(substrate, states="all", compute=phi_of_ab)
+result.df[["state", "value"]].round(3)
 ```
 
-It is larger than $\varphi_s$ in every state, so it isn't what limits $\varphi_s$ in this
-network.
+They specify one only while one of them is ON and the other is OFF.
 
-{class}`~pyphi.SweepResult` describes all columns. The columns `partition_margin` and
-`effectively_tied`, and the margins of the specified states, are only in tables made with
-`compute="sia"`.
+{class}`~pyphi.SweepResult` describes all columns. The minimum partition, the specified states
+and their margins are only in tables made with `compute="sia"`.
 
 ## States that can't occur
 

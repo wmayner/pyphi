@@ -1067,7 +1067,6 @@ class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_re
     bounds: tuple[tuple[NumberSchema, NumberSchema], ...]
     seed: int
     settings: dict[str, Any]
-    config_snapshot: dict[str, Any]
     n_evaluations: int
     n_unreachable: int
     # Always written; absent only from files saved by 2.0.0rc1 to rc3, which

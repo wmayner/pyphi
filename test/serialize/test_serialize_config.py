@@ -344,22 +344,6 @@ def test_every_config_carrier_loads_a_config_snapshot(name, fmt):
         assert after.as_overrides() == before.as_overrides()
 
 
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_optimization_settings_snapshot_round_trips(fmt):
-    pytest.importorskip("pyarrow")
-    # ``config_snapshot`` on an optimization result is by design a plain
-    # mapping of the three settings the search fixed, not a ``ConfigSnapshot``;
-    # the full snapshot is on ``best_sia``.
-    result = CARRIERS["optimization_result"][0]()
-    restored = round_trip(result, fmt)
-    assert restored.config_snapshot == result.config_snapshot
-    assert restored.config_snapshot == {
-        "precision": result.best_sia.config.numerics.precision,
-        "formalism": "IIT_4_0_2023",
-        "shortcircuit_sia": False,
-    }
-
-
 # ---- options the configuration no longer has ----
 
 
