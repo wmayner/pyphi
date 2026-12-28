@@ -92,10 +92,12 @@ states, catch `StateUnreachableError`. All of them are of that kind.
   cycle, which the message shows, or `max_steps` was too small.
 
 `WorkLimitExceeded`
-: The {doc}`MCP server <../howto/mcp-server>` stopped a request that was larger
-  than its allowance. Confirm the request, or run it from Python. There, only
-  perceptual differentiation and matching have a limit: about a billion relations
-  that several of the structures have in common.
+: The calculation would fill the memory or take too long, and was stopped before it
+  began. The message says what to reduce. {func}`pyphi.sweep` takes up to 10 million
+  combinations, {func}`pyphi.estimate_substrate` up to 22 binary units, and perceptual
+  differentiation and matching about a billion relations that several of the structures
+  have in common. The {doc}`MCP server <../howto/mcp-server>` has lower limits for
+  everything that takes long. Confirm such a request, or run it from Python.
 
 `BoundViolationError`
 : A computed value exceeded a proven upper bound, which would be a bug in PyPhi.

@@ -51,6 +51,7 @@ from .display import Row
 from .display import Section
 from .display import system_phi_label
 from .display.numbers import format_value
+from .exceptions import WorkLimitExceeded
 from .labels import UnitLabels
 from .models.fmt import fmt_units
 from .models.pandas import ToPandasMixin
@@ -63,6 +64,9 @@ from .system import System
 from .warnings import PyPhiWarning
 
 REGIMES = ("perturbational", "observational")
+
+# How many entries the tables of an estimate can have. They take up to 16 bytes each.
+_MAX_TABLE_ENTRIES = 2**28
 
 
 def _selection_margins(sia: Any) -> dict[str, float | None]:
@@ -1745,6 +1749,9 @@ def estimate_substrate(
         not have the shape described above, there is no transition, a value is missing
         or not a state of its unit, or ``alphabet`` or ``unit_labels`` does not fit the
         number of units.
+    WorkLimitExceeded
+        If there are too many units for a table over all their states: more than 22
+        binary ones.
     NotImplementedError
         If ``model`` is not ``"counts"``.
 
@@ -1811,6 +1818,17 @@ def estimate_substrate(
             "data must have at least one transition; a recording needs at least two rows"
         )
     sizes = _as_alphabet(alphabet, n)
+    n_states = math.prod(sizes)
+    n_entries = n_states * sum(sizes)
+    if n_entries > _MAX_TABLE_ENTRIES:
+        raise WorkLimitExceeded(
+            "table entries",
+            n_entries,
+            _MAX_TABLE_ENTRIES,
+            f"Each column of the data is a unit, so there are {n} units, and each has "
+            "a table with a row for every state of all of them. If the units are in "
+            "the rows, transpose the data. Otherwise, choose fewer units.",
+        )
     for i, size in enumerate(sizes):
         observed = np.concatenate([current[:, i], next_[:, i]])
         if pd.isna(observed).any():
@@ -1838,7 +1856,6 @@ def estimate_substrate(
                 f"unit_labels must hold one label per unit: got "
                 f"{len(unit_labels)} labels for {n} units"
             )
-    n_states = math.prod(sizes)
     # Little-endian row index of each current state: the first unit is the
     # least significant digit, with the units' alphabet sizes as radices.
     rows = current.astype(np.int64) @ _state_strides(sizes)

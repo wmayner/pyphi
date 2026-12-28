@@ -188,6 +188,18 @@ def test_list_of_recordings_joins_their_transitions():
         estimate_substrate([recordings[0], recordings[1][:, :2]], regime="observational")
 
 
+@pytest.mark.parametrize("n_units", [23, 1000])
+def test_too_many_units_are_refused_before_the_tables_are_made(n_units):
+    """The usual cause is a recording with the units in its rows."""
+    recording = np.zeros((3, n_units), dtype=int)
+    with pytest.raises(
+        exceptions.WorkLimitExceeded, match="transpose the data"
+    ) as error:
+        estimate_substrate(recording, regime="observational")
+    assert error.value.required == 2**n_units * 2 * n_units
+    assert f"there are {n_units} units" in str(error.value)
+
+
 def test_jeffreys_is_default_prior():
     data = (np.zeros((1, 2), dtype=int), np.zeros((1, 2), dtype=int))
     posterior = estimate_substrate(data, regime="perturbational")

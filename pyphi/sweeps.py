@@ -12,6 +12,7 @@ state once. To vary a parameter of the substrate, use
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -40,6 +41,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
+from pyphi.exceptions import WorkLimitExceeded
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.pandas import NUMERIC_COLUMNS
 from pyphi.models.pandas import ToPandasMixin
@@ -58,6 +60,9 @@ class _Skipped:
 
 
 _AXIS_NAMES = ("substrate", "formalism", "subset", "state")
+
+# How many combinations a sweep can have. Listing them takes about 400 bytes for each.
+_MAX_COMBINATIONS = 10_000_000
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -266,28 +271,29 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
 # ---- axis normalization ----
 
 
-def _check_mode(axis: str, value: str, modes: tuple[str, ...]) -> None:
-    if value not in modes:
-        expected = " or ".join(repr(mode) for mode in modes)
-        one = "one state tuple" if axis == "states" else "one subset of units"
-        raise ValueError(
-            f"unknown {axis} {value!r}; expected {expected}, {one}, or an "
-            "iterable of them"
-        )
-
-
 def _axis_values(axis: Any, name: str) -> Any:
     """Return the states, or the sets of units, of a sweep as a list.
 
-    A sequence that contains no other sequence is one state or one set of units. A
-    string, such as ``"all"``, is returned as it is. ``subsets=None`` stands for the
-    whole substrate, as ``subset=None`` does in :func:`pyphi.analyze`.
+    A sequence that contains no other sequence is one state or one set of units. The
+    strings ``"all"`` and, for the sets of units, ``"full"`` are returned as they are.
+    ``subsets=None`` stands for the whole substrate, as ``subset=None`` does in
+    :func:`pyphi.analyze`.
     """
     if axis is None:
         if name == "subsets":
             return "full"
         raise ValueError(f"{name} is None; give a tuple, an iterable of them, or 'all'")
     if isinstance(axis, str):
+        expected, one = (
+            (("all",), "one state tuple")
+            if name == "states"
+            else (("full", "all"), "one subset of units")
+        )
+        if axis not in expected:
+            raise ValueError(
+                f"unknown {name} {axis!r}; expected "
+                f"{' or '.join(map(repr, expected))}, {one}, or an iterable of them"
+            )
         return axis
     values = list(axis)
     if not values:
@@ -296,9 +302,8 @@ def _axis_values(axis: Any, name: str) -> Any:
 
 
 def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
-    if isinstance(states, str):
-        _check_mode("states", states, ("all",))
-        return list(utils.all_states(substrate.factored_tpm.alphabet_sizes))
+    if states == "all":
+        return list(utils.all_states(substrate.tpm.alphabet_sizes))
     # Repeats are kept: states drawn at random with replacement give one row
     # per draw.
     return [validate._coerce_state(state, substrate.state_space) for state in states]
@@ -306,10 +311,9 @@ def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
 
 def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
     nodes = range(len(substrate))
-    if isinstance(subsets, str):
-        _check_mode("subsets", subsets, ("full", "all"))
-        if subsets == "full":
-            return [tuple(nodes)]
+    if subsets == "full":
+        return [tuple(nodes)]
+    if subsets == "all":
         return list(utils.powerset(nodes, nonempty=True))
     # Resolved indices, so one system has one key and runs once however it
     # was spelled.
@@ -388,7 +392,25 @@ def _enumerate_cells(
 
     Explicit ``states`` and ``subsets`` apply to every substrate. ``"all"`` is
     enumerated for each substrate, so the substrates can differ in size.
+
+    Raises :class:`~pyphi.exceptions.WorkLimitExceeded` before the list is made if it
+    would be too long.
     """
+    count = 0
+    for _, substrate in labeled:
+        n_states = (
+            math.prod(substrate.tpm.alphabet_sizes) if states == "all" else len(states)
+        )
+        listed = {"full": 1, "all": 2 ** len(substrate) - 1}
+        n_subsets = listed[subsets] if isinstance(subsets, str) else len(subsets)
+        count += len(formalisms_) * n_states * n_subsets
+    if count > _MAX_COMBINATIONS:
+        raise WorkLimitExceeded(
+            "combinations of a substrate, a system and a state",
+            count,
+            _MAX_COMBINATIONS,
+            "Choose fewer of them, such as a random sample of the states.",
+        )
     cells = []
     for formalism in formalisms_:
         for label, substrate in labeled:
@@ -626,6 +648,9 @@ def sweep(
         subset does not fit a substrate. Nothing is computed in that case.
     StateUnreachableError
         If a state cannot be reached and such states are not skipped.
+    WorkLimitExceeded
+        If there are more than 10 million combinations, as with all states and all
+        subsets of 12 binary units.
 
     Examples
     --------

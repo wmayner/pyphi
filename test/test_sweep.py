@@ -16,6 +16,7 @@ from pyphi.campaign import Campaign
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.exceptions import WorkLimitExceeded
 from pyphi.sweeps import SweepResult
 from test.conftest import skip_if_no_emd_backend
 
@@ -79,6 +80,41 @@ def test_sweep_over_subsets_enumerates_powerset():
     # are skipped and recorded rather than raising.
     assert len(result.df) + len(result.skipped) == 7
     assert "subset" in result.df.columns
+
+
+@pytest.mark.parametrize("axis", ["states", "subsets"])
+def test_too_many_combinations_are_refused_before_they_are_listed(axis):
+    copy = np.array([[0.9, 0.1], [0.1, 0.9]])
+    ring = pyphi.Substrate.from_factors(
+        [copy] * 60, parents=[((i - 1) % 60,) for i in range(60)]
+    )
+    axes = {"states": [(0,) * 60], "subsets": [(0, 1)], axis: "all"}
+    with pytest.raises(WorkLimitExceeded, match="random sample of the states"):
+        sweep(ring, **axes)
+
+
+def test_number_of_combinations_is_right(monkeypatch):
+    three = examples.basic_substrate()
+    two = pyphi.Substrate(np.array([[0.2, 0.3], [0.4, 0.9], [0.1, 0.8], [0.7, 0.6]]))
+    axes = [
+        {"substrates": three, "states": "all"},
+        {"substrates": [three, two], "states": "all", "subsets": "all"},
+        {"substrates": three, "states": [(1, 0, 0)] * 2, "subsets": [(0,), (1, 2)]},
+        {
+            "substrates": three,
+            "states": [(1, 0, 0)],
+            "subsets": "all",
+            "formalisms": ["IIT_4_0_2023", "IIT_3_0"],
+        },
+    ]
+    for given in axes:
+        result = sweep(**given, compute=len, on_unreachable="skip")
+        number = len(result) + len(result.skipped)
+        with monkeypatch.context() as patch:
+            patch.setattr("pyphi.sweeps._MAX_COMBINATIONS", number - 1)
+            with pytest.raises(WorkLimitExceeded) as error:
+                sweep(**given, compute=len)
+        assert error.value.required == number
 
 
 def test_sweep_custom_callable():
