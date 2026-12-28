@@ -3,8 +3,8 @@
 [The configuration reference](../../docs/reference/configuration.md)
 renders the option defaults from the implementation. Use
 [the migration guide](../../docs/migration/migration-2.0.md) for earlier
-names. Keep the loader, validation tests and both repository YAML
-examples consistent with any new options.
+names. Keep the loader, its tests and `pyphi_config_3.0.yml` consistent
+with any new options.
 
 ## How configuration works
 
