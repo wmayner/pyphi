@@ -788,7 +788,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         finite.
         """
         if self._sum_phi_scaled_cached is None:
-            self._sum_phi_scaled_cached = self._sum_phi_scaled()
+            self._sum_phi_scaled_cached = self._sum_phi_moment_scaled(1)
         return self._sum_phi_scaled_cached
 
     def log2_sum_phi(self) -> float:
@@ -800,12 +800,8 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """
         return combinatorics.scaled_log2(*self.sum_phi_scaled())
 
-    def _sum_phi_scaled(self) -> tuple[float, int]:
-        total = combinatorics.ScaledSum()
-        total.add([float(relation.phi) for relation in self])  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
-        return total.result()
-
     def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
+        """Return the sum of φ_r to the power ``k``, as a mantissa and an exponent."""
         total = combinatorics.ScaledSum()
         total.add([float(relation.phi) ** k for relation in self])  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         return total.result()
@@ -841,11 +837,16 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         ------
         ValueError
             If ``k`` is not a positive integer.
+
+        Notes
+        -----
+        For :class:`AnalyticalRelations`, the cost grows as the ``k``-th power of the
+        number of units that the distinctions specify, counting a unit once for each of
+        its states.
         """
         if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
             raise ValueError(f"moment order must be a positive integer: {k}")
-        power = int(k)
-        return math.fsum(float(relation.phi) ** power for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
+        return combinatorics.scaled_to_float(*self._sum_phi_moment_scaled(int(k)))
 
     def phi_mean_std(self) -> tuple[float, float]:
         """Return the mean and the standard deviation of φ_r over all relations.
@@ -1851,81 +1852,22 @@ class AnalyticalRelations(Relations):
             ),
         )
 
-    def sum_phi_moment(self, k: int = 2) -> float:
-        """Return the sum of φ_r raised to a power, over all relations.
-
-        Self-relations are included.
-
-        Parameters
-        ----------
-        k : int, optional
-            The power. The default is the sum of squares.
-
-        Raises
-        ------
-        ValueError
-            If ``k`` is not a positive integer.
-
-        Notes
-        -----
-        The cost grows as the ``k``-th power of the number of units that the
-        distinctions specify, counting a unit once for each of its states.
-        """
-        return combinatorics.scaled_to_float(*self._sum_phi_moment_scaled(k))
-
     def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
-        if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
-            raise ValueError(f"moment order must be a positive integer: {k}")
-        power = int(k)
-        index = self._atom_index
-        atoms = sorted(index)
+        # φ_r is the smallest density of the distinctions times the number of units in
+        # the overlap. Its k-th power is therefore a sum over all k-tuples of these
+        # units. Tuples that differ only in their order contribute the same.
+        groups = {unit: set(group) for unit, group in self._atom_index.items()}
         total = combinatorics.ScaledSum()
-        if power == 1:
-            for group in index.values():
-                if len(group) >= 2:
-                    combinatorics.accumulate_minimum_among_subsets(
-                        total, *self._group_values(group, power=1)
-                    )
-        elif power == 2:
-            atom_sets = [set(index[a]) for a in atoms]
-            m = len(atoms)
-            for i in range(m):
-                gi = index[atoms[i]]
-                if len(gi) < 2:
-                    continue
+        for units in itertools.combinations_with_replacement(groups, k):
+            group = set.intersection(*(groups[unit] for unit in units))
+            if len(group) >= 2:
+                repeats = map(math.factorial, Counter(units).values())
                 combinatorics.accumulate_minimum_among_subsets(
-                    total, *self._group_values(gi, power=2)
+                    total,
+                    *self._group_values(group, power=k),
+                    multiplicity=math.factorial(k) // math.prod(repeats),
                 )
-                si = atom_sets[i]
-                for j in range(i + 1, m):
-                    group = [d for d in index[atoms[j]] if d in si]
-                    if len(group) >= 2:
-                        combinatorics.accumulate_minimum_among_subsets(
-                            total, *self._group_values(group, power=2), multiplicity=2
-                        )
-        else:
-            atom_sets = [set(index[a]) for a in atoms]
-            fact_k = math.factorial(power)
-            for combo in itertools.combinations_with_replacement(
-                range(len(atoms)), power
-            ):
-                counts = Counter(combo)
-                distinct = tuple(counts)
-                group_set = set(atom_sets[distinct[0]])
-                for idx in distinct[1:]:
-                    group_set &= atom_sets[idx]
-                    if len(group_set) < 2:
-                        break
-                if len(group_set) >= 2:
-                    mult = fact_k // math.prod(
-                        math.factorial(c) for c in counts.values()
-                    )
-                    combinatorics.accumulate_minimum_among_subsets(
-                        total,
-                        *self._group_values(list(group_set), power=power),
-                        multiplicity=mult,
-                    )
-        total.add([float(relation.phi) ** power for relation in self.self_relations])
+        total.add([float(relation.phi) ** k for relation in self.self_relations])
         return total.result()
 
     @cached_property
@@ -2221,17 +2163,6 @@ class AnalyticalRelations(Relations):
 
     def _sum_phi(self):
         return combinatorics.scaled_to_float(*self.sum_phi_scaled())
-
-    def _sum_phi_scaled(self) -> tuple[float, int]:
-        total = combinatorics.ScaledSum()
-        # Sum of phi excluding self-relations
-        for group in self._atom_index.values():
-            combinatorics.accumulate_minimum_among_subsets(
-                total, *self._group_values(group)
-            )
-        # Self-relations
-        total.add([float(relation.phi) for relation in self.self_relations])
-        return total.result()
 
     def _apportioned_sum_phi(self):
         total = combinatorics.ScaledSum()
