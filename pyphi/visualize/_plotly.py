@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from pyphi.visualize._deps import require_plotly
 from pyphi.visualize._deps import require_plotly_colors
 from pyphi.visualize._deps import require_plotly_subplots
@@ -107,3 +109,18 @@ def line(x: Any, y: Any, name: str, color: str, theme: Theme, **options: Any) ->
         "marker": {"size": 6, "color": color},
     }
     return require_plotly().Scatter(x=x, y=y, name=name, **(style | options))
+
+
+def crosses(x: Any, y: Any, name: str, theme: Theme) -> Any:
+    """Return crosses that mark where there is no result, as a trace.
+
+    ``y`` is one height for all, or one for each.
+    """
+    return require_plotly().Scatter(
+        x=x,
+        y=np.broadcast_to(y, np.shape(x)),
+        mode="markers",
+        name=name,
+        marker={"symbol": "x", "size": 9, "color": theme.warning_color},
+        hovertemplate=f"%{{x:.4g}}<br>{name}<extra></extra>",
+    )

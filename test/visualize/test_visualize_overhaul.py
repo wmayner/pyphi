@@ -426,7 +426,6 @@ def workflow_results():
         traj = sub.simulate(state, timesteps=80, seed=11)
         sub_post = pyphi.estimate_substrate(traj, regime="observational")
         phi_post = pyphi.phi_posterior(sub_post, state, n_samples=10, seed=5)
-        traj_analysis = pyphi.analyze_trajectory(sub, traj[:15], compute="sia")
         complexes_res = pyphi.analyze(sub, state, grains=True)
         a = pyphi.analyze(sub, (1, 0, 0))
         b = pyphi.analyze(sub, (0, 1, 1))
@@ -437,7 +436,6 @@ def workflow_results():
         "opt": opt,
         "sub_post": sub_post,
         "phi_post": phi_post,
-        "traj": traj_analysis,
         "complexes": complexes_res,
         "diff": diff,
         "same_diff": same_diff,
@@ -540,19 +538,6 @@ def test_phi_posterior_coverage_and_substrate_posterior_plots(workflow_results):
     large_cov = CoverageReport(counts=np.arange(128, dtype=np.int64), n_units=7)
     fig_large = large_cov.plot()
     assert isinstance(fig_large.data[0], go.Scatter)
-
-
-def test_trajectory_plot(workflow_results):
-    go = pytest.importorskip("plotly.graph_objects")
-    traj = workflow_results["traj"]
-
-    fig = traj.plot()
-    assert isinstance(fig, go.Figure)
-    assert any(isinstance(t, go.Heatmap) for t in fig.data)
-
-    fig_no_states = traj.plot(show_states=False)
-    assert isinstance(fig_no_states, go.Figure)
-    assert not any(isinstance(t, go.Heatmap) for t in fig_no_states.data)
 
 
 def test_complexes_diff_and_matching_plots(workflow_results):

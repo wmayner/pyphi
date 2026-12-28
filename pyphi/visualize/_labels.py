@@ -54,6 +54,11 @@ def quantity_label(column: str, df: Any = None) -> str:
     return subscripts(label)
 
 
+def count(n: int, noun: str) -> str:
+    """Return a number of things as text, such as ``"1 state"`` or ``"2 states"``."""
+    return f"{n:,} {noun}{'' if n == 1 else 's'}"
+
+
 def state_labels(states: Iterable[Sequence[int]]) -> list[str]:
     """Return states as text for an axis, such as ``"011"``, with the first unit first.
 

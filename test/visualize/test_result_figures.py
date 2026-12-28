@@ -169,3 +169,78 @@ def test_sweep_without_results_or_with_a_wrong_column():
             sweep.plot(**{option: "bogus"})
     with pytest.raises(ValueError, match="state are numbers"):
         sweep.plot(y="state")
+
+
+# ---- trajectories ----
+
+STATES = [(0, 0, 0), (0, 1, 0), (0, 0, 1), (0, 1, 1), (1, 0, 0), (1, 0, 0)]
+
+
+@pytest.fixture(scope="module")
+def trajectory():
+    """Six time steps of a named substrate. Two of the five states are unreachable."""
+    basic = examples.basic_substrate()
+    substrate = pyphi.Substrate(basic.tpm, basic.cm, unit_labels=("Ret", "V1", "MT"))
+    with IIT_4_CONFIG:
+        return pyphi.analyze_trajectory(substrate, STATES, on_unreachable="skip")
+
+
+def test_trajectory_shows_values_and_unreachable_steps(trajectory):
+    fig = trajectory.plot(y=["phi", "normalized_phi"])
+    values, normalized, unreachable = fig.data[:3]
+    for trace, column in ((values, "phi"), (normalized, "normalized_phi")):
+        assert list(trace.x) == list(range(6))
+        np.testing.assert_array_equal(trace.y, trajectory.df[column].astype(float))
+    assert values.name == "φ<sub>s</sub>"
+    assert unreachable.name == "unreachable"
+    assert [STATES[t] for t in unreachable.x] == list(trajectory.skipped)
+    assert (
+        fig.layout.title.text
+        == "Trajectory: 6 time steps, 5 distinct states (2 unreachable)"
+    )
+
+
+def test_trajectory_shows_the_state_of_each_unit(trajectory):
+    raster = trajectory.plot().data[-1]
+    np.testing.assert_array_equal(np.asarray(raster.z).T, STATES)
+    assert raster.y == ("Ret", "V1", "MT")
+    assert trajectory.plot().layout.yaxis2.autorange == "reversed"
+    assert trajectory.plot(unit_labels="ABC").data[-1].y == ("A", "B", "C")
+    assert "heatmap" not in {t.type for t in trajectory.plot(show_states=False).data}
+
+
+def drawn_color(heatmap, value):
+    """The color of a value. A heatmap without limits takes them from its data."""
+    z = np.asarray(heatmap.z)
+    low = z.min() if heatmap.zmin is None else heatmap.zmin
+    high = z.max() if heatmap.zmax is None else heatmap.zmax
+    position = (value - low) / (high - low) if high > low else 0.5
+    return [color for start, color in heatmap.colorscale if start <= position][-1]
+
+
+def test_a_state_has_the_same_color_in_every_trajectory():
+    substrate = examples.iit4_2023_fig1a_substrate()
+    with IIT_4_CONFIG:
+        off, on, both = (
+            pyphi.analyze_trajectory(substrate, states).plot().data[-1]
+            for states in ([(0, 0, 0)] * 2, [(1, 1, 1)] * 2, [(0, 0, 0), (1, 1, 1)])
+        )
+    assert drawn_color(off, 0) == drawn_color(both, 0)
+    assert drawn_color(on, 1) == drawn_color(both, 1)
+    assert drawn_color(both, 0) != drawn_color(both, 1)
+
+
+def test_the_system_value_of_iit_3_is_called_big_phi_in_a_trajectory():
+    with IIT_3_CONFIG:
+        analysis = pyphi.analyze_trajectory(
+            examples.iit4_2023_fig1a_substrate(), [(1, 0, 0), (0, 1, 1)]
+        )
+    assert analysis.plot().layout.yaxis.title.text == "Φ"
+
+
+def test_a_plot_with_two_panels_refuses_an_existing_figure(trajectory):
+    go = pytest.importorskip("plotly.graph_objects")
+    with pytest.raises(ValueError, match="2 panels"):
+        trajectory.plot(fig=go.Figure())
+    fig = go.Figure()
+    assert trajectory.plot(fig=fig, show_states=False) is fig

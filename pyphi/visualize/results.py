@@ -15,11 +15,14 @@ import pandas as pd
 from pyphi import utils
 from pyphi.models.fmt import fmt_units
 from pyphi.visualize._deps import require_plotly
+from pyphi.visualize._deps import require_plotly_colors
 from pyphi.visualize._deps import require_plotly_subplots
+from pyphi.visualize._labels import count
 from pyphi.visualize._labels import quantity_label
 from pyphi.visualize._labels import state_labels
 from pyphi.visualize._labels import unit_labels_of
 from pyphi.visualize._plotly import NAMES
+from pyphi.visualize._plotly import crosses
 from pyphi.visualize._plotly import finish
 from pyphi.visualize._plotly import line
 from pyphi.visualize._plotly import panels
@@ -1097,7 +1100,7 @@ def plot_sweep(
             trace = go.Bar(marker={"color": tint}, **options)
         figure.add_trace(trace)
     figure.update_layout(legend_title_text=" × ".join(split))
-    figure.update_yaxes(title_text=label)
+    figure.update_yaxes(title_text=label, rangemode="tozero")
     return finish(figure, theme, title)
 
 
@@ -1106,20 +1109,28 @@ def plot_sweep(
 # ---------------------------------------------------------------------------
 
 
+def _stepped_colorscale(theme: Theme, n: int) -> list[tuple[float, str]]:
+    """Return a color scale with ``n`` equal steps instead of a gradient."""
+    positions = [k / (n - 1) for k in range(n)]
+    colors = require_plotly_colors().sample_colorscale(theme.colorscale, positions)
+    return [(end / n, color) for k, color in enumerate(colors) for end in (k, k + 1)]
+
+
 def plot_trajectory(
     trajectory: Any,
     *,
     y: str | Sequence[str] | None = None,
     show_states: bool = True,
-    theme: Theme = DEFAULT_THEME,
+    unit_labels: Sequence[str] | None = None,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the results for a sequence of states against time.
 
     Each line shows one column of the table, by default φₛ if it was computed. Red
     crosses at 0 mark the time steps that were not analyzed because their state cannot be
-    reached. A second panel shows the state of each unit at each time step, by color.
-    There the units are called ``u0``, ``u1`` and so on.
+    reached. A second panel shows the state of each unit at each time step, by color,
+    with the first unit at the top.
 
     Parameters
     ----------
@@ -1130,11 +1141,14 @@ def plot_trajectory(
         :func:`plot_sweep`.
     show_states : bool, optional
         Whether to add the second panel. Default True.
+    unit_labels : Sequence[str], optional
+        Labels of all units of the substrate, for the second panel. By default they are
+        taken from the results. If these have none, the units are numbered.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
-        A figure to add the plot to. By default, or with ``show_states``, a new one is
-        made.
+        A figure to add the plot to. By default, a new one is made. This needs
+        ``show_states=False``.
 
     Returns
     -------
@@ -1144,132 +1158,79 @@ def plot_trajectory(
     Raises
     ------
     ValueError
-        If ``y`` is empty or contains something that is not a column, or if it is omitted
-        and the table has no column of numbers.
+        If ``y`` is empty or contains something that is not a column, if it is omitted
+        and the table has no column of numbers, or if ``fig`` is given although there are
+        two panels.
     """
     go = require_plotly()
+    theme = theme or DEFAULT_THEME
     df = trajectory.df
-    has_states = show_states and bool(trajectory.states)
-
-    figure: Any
-    if has_states:
-        subplots = require_plotly_subplots()
-        figure = subplots.make_subplots(
-            rows=2,
-            cols=1,
-            shared_xaxes=True,
-            vertical_spacing=0.08,
-            row_heights=[0.68, 0.32],
-        )
-    else:
-        figure = go.Figure() if fig is None else fig
-
+    states = np.asarray(trajectory.states, dtype=int)
+    has_states = show_states and len(states) > 0
+    figure, places = panels(
+        fig,
+        rows=2 if has_states else 1,
+        shared_xaxes=True,
+        vertical_spacing=0.08,
+        row_heights=[0.68, 0.32],
+    )
     if not len(df):
-        _empty_annotation(figure, "Trajectory is empty", theme)
-        _apply_base_layout(figure, theme, title="Trajectory analysis")
-        return figure
-
-    exclude = frozenset({"time", "formalism", "subset", "state", "reachable"})
-    if y is None:
-        columns = [
-            _select_numeric_column(df, None, exclude=exclude, caller="plot_trajectory")
-        ]
-    elif isinstance(y, str):
-        columns = [
-            _select_numeric_column(df, y, exclude=exclude, caller="plot_trajectory")
-        ]
-    else:
-        columns = [
-            _select_numeric_column(df, col, exclude=exclude, caller="plot_trajectory")
-            for col in y
-        ]
-        if not columns:
-            raise ValueError("plot_trajectory requires at least one column name in y")
+        return finish(figure, theme, "Trajectory", empty="There are no time steps")
+    columns = _columns_to_plot(
+        df, y, "plot_trajectory", ("time", "formalism", "subset", "state", "reachable")
+    )
 
     times = df["time"].to_numpy(dtype=int)
-    reachable = (
-        df["reachable"].to_numpy(dtype=bool)
-        if "reachable" in df.columns
-        else np.ones(len(df), dtype=bool)
-    )
-    row_kw: dict[str, Any] = {"row": 1, "col": 1} if has_states else {}
-    palette = [theme.effect_color, theme.cause_color, "#2f6fdb", "#e6b422"]
-
-    for k, col in enumerate(columns):
-        vals = df[col].to_numpy(dtype=float)
-        color = palette[k % len(palette)]
-        figure.add_trace(
-            go.Scatter(
-                x=times,
-                y=vals,
-                mode="lines+markers" if len(times) <= 100 else "lines",
-                name=_LANDSCAPE_Y_LABELS.get(col, col),
-                line={"color": color, "width": theme.edge_width},
-                marker={"size": 5, "color": color},
-            ),
-            **row_kw,
-        )
-
-    if (~reachable).any():
-        u_times = times[~reachable]
-        figure.add_trace(
-            go.Scatter(
-                x=u_times,
-                y=np.zeros(len(u_times)),
-                mode="markers",
-                name="unreachable",
-                marker={"symbol": "x", "size": 8, "color": "#d85a46"},
-                hovertemplate="t = %{x}<br>unreachable<extra></extra>",
-            ),
-            **row_kw,
-        )
+    names = [quantity_label(column, df) for column in columns]
+    colors = series_colors(theme, len(columns))
+    mode = "lines+markers" if len(times) <= 100 else "lines"
+    for values, name, color in zip(columns.values(), names, colors, strict=True):
+        figure.add_trace(line(times, values, name, color, theme, mode=mode), **places[0])
+    if "reachable" in df.columns:
+        skipped = times[~df["reachable"].to_numpy(dtype=bool)]
+        if len(skipped):
+            figure.add_trace(crosses(skipped, 0, "unreachable", theme), **places[0])
 
     if has_states:
-        state_arr = np.asarray(trajectory.states, dtype=int).T  # (units, timesteps)
-        n_units = state_arr.shape[0]
-        unit_labels = [f"u{i}" for i in range(n_units)]
+        labels = unit_labels
+        if labels is None:
+            found = map(unit_labels_of, trajectory.unique_results.values())
+            labels = next((names for names in found if names is not None), None)
+        labels = range(states.shape[1]) if labels is None else labels
+        n_states = max(int(states.max()) + 1, 2)
         figure.add_trace(
             go.Heatmap(
-                z=state_arr,
+                z=states.T,
                 x=times,
-                y=unit_labels,
-                colorscale=theme.colorscale,
-                showscale=False,
+                y=[str(label) for label in labels],
+                # The same state has the same color in every trajectory.
+                zmin=-0.5,
+                zmax=n_states - 0.5,
+                colorscale=_stepped_colorscale(theme, n_states),
+                colorbar={
+                    "title": "state",
+                    "tickvals": list(range(n_states)),
+                    "len": 0.32,
+                    "y": 0.16,
+                },
                 hovertemplate="t = %{x}<br>%{y} = %{z}<extra></extra>",
             ),
-            row=2,
-            col=1,
+            **places[1],
         )
-        figure.update_yaxes(title_text="unit", row=2, col=1)
-        figure.update_xaxes(title_text="time", row=2, col=1)
-        figure.update_yaxes(
-            title_text=(
-                _LANDSCAPE_Y_LABELS.get(columns[0], columns[0])
-                if len(columns) == 1
-                else "value"
-            ),
-            row=1,
-            col=1,
-        )
-    else:
-        figure.update_xaxes(title_text="time")
-        figure.update_yaxes(
-            title_text=(
-                _LANDSCAPE_Y_LABELS.get(columns[0], columns[0])
-                if len(columns) == 1
-                else "value"
-            )
-        )
-
-    _apply_base_layout(
-        figure,
-        theme,
-        title=(
-            f"Trajectory analysis ({len(times)} steps, "
-            f"{len(trajectory.unique_results)} distinct states)"
-        ),
+        figure.update_yaxes(title_text="unit", autorange="reversed", **places[1])
+        figure.update_yaxes(**NAMES, **places[1])
+    figure.update_xaxes(title_text="time", **places[-1])
+    if len(times) <= 20:
+        figure.update_xaxes(dtick=1)
+    y_title = names[0] if len(names) == 1 else "value"
+    figure.update_yaxes(title_text=y_title, rangemode="tozero", **places[0])
+    title = (
+        f"Trajectory: {count(len(times), 'time step')}, "
+        f"{count(len(set(trajectory.states)), 'distinct state')}"
     )
-    return figure
+    if trajectory.skipped:
+        title += f" ({len(trajectory.skipped)} unreachable)"
+    return finish(figure, theme, title)
 
 
 def _unit_decomposition_label(units: Any, unit_indices: tuple[int, ...]) -> str:
