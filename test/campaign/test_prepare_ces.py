@@ -10,7 +10,9 @@ from pyphi.campaign.store import substrate_filename
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.serialize import load
+from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import SPLIT_SECONDS
+from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
 
 BASIC_STATE = (1, 0, 0)
 
@@ -168,6 +170,23 @@ def test_multi_state_campaign_replicates_shards_per_state(tmp_path):
     assert by_cell[0] == by_cell[1]
     task0 = load(directory / "tasks" / "task-0000.json.gz")
     assert tuple(task0.state) in {tuple(s) for s in states}
+
+
+def test_warnings_point_to_the_line_that_plans_the_campaign():
+    """And not to a line of PyPhi."""
+    with pytest.warns(PyPhiWarning) as warned:
+        Campaign.ces(
+            _noisy_xor_substrate(),
+            states=(0, 0, 0),
+            formalisms="IIT_4_0_2023",
+            seconds_per_job=0.0005,
+            warn_above=0.0001,
+        )
+    first_words = ["seconds_per_job", "the longest task", "the search for φₛ"]
+    assert all(
+        str(warning.message).startswith(words) and warning.filename == __file__
+        for warning, words in zip(warned, first_words, strict=True)
+    )
 
 
 def test_multi_cell_rejects_precomputed_sia(tmp_path):

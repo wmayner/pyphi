@@ -83,6 +83,9 @@ from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
+    from pyphi.campaign.models import CESShardSpec
+    from pyphi.campaign.models import SIAShardSpec
+    from pyphi.cost import AnalysisEstimate
     from pyphi.substrate import Substrate
 
 __all__ = [
@@ -237,18 +240,33 @@ def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
         )
 
 
-def normalize_resolution_states(
-    resolution_state: Any, cells: Sequence[Cell]
+def given_states(
+    sia: Any, resolution_state: Any, compute: str | None, cells: Sequence[Cell]
 ) -> dict[Cell, Any] | None:
-    """Return the specified state for each cell, or None if none is given.
+    """Check the given ``sia`` or ``resolution_state``, and return the states by cell.
+
+    These are arguments of :meth:`.Campaign.ces` and :meth:`.Campaign.collect`. The
+    return value is None if no ``resolution_state`` is given.
 
     Parameters
     ----------
-    resolution_state : optional
-        The ``resolution_state`` argument of :meth:`.Campaign.ces`.
+    sia, resolution_state : optional
+        The arguments.
+    compute : str
+        What the campaign computes.
     cells : sequence
         The ``(label, formalism, subset, state)`` cells of the campaign.
     """
+    if sia is not None and resolution_state is not None:
+        raise ValueError("pass either sia or resolution_state, not both")
+    if compute == "all_distinctions" and (
+        sia is not None or resolution_state is not None
+    ):
+        raise ValueError(
+            "sia and resolution_state cannot be combined with compute='all_distinctions'"
+        )
+    if sia is not None and len(cells) > 1:
+        raise ValueError("sia applies only to single-cell campaigns")
     if resolution_state is None:
         return None
     for cell in cells:
@@ -618,17 +636,59 @@ def plan_sweep(
     )
 
 
+@dataclass(frozen=True)
+class _DividedSystem:
+    """The parts into which the analysis of a candidate system is divided.
+
+    They are the same in every state. ``distinctions`` are the parts of the search for
+    distinctions and ``sia`` those of the search for φₛ, which has the cost ``estimate``.
+    """
+
+    scope: CESScope
+    mechanisms_admitted: int
+    mechanisms_connected: int
+    distinctions: list[CESShardSpec]
+    sia: list[SIAShardSpec]
+    estimate: AnalysisEstimate | None
+
+
+def _divide_system(
+    system: System,
+    scope: CESScope,
+    seconds_per_job: float,
+    memory_floor: int,
+    *,
+    limit: int,
+    needs_sia: bool,
+) -> _DividedSystem:
+    """Divide the analysis of a candidate system, given the longest time for one part."""
+    substrate, units = system.substrate, system.unit_indices
+    scope = resolve_scope(scope, substrate.unit_labels)
+    admitted = scoped_mechanism_count(units, scope.mechanisms)
+    if admitted == 0:
+        raise ValueError("the scope admits zero mechanisms")
+    workloads = mechanism_workloads(substrate, subset=units, scope=scope, limit=limit)
+    distinctions = plan_ces_shards(
+        system, scope, seconds_per_job, workloads, memory_floor
+    )
+    estimate, sia = None, []
+    if needs_sia:
+        estimate = estimate_analysis(substrate, subset=units, compute="sia")
+        sia = plan_sia_shards(estimate, seconds_per_job, memory_floor)
+    return _DividedSystem(scope, admitted, len(workloads), distinctions, sia, estimate)
+
+
 def _cell_sia_specs(
-    specs: list,
-    estimate: Any,
+    divided: _DividedSystem,
     index: int,
-    cell: tuple,
-    substrates: dict,
-    notices: list[str],
+    cell: Cell,
+    substrates: Mapping[Label, Substrate],
     warn_above: float,
-) -> list:
-    """Add the work caused by tied states to one cell's system-search tasks."""
-    if not specs or not estimate.conditional_composition:
+    notices: list[str],
+) -> list[SIAShardSpec]:
+    """Return the parts of a cell's search for φₛ, with the work due to tied states."""
+    specs, estimate = divided.sia, divided.estimate
+    if estimate is None or not estimate.conditional_composition:
         return specs
     label, formalism, subset, state = cell
     with config.override(**formalism_preset(formalism), progress_bars=False):
@@ -654,8 +714,49 @@ def _cell_sia_specs(
             "fewer units",
         )
         notices.append(msg)
-        warnings.warn(msg, PyPhiWarning, stacklevel=3)
+        warnings.warn(msg, PyPhiWarning, stacklevel=4)
     return specs
+
+
+def _ces_tasks(
+    cells: Sequence[Cell],
+    systems: Mapping[tuple[Any, ...], _DividedSystem],
+    substrates: Mapping[Label, Substrate],
+    overrides: dict[str, Any],
+    warn_above: float,
+    notices: list[str],
+) -> tuple[list[CESShardTask], list[TaskRecord]]:
+    """Return a task for each part of each cell, and the entries for the manifest."""
+    tasks: list[CESShardTask] = []
+    records: list[TaskRecord] = []
+    for index, cell in enumerate(cells):
+        label, formalism, subset, state = cell
+        divided = systems[label, formalism, subset]
+        sia_specs = _cell_sia_specs(
+            divided, index, cell, substrates, warn_above, notices
+        )
+        for spec in [*divided.distinctions, *sia_specs]:
+            task = CESShardTask(
+                task_id=len(tasks),
+                pyphi_version=_pyphi_version(),
+                substrate_label=label,
+                state=state,
+                subset=subset,
+                scope=divided.scope,
+                config_overrides=overrides,
+                formalism=formalism,
+                spec=spec,
+            )
+            record = TaskRecord(
+                task_id=task.task_id,
+                kind=spec.kind,
+                estimated_seconds=float(spec.seconds),
+                memory_bytes=int(spec.memory_bytes),
+                cell_indices=(index,),
+            )
+            tasks.append(task)
+            records.append(record)
+    return tasks, records
 
 
 def plan_ces(
@@ -757,14 +858,6 @@ def plan_ces(
             f"got {compute!r}"
         )
     _check_options(compute, scope)
-    if sia is not None and resolution_state is not None:
-        raise ValueError("pass either sia or resolution_state, not both")
-    if compute == "all_distinctions" and (
-        sia is not None or resolution_state is not None
-    ):
-        raise ValueError(
-            "sia and resolution_state cannot be combined with compute='all_distinctions'"
-        )
     _, seconds_per_job = check_packing(None, seconds_per_job)
     time_limit = math.inf if seconds_per_job is None else seconds_per_job
 
@@ -778,102 +871,43 @@ def plan_ces(
     )
     if not cells:
         raise ValueError("every enumerated cell has an unreachable state")
-    if sia is not None and len(cells) > 1:
-        raise ValueError("sia applies only to single-cell campaigns")
-    resolution_states = normalize_resolution_states(resolution_state, cells)
+    resolution_states = given_states(sia, resolution_state, compute, cells)
 
-    needs_sia_tasks = compute == "ces" and sia is None and resolution_states is None
-    groups: dict[tuple[Any, ...], CESGroupRecord] = {}
-    # The scope and the tasks of each group, and the estimate of its search for φₛ.
-    group_parts: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+    needs_sia = compute == "ces" and sia is None and resolution_states is None
+    systems: dict[tuple[Any, ...], _DividedSystem] = {}
     notices: list[str] = []
-
-    for label, formalism_, subset, state in cells:
-        key = (label, formalism_, subset)
-        if key in groups:
+    for label, formalism, subset, state in cells:
+        key = (label, formalism, subset)
+        if key in systems:
             continue
-        with config.override(**formalism_preset(formalism_), progress_bars=False):
+        with config.override(**formalism_preset(formalism), progress_bars=False):
             system = System(substrate_map[label], tuple(state), subset=subset)
             system._check_precomputed(sia=sia)
-            resolved = resolve_scope(user_scope, system.substrate.unit_labels)
-            admitted_count = scoped_mechanism_count(
-                system.unit_indices, resolved.mechanisms
-            )
-            if admitted_count == 0:
-                raise ValueError("the scope admits zero mechanisms")
-            workloads = mechanism_workloads(
-                substrate_map[label],
-                subset=system.unit_indices,
-                scope=resolved,
+            systems[key] = divided = _divide_system(
+                system,
+                user_scope,
+                time_limit,
+                memory_floor,
                 limit=limit,
+                needs_sia=needs_sia,
             )
-            ces_specs = plan_ces_shards(
-                system, resolved, time_limit, workloads, memory_floor
+        longest = max(
+            (spec.seconds for spec in [*divided.distinctions, *divided.sia]), default=0
+        )
+        if longest > warn_above:
+            msg = _too_long(
+                f"the longest task for {key!r}",
+                longest,
+                warn_above,
+                "a shorter seconds_per_job, a scope or fewer units",
             )
-            sia_est = (
-                estimate_analysis(
-                    substrate_map[label], subset=system.unit_indices, compute="sia"
-                )
-                if needs_sia_tasks
-                else None
-            )
-            sia_specs = (
-                plan_sia_shards(sia_est, time_limit, memory_floor)
-                if sia_est is not None
-                else []
-            )
-            times = [spec.seconds for spec in [*ces_specs, *sia_specs]]
-            if times and max(times) > warn_above:
-                msg = _too_long(
-                    f"the longest task for {key!r}",
-                    max(times),
-                    warn_above,
-                    "a shorter seconds_per_job, a scope or fewer units",
-                )
-                notices.append(msg)
-                warnings.warn(msg, PyPhiWarning, stacklevel=2)
-            groups[key] = CESGroupRecord(
-                label=label,
-                formalism=formalism_,
-                subset=subset,
-                mechanisms_admitted=admitted_count,
-                mechanisms_connected=len(workloads),
-            )
-            group_parts[key] = resolved, ces_specs, sia_specs, sia_est
+            notices.append(msg)
+            warnings.warn(msg, PyPhiWarning, stacklevel=2)
 
     overrides = wire_overrides()
-    tasks: list[CESShardTask] = []
-    records: list[TaskRecord] = []
-    for cell_index, cell in enumerate(cells):
-        label, formalism_, subset, state = cell
-        resolved, ces_specs, sia_specs, sia_est = group_parts[label, formalism_, subset]
-        sia_specs = _cell_sia_specs(
-            sia_specs, sia_est, cell_index, cell, substrate_map, notices, warn_above
-        )
-        for spec in [*ces_specs, *sia_specs]:
-            tasks.append(
-                CESShardTask(
-                    task_id=len(tasks),
-                    pyphi_version=_pyphi_version(),
-                    substrate_label=label,
-                    state=state,
-                    subset=subset,
-                    scope=resolved,
-                    config_overrides=overrides,
-                    formalism=formalism_,
-                    spec=spec,
-                )
-            )
-            records.append(
-                TaskRecord(
-                    task_id=len(records),
-                    kind=spec.kind,
-                    estimated_seconds=float(spec.seconds),
-                    memory_bytes=int(spec.memory_bytes),
-                    cell_indices=(cell_index,),
-                )
-            )
-
+    tasks, records = _ces_tasks(
+        cells, systems, substrate_map, overrides, warn_above, notices
+    )
     kinds = {record.kind for record in records}
     if sia is not None:
         sia_mode = "precomputed"
@@ -902,7 +936,16 @@ def plan_ces(
         skipped_cells=tuple(skipped_cells),
         compute=compute,
         sia_mode=sia_mode,
-        groups=tuple(groups.values()),
+        groups=tuple(
+            CESGroupRecord(
+                label=label,
+                formalism=formalism,
+                subset=subset,
+                mechanisms_admitted=divided.mechanisms_admitted,
+                mechanisms_connected=divided.mechanisms_connected,
+            )
+            for (label, formalism, subset), divided in systems.items()
+        ),
         request_memory=request_memory,
     )
     return CampaignPlan(

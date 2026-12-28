@@ -29,6 +29,7 @@ from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
+from pyphi.campaign.models import Cell
 from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.models import MechanismsShardSpec
@@ -36,7 +37,7 @@ from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import ScopeReport
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
-from pyphi.campaign.plan import normalize_resolution_states
+from pyphi.campaign.plan import given_states
 from pyphi.campaign.store import inspect_status
 from pyphi.campaign.store import read_outputs
 from pyphi.campaign.store import resolution_state_filename
@@ -424,14 +425,12 @@ def _merge_cell(
             result = resolve_intrinsic_congruence(
                 distinctions, _intrinsic_specification(system)
             )
-    elif sia is not None:
-        result = system.ces(sia=sia, distinctions=distinctions)
-        if not effective_scope.is_unconstrained:
-            result = dataclasses.replace(
-                result, scope=effective_scope, _scope_inherited=False
-            )
     else:
-        result = _assemble_without_sia(system, distinctions, resolution_state)
+        result = (
+            _assemble_without_sia(system, distinctions, resolution_state)
+            if sia is None
+            else system.ces(sia=sia, distinctions=distinctions)
+        )
         if not effective_scope.is_unconstrained:
             result = dataclasses.replace(
                 result, scope=effective_scope, _scope_inherited=False
@@ -529,15 +528,9 @@ def _collect_ces(
     resolution_state_override: Any,
 ) -> SweepResult:
     cells = manifest.cells
-    if len(cells) > 1 and sia_override is not None:
-        raise ValueError("sia applies only to single-cell campaigns")
-    if resolution_state_override is not None and sia_override is not None:
-        raise ValueError("pass either sia or resolution_state, not both")
-    if manifest.compute == "all_distinctions" and (
-        resolution_state_override is not None or sia_override is not None
-    ):
-        raise ValueError(
-            "sia and resolution_state cannot be combined with compute='all_distinctions'"
+    with config.override(**execution_overrides(manifest.config_overrides, None)):
+        resolution_states = given_states(
+            sia_override, resolution_state_override, manifest.compute, cells
         )
     if manifest.pyphi_version != _pyphi_version():
         warnings.warn(
@@ -547,8 +540,6 @@ def _collect_ces(
             PyPhiWarning,
             stacklevel=4,
         )
-    with config.override(**execution_overrides(manifest.config_overrides, None)):
-        resolution_states = normalize_resolution_states(resolution_state_override, cells)
     given = {resolution_state_filename(i): cell for i, cell in enumerate(cells)}
     if (
         resolution_states is None
@@ -627,28 +618,7 @@ def _collect_ces(
             )
             with_provenance(note=note, wall_time=cell_wall_s)
 
-    report_payload = {
-        "cells": [
-            {
-                "cell": [cell[0], cell[1], list(cell[2]), list(cell[3])],
-                "report": dataclasses.asdict(report),
-            }
-            for cell, report in reports
-        ]
-    }
-    try:
-        write_text(
-            directory / "scope_report.json",
-            json.dumps(report_payload, indent=2) + "\n",
-        )
-    except OSError as exc:
-        warnings.warn(
-            f"scope_report.json could not be written, so scope_report() may not have "
-            f"the results of this collection: {exc}",
-            PyPhiWarning,
-            stacklevel=4,
-        )
-
+    _save_scope_reports(directory, reports)
     labeled_cells = _named_cells(cells, manifest)
     df = _build_df(labeled_cells, rows, manifest.compute)
     skipped = _named_cells(manifest.skipped_cells, manifest)
@@ -689,6 +659,27 @@ def collect_results(
         )
     result.with_provenance(wall_time=_wall_time(outputs_by_id.values()))
     return result
+
+
+def _save_scope_reports(
+    directory: Path, reports: Iterable[tuple[Cell, ScopeReport]]
+) -> None:
+    """Write what each cell covered, for :func:`load_scope_reports`."""
+    cells = [
+        {"cell": cell, "report": dataclasses.asdict(report)} for cell, report in reports
+    ]
+    try:
+        write_text(
+            directory / "scope_report.json",
+            json.dumps({"cells": cells}, indent=2) + "\n",
+        )
+    except OSError as exc:
+        warnings.warn(
+            f"scope_report.json could not be written, so scope_report() may not have "
+            f"the results of this collection: {exc}",
+            PyPhiWarning,
+            stacklevel=5,
+        )
 
 
 def _decode_scope_report(data: dict[str, Any]) -> ScopeReport:

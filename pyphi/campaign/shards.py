@@ -196,7 +196,7 @@ def plan_ces_shards(
             f"can't be divided further, for the {name}, takes about "
             f"{format_duration(seconds)}",
             PyPhiWarning,
-            stacklevel=3,
+            stacklevel=4,
         )
     return [*_pack_mechanism_specs(whole, seconds_per_job), *specs]
 
