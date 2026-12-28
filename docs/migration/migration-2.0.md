@@ -226,10 +226,17 @@ macro.substrate.tpm  # the TPM of the macro units
 macro.sia().phi
 ```
 
-**Recompute macro results from 1.x, because the values differ.** The example above has the
-same macro TPM in both versions. PyPhi 1.x gave Φ = 0.597 under IIT 3.0, where 2.0 gives
-0.869. Under IIT 4.0 (2026), the default, φₛ is 0. The value of the micro system under
-IIT 3.0, 0.114, is the same in both.
+**Recompute macro results from 1.x, because the values differ.** For the example above, PyPhi
+1.x gave Φ = 0.597 under IIT 3.0. The macro TPM is the same in both versions, but 1.x
+partitioned the micro units. The partition that it found cuts the connections from A and D to
+B and C, although A and B belong to one macro unit, and so do C and D. In 2.0, the partitions
+of a system separate its own units, here the two macro units (Marshall et al. 2026). This is
+defined for IIT 4.0, and gives φₛ = 0.
+
+`macro.sia()` raises an error under IIT 3.0. To apply IIT 3.0 to the macro TPM, treat it as an
+ordinary network: `pyphi.Substrate(macro.substrate.tpm).sia((0, 0), formalism="IIT_3_0")`
+gives Φ = 0.869, and 1.x gives the same if you enter this TPM. The value of the four micro
+units under IIT 3.0, 0.114, is also the same in both.
 
 **A search across grains may leave out the grouping that you used.** It considers only
 valid macro units, whose own units must form an integrated whole. In the example, the two

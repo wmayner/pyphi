@@ -107,15 +107,23 @@ class TestConstruction:
         with pytest.raises(ValueError, match=r"disjoint|background"):
             MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
 
-    def test_iit3_rejected_without_suggesting_an_incompatible_setting(self):
+    def test_a_system_can_be_built_under_iit3_but_has_no_phi(self):
         substrate = _asymmetric_substrate()
         units = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
-        with (
-            config.override(**presets.iit3),
-            pytest.raises(ValueError, match="not defined for IIT_3_0") as info,
-        ):
-            MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
-        assert "CAUSAL_MARGINALIZATION" not in str(info.value)
+        expected = MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
+        phi = expected.sia(formalism="IIT_4_0_2026").phi
+        message = r"defined only for IIT 4\.0"
+        with config.override(**presets.iit3):
+            system = MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
+            assert system == expected
+            assert system.cause_marginal == expected.cause_marginal
+            assert system.effect_marginal == expected.effect_marginal
+            for compute in (system.sia, system.ces, system.distinctions):
+                with pytest.raises(ValueError, match=message):
+                    compute()
+            assert system.sia(formalism="IIT_4_0_2026").phi == phi
+        with pytest.raises(ValueError, match=message):
+            system.sia(formalism="IIT_3_0")
 
     def test_eq12_nested_apportionment_rejected(self):
         substrate = _asymmetric_substrate()
