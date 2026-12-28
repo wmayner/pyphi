@@ -438,6 +438,12 @@ class SystemIrreducibilityAnalysis(
     keeps them as ``signed_phi`` and ``signed_normalized_phi``, and sets ``phi``
     and ``normalized_phi`` to their positive parts.
 
+    Two analyses are equal when they agree in the units and their state, the
+    specified states, φₛ, the intrinsic differentiation, the partition, and the
+    analyses of cause and effect over it. If φₛ is 0 in both, the partitions and what
+    was computed over them are not compared, because any partition over which φ is 0
+    shows that a system is reducible.
+
     Examples
     --------
     φₛ is the smaller of φ_c and φ_e, and here it is below ii(s):
@@ -725,31 +731,28 @@ class SystemIrreducibilityAnalysis(
                 replace(self.system_state, cause=new_cause, effect=new_effect),
             )
 
-    def __eq__(self, other: object) -> bool:  # noqa: PLR0911
+    def __eq__(self, other: object) -> bool:
         if not isinstance(other, SystemIrreducibilityAnalysis):
             return NotImplemented
-        if self.partition != other.partition:
+        if not (
+            self.unit_indices == other.unit_indices
+            and self.current_state == other.current_state
+            and self.system_state == other.system_state
+            and numerics.same(self.phi, other.phi)
+            and numerics.same(self.normalized_phi, other.normalized_phi)
+            and _intrinsic_differentiation_eq(
+                self.intrinsic_differentiation, other.intrinsic_differentiation
+            )
+        ):
             return False
-        if self.cause != other.cause:
-            return False
-        if self.effect != other.effect:
-            return False
-        if self.system_state != other.system_state:
-            return False
-        if self.current_state != other.current_state:
-            return False
-        if self.unit_indices != other.unit_indices:
-            return False
-        if not numerics.same(self.phi, other.phi):
-            return False
-        if not numerics.same(self.normalized_phi, other.normalized_phi):
-            return False
-        if not numerics.same(self.signed_phi, other.signed_phi):
-            return False
-        if not numerics.same(self.signed_normalized_phi, other.signed_normalized_phi):
-            return False
-        return _intrinsic_differentiation_eq(
-            self.intrinsic_differentiation, other.intrinsic_differentiation
+        # If φₛ is 0, the search stops at the first partition that shows it. Which one
+        # comes first depends on the order of the units.
+        return not (self or other) or (
+            self.partition == other.partition
+            and self.cause == other.cause
+            and self.effect == other.effect
+            and numerics.same(self.signed_phi, other.signed_phi)
+            and numerics.same(self.signed_normalized_phi, other.signed_normalized_phi)
         )
 
     def __bool__(self):
@@ -767,14 +770,7 @@ class SystemIrreducibilityAnalysis(
         raise KeyError(f"Invalid direction: {direction!r}")
 
     def __hash__(self) -> int:
-        return hash(
-            (
-                self.partition,
-                self.system_state,
-                self.current_state,
-                self.unit_indices,
-            )
-        )
+        return hash((self.unit_indices, self.current_state, self.system_state))
 
     def _system_label(self) -> str | None:
         if self.unit_indices is None:

@@ -1,5 +1,7 @@
 """Tests for relabeling cause-effect structures through index bijections."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -9,6 +11,7 @@ from pyphi import CESScope
 from pyphi import examples
 from pyphi.automorphism import structure_signature
 from pyphi.labels import UnitLabels
+from pyphi.partition import system_partitions
 from pyphi.relabel import relabel_sia
 from test import example_substrates as es
 from test.conftest import IIT_4_CONFIG
@@ -38,6 +41,37 @@ def test_relabel_matches_recomputation(relabeled, permuted_ces):
     # relabeling the structure equals recomputing on the permuted system,
     # at signature resolution
     assert structure_signature(relabeled) == structure_signature(permuted_ces)
+
+
+def test_renumbered_analysis_of_a_reducible_system_equals_a_new_one():
+    """The search stops at the first partition that shows that φₛ is 0. Which one comes
+    first depends on the order of the units, so it doesn't count."""
+    tpm = [[0.1, 0.3], [0.7, 0.4], [0.4, 0.1], [0.6, 0.6]]
+    exchanged = [[0.3, 0.1], [0.1, 0.4], [0.4, 0.7], [0.6, 0.6]]
+    with IIT_4_CONFIG:
+        renumbered = pyphi.Substrate(tpm).ces((0, 1)).relabel((1, 0))
+        new = pyphi.Substrate(exchanged).ces((1, 0))
+    assert new.sia.phi == 0
+    assert renumbered.sia.partition != new.sia.partition
+    assert renumbered.sia.signed_phi != pytest.approx(new.sia.signed_phi)
+    assert renumbered.sia == new.sia
+    assert hash(renumbered.sia) == hash(new.sia)
+    assert renumbered == new
+    assert renumbered.diff(new).changes == ()
+
+
+def test_analyses_over_different_partitions_differ_if_the_system_is_irreducible():
+    with IIT_4_CONFIG:
+        system = examples.grid3_system()
+        sia = system.sia()
+        partitions = system_partitions(system.unit_indices)
+        cut_most = max(partitions, key=lambda p: p.num_connections_cut())
+        other = system.sia(partitions=[cut_most])
+    assert 0 < sia.phi < other.phi
+    for field in ("partition", "cause", "effect"):
+        changed = dataclasses.replace(sia, **{field: getattr(other, field)})
+        assert changed != sia
+    assert dataclasses.replace(sia) == sia
 
 
 def test_relabel_preserves_aggregates(grid3_ces, relabeled):
