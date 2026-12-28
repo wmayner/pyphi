@@ -139,6 +139,7 @@ exhaustive.macro_units == best.macro_units
 A complex is the best system *within these limits*. Wider limits can lead to another one,
 so report them together with your result.
 
+(cost-of-a-grain-search)=
 ### Estimate the cost first
 
 The number of possible systems grows extremely fast with the size of the network. Count
