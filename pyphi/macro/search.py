@@ -458,12 +458,7 @@ def _evaluate_one(item) -> float:
 
     ``system_state`` may be ``None``; when given, it is the precomputed
     intrinsic-information state specification, forwarded to ``sia`` so
-    it is not recomputed. The inner ``sia`` runs sequentially: the
-    dispatcher enters ``config.override(parallel=False)`` around the
-    ``map_reduce`` call (see :func:`_evaluate_systems`), so process
-    workers inherit it via the config snapshot and thread workers see
-    the parent's single override. The worker body opens no override of its
-    own.
+    it is not recomputed.
     """
     system, system_state = item
     kwargs = {} if system_state is None else {"system_state": system_state}
@@ -517,20 +512,11 @@ def _evaluate_systems(systems, memo, parallel_kwargs=None, system_states=None) -
         pkwargs["ordered"] = True
         pkwargs["total"] = len(to_evaluate)
         pkwargs.setdefault("desc", "Evaluating macro systems")
-        # Force the inner ``sia`` calls sequential so search-level
-        # parallelism stays one pool deep (nested pools merely
-        # oversubscribe). The override is entered once here, after the
-        # dispatch decision: process workers inherit it through the
-        # config snapshot captured at dispatch, and thread workers read
-        # the parent's live config directly. Opening the override inside
-        # each worker body instead would interleave enter/exit pairs on
-        # the shared global under the thread backend.
-        with _config.override(parallel=False):
-            phis = map_reduce(
-                _evaluate_one,
-                [(system, states.get(system)) for system in to_evaluate],
-                **pkwargs,
-            )
+        phis = map_reduce(
+            _evaluate_one,
+            [(system, states.get(system)) for system in to_evaluate],
+            **pkwargs,
+        )
     else:
         phis = []
         for system in to_evaluate:
@@ -725,9 +711,7 @@ def _compute_ceilings(systems, ceilings, parallel_kwargs=None, *, floors=None) -
             pkwargs["ordered"] = True
             pkwargs["total"] = len(ii_systems)
             pkwargs.setdefault("desc", "Computing certified ceilings")
-            # Single parent-side override; see the note in _evaluate_systems.
-            with _config.override(parallel=False):
-                ii_results = map_reduce(_ii_ceiling, ii_systems, **pkwargs)
+            ii_results = map_reduce(_ii_ceiling, ii_systems, **pkwargs)
         else:
             ii_results = [_ii_ceiling(system) for system in ii_systems]
         for (i, _system, pert), (ii, state) in zip(need_ii, ii_results, strict=True):
