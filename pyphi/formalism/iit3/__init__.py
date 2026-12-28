@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
@@ -504,16 +505,18 @@ def _sia_map_reduce(
         desc="Evaluating cuts",
         **options,
     )
-    if selection.evaluated == 0 or not selection.ties:
-        return null
-    winner: IIT3SystemIrreducibilityAnalysis = selection.ties[0]
-    # A short-circuited sweep evaluated only a prefix of the cuts, so its
-    # next-best candidate is not the runner-up over all of them.
-    if selection.complete:
-        winner.runner_up = selection.runner_up
-    phi_ties = selection.phi_ties
-    winner.set_ties(list(phi_ties) if len(phi_ties) > 1 else [winner])
-    return winner
+    # The concepts of the whole system do not depend on the partition. They are added
+    # here, so that each process does not have to send a copy with every analysis.
+    completed = {
+        id(analysis): replace(
+            analysis, distinctions=unpartitioned_ces, runner_up=selection.runner_up
+        )
+        for analysis in selection.phi_ties or selection.ties
+    }
+    ties = tuple(completed.values())
+    for analysis in ties:
+        analysis.set_ties(ties)
+    return completed[id(selection.ties[0])]
 
 
 def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
@@ -585,14 +588,6 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
         cuts = sia_partitions(units, labels)
 
     result = _sia_map_reduce(cuts, system, unpartitioned_ces, **kwargs)
-
-    # Attach the unpartitioned distinctions already computed above so that
-    # ``ces`` can reuse them rather than recomputing. They are a property of
-    # the system and state, not of the partition, so every phi-tied peer
-    # shares the same CES; attaching it across the tie set keeps the
-    # alternatives comparable under ``__eq__`` (which compares distinctions).
-    for peer in result.ties:
-        peer.distinctions = unpartitioned_ces
 
     if config.infrastructure.clear_system_caches_after_computing_sia:
         log.debug("Clearing system caches.")

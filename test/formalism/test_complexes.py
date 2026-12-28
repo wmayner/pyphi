@@ -370,6 +370,20 @@ def test_iit3_sia_carries_unpartitioned_distinctions(s):
     assert sia.partitioned_distinctions is not None
 
 
+def test_iit3_partitions_with_the_same_phi_have_complete_analyses():
+    with config.override(**presets.iit3):
+        sia = iit3.sia(examples.rule110_system())
+    assert [float(tie.phi) for tie in sia.ties] == pytest.approx([1.357083] * 3)
+    assert len({tie.partition for tie in sia.ties}) == 3
+    assert sum(tie is sia for tie in sia.ties) == 1
+    assert sia.distinctions and sia.runner_up and sia.system_fingerprint
+    for tie in sia.ties:
+        assert tie.ties is sia.ties
+        assert tie.distinctions is sia.distinctions
+        assert tie.runner_up == sia.runner_up
+        assert tie.system_fingerprint == sia.system_fingerprint
+
+
 def test_iit3_ces_reuses_sia_distinctions(s):
     """``ces`` reuses the SIA's unpartitioned distinctions rather than recomputing."""
     from unittest.mock import patch

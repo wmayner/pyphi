@@ -194,9 +194,8 @@ def test_xor_system_ties_keep_the_winner_in_place_and_each_peers_own_group(fmt, 
     for a, b in zip(original.ties, restored.ties, strict=True):
         assert a.partition == b.partition
         assert (a is original) == (b is restored)
-        if a is not original:
-            assert len(a.ties) == len(b.ties) == 1
-            assert b.ties[0] is b
+        assert (a.ties is original.ties) == (b.ties is restored.ties)
+        assert [tie is a for tie in a.ties] == [tie is b for tie in b.ties]
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

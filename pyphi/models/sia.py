@@ -9,9 +9,15 @@ version of the theory, the class is
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+from dataclasses import field
+from typing import TYPE_CHECKING
 from typing import Any
+from typing import Self
 
 from pyphi import numerics
+from pyphi.conf import config
 from pyphi.display import PROVENANCE
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -19,10 +25,9 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.provenance import HasProvenance
+from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_precision
-from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
-from pyphi.utils import NO_DEFAULT
 from pyphi.utils import missing_attribute
 
 from . import cmp
@@ -40,6 +45,16 @@ from .pandas import ToPandasMixin
 from .partitions import _cut_grid
 from .partitions import concise_partition
 
+if TYPE_CHECKING:
+    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.labels import UnitLabels
+    from pyphi.system import System
+
+    from .explanation import NullResultReason
+    from .explanation import RunnerUp
+    from .partitions import DirectedBipartition
+    from .partitions import NullCut
+
 # PyPhi 1.x attributes of the IIT 3.0 result that 2.0 renamed.
 _RENAMED_ATTRIBUTES = {
     "cut": "partition",
@@ -48,8 +63,14 @@ _RENAMED_ATTRIBUTES = {
 }
 
 
+@dataclass(frozen=True, eq=False, repr=False, kw_only=True)
 class IIT3SystemIrreducibilityAnalysis(
-    HasProvenance, Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable
+    HasProvenance,
+    Displayable,
+    cmp.EqualByFields,
+    cmp.OrderableByPhi,
+    ToPandasMixin,
+    Serializable,
 ):
     """The irreducibility of a system under IIT 3.0, with its Φ.
 
@@ -69,9 +90,11 @@ class IIT3SystemIrreducibilityAnalysis(
         The distinctions of the unpartitioned system. ``None`` if Φ was found to be
         0 before they were computed.
     partitioned_distinctions : Distinctions
-        The distinctions of the system under the minimum information partition.
-    partition : DirectedBipartition
-        The minimum information partition.
+        The distinctions of the system under the minimum information partition. Empty
+        if no partition was evaluated.
+    partition : DirectedBipartition or NullCut
+        The minimum information partition. A ``NullCut`` if no partition was
+        evaluated.
     unit_indices : tuple[int, ...]
         The indices of the system's units.
     unit_labels : UnitLabels
@@ -99,54 +122,32 @@ class IIT3SystemIrreducibilityAnalysis(
     An analysis is true in a boolean test when Φ > 0. ``<``, ``>`` and ``max()``
     compare Φ exactly, then the partitions in a fixed order. Where PyPhi itself
     selects among analyses, it treats values of Φ that are equal at the
-    configured precision as tied.
+    configured precision as tied. Two analyses are equal when they agree in the
+    units and their state, the partition, the distinctions before and after it, and Φ.
     """
 
     _formalism_family = "IIT_3_0"
 
-    phi: float  # Override parent to allow None during init
+    phi: float = field(hash=False)
+    distinctions: Distinctions | None = None
+    partitioned_distinctions: Distinctions = field(default_factory=_null_ces)
+    partition: DirectedBipartition | NullCut
+    unit_indices: tuple[int, ...]
+    unit_labels: UnitLabels | None = field(default=None, compare=False)
+    current_state: tuple[int, ...]
+    reasons: list[NullResultReason] = field(default_factory=list, compare=False)
+    runner_up: RunnerUp | None = field(default=None, compare=False)
+    config: ConfigSnapshot | None = field(
+        default_factory=lambda: config.snapshot(), compare=False
+    )
+    provenance: Provenance | None = field(
+        default_factory=Provenance.capture, compare=False
+    )
+    system_fingerprint: str | None = field(default=None, compare=False)
+    search_domain: str | None = field(default=None, compare=False)
+    _ties: tuple[Self, ...] = field(default=(), init=False, compare=False)
 
-    def __init__(
-        self,
-        phi=None,
-        distinctions: Distinctions | None = None,
-        partitioned_distinctions=None,
-        partition=None,
-        unit_indices=None,
-        unit_labels=None,
-        current_state=None,
-        config=NO_DEFAULT,
-        provenance=NO_DEFAULT,
-        reasons=None,
-        runner_up=None,
-        system_fingerprint=None,
-        search_domain=None,
-    ):
-        if phi is None:
-            # Declared ``float``; ``None`` is accepted at construction.
-            self.phi = phi  # pyright: ignore[reportAttributeAccessIssue]
-        else:
-            from pyphi.measures.distribution import DistanceResult
-
-            if isinstance(phi, DistanceResult):
-                self.phi = phi
-            else:
-                self.phi = float(phi)
-        self.distinctions = distinctions
-        self.partitioned_distinctions = partitioned_distinctions
-        self.partition = partition
-        self.unit_indices = unit_indices
-        self.unit_labels = unit_labels
-        self.current_state = current_state
-        self.system_fingerprint = system_fingerprint
-        self.search_domain = search_domain
-        self.reasons = reasons or []
-        self.runner_up = runner_up
-        self.config, self.provenance = _result_metadata(config, provenance)
-
-    def _system_label(self) -> str | None:
-        if self.unit_indices is None:
-            return None
+    def _system_label(self) -> str:
         return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _pandas_record(self):
@@ -155,13 +156,9 @@ class IIT3SystemIrreducibilityAnalysis(
         return {
             "phi": float(self.phi),
             "is_irreducible": bool(self),
-            "subset": None
-            if self.unit_indices is None
-            else tuple(int(i) for i in self.unit_indices),
+            "subset": tuple(int(i) for i in self.unit_indices),
             "current_state": self.current_state,
-            "partition": concise_partition(self.partition)
-            if self.partition is not None
-            else None,
+            "partition": concise_partition(self.partition),
             **system_quality(self),
         }
 
@@ -176,14 +173,11 @@ class IIT3SystemIrreducibilityAnalysis(
                 )
             )
         ]
-        if self.partition is not None:
-            mip_rows = (Row("Partition", concise_partition(self.partition)),)
-            mip_body = (
-                (_cut_grid(self.partition),)
-                if self.partition.num_connections_cut()
-                else ()
-            )
-            sections.append(Section(label="MIP", rows=mip_rows, body=mip_body))
+        mip_rows = (Row("Partition", concise_partition(self.partition)),)
+        mip_body = (
+            (_cut_grid(self.partition),) if self.partition.num_connections_cut() else ()
+        )
+        sections.append(Section(label="MIP", rows=mip_rows, body=mip_body))
         if self.reasons:
             sections.append(reasons_section(self.reasons))
         if verbosity >= PROVENANCE and self.provenance is not None:
@@ -199,15 +193,11 @@ class IIT3SystemIrreducibilityAnalysis(
     def _findings(self) -> tuple[Finding, ...]:
         findings = [
             Finding(kind="null_result", label="Null result", value=reason)
-            for reason in (self.reasons or [])
+            for reason in self.reasons
         ]
         # The MIP is named whenever the runner-up gap is reported, since the
         # gap is measured from it, even when Φ is 0.
-        if (
-            self.partition is not None
-            and self.phi is not None
-            and (bool(self) or self.runner_up is not None)
-        ):
+        if self or self.runner_up is not None:
             findings.append(
                 Finding(
                     kind="winning_partition",
@@ -282,29 +272,6 @@ class IIT3SystemIrreducibilityAnalysis(
             **common,
         )
 
-    def print(self):
-        """Print the analysis as text."""
-        import sys
-
-        sys.stdout.write(str(self) + "\n")
-
-    def __eq__(self, other: object) -> bool:  # noqa: PLR0911
-        if not isinstance(other, IIT3SystemIrreducibilityAnalysis):
-            return NotImplemented
-        if self.distinctions != other.distinctions:
-            return False
-        if self.partitioned_distinctions != other.partitioned_distinctions:
-            return False
-        if self.partition != other.partition:
-            return False
-        if self.unit_indices != other.unit_indices:
-            return False
-        # Node labels are names for display and take no part in equality,
-        # as for the IIT 4.0 analysis, substrates and partitions.
-        if self.current_state != other.current_state:
-            return False
-        return numerics.same(self.phi, other.phi)
-
     def __bool__(self):
         """Return whether Φ is positive at the precision of this analysis.
 
@@ -315,20 +282,6 @@ class IIT3SystemIrreducibilityAnalysis(
         reducible.
         """
         return numerics.is_positive(self.phi, precision=_recorded_precision(self))
-
-    def __hash__(self) -> int:
-        # ``distinctions`` is excluded: the compute path backfills it on tie
-        # peers after construction, and a hash must not change over an
-        # object's lifetime. ``__eq__`` still compares it; hashing only the
-        # stable fields it also compares keeps eq-implies-equal-hash.
-        return hash(
-            (
-                self.partitioned_distinctions,
-                self.partition,
-                self.unit_indices,
-                self.current_state,
-            )
-        )
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
@@ -342,52 +295,41 @@ class IIT3SystemIrreducibilityAnalysis(
         tuple[float, bytes]
             Φ, then a key that puts partitions in a fixed order.
         """
-        if self.partition is None:
-            return (self.phi, b"")
         return (self.phi, self.partition.lex_key())
 
     @property
-    def ties(self) -> list[Any]:
-        """This analysis, and one for each other partition with the same Φ.
+    def ties(self) -> tuple[Self, ...]:
+        """The analyses of all partitions with the same Φ, including this one.
 
-        A list in the order in which the partitions were evaluated. Only the
-        analysis returned by the search records its ties; for each of the others,
-        this property is a list of itself.
+        They are in the order in which the partitions were evaluated. If Φ is 0, only
+        this analysis is listed, because one partition that makes no difference shows
+        that the system is reducible.
         """
-        try:
-            ties = self._ties
-        except AttributeError:
-            return [self]
-        return ties if ties else [self]
+        return self._ties or (self,)
 
-    def set_ties(self, ties: list[Any]) -> None:
+    def set_ties(self, ties: Sequence[Self]) -> None:
         """Record the analyses that tie with this one.
 
         Parameters
         ----------
-        ties : list[IIT3SystemIrreducibilityAnalysis]
+        ties : Sequence[IIT3SystemIrreducibilityAnalysis]
             The whole group, including this analysis.
         """
-        items = list(ties)
-        self._ties = () if (len(items) == 1 and items[0] is self) else items
+        object.__setattr__(self, "_ties", tuple(ties) if len(ties) > 1 else ())
 
 
 def _null_sia(
-    system: Any,
-    phi: float = 0.0,
-    reasons: Any | None = None,
+    system: System, phi: float = 0.0, reasons: Sequence[NullResultReason] = ()
 ) -> IIT3SystemIrreducibilityAnalysis:
     """Return an analysis without a minimum partition, by default with Φ = 0.
 
-    ``reasons`` says why the system is reducible, or why Φ is unknown, as a list of
-    :class:`~pyphi.models.explanation.NullResultReason`.
+    ``reasons`` says why the system is reducible, or why Φ is unknown.
     """
     return IIT3SystemIrreducibilityAnalysis(
         phi=phi,
-        partitioned_distinctions=_null_ces(),
         partition=system.partition,
         unit_indices=system.unit_indices,
-        unit_labels=system.substrate.unit_labels,
+        unit_labels=system.unit_labels,
         current_state=system.proper_state,
-        reasons=reasons,
+        reasons=list(reasons),
     )
