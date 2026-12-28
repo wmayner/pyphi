@@ -731,19 +731,27 @@ def _canonical_frame_perms(
         by_unit = dict(zip(purview, state, strict=True))
         columns.append([by_unit.get(u, -1) for u in units])
     roles = list(zip(*columns, strict=True))
+    # These are quick to compare, and often leave one order.
+    perms = _first(perms, [[roles[u] for u in perm] for perm in perms])
+    if len(perms) == 1:
+        return perms
     factors = _essential_factors(system.proper_cause_marginal, config.numerics.precision)
     cm = np.asarray(system._effective_cm)[np.ix_(units, units)]
+    return _first(
+        perms,
+        [
+            (_factored_essential_key(*factors, perm), cm[np.ix_(perm, perm)].tobytes())
+            for perm in perms
+        ],
+    )
 
-    frames = [
-        (
-            [roles[u] for u in perm],
-            _factored_essential_key(*factors, perm),
-            cm[np.ix_(perm, perm)].tobytes(),
-        )
-        for perm in perms
-    ]
-    first = min(frames)
-    return tuple(perm for perm, f in zip(perms, frames, strict=True) if f == first)
+
+def _first(
+    perms: tuple[tuple[int, ...], ...], keys: Sequence[Any]
+) -> tuple[tuple[int, ...], ...]:
+    """Return the orders whose key is the smallest."""
+    least = min(keys)
+    return tuple(perm for perm, key in zip(perms, keys, strict=True) if key == least)
 
 
 class CanonicalPartitionKey:
