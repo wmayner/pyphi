@@ -98,9 +98,11 @@ def _run_in_workers(
                     idle[-1] = _start_worker(mode)
                 yield task_id, killed
     finally:
+        for worker in idle:
+            worker.shutdown(wait=False)
         # After an interruption, processes are killed in the middle of a task.
         # Threads can't be. They finish theirs.
-        for worker in (*idle, *(worker for _, worker in running.values())):
+        for _, worker in running.values():
             if isinstance(worker, ProcessPoolExecutor):
                 worker.shutdown(wait=False, kill_workers=True)
             else:
