@@ -22,6 +22,7 @@ from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models.partitions import NullCut
+from pyphi.partition import mechanism_partitions
 from pyphi.system import System
 
 from . import example_substrates
@@ -835,6 +836,39 @@ def test_the_options_for_one_partition_are_checked(options, error, match):
         with pytest.raises(Exception, match=match) as raised:
             system.evaluate_partition(**{**arguments, **options})
         assert type(raised.value).__name__ == error
+
+
+@pytest.mark.parametrize("preset", ["iit3", "iit4_2023"])
+@pytest.mark.parametrize(
+    ("mechanism", "purview"), [((0,), (0, 2)), ((0, 1), (0,)), ((0, 1, 2), (0, 2))]
+)
+def test_partitions_of_other_units_are_refused(preset, mechanism, purview):
+    """φ over a partition is about the mechanism and the purview that it divides."""
+    pair = Direction.EFFECT, (0, 1), (0, 2)
+    partitions = list(mechanism_partitions(mechanism, purview))
+    with config.override(**getattr(presets, preset)):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        state = system.find_mip(*pair).specified_state
+        with pytest.raises(ValueError, match=r"mechanism A,?B and purview A,?C"):
+            system.find_mip(*pair, partitions=partitions)
+        with pytest.raises(ValueError, match=r"mechanism A,?B and purview A,?C"):
+            system.evaluate_partition(*pair, partitions[0], state=state)
+
+
+@pytest.mark.parametrize(
+    ("direction", "purview"), [(Direction.EFFECT, (2,)), (Direction.CAUSE, (0,))]
+)
+def test_a_state_of_another_purview_is_refused(direction, purview):
+    with config.override(**presets.iit4_2023):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        state = system.find_mip(Direction.EFFECT, (0, 1), (0,)).specified_state
+        mip = system.find_mip(direction, (0, 1), purview)
+        with pytest.raises(ValueError, match="EFFECT purview A"):
+            system.find_mip(direction, (0, 1), purview, state=state)
+        with pytest.raises(ValueError, match="EFFECT purview A"):
+            system.evaluate_partition(
+                direction, (0, 1), purview, mip.partition, state=state
+            )
 
 
 @pytest.mark.parametrize(

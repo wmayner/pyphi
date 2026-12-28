@@ -1,0 +1,1 @@
+`System.find_mip` and `System.evaluate_partition` raise a `ValueError` for partitions of another mechanism or purview, and for a specified state (`state=`) of another purview or of the other direction. They used to return a value that is not the φ of the mechanism that was asked for.

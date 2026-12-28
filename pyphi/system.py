@@ -1685,9 +1685,10 @@ class System(Displayable, ToPandasMixin, Serializable):
         TypeError
             If ``state`` or a measure has the wrong type.
         ValueError
-            If ``direction`` is neither cause nor effect, if a measure is unknown, or if
-            ``state`` or ``specification_measure`` is given under IIT 3.0, which has no
-            specified states.
+            If ``direction`` is neither cause nor effect, if a measure is unknown, if a
+            partition or ``state`` is one of other units, or if ``state`` or
+            ``specification_measure`` is given under IIT 3.0, which has no specified
+            states.
         ~pyphi.exceptions.MeasureNotCompatibleError
             If the version of IIT that is used does not define a measure.
         """
@@ -1967,7 +1968,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             If ``state`` is not a specified state under IIT 4.0, or an option is only
             for IIT 3.0.
         ValueError
-            If ``direction`` is neither cause nor effect, or a measure is unknown.
+            If ``direction`` is neither cause nor effect, if a measure is unknown, or if
+            the partition or ``state`` is one of other units.
         ~pyphi.exceptions.MeasureNotCompatibleError
             If the version of IIT 4.0 that is used does not define the measure.
         """
@@ -1988,7 +1990,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             _queries.check_measure(
                 "mechanism_measure", mechanism_measure, "mechanism_phi_measure"
             )
-            _queries.check_state(self, purview, state)
+            _queries.check_state(self, direction, purview, state)
+        _queries.check_partition(self, mechanism, purview, partition)
         options = _given(
             state=state,
             mechanism_measure=mechanism_measure,
