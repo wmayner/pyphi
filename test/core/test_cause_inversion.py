@@ -281,7 +281,7 @@ def test_intractable_contraction_is_refused_before_it_starts(monkeypatch):
     monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", 1)
     monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 8)
     monkeypatch.setattr(marginalization, "_multiply", no_product)
-    with pytest.raises(exceptions.IntractableCauseInversionError, match="of 16 el"):
+    with pytest.raises(exceptions.IntractableCauseInversionError, match="more than 8 n"):
         cause_marginal(tpm, state=(0,) * 6, unit_indices=(0,))
 
 

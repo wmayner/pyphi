@@ -7,6 +7,7 @@ import math
 import numpy as np
 import pytest
 
+from pyphi.core import _elimination
 from pyphi.core._elimination import elimination_order
 from pyphi.core._elimination import log_probability
 from pyphi.core._elimination import log_sum
@@ -22,7 +23,7 @@ def test_order_of_a_chain_starts_at_an_end():
     )
 
 
-def test_order_by_the_second_rule_if_the_first_makes_a_large_table():
+def test_order_by_the_second_rule_if_the_first_makes_a_large_table(monkeypatch):
     """Four units in a ring, with 3, 2, 3 and 4 states.
 
     The smallest table is that of unit 1 with 3 * 2 * 3 entries. After that, one of
@@ -34,6 +35,19 @@ def test_order_by_the_second_rule_if_the_first_makes_a_large_table():
     assert elimination_order(scopes, sizes, 35) == ((0, 1, 2, 3), 24 + 24 + 12 + 4)
     assert elimination_order(scopes, sizes, 24) is not None
     assert elimination_order(scopes, sizes, 23) is None
+    # If there are many entries, the order with fewer of them is used.
+    monkeypatch.setattr(_elimination, "_FEW_ENTRIES", 69)
+    assert elimination_order(scopes, sizes, 36) == ((0, 1, 2, 3), 24 + 24 + 12 + 4)
+
+
+def test_units_that_are_kept():
+    """A chain of five units, of which the ends are kept."""
+    scopes = [(0, 1), (1, 2), (2, 3), (3, 4)]
+    sizes = {0: 2, 1: 2, 2: 3, 3: 2, 4: 2}
+    # The table of unit 1 joins units 0 and 2, so that of unit 2 has units 0, 2 and 3.
+    order = elimination_order(scopes, sizes, keep=(0, 4))
+    assert order == ((1, 2, 3), 2 * 2 * 3 + 2 * 3 * 2 + 2 * 2 * 2)
+    assert elimination_order(scopes, sizes, keep=range(5)) == ((), 0)
 
 
 def random_product(rng, values):
