@@ -26,10 +26,14 @@ from numpy.typing import NDArray
 from . import _substrate_search
 from . import connectivity
 from . import convert
+from . import graph as _graph
 from . import utils
 from . import validate
 from ._substrate_search import possible_complexes
 from ._substrate_search import reachable_systems
+from .conf import config
+from .conf import presets
+from .conf import reject_unknown_kwargs
 from .core.tpm import _display
 from .core.tpm.factored import MULTIVALUED_FORMS
 from .core.tpm.factored import FactoredTPM
@@ -37,6 +41,7 @@ from .core.tpm.factored import StateSpace
 from .core.tpm.factored import checked_state_by_state
 from .core.tpm.factored import probability_tolerance
 from .core.tpm.joint import JointTPM
+from .core.unit import Unit
 from .direction import Direction
 from .display import HIGH
 from .display import LOW
@@ -68,8 +73,6 @@ def _alphabet_to_state_space(alphabet: int | Sequence[int]) -> StateSpace:
 
 def _reject_unknown_options(caller: str, method: Any, options: dict[str, Any]) -> None:
     """Raise ``TypeError`` for an option that ``method`` does not take."""
-    from pyphi.conf import reject_unknown_kwargs
-
     names = inspect.signature(method).parameters.keys() - {"self", "formalism"}
     reject_unknown_kwargs(caller, options, [*names, "subset"])
 
@@ -254,8 +257,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
             # State-by-state → state-by-unit silently drops any conditional
             # dependence between units; reject dependent TPMs unless opted out.
-            from pyphi.conf import config as _config
-
             n_states = int(arr.shape[0])
             if n_states < 2 or n_states & (n_states - 1):
                 raise ValueError(
@@ -264,7 +265,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                     f"{MULTIVALUED_FORMS}"
                 )
             n_units = n_states.bit_length() - 1
-            check = _config.infrastructure.validate_conditional_independence
+            check = config.infrastructure.validate_conditional_independence
             factors = convert._binary_marginals(
                 checked_state_by_state(arr),
                 tolerance=probability_tolerance() if check else None,
@@ -498,8 +499,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     @cached_property
     def units(self) -> tuple[Any, ...]:
         """The units, each with its index, label and number of states."""
-        from pyphi.core.unit import Unit
-
         return tuple(
             Unit(
                 index=i,
@@ -572,7 +571,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             φₛ (``phi``), the minimum partition, the specified state and the intrinsic
             information.
         """
-        from pyphi.conf import presets
         from pyphi.system import System
 
         _reject_unknown_options("Substrate.sia", System.sia, options)
@@ -607,7 +605,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         CauseEffectStructure
             The distinctions and relations. Its ``big_phi`` is Φ.
         """
-        from pyphi.conf import presets
         from pyphi.system import System
 
         _reject_unknown_options("Substrate.ces", System.ces, options)
@@ -893,9 +890,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         networkx.DiGraph
             The graph.
         """
-        from pyphi import graph
-
-        return graph.substrate_to_networkx(self, connectivity)
+        return _graph.substrate_to_networkx(self, connectivity)
 
     @classmethod
     def from_networkx(
@@ -926,9 +921,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         ValueError
             If the graph lacks a connection that the transition probabilities imply.
         """
-        from pyphi import graph as graph_module
-
-        return graph_module.substrate_from_networkx(graph, tpm, unit_labels=unit_labels)
+        return _graph.substrate_from_networkx(graph, tpm, unit_labels=unit_labels)
 
     def to_graphml(self, path: str, connectivity: str = "inferred") -> None:
         """Write the connections to a GraphML file, which many graph programs can read.
@@ -942,9 +935,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         connectivity : {"inferred", "declared"}, optional
             Which connections to include, as for :meth:`to_networkx`.
         """
-        from pyphi import graph
-
-        graph.to_graphml(self, path, connectivity)
+        _graph.to_graphml(self, path, connectivity)
 
     def to_adjacency(self, connectivity: str = "inferred") -> Any:
         """Return the connections as a table with the unit labels.
@@ -960,9 +951,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             A table with 1 in row ``A`` and column ``B`` if unit A is an input to unit
             B.
         """
-        from pyphi import graph
-
-        return graph.to_adjacency(self, connectivity)
+        return _graph.to_adjacency(self, connectivity)
 
     def to_dbn(self) -> Any:
         """Return the substrate as a dynamic Bayesian network in NetworkX.
@@ -976,9 +965,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             and ``(X, 1)`` for its next state. The latter has the attributes ``parents``
             and ``cpd``, its table of conditional probabilities.
         """
-        from pyphi import graph
-
-        return graph.substrate_to_dbn(self)
+        return _graph.substrate_to_dbn(self)
 
     def to_dbn_dict(self) -> dict:
         """Return the substrate as a dynamic Bayesian network in a dictionary.
@@ -991,9 +978,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             unit, its inputs as ``"parents"`` and its conditional probabilities as
             ``"table"``.
         """
-        from pyphi import graph
-
-        return graph.substrate_to_dbn_dict(self)
+        return _graph.substrate_to_dbn_dict(self)
 
     def _fixed_indices(self, fixed: Mapping[int | str, Any]) -> dict[int, int]:
         """Return units and the states to fix them in, as indices."""

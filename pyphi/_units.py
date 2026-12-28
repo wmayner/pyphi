@@ -14,6 +14,8 @@ from typing import cast
 
 import numpy as np
 
+from pyphi.utils import powerset
+
 if TYPE_CHECKING:
     from pyphi.substrate import Substrate
 
@@ -118,8 +120,6 @@ class NonemptySubsets:
     units: _Indices
 
     def __iter__(self) -> Iterator[_Indices]:
-        from pyphi.utils import powerset
-
         return powerset(self.units, nonempty=True)
 
     @property
