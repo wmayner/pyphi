@@ -33,15 +33,15 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import exceptions
+from pyphi.core._elimination import elimination_order
 from pyphi.numerics import SMALLEST_NORMAL
 
 from . import _dyadic
 from ._support import require_predecessor
 from .factored import FactoredTPM
 
-# Cap on any single intermediate array in the sum-product contraction
-# (~1 GiB of float64). Densely coupled substrates whose cheapest elimination
-# step exceeds this fail fast with an informative error instead of OOM.
+# The largest table that is computed on the way to an average (1 GiB of floats). A
+# network that is too densely connected for this is refused before anything is summed.
 _MAX_INTERMEDIATE_ELEMENTS = 2**27
 
 # The same for exact integers. Each can take a kilobyte or more.
@@ -244,9 +244,8 @@ def _eliminate(tables: Sequence[_Table], keep: Collection[int]) -> list[_Table]:
     """Multiply tables and sum the product over the states of all units not in ``keep``.
 
     The units are summed over one at a time: the tables that depend on the unit are
-    multiplied, and their product is replaced by its sum. The next unit is always the one
-    for which this product is smallest. If the product of all tables is small, it is
-    formed at once.
+    multiplied, and their product is replaced by its sum. If the product of all tables is
+    small, it is formed at once.
 
     Returns
     -------
@@ -264,37 +263,18 @@ def _eliminate(tables: Sequence[_Table], keep: Collection[int]) -> list[_Table]:
         for array, units in tables
         for u, size in zip(units, array.shape, strict=True)
     }
-    drop = sorted(sizes.keys() - set(keep))
+    drop = sizes.keys() - set(keep)
     if not drop:
         return list(tables)
     dtype = tables[0][0].dtype
     if math.prod(sizes.values()) <= _SMALL_PRODUCT and not dtype.hasobject:
         array, units = _multiply(tables)
-        for u in drop:
+        for u in sorted(drop):
             array, units = _sum_out(array, units, u)
         return [(array, units)]
 
-    # Plan all sums first, so that a network that is too dense is refused at once.
-    near: dict[int, set[int]] = {u: set() for u in sizes}
-    for _, units in tables:
-        for u in units:
-            near[u].update(units)
-
-    def entries(unit: int) -> int:
-        return math.prod(sizes[u] for u in near[unit])
-
-    cost = {u: entries(u) for u in drop}
-    order: list[int] = []
-    while cost:
-        unit = min(cost, key=cost.__getitem__)
-        _check_intermediate(cost.pop(unit), dtype)
-        order.append(unit)
-        linked = near.pop(unit) - {unit}
-        for u in linked:
-            near[u] = (near[u] | linked) - {unit}
-            if u in cost:
-                cost[u] = entries(u)
-
+    scopes = [units for _, units in tables]
+    order = _order_of_sums(scopes, sizes, keep, exact=dtype.hasobject)
     left = dict(enumerate(tables))
     users: dict[int, list[int]] = {u: [] for u in sizes}
     for k, (_, units) in left.items():
@@ -315,16 +295,29 @@ def _sum_out(array: NDArray[Any], units: tuple[int, ...], unit: int) -> _Table:
     return summed, units[:axis] + units[axis + 1 :]
 
 
-def _check_intermediate(size: int, dtype: np.dtype[Any]) -> None:
-    """Raise an error if a table would have too many entries."""
-    exact = " of exact integers" if dtype.hasobject else ""
+def _order_of_sums(
+    scopes: Sequence[Sequence[int]],
+    sizes: Mapping[int, int],
+    keep: Collection[int],
+    *,
+    exact: bool = False,
+) -> tuple[int, ...]:
+    """Plan in which order :func:`_eliminate` sums over the units not in ``keep``.
+
+    ``scopes`` has the units that each table depends on, and ``exact`` is whether the
+    tables contain exact integers. Raises
+    :class:`~pyphi.exceptions.IntractableCauseInversionError` if a table would have too
+    many entries.
+    """
     limit = _MAX_INTEGER_ELEMENTS if exact else _MAX_INTERMEDIATE_ELEMENTS
-    if size > limit:
+    order = elimination_order(scopes, sizes, limit, keep)
+    if order is None:
         raise exceptions.IntractableCauseInversionError(
-            f"cause inversion would materialize an intermediate of {size} "
-            f"elements{exact} (cap: {limit}); the substrate's "
-            f"coupling is too dense for the reduced inversion"
+            "the network is too densely connected: to average over the states of other "
+            f"units, a table of more than {limit:,} "
+            f"{'exact integers' if exact else 'numbers'} would be needed"
         )
+    return order.units
 
 
 def _sum_background(
@@ -411,12 +404,10 @@ def _exact_averages(
         k: tpm.compact_factor(k)[..., state[k]]
         for k in _observed(parents, units, system)
     }
-    # Refuse a sum over a table that is too large before converting any of them, which
-    # can take seconds.
+    # Converting large tables can take seconds, so first make sure that they can be used.
     kept = {p for i in units for p in parents[i] if p not in system}
-    for k, table in observed.items():
-        if not kept.issuperset(parents[k]):
-            _check_intermediate(table.size, np.dtype(object))
+    sizes = dict(enumerate(tpm.alphabet_sizes))
+    _order_of_sums([parents[k] for k in observed], sizes, kept, exact=True)
     tables = {i: _dyadic.integers(tpm.compact_factor(i)) for i in units}
     sums = _weighted_sums(
         {i: table for i, (table, _) in tables.items()},

@@ -34,7 +34,8 @@ state. An entry that takes differences on the inputs S and sums elsewhere is
 nonzero for some choice of differences exactly when the inputs in S interact.
 With the inputs R retained, the average depends on a source if and only if
 the source belongs to such a set S within R. The arithmetic is exact, so no
-tolerance enters.
+tolerance enters. In most networks it isn't needed, because each input by itself
+changes the average over all others by more than the rounding error.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ from numpy.typing import NDArray
 from pyphi import connectivity as _connectivity
 from pyphi import resolve_ties
 from pyphi.core import repertoire_algebra as ra
+from pyphi.core._unit_tables import UnitTables
 from pyphi.direction import Direction
 from pyphi.types import Purview
 
@@ -67,7 +69,8 @@ type _Masks = NDArray[np.int64]
 type Reads = tuple[tuple[int, ...], _Masks | None]
 """The system positions of the inputs that change a likelihood, and the
 sources it depends on for every subset of them that is retained. The second
-entry is None for a table above :data:`MAX_CELLS`."""
+entry is None if it depends on all that are retained, or if its table is above
+:data:`MAX_CELLS` and is taken to do so."""
 
 
 def applies(system: Any) -> bool:
@@ -105,23 +108,41 @@ def _interactions(likelihood: NDArray[np.object_]) -> NDArray[np.bool_]:
     return present
 
 
+def _reads_every_input(
+    tables: UnitTables, unit: int, states: Sequence[int], inputs: Iterable[int]
+) -> bool:
+    """Whether each input certainly changes the likelihood averaged over all others.
+
+    It then changes the likelihood whichever of the others are averaged. This compares
+    floats, so it is false if a change could be due to rounding.
+    """
+    for i in inputs:
+        average = tables.average(unit, (i,))[0][..., states]
+        # One rounded operation changes a probability by a factor of at most 1 + 2**-53,
+        # or by less than the smallest float.
+        rounding = (tables.roundings + 1) * 2.0**-52 * max(average.max(), 2.0**-900)
+        if np.ptp(average, axis=0).max() <= rounding:
+            return False
+    return True
+
+
 def _compute_reads(system: Any, direction: Direction, unit: int) -> Reads:
     tables = system._unit_tables(direction)
     sizes = system.substrate.tpm.alphabet_sizes
     slot = {u: i for i, u in enumerate(system.unit_indices)}
     inputs = tuple(sorted(tables.inputs(unit).intersection(slot)))
-    # Check the size before converting any cell to a Python integer. Treating
-    # all inputs as active can only make the test less selective. A cause is averaged
-    # over the inputs outside the system too, which takes the unit's whole table.
-    read = set(inputs)
-    if direction == Direction.CAUSE:
-        read.update(system.substrate.tpm.parents(unit))
-    if math.prod(sizes[u] for u in read) > MAX_CELLS:
-        return tuple(slot[u] for u in inputs), None
     # A purview unit has a likelihood for each state that it could be specified in, and a
     # mechanism unit only for its current one.
     effect = direction == Direction.EFFECT
     states = range(sizes[unit]) if effect else [system.state[unit]]
+    # Check the size before converting any cell to a Python integer. Treating
+    # all inputs as active can only make the test less selective. A cause is averaged
+    # over the inputs outside the system too, which takes the unit's whole table.
+    read = {*inputs, *(() if effect else system.substrate.tpm.parents(unit))}
+    if math.prod(sizes[u] for u in read) > MAX_CELLS or _reads_every_input(
+        tables, unit, states, inputs
+    ):
+        return tuple(slot[u] for u in inputs), None
     laws = [tables.exact_average(unit, state, inputs)[0] for state in states]
     # Drop the inputs that change nothing whatever the others do.
     active = [

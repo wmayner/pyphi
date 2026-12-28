@@ -178,6 +178,40 @@ def test_rule_matches_exact_averages(seed, sizes):
         assert decided == {False, True}
 
 
+def test_exact_integers_are_not_needed_for_random_probabilities(monkeypatch):
+    """Floats show that every input matters, and every purview is a candidate."""
+
+    def unexpected(*args):
+        raise AssertionError("converted probabilities that floats can tell apart")
+
+    dense = np.random.default_rng(0).uniform(0.1, 0.9, size=(2**5, 5))
+    monkeypatch.setattr(_dyadic, "integers", unexpected)
+    with IIT_4_CONFIG:
+        for subset in (None, (0, 1, 2)):
+            system = System(Substrate(dense), (0,) * 5, subset=subset)
+            every = mechanisms(system)
+            for direction, mechanism in itertools.product(Direction.both(), every):
+                assert not _dependence.certain_zeros(
+                    system, direction, mechanism, masks(system, every)
+                ).any()
+
+
+def test_a_difference_by_rounding_is_no_dependence():
+    """Unit 0 changes only in which order four numbers are averaged over the others."""
+    on = np.array([[[0.1, 0.2], [0.3, 0.6]], [[0.1, 0.2], [0.6, 0.3]]])
+    table = np.stack((1 - on, on), axis=-1)
+    others = [np.array([[0.8, 0.2], [0.3, 0.7]])] * 2
+    substrate = Substrate.from_factors([table, *others], [(0, 1, 2), (0,), (0,)])
+    with IIT_4_CONFIG:
+        system = System(substrate, (0, 0, 0))
+        tables = system._unit_tables(EFFECT)
+        average, _ = tables.average(0, (0,))
+        assert average[0, 1] != average[1, 1]
+        zero = _dependence.certain_zeros(system, EFFECT, (0,), masks(system, [(0,)]))
+        assert zero.tolist() == [True]
+        assert system.find_mip(EFFECT, (0,), (0,)).phi == 0
+
+
 def test_a_dependence_in_any_letter_counts():
     """Unit 1 is in state 0 half of the time whatever unit 0 does."""
     copy = np.array([[0.5, 0.4, 0.1], [0.5, 0.1, 0.4]])

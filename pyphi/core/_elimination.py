@@ -14,6 +14,7 @@ values and one of binary exponents.
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -35,6 +36,10 @@ type Factor = tuple[Table, tuple[int, ...]]
 
 MAX_TABLE_ENTRIES = 2**24
 """The largest number of entries in a table (128 MiB of floats)."""
+
+_FEW_ENTRIES = 2**18
+"""With no more entries than this, it takes longer to look for a better order than it
+saves."""
 
 _LOWEST = -(2**40)
 """An exponent that is below all others."""
@@ -62,6 +67,7 @@ def elimination_order(
     scopes: Sequence[Sequence[int]],
     sizes: Mapping[int, int],
     max_entries: int = MAX_TABLE_ENTRIES,
+    keep: Collection[int] = (),
 ) -> Order | None:
     """Return an order that keeps every table small enough.
 
@@ -73,6 +79,8 @@ def elimination_order(
         The number of states of each unit.
     max_entries : int, optional
         The largest number of entries in a table.
+    keep : collection of int, optional
+        Units that are not eliminated.
 
     Returns
     -------
@@ -81,26 +89,30 @@ def elimination_order(
 
     Notes
     -----
-    To find the best order is NP-hard. Two rules are tried: the next unit is the one with
+    To find the best order is NP-hard. There are two rules: the next unit is the one with
     the smallest table, or the one that connects the fewest states of units that weren't
-    connected.
+    connected. The second is tried only if the first makes large tables, and then the
+    order with fewer entries is returned.
     """
     neighbors: dict[int, set[int]] = {}
     for scope in scopes:
         for unit in scope:
             neighbors.setdefault(unit, set()).update(scope)
 
-    for smallest_table in (True, False):
-        order = _greedy_order(neighbors, sizes, max_entries, smallest_table)
-        if order is not None:
-            return order
-    return None
+    first = _greedy_order(neighbors, sizes, max_entries, keep, smallest_table=True)
+    if first is not None and first.entries <= _FEW_ENTRIES:
+        return first
+    second = _greedy_order(neighbors, sizes, max_entries, keep, smallest_table=False)
+    if first is None or second is None:
+        return first or second
+    return min(first, second, key=lambda order: order.entries)
 
 
 def _greedy_order(
     neighbors: Mapping[int, set[int]],
     sizes: Mapping[int, int],
     max_entries: int,
+    keep: Collection[int],
     smallest_table: bool,
 ) -> Order | None:
     """Return the order by one of the two rules, if its tables are small enough."""
@@ -109,28 +121,34 @@ def _greedy_order(
     def entries(unit: int) -> int:
         return math.prod(sizes[other] for other in left[unit])
 
-    def connected(unit: int) -> int:
-        """Weigh the connections that eliminating a unit makes between its neighbors."""
+    def rank(unit: int) -> tuple[int, ...]:
+        """Return what decides when a unit is eliminated. The smallest comes first."""
+        if smallest_table:
+            return entries(unit), unit
+        # Weigh the connections that eliminating the unit makes between its neighbors.
         scope = left[unit]
-        return sum(
+        connected = sum(
             sizes[a] * sum(sizes[b] for b in scope - left[a]) for a in scope - {unit}
         )
+        return connected, entries(unit), unit
 
+    ranks = {unit: rank(unit) for unit in left if unit not in keep}
     order: list[int] = []
     total = 0
-    while left:
-        if smallest_table:
-            unit = min(left, key=lambda u: (entries(u), u))
-        else:
-            unit = min(left, key=lambda u: (connected(u), entries(u), u))
+    while ranks:
+        unit = min(ranks, key=ranks.__getitem__)
         size = entries(unit)
         if size > max_entries:
             return None
         total += size
         order.append(unit)
+        del ranks[unit]
         scope = left.pop(unit) - {unit}
         for other in scope:
             left[other] = (left[other] | scope) - {unit}
+        # The second rule also depends on how the neighbors are connected.
+        changed = scope if smallest_table else scope.union(*(left[u] for u in scope))
+        ranks.update({other: rank(other) for other in changed if other in ranks})
     return Order(tuple(order), total)
 
 
