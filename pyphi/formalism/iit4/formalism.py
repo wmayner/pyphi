@@ -267,10 +267,10 @@ def _find_mip_from_tables(
         return mip
     count = joint_partition_count(len(mechanism), len(purview))
     warnings.warn(
-        "The exact search did not find the minimum partition of a "
-        f"{direction.name.lower()} with {len(mechanism)} mechanism units and "
-        f"{len(purview)} purview units. Evaluating up to {count:,} partitions "
-        "for this specified state instead.",
+        "The exact search did not find the minimum partition for the "
+        f"{direction.name.lower()} of a mechanism with {len(mechanism)} units over a "
+        f"purview with {len(purview)} units. Evaluating up to {count:,} partitions for "
+        "this specified state instead.",
         MechanismFallbackWarning,
         stacklevel=2,
     )

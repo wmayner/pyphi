@@ -279,8 +279,8 @@ def _searched(
     partitions: SystemPartitions, values: PartitionPhi, rules: tuple[Rule, ...]
 ) -> NDArray[np.intp] | None:
     """List the partitions up to the runner-up, or those that settle the result."""
-    # If too many partitions tie to list them all, there is no runner-up. The minimum
-    # partition is still known if it is the one that severs the most connections.
+    # If too many partitions tie to list them all, those with the largest φ are enough to
+    # know the minimum partition. There is no runner-up then.
     for largest in (False, True) if prefers_largest_phi(rules) else (False,):
         try:
             rows, _ = minimum_partitions(

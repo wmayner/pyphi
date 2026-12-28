@@ -129,10 +129,12 @@ def test_cheapest_divisions():
         np.testing.assert_allclose(found, expected, rtol=1e-14)
 
 
-def _assert_agrees(partitions, expected, phi, values, floor, largest=False):
+def _assert_agrees(
+    partitions, expected, phi, values, floor, largest=False, limit=search.MAX_LISTED
+):
     """The search returns the minimum, all ties and the runner-up of these values."""
     rows, complete = search.minimum_partitions(
-        partitions, phi, floor=floor, largest=largest
+        partitions, phi, floor=floor, largest=largest, limit=limit
     )
     value_of = dict(zip(map(tuple, expected.tolist()), values.tolist(), strict=True))
     listed = [value_of[tuple(row)] for row in rows.tolist()]
@@ -153,10 +155,11 @@ def _assert_agrees(partitions, expected, phi, values, floor, largest=False):
     above = (values > minimum) & ~ties(values, minimum, phi.selectivity)
     tied = set(map(tuple, expected[~above].tolist()))
     if largest and not complete:
-        first, second = map(tuple, rows.tolist())
-        assert {first, second} <= tied
+        # Several that tie, and all of them over which φ is the largest.
+        assert len(listed) > 1
         size = {row: phi.maximum(np.array([row]))[0] for row in tied}
-        assert all(size[first] > size[row] for row in tied - {first})
+        best = {row for row in tied if size[row] == max(size.values())}
+        assert best <= set(map(tuple, rows.tolist())) <= tied
         return
     assert complete
     assert tied <= set(map(tuple, rows.tolist()))
@@ -285,8 +288,34 @@ def test_complete_cut_can_tie_with_others_above_the_minimum():
         assert (phi.phi(rows) / phi.maximum(rows)).min() == values.min()
 
 
+@pytest.mark.parametrize("case", CASES[6:], ids=_name)
+def test_largest_of_too_many_ties(case):
+    """Those with the largest φ are found if there are too many ties to list."""
+    partitions, expected = case
+    n_sources = partitions.full.bit_length()
+    weight = _weight(n_sources)
+    size = weight[expected].sum(axis=1)
+    severed = ~np.arange(1 << n_sources)[:, None] >> np.arange(n_sources) & 1
+    for seed in range(30):
+        rng = np.random.default_rng(seed)
+        directions = []
+        values = np.full(len(expected), np.inf)
+        for _ in range(1 + (case in SYSTEMS)):
+            # Every severed connection adds 1 to φ, but a few add 2.
+            cost = np.ones((partitions.n_targets, n_sources))
+            cost.flat[rng.choice(cost.size, rng.integers(1, 4), replace=False)] = 2
+            table = cost @ severed.T
+            directions.append(_terms(2.0**-table))
+            phi = table[np.arange(len(table)), expected].sum(axis=1)
+            values = np.minimum(values, phi / size)
+        # There may be as many as have the same φ.
+        limit = np.unique(size[values == values.min()], return_counts=True)[1].max()
+        phi = PartitionPhi(directions, weight)
+        _assert_agrees(partitions, expected, phi, values, 0.0, True, int(limit))
+
+
 def test_reports_too_many_ties():
-    """A search that can't list all ties, or name the one with the largest φ, says so."""
+    """A search that can't list all ties says so."""
     partitions = search.MechanismPartitions(4, 4, cause=False)
     # Losing one source of the last target costs more, so the complete cut doesn't tie.
     factors = np.repeat(2.0 ** -_weight(4)[None], 4, axis=0)
@@ -323,6 +352,23 @@ def test_too_many_runners_up():
     np.testing.assert_array_equal(found, [lowest] * n_minima + [following])
 
 
+def test_nearly_tied_partition_below_many_others():
+    """The minimum is found if many others tie, and then one turns up that nearly does."""
+    partitions = search.MechanismPartitions(2, 3, cause=True)
+    expected = _mechanism_rows(2, 3, cause=True)
+    cells = 2 * np.repeat(_weight(3)[None], 2, axis=0)
+    cells[[0, 1], [2, 5]] *= 0.5
+    cells[[0, 1], [1, 2]] *= 0.5 + 2.0**-45
+    phi = PartitionPhi([_terms(2.0**-cells)], _weight(3))
+    lowest = np.sort(phi.exact_phi(expected) / phi.maximum(expected))[:2]
+    assert 1e-14 < lowest[1] / lowest[0] - 1 < 1e-13
+    for limit in range(2, len(expected)):
+        rows, complete = search.minimum_partitions(partitions, phi, limit=limit)
+        assert complete
+        found = np.sort(phi.exact_phi(rows) / phi.maximum(rows))
+        np.testing.assert_array_equal(found[:2], lowest)
+
+
 def test_lowest_reducible_partition():
     """If φ is negative over several partitions, the lowest is found on request."""
     for partitions, expected in CASES:
@@ -345,6 +391,17 @@ def test_lowest_reducible_partition():
             where = [(expected == row).all(axis=1) for row in rows]
             assert values[where[0]] == values.min()
             assert values[where[1]] <= 0
+
+
+def test_lowest_partition_if_none_is_negative():
+    """Two partitions with φ = 0 are found if no simple partition is one of them."""
+    partitions = search.MechanismPartitions(2, 3, cause=True)
+    cells = np.array([[1, 0, 0, 1, 0, 1, 2, 0], [3, 0, 3, 3, 1, 1, 1, 0]], dtype=float)
+    phi = PartitionPhi([_terms(2.0**-cells)], _weight(3))
+    rows, complete = search.minimum_partitions(partitions, phi, floor=None, lowest=True)
+    assert not complete
+    assert (rows[0] != rows[1]).any()
+    np.testing.assert_array_equal(phi.phi(rows), [0, 0])
 
 
 def test_only_partition_has_no_runner_up():

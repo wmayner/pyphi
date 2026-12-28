@@ -26,6 +26,11 @@ larger one bounds the runner-up. Then every partition up to the second value is
 listed, and the threshold falls whenever a better partition turns up. The
 minimum, its ties and the runner-up are read off that list.
 
+*Many ties.* If every connection makes the same difference, almost all partitions tie.
+Among partitions that tie, φ is the largest where its maximum is. These are listed
+without the others by a threshold slightly above r, together with a limit slightly
+below zero for the sum of the prices.
+
 *Rounding.* The sums decide only which partitions are listed, and the threshold
 is raised by more than the sums can be off. Values that could tie, and values near
 zero, are computed from exact fractions.
@@ -46,6 +51,7 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi.formalism._ranking import WEAK_TOLERANCE
 from pyphi.formalism._ranking import tie_width
 
 from ._phi_terms import UNIT_ROUNDOFF
@@ -186,14 +192,23 @@ class Threshold:
     strict : bool, optional
         Whether to list only partitions that are below the threshold by more than
         rounding can explain.
+    distance : float, optional
+        How far below the threshold φ itself has to be. A partition is listed if φ
+        plus this distance is at most the threshold times the maximum possible φ.
     """
 
     def __init__(
-        self, value: float, weight: NDArray[np.float64], *, strict: bool = False
+        self,
+        value: float,
+        weight: NDArray[np.float64],
+        *,
+        strict: bool = False,
+        distance: float = 0.0,
     ) -> None:
         self.value = value
         self.weight = weight
         self.strict = strict
+        self.distance = distance
 
     def prices(self, terms: PhiTerms) -> tuple[NDArray[np.float64], float]:
         """Return what each target adds to φ minus the threshold times its maximum.
@@ -202,13 +217,14 @@ class Threshold:
         -------
         tuple[numpy.ndarray, float]
             The prices, in the form of ``terms.table``, and the largest sum that a
-            partition to be listed can have. It is zero but for rounding.
+            partition to be listed can have. Without a distance, it is zero but for
+            rounding.
         """
         price = terms.table - self.value * self.weight
         n = len(price)
         slack = 2 * terms.rounding
         slack += 4 * n * n * UNIT_ROUNDOFF * max(0.0, -float(price.min()))
-        return price, -slack if self.strict else slack
+        return price, (-slack if self.strict else slack) - self.distance
 
 
 class Partitions(Protocol):
@@ -727,6 +743,11 @@ class _Evaluator:
         return tie_width(value, self.values.selectivity)
 
     @property
+    def least_row(self) -> NDArray[np.intp]:
+        """A partition whose normalized φ is ``least``, as an array of one row."""
+        return self._rows[:1]
+
+    @property
     def next_row(self) -> NDArray[np.intp]:
         """A partition whose normalized φ is ``following``, as an array of one row."""
         return self._rows[-1:]
@@ -757,7 +778,7 @@ def minimum_partitions(
         Whether to look for the lowest φ, up to rounding, if φ is negative and there
         is no floor.
     largest : bool, optional
-        Whether only the partition with the largest φ is needed of those that tie.
+        Whether only the partitions with the largest φ are needed of those that tie.
     limit : int, optional
         The largest number of partitions to list.
 
@@ -772,26 +793,37 @@ def minimum_partitions(
     Raises
     ------
     TooManyPartitions
-        If more than ``limit`` partitions tie with the minimum.
+        If more than ``limit`` partitions tie with the minimum. With ``largest``, if
+        more than ``limit`` of these also have the same φ.
 
     Notes
     -----
-    If the list isn't complete, it has one partition or two:
+    If the list isn't complete, it has:
 
     - With a floor, the partition that ended the search.
     - Without a floor, two partitions over which φ isn't positive. The first has the
       lowest φ if ``lowest`` is set.
-    - With ``largest``, the one that severs the most connections, if it ties with the
-      minimum, and another that ties. The first has the largest φ of all that tie.
+    - With ``largest``, two or more partitions that tie with the minimum. Those with
+      the largest φ of all that tie are among them. The minimum is then the least
+      value that was found, if no other is lower by more than rounding can explain.
     """
     try:
         return _up_to_runner_up(partitions, values, floor, largest, limit), True
     except _StopError as stop:
         (rows,) = stop.args
     if lowest and floor is None and values.phi(rows).min() <= 0:
-        row = _lowest(partitions, values)
+        row = _lowest(partitions, values, rows[0])
         rows = np.stack([row, rows[0] if (rows[0] != row).any() else rows[1]])
     return rows, False
+
+
+def _simple(
+    partitions: Partitions, values: PartitionPhi, threshold: Threshold
+) -> NDArray[np.intp]:
+    """Return the best partitions of some simple families in each direction."""
+    return np.concatenate(
+        [partitions.simple(terms, threshold) for terms in values.directions]
+    )
 
 
 def _improve(
@@ -805,9 +837,7 @@ def _improve(
     while True:
         before = evaluate.least
         threshold = Threshold(before if before < math.inf else 0.0, values.weight)
-        rows = np.concatenate(
-            [partitions.simple(terms, threshold) for terms in values.directions]
-        )
+        rows = _simple(partitions, values, threshold)
         normalized = evaluate(rows)
         if evaluate.least >= before:
             return rows, normalized
@@ -822,22 +852,19 @@ def _up_to_runner_up(
 ) -> NDArray[np.intp]:
     """List every partition that ties with the least normalized φ, and the runner-up."""
     evaluate = _Evaluator(partitions, values, floor)
-    known = _improve(partitions, evaluate)
+    simple = _improve(partitions, evaluate)
     if largest:
-        _end_with_finest(partitions, evaluate, *known, 8 * math.ulp(evaluate.least))
+        _end_with_finest(partitions, evaluate, *simple)
     # No value is higher than the largest φ over the least positive maximum.
     top = max(float(terms.table.max()) for terms in values.directions)
     top *= partitions.n_targets / float(values.weight[values.weight > 0].min())
     least = max(evaluate.least, 0.0)
     width = 1e-3 * (least or values.selectivity)
     start = evaluate.following or least + width
-    # How far the threshold stays below the runner-up, so that others that tie with it
-    # aren't listed.
-    distance = 0.0
+    # The value of a runner-up with which too many others tie to list them.
+    crowded: float | None = None
     while True:
-        rows, normalized, reached, finished = _listed(
-            partitions, evaluate, start, limit, distance
-        )
+        rows, normalized, reached, finished = _listed(partitions, evaluate, start, limit)
         least, following = max(evaluate.least, 0.0), evaluate.following
         if finished:
             if following is not None:
@@ -850,21 +877,24 @@ def _up_to_runner_up(
             start = least + width
         elif reached < start * (1 - 1e-9):
             start = reached
-        elif following is not None and not distance:
+        elif (
+            following is not None
+            and following != crowded
+            and following - _clear_of_ties(values, following)
+            > least + evaluate.tie_width(least)
+        ):
             # Too many tie as the runner-up. One of them is known, and is enough.
-            distance = _clear_of_ties(values, following)
-            start = following - distance
-            if start <= least + evaluate.tie_width(least):
-                raise TooManyPartitions
+            start = following - _clear_of_ties(values, following)
+            crowded = following
         else:
             before = evaluate.least
-            if largest:
-                _end_with_finest(
-                    partitions, evaluate, rows, normalized, evaluate.tie_width(before)
-                )
+            if largest and _is_least(partitions, evaluate):
+                tied = normalized <= before + evaluate.tie_width(before)
+                known = np.concatenate([evaluate.least_row, rows[tied]])
+                _end_with_largest(partitions, evaluate, known, limit)
             if evaluate.least >= before:
                 raise TooManyPartitions
-            start, distance = evaluate.following or before, 0.0
+            start, crowded = evaluate.following or before, None
 
 
 def _clear_of_ties(values: PartitionPhi, value: float) -> float:
@@ -874,41 +904,111 @@ def _clear_of_ties(values: PartitionPhi, value: float) -> float:
     return 3 * slack / float(values.weight[values.weight > 0].min())
 
 
+def _below(
+    partitions: Partitions, values: PartitionPhi, threshold: Threshold
+) -> Iterator[NDArray[np.intp]]:
+    """Yield every partition up to the threshold in some direction, in batches."""
+    for terms in values.directions:
+        for rows in partitions.below(terms, threshold):
+            if len(rows):
+                yield rows
+
+
+def _is_least(partitions: Partitions, evaluate: _Evaluator) -> bool:
+    """Whether no normalized φ is below the least one by more than rounding can explain.
+
+    If one is, ``evaluate`` has it as the least value afterwards.
+    """
+    values, least = evaluate.values, evaluate.least
+    threshold = Threshold(least, values.weight, strict=True)
+    for rows in _below(partitions, values, threshold):
+        evaluate(rows)
+        if evaluate.least < least:
+            return False
+    return True
+
+
 def _end_with_finest(
     partitions: Partitions,
     evaluate: _Evaluator,
     rows: NDArray[np.intp],
     normalized: NDArray[np.float64],
-    width: float,
 ) -> None:
     """End the search if the partition that severs the most connections wins a tie.
 
-    It has the largest φ of all that tie. This looks for one of ``rows`` that ties with
-    it, both at most ``width`` above the least value, and makes sure that no partition
-    has a lower normalized φ by more than rounding can explain.
+    It has the largest φ of all that tie. This looks for one of ``rows`` that has the
+    same normalized φ, and makes sure that it is the least.
     """
     finest = partitions.finest[None]
-    least = evaluate.least
-    most = least + width
+    most = evaluate.least + 8 * math.ulp(evaluate.least)
     others = (normalized <= most) & (rows != finest).any(axis=1)
-    if least <= 0 or not others.any() or evaluate(finest)[0] > most:
+    if evaluate.least <= 0 or not others.any() or evaluate(finest)[0] > most:
         return
-    threshold = Threshold(least, evaluate.values.weight, strict=True)
-    for terms in evaluate.values.directions:
-        for lower in partitions.below(terms, threshold):
-            if len(lower):
-                evaluate(lower)
-            if evaluate.least < least:
-                return
-    raise _StopError(np.concatenate([finest, rows[others][:1]]))
+    if _is_least(partitions, evaluate):
+        raise _StopError(np.concatenate([finest, rows[others][:1]]))
+
+
+def _end_with_largest(
+    partitions: Partitions, evaluate: _Evaluator, ties: NDArray[np.intp], limit: int
+) -> None:
+    """End the search with the partitions over which φ is the largest of all that tie.
+
+    This does nothing if it finds no two partitions that tie, more than ``limit`` that
+    tie and have the same φ, or a lower normalized φ.
+
+    Parameters
+    ----------
+    partitions : Partitions
+        The partitions to search.
+    evaluate : _Evaluator
+        Holds the least normalized φ.
+    ties : numpy.ndarray
+        Some of the partitions that tie with the least. One of them is added to the
+        result, which shows that the minimum isn't unique.
+    limit : int
+        The largest number of partitions to list.
+
+    Notes
+    -----
+    Partitions with the same normalized φ differ in φ as in its maximum possible value
+    b. Let r be the least normalized φ and m the largest maximum found so far. For a
+    small ε > 0, the partitions with :math:`φ + εm \\le (r + ε) b` are those that tie and
+    have :math:`b \\ge m`, and few others. They are listed until none has a larger b.
+    """
+    values, least = evaluate.values, evaluate.least
+    width = evaluate.tie_width(least)
+    most = least + width
+    # ε is large enough to tell the maxima apart in spite of rounding, and of the small
+    # differences between values that tie.
+    bonus = _clear_of_ties(values, most)
+    bonus += 2 * width * partitions.n_targets * float(values.weight[0])
+    threshold = Threshold(most + bonus, values.weight)
+    rows = _simple(partitions, values, threshold)
+    ties = np.concatenate([ties, rows[evaluate(rows) <= most]])
+    maximum = values.maximum(ties)
+    other = ties[[maximum.argmin()]]
+    limit *= len(values.directions)  # The same partitions can be listed for each.
+    found, n_found = [other], 0
+    size, largest = 0.0, float(maximum.max())
+    while largest > size:
+        size = largest
+        # φ can tie although one maximum is a little smaller.
+        threshold.distance = bonus * size * (1 - 2 * WEAK_TOLERANCE)
+        found, n_found = [other], 0
+        for rows in _below(partitions, values, threshold):
+            tied = rows[evaluate(rows) <= most]
+            found.append(tied)
+            n_found += len(tied)
+            largest = float(values.maximum(tied).max(initial=size))
+            if largest > size or n_found > limit:
+                break
+    rows = np.unique(np.concatenate(found), axis=0)
+    if n_found <= limit and evaluate.least >= least and len(rows) > 1:
+        raise _StopError(rows)
 
 
 def _listed(
-    partitions: Partitions,
-    evaluate: _Evaluator,
-    start: float,
-    limit: int,
-    distance: float,
+    partitions: Partitions, evaluate: _Evaluator, start: float, limit: int
 ) -> tuple[NDArray[np.intp], NDArray[np.float64], float, bool]:
     """List the partitions up to a threshold, which falls with the runner-up's value.
 
@@ -935,7 +1035,7 @@ def _listed(
                 continue
             found.append((rows, evaluate(rows)))
             if evaluate.following is not None:
-                threshold.value = min(threshold.value, evaluate.following - distance)
+                threshold.value = min(threshold.value, evaluate.following)
             n_listed += len(rows)
             lowered = threshold.value < 0.99 * start
             if n_listed > limit or (n_listed > MAX_NEAR and lowered):
@@ -954,13 +1054,15 @@ def _listed(
     return rows[keep], normalized[keep], reached, finished
 
 
-def _lowest(partitions: Partitions, values: PartitionPhi) -> NDArray[np.intp]:
+def _lowest(
+    partitions: Partitions, values: PartitionPhi, row: NDArray[np.intp]
+) -> NDArray[np.intp]:
     """Return a partition with the lowest φ relative to its maximum, up to rounding.
 
-    Lower and lower values are followed until none is lower by more than rounding can
-    explain.
+    Lower and lower values are followed from a partition over which φ isn't positive,
+    until none is lower by more than rounding can explain.
     """
-    row, value = np.zeros(0, dtype=np.intp), math.inf
+    value = float(values.phi(row[None])[0] / values.maximum(row[None])[0])
 
     def lower() -> Iterator[tuple[NDArray[np.intp], PhiTerms, float]]:
         threshold = Threshold(min(value, 0.0), values.weight, strict=True)

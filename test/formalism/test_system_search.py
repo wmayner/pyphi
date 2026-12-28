@@ -37,6 +37,7 @@ from test.formalism.search_systems import WITH_BACKGROUND
 from test.formalism.search_systems import build
 from test.formalism.search_systems import first_state
 from test.formalism.search_systems import macro_systems
+from test.formalism.search_systems import one_stronger_connection
 from test.formalism.search_systems import random_substrate
 from test.formalism.search_systems import settings
 
@@ -284,9 +285,14 @@ def test_reducible_ring(n_units, monkeypatch):
 # ---- too many ties ----
 
 
-def test_minimum_is_known_even_if_too_many_partitions_tie(monkeypatch):
+@pytest.mark.parametrize(
+    "substrate",
+    [_noisy_complement(6), one_stronger_connection(6, self_connected=False)],
+    ids=["all partitions tie", "those that spare one connection tie"],
+)
+def test_minimum_is_known_even_if_too_many_partitions_tie(substrate, monkeypatch):
     """Among partitions that tie, the one that severs the most has the largest φ."""
-    substrate, state = _noisy_complement(6), (0,) * 6
+    state = (0,) * 6
     with config.override(**settings("iit4_2026", False)):
         expected = System(substrate, state).sia()
         monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
@@ -298,6 +304,32 @@ def test_minimum_is_known_even_if_too_many_partitions_tie(monkeypatch):
     assert actual.partition_margin == expected.partition_margin == 0
     assert expected.runner_up is not None
     assert actual.runner_up is None
+
+
+def test_minimum_among_millions_of_ties(monkeypatch):
+    """φ is a sum of equal terms for all severed connections but the stronger one.
+
+    So all partitions that spare this connection have the same normalized φ, and φ is
+    the largest over the one that severs every other connection. A severed input that is
+    OFF is replaced by noise, which leaves 3/4 of the probability of staying OFF.
+    """
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("The general search isn't needed.")
+
+    monkeypatch.setattr(iit4, "search_partitions", unexpected)
+    n = 9
+    substrate = one_stronger_connection(n, self_connected=False)
+    with config.override(**settings("iit4_2023", False)):
+        sia = System(substrate, (0,) * n).sia()
+    severed = set(itertools.permutations(range(n), 2)) - {(0, 1)}
+    assert set(sia.partition.removed_edges()) == severed
+    # The probability of the cause state, given the state of the system.
+    selectivity = 1 / ((1 + 2.0**-n) * (1 + 2.0 ** (1 - n)) ** (n - 1))
+    assert sia.phi == pytest.approx(
+        selectivity * len(severed) * math.log2(4 / 3), abs=1e-12
+    )
+    assert sia.partition_margin == 0
 
 
 def test_general_search_runs_if_too_many_partitions_tie(monkeypatch):

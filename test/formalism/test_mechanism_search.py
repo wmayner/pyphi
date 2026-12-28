@@ -39,6 +39,7 @@ from test.formalism.search_systems import build
 from test.formalism.search_systems import exact_factors
 from test.formalism.search_systems import exact_phi
 from test.formalism.search_systems import first_state
+from test.formalism.search_systems import one_stronger_connection
 from test.formalism.search_systems import pairs
 from test.formalism.search_systems import random_substrate
 from test.formalism.search_systems import sample
@@ -260,6 +261,31 @@ def test_general_search_warns_before_the_first_partition(monkeypatch):
                 warnings.simplefilter("error", MechanismFallbackWarning)
                 with pytest.raises(MechanismFallbackWarning, match=count):
                     system.find_mip(*pair)
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+def test_minimum_among_too_many_ties(direction, no_fallback):
+    """φ is a sum of equal terms for all severed connections but the stronger one.
+
+    So all partitions that spare this connection have the same normalized φ, and φ is
+    the largest over the one that severs every other connection. A severed input that is
+    OFF is replaced by noise, which leaves 3/4 of the probability of staying OFF.
+    """
+    n = 6
+    units = tuple(range(n))
+    with config.override(**settings("iit4_2023", False)):
+        system = System(one_stronger_connection(n, self_connected=True), (0,) * n)
+        mip = system.find_mip(direction, units, units)
+    assert mip.partition.num_connections_cut() == n * n - 1
+    # The probability of the purview's state, given that of the mechanism.
+    selectivity = {
+        EFFECT: 1.0,
+        CAUSE: 1 / ((1 + 2.0 ** -(n + 1)) * (1 + 2.0**-n) ** (n - 1)),
+    }[direction]
+    assert mip.phi == pytest.approx(
+        selectivity * (n * n - 1) * math.log2(4 / 3), abs=1e-12
+    )
+    assert mip.partition_margin == 0
 
 
 # ---- the table of partitions ----
