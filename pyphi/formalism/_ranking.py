@@ -46,12 +46,6 @@ from pyphi.models.explanation import RunnerUp
 RELATIVE_TOLERANCE = 1e-14
 """Relative difference up to which two values tie."""
 
-STORAGE_TOLERANCE = 5e-16
-"""Difference up to which two values tie, for a selectivity and probabilities near one.
-
-:func:`storage_error` gives it for others.
-"""
-
 WEAK_TOLERANCE = 1e-6
 """Largest relative difference that is put down to the storage of the probabilities."""
 
@@ -77,7 +71,8 @@ def storage_error(selectivity: float, smallest: float) -> float:
     smallest : float
         The smallest probability of a unit's state from which φ is computed.
     """
-    return STORAGE_TOLERANCE * selectivity / max(smallest, numerics.SMALLEST_NORMAL)
+    smallest = max(smallest, numerics.SMALLEST_NORMAL)
+    return numerics.STORAGE_TOLERANCE * selectivity / smallest
 
 
 def tie_width(least: float, error: float) -> float:
@@ -429,7 +424,6 @@ class Evaluated(Ranking):
 
 __all__ = [
     "RELATIVE_TOLERANCE",
-    "STORAGE_TOLERANCE",
     "WEAK_TOLERANCE",
     "Criterion",
     "Evaluated",

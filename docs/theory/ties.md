@@ -263,31 +263,20 @@ purviews, $\Phi$ and overlapping systems. Fewer places are correct for a unit th
   explain, whatever `precision` is. {ref}`Algorithms <exact-comparison>` gives the exact rule
   and an example.
 
-The same errors can turn a $\varphi$ that is zero on paper into one of about $10^{-17}$. By the
-first of these rules, it then counts as positive. In the following network, B is equally
-likely to be ON after either of its own states, if we average over the states of A:
-(0.6 + 0.3)/2 = (0.8 + 0.1)/2. So its connection to itself makes no difference to the cause
-of both units together, and on paper, A and B don't specify a distinction together:
+The same errors can make it look as if a partition made a difference when it makes none on
+paper. So $\varphi$ also counts as zero if the partition changes the logarithm of the
+probability by no more than $5 \times 10^{-16}$. In the following network, B is equally likely
+to be ON after either of its own states, if we average over the states of A:
+(0.6 + 0.3)/2 = (0.8 + 0.1)/2. Its connection to itself therefore makes no difference to the
+cause of both units together, and A and B don't specify a distinction together. The computer
+finds two different averages, but the right distinctions:
 
 ```{code-cell} python
 p_on = [[0.9, 0.6], [0.9, 0.3], [0.4, 0.8], [0.2, 0.1]]
 ces = pyphi.analyze(pyphi.Substrate(p_on, unit_labels=("A", "B")), (0, 1)).ces
 
-for distinction in ces.distinctions:
-    print(distinction.mechanism_label, float(distinction.phi))
-```
-
-Such values hardly change $\varphi_s$ or $\Phi$. But they do change the number of distinctions,
-the number of relations, and averages over them. Leave these distinctions out before you
-report such numbers:
-
-```{code-cell} python
-clear = ces.induce(d for d in ces.distinctions if d.phi > 1e-14)
-
-for structure in (ces, clear):
-    n_relations = structure.relations.num_relations()
-    print(len(structure.distinctions), "distinctions,", n_relations, "relations")
-    print("Φ =", round(structure.big_phi, 6))
+print((0.6 + 0.3) / 2, (0.8 + 0.1) / 2)
+print([distinction.mechanism_label for distinction in ces.distinctions])
 ```
 
 A system has no cause if its current state is equally probable after every past state, and

@@ -101,9 +101,15 @@ FAULTS = {
     ),
     "round a very small φ to zero": Fault(
         PHI_TERMS,
-        "size = max(size, numerics.SMALLEST_NORMAL)",
-        "pass",
+        "size = max(selectivity * abs(bits), numerics.SMALLEST_NORMAL)",
+        "size = selectivity * abs(bits)",
         "test/formalism/test_ranking.py::test_tiny_phi_is_not_zero",
+    ),
+    "take a rounding error for a difference": Fault(
+        PHI_TERMS,
+        "if abs(bits) <= numerics.STORAGE_TOLERANCE:",
+        "if not bits:",
+        "test/formalism/test_ranking.py::test_exact_value_decides_zero",
     ),
     "exclude a float tie at integer zero": Fault(
         "resolve_ties.py",

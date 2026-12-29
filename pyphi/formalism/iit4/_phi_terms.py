@@ -20,8 +20,9 @@ number of sources outside A if they are binary.
 The terms are tabulated for every target and every set of sources. Their sum has a
 known rounding error. Where that error could matter, φ is computed again from exact
 fractions: a stored probability is an integer divided by a power of two, so means,
-products and ratios of probabilities are fractions too. φ is zero only if the
-fraction is one.
+products and ratios of probabilities are fractions too. φ is zero if the fraction is
+one, or so close to one that only the storage of the probabilities can make the
+difference (:data:`~pyphi.numerics.STORAGE_TOLERANCE`).
 """
 
 from __future__ import annotations
@@ -214,7 +215,7 @@ def information_lost(
 def rounding_error(
     largest: NDArray[np.float64], selectivity: float, n_roundings: int
 ) -> float:
-    """Return how far a sum of one term per target can be off.
+    """Return how far a sum of one term per target can be from exact φ.
 
     Parameters
     ----------
@@ -230,21 +231,25 @@ def rounding_error(
     n = len(largest)
     ratios = n * (2 * n_roundings + 2) / math.log(2)
     sums = (n + 8) * float(largest.sum())
-    return UNIT_ROUNDOFF * selectivity * (ratios + sums)
+    rounding = UNIT_ROUNDOFF * (ratios + sums)
+    # Exact φ is zero up to the tolerance.
+    return selectivity * (rounding + numerics.STORAGE_TOLERANCE)
 
 
 def _phi_of_ratio(numerator: int, denominator: int, selectivity: float) -> float:
     """Return φ if a partition divides the probability by a ratio of integers.
 
-    It is zero only if the probability stays the same. If φ is closer to zero than the
-    smallest normal float, it is replaced by that float with the same sign, so that
-    dividing it by a number of connections doesn't make it zero.
+    The integers are those of the stored probabilities, so a ratio that is one on paper
+    can be a little off. φ is therefore zero if the logarithm of the ratio is at most
+    :data:`~pyphi.numerics.STORAGE_TOLERANCE`. Any larger change counts. If φ is closer
+    to zero than the smallest normal float, it is replaced by that float with the same
+    sign, so that dividing it by a number of connections doesn't make it zero.
     """
-    if numerator == denominator:
+    bits = log2_ratio(numerator, denominator)
+    if abs(bits) <= numerics.STORAGE_TOLERANCE:
         return 0.0
-    size = selectivity * abs(log2_ratio(numerator, denominator))
-    size = max(size, numerics.SMALLEST_NORMAL)
-    return size if numerator > denominator else -size
+    size = max(selectivity * abs(bits), numerics.SMALLEST_NORMAL)
+    return math.copysign(size, bits)
 
 
 def exact_phi(
@@ -312,7 +317,7 @@ class PhiTerms:
     selectivity : float
         The selectivity π, which scales every term.
     rounding : float
-        How far a sum of one term per target can be off.
+        How far :meth:`phi` can be from :meth:`exact_phi`.
     exact_ratio : ExactRatio
         Computes the ratio of the unpartitioned to the partitioned probability of a
         target without rounding.
@@ -387,7 +392,8 @@ class PhiTerms:
     def exact_phi(self, rows: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return φ over each partition, correct to the last digits.
 
-        It is zero only if the partition leaves the probability unchanged.
+        It is zero if the partition leaves the probability unchanged, apart from how the
+        probabilities are stored.
         """
         targets = np.arange(len(self.table))
         numbers = self._numbers[targets, rows]

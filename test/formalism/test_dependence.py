@@ -319,9 +319,8 @@ def test_dependence_smaller_than_the_rounding_of_an_average():
     assert len(np.unique(averages)) == 1
     kept, _ = _dependence.candidate_purviews(system, CAUSE, (0,))
     assert kept == ((1,),)
-    cause = system.mic((0,))
-    assert cause.purview == (1,)
-    assert 0 < cause.phi < 1e-17
+    # Storing the probabilities can explain such a difference, so φ doesn't count it.
+    assert system.mic((0,)).phi == 0
 
 
 @pytest.mark.usefixtures("causal_marginalization")

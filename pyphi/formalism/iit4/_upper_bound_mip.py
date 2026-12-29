@@ -216,9 +216,9 @@ class _DirectionPhi:
         How much the probabilities change if only the connection from one unit (row) to
         another (column) is cut.
     rounding : float
-        How far the sum can be off.
+        How far the sum can be from exact φ.
     exact : callable
-        Returns the sum without rounding, given the connections that are cut.
+        Returns exact φ, given the connections that are cut.
     """
 
     def __init__(
