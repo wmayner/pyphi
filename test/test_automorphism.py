@@ -1,4 +1,5 @@
 import pickle
+from itertools import combinations
 from itertools import permutations
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ from pyphi import automorphism as auto
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.partition import system_partitions
+from pyphi.utils import all_states
 from test import example_substrates as es
 from test.hypothesis_utils import example_budget
 
@@ -109,6 +111,152 @@ def test_canonical_state_orbit_invariant(bits):
     assert auto.canonical_state(s_ax, s) == auto.canonical_state(s_xa, s_prime)
 
 
+# ---- networks whose units look alike ----
+
+
+def _together(groups):
+    """Units that depend on groups of units.
+
+    The more of a unit's groups are ON as a whole, the more often it is ON. There is a
+    list of groups for each unit.
+    """
+    factors, parents = [], []
+    for each in groups:
+        inputs = sorted({unit for group in each for unit in group})
+        states = dict(zip(inputs, np.indices((2,) * len(inputs)), strict=True))
+        count = sum(np.prod([states[unit] for unit in group], axis=0) for group in each)
+        on = 0.1 + 0.8 * count / len(each)
+        factors.append(np.stack([1 - on, on], axis=-1))
+        parents.append(tuple(inputs))
+    return Substrate.from_factors(factors, parents)
+
+
+def _by_the_last_unit(groups):
+    """The last unit depends on these groups of the others, which copy themselves."""
+    n = max(unit for group in groups for unit in group) + 1
+    return _together([*([(unit,)] for unit in range(n)), groups])
+
+
+def _undirected(n, are_neighbors):
+    """Each unit counts its neighbors that are ON."""
+    return _together(
+        [[(v,) for v in range(n) if u != v and are_neighbors(u, v)] for u in range(n)]
+    )
+
+
+def _in_grid(offsets):
+    """The units are in a four by four grid without borders."""
+    return _undirected(
+        16, lambda u, v: ((u // 4 - v // 4) % 4, (u % 4 - v % 4) % 4) in offsets
+    )
+
+
+LINES = [(i, (i + 1) % 7, (i + 3) % 7) for i in range(7)]
+"""The lines of the Fano plane. Any two of the seven points are on one of them."""
+
+LOOK_ALIKE = {
+    "a unit that combines others in pairs": (_by_the_last_unit([(0, 1), (2, 3)]), 8),
+    "units that combine each other in pairs": (
+        _together([[(0, 1), (2, 3), (4, 5)]] * 6),
+        48,
+    ),
+    "a unit that combines others in triples": (_by_the_last_unit(LINES), 168),
+    # In both, each unit has six neighbors. It shares two with each other unit.
+    "rows and columns": (
+        _in_grid({(0, i) for i in (1, 2, 3)} | {(i, 0) for i in (1, 2, 3)}),
+        1152,
+    ),
+    "Shrikhande graph": (
+        _in_grid({(0, 1), (0, 3), (1, 0), (3, 0), (1, 1), (3, 3)}),
+        192,
+    ),
+    # Each unit has two neighbors.
+    "two triangles and a hexagon": (
+        _undirected(
+            12,
+            lambda u, v: (u // 3 == v // 3)
+            if min(u, v) < 6
+            else (u - v) % 6 in (1, 5) and max(u, v) >= 6,
+        ),
+        864,
+    ),
+}
+
+
+def _renumbered(substrate, seed):
+    """Return a substrate with its units in a random order, and the order."""
+    order = np.random.default_rng(seed).permutation(len(substrate)).tolist()
+    return Substrate(substrate.tpm.permute_units(order)), order
+
+
+@pytest.mark.parametrize("name", LOOK_ALIKE)
+def test_units_that_look_alike_have_a_canonical_order(name):
+    substrate, count = LOOK_ALIKE[name]
+    assert len(auto.substrate_automorphisms(substrate)) == count
+    expected = auto._canonical(substrate, 13).key
+    for seed in range(3):
+        moved, _ = _renumbered(substrate, seed)
+        assert auto._canonical(moved, 13).key == expected
+
+
+def test_networks_that_look_alike_are_told_apart():
+    """Two copies of the Fano plane can have none, one, three or all lines in common.
+
+    Any two of the seven points are on two of these lines, though.
+    """
+    planes = {}
+    for order in permutations(range(7)):
+        lines = [tuple(sorted(order[point] for point in line)) for line in LINES]
+        shared = len({tuple(sorted(line)) for line in LINES} & set(lines))
+        if shared not in planes:
+            planes[shared] = _by_the_last_unit([*LINES, *lines])
+    assert set(planes) == {0, 1, 3, 7}
+    grids = [LOOK_ALIKE[name][0] for name in ("rows and columns", "Shrikhande graph")]
+    for one, other in [*combinations(planes.values(), 2), grids]:
+        assert not auto.are_substrates_isomorphic(one, other)
+        assert auto.are_substrates_isomorphic(one, _renumbered(one, 0)[0])
+
+
+def test_the_choice_between_tied_states_does_not_depend_on_the_numbering():
+    """The last unit reads two pairs. In some of the states one pair is OFF, and in the
+    others one unit of each pair."""
+    substrate, _ = LOOK_ALIKE["a unit that combines others in pairs"]
+    on = (1,) * 5
+    states = [state for state in all_states((2,) * 5) if sum(state) == 3 and state[4]]
+    chosen = set()
+    for seed in range(8):
+        moved, order = _renumbered(substrate, seed)
+        pairs = {(tuple(state[u] for u in order), on): state for state in states}
+        state = pairs[auto.canonical_state_pair(System(moved, on), list(pairs))]
+        chosen.add(state[0] == state[1])
+    assert len(chosen) == 1
+
+
+@pytest.mark.parametrize("states", [(), ((0, 0, 1, 1, 1),), ((0, 1, 0, 1, 1), (1,) * 5)])
+def test_partitions_have_the_same_key_if_symmetries_turn_them_into_each_other(states):
+    """The key does not depend on the numbering. Symmetries have to keep the states that
+    the system specifies."""
+    substrate, _ = LOOK_ALIKE["a unit that combines others in pairs"]
+    symmetries = [
+        order
+        for order in auto.substrate_automorphisms(substrate)
+        if all(tuple(state[u] for u in order) == state for state in states)
+    ]
+    assert len(symmetries) == (4 if len(states) == 1 else 2 if states else 8)
+    known = {}
+    for seed in range(3):
+        moved, order = _renumbered(substrate, seed)
+        specified = [tuple(state[u] for u in order) for state in states]
+        key = auto.canonical_partition_key_fn(
+            System(moved, (1,) * 5), state_pair=(*specified, None, None)[:2]
+        )
+        for partition in system_partitions(range(5)):
+            cut = frozenset((order[a], order[b]) for a, b in partition.removed_edges())
+            kind = frozenset(frozenset((s[a], s[b]) for a, b in cut) for s in symmetries)
+            assert known.setdefault(kind, key(partition)[0]) == key(partition)[0]
+    assert len(set(known.values())) == len(known)
+
+
 def test_exchanging_units_exchanges_the_partitions_of_tied_states():
     """A symmetry turns one tied state into another, so also the cut reported for it."""
     # Each unit is 1 if both had the same state, so 0, 0 follows from 1, 0 and from 0, 1.
@@ -141,6 +289,23 @@ def test_causes_tell_apart_states_that_are_the_same_for_the_effects():
     states = [((0, 1), None), ((1, 0), None)]
     chosen, _ = auto.canonical_state_pair(system, states)
     assert auto.canonical_state_pair(exchanged, states) == (chosen[::-1], None)
+
+
+def test_the_choice_between_states_follows_a_new_background_conditioning():
+    """The probabilities of causes depend on it, and with them what is symmetric."""
+    on = np.random.default_rng(0).random((2, 2, 2, 3))
+    on[:, :, 0, 1] = on[:, :, 0, 0].T
+    states = [((0, 1), None), ((1, 0), None)]
+    system = System(Substrate(on), (0, 0, 0), subset=(0, 1))
+    options = ["CONDITION_CURRENT_STATE", "CAUSAL_MARGINALIZATION"]
+    chosen = []
+    for option in options:
+        with config.override(background_conditioning=option):
+            # The first is chosen if the units are interchangeable.
+            chosen.append(
+                {auto.canonical_state_pair(system, s) for s in (states, states[::-1])}
+            )
+    assert [len(each) for each in chosen] == [2, 1]
 
 
 def test_the_order_for_tied_partitions_is_found_once_and_only_if_needed(monkeypatch):

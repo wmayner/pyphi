@@ -241,9 +241,9 @@ def diagnostic_system_state(
         The cause and effect states of greatest intrinsic specification, with one
         state in each direction. When states tie,
         :func:`~pyphi.automorphism.canonical_state_pair` chooses the cause, then
-        the effect given that cause. The choice does not depend on the order of
-        the units, within the limits stated there. The states that tie with each are
-        in ``cause.ties`` and ``effect.ties``.
+        the effect given that cause. The choice does not depend on the order of the
+        units. The states that tie with each are in ``cause.ties`` and
+        ``effect.ties``.
     """
     return _canonical_system_state(
         system,

@@ -27,11 +27,13 @@ from pyphi.direction import Direction
 from pyphi.exceptions import StateUnreachableError
 from pyphi.formalism import _distinctions
 from pyphi.formalism import iit4
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
 from pyphi.macro import blackbox
 from pyphi.macro import coarse_grain
 from pyphi.models.partitions import DirectedBipartition
+from pyphi.partition import system_partitions
 from pyphi.utils import all_states
 from test.conftest import skip_if_no_emd_backend
 from test.example_substrates import dense_substrate
@@ -101,6 +103,13 @@ def two_pairs():
     )
 
 
+def parity_or_next(states):
+    """An OFF unit takes the parity of its neighbors, and an ON unit does the opposite of
+    the next one."""
+    on = states[1] != states[-1] if states[0] == 0 else states[1] == 0
+    return (0.1, 0.9) if on else (0.9, 0.1)
+
+
 def hub(n):
     """The first unit takes the majority of the others, which copy it."""
     tpm = [
@@ -123,12 +132,13 @@ NETWORKS = {
         counting(3, [[0, 0.5, 0], [0.5, 0.1, 0.5]]),
         (1, 1, 1),
     ),
+    "tied states that rotations exchange": (follow(parity_or_next, 3), (1, 1, 1)),
     "two pairs": (two_pairs(), (0, 0, 0, 0)),
     "hub": (hub(4), (1, 1, 1, 1)),
     "no symmetry": (random_substrate(12, 3), (1, 1, 1)),
 }
 COUNTS = dict(
-    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 8, 6, 1), strict=True)
+    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 8, 6, 1), strict=True)
 )  # of symmetries, with the identity
 
 
@@ -199,6 +209,26 @@ def test_a_background_or_a_partition_can_leave_fewer_symmetries(
         expected = all_symmetries(system)
         assert len(expected) == count
         assert generated(system) == expected
+
+
+def test_units_that_differ_only_in_their_effects_are_not_exchanged():
+    """While C is 1, A and B trade the roles that they have while C is 0. So they are
+    interchangeable for the causes, where C could have been either, but not for the
+    effects, where C is 0."""
+    on = np.random.default_rng(0).random((2, 2, 2, 3))
+    on[..., 2] = 0.5
+    on[:, :, 1] = on[:, :, 0].transpose(1, 0, 2)[..., [1, 0, 2]]
+    system = System(Substrate(on), (0, 0, 0), subset=(0, 1))
+    causes = Substrate(system.proper_cause_marginal)
+    assert len(_symmetry.of_substrate(causes, (0, 0))) == 1
+    assert not _symmetry.of_system(system)
+
+
+def test_a_symmetry_moves_the_state_of_each_unit():
+    turn = {2: 5, 5: 7, 7: 2}
+    assert _symmetry.assigned_units((2, 5), turn) == (5, 7)
+    # The state of unit 7 is now that of unit 2, and so on.
+    assert _symmetry.assigned_state((0, 1, 2), turn) == (2, 0, 1)
 
 
 def test_large_groups_of_symmetries_are_not_listed():
@@ -484,7 +514,11 @@ def test_one_candidate_of_each_kind_is_analyzed(searched):
 
 @pytest.mark.parametrize(
     ("name", "count", "ties"),
-    [("tied states", 1, 3), ("tied states of two kinds", 2, 4)],
+    [
+        ("tied states", 1, 3),
+        ("tied states of two kinds", 2, 4),
+        ("tied states that rotations exchange", 1, 3),
+    ],
 )
 def test_one_tied_state_of_each_kind_is_analyzed(searched, name, count, ties):
     substrate, state = NETWORKS[name]
@@ -495,6 +529,21 @@ def test_one_tied_state_of_each_kind_is_analyzed(searched, name, count, ties):
     with _symmetry.disabled():
         System(substrate, state).sia()
     assert len(searched["states"]) == count + ties
+
+
+def test_every_tied_state_is_analyzed_with_given_partitions(searched):
+    """The partitions need not have the symmetries of the system."""
+    substrate, state = NETWORKS["tied states"]
+    system = System(substrate, state)
+    partition = next(p for p in system_partitions((0, 1, 2)) if not p.is_null)
+    found = system.sia(partitions=iter([partition]))
+    assert len(searched["states"]) == 3
+    with _symmetry.disabled():
+        expected = system.sia(partitions=[partition])
+    assert found.partition == expected.partition == partition
+    assert [(specified(tie), tie.phi) for tie in found.ties] == [
+        (specified(tie), tie.phi) for tie in expected.ties
+    ]
 
 
 @pytest.mark.parametrize("axis", ["cause_purviews", "effect_purviews"])
@@ -541,6 +590,19 @@ def test_systems_that_the_caller_made_are_all_analyzed(searched):
     systems = [System(substrate, state, subset=units) for units in [(0, 1), (1, 2)]]
     substrate.complexes(state, candidates=systems)
     assert [units for units, _ in searched["states"]] == [(0, 1), (1, 2)]
+
+
+@pytest.mark.parametrize(("search", "count"), [("EXACT", 2), ("UPPER_BOUND", 5)])
+def test_the_heuristic_search_is_repeated_for_every_candidate(
+    searched, monkeypatch, search, count
+):
+    """What it finds can depend on how the units are numbered."""
+    substrate, state = NETWORKS["ring"]
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 2)
+    with config.override(mip_search=search):
+        substrate.complexes(state)
+    larger = [units for units, _ in searched["states"] if len(units) > 2]
+    assert len(larger) == len(set(larger)) == count
 
 
 def test_processes_get_one_mechanism_of_each_kind():
