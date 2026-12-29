@@ -25,8 +25,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
-from coverage import CoverageData
-
 PLANTED = Path("test/data/planted-errors.txt")
 RECORD = Path(".tests-by-line")
 TESTS_PER_EDIT = 150
@@ -65,7 +63,7 @@ class Edit(NamedTuple):
         source = self.path.read_bytes()
         before = source[: self.start].rpartition(b"\n")[2].decode().lstrip()
         old = re.sub(r"\s*\n\s*", " ", source[self.start : self.end].decode())
-        after = source[self.end :].partition(b"\n")[0].decode()
+        after = source[self.end :].partition(b"\n")[0].decode().rstrip()
         return f"{self.path.as_posix()}: {before}«{old} → {self.text}»{after}"
 
     @classmethod
@@ -73,10 +71,10 @@ class Edit(NamedTuple):
         """Read an edit from the list of planted errors."""
         name, _, code = line.partition(": ")
         before, old, new, after = re.split("«| → |»", code)
-        head, *tail = Path(name).read_text("utf-8").split(before + old + after)
+        head, *tail = Path(name).read_bytes().split((before + old + after).encode())
         if len(tail) != 1:
             raise ValueError(f"This is in the code {len(tail)} times, not once: {line}")
-        start = len((head + before).encode())
+        start = len(head + before.encode())
         return cls(Path(name), start, start + len(old.encode()), new)
 
 
@@ -202,6 +200,8 @@ def recorded_tests(path: Path) -> tuple[dict, dict, Counter[str]]:
     """Return the tests that run each line of a file, the tests that need a fixture
     that runs it, and how many lines each test runs.
     """
+    from coverage import CoverageData  # Only random edits need this package.
+
     data = CoverageData(str(RECORD))
     data.read()
     # A context is the name of a test and "run", "setup" or "teardown". What one test
