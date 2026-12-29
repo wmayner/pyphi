@@ -48,7 +48,9 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.partition import _joint_assignments
+from pyphi.partition import _joint_parts
 from pyphi.partition import all_joint_partitions
+from pyphi.partition import joint_partition_place
 from pyphi.partition import partition_types
 
 from . import _dependence
@@ -224,11 +226,6 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
 # ---- the minimum partition of a pair ----
 
 
-def _units(mask: int) -> tuple[int, ...]:
-    """Return the positions of the units in a bitmask, in ascending order."""
-    return tuple(i for i in range(mask.bit_length()) if mask >> i & 1)
-
-
 @dataclass(frozen=True)
 class Pair:
     """A mechanism and a purview in one direction, with the purview's specified state.
@@ -242,47 +239,27 @@ class Pair:
     purview: tuple[int, ...]
     state: tuple[int, ...]
 
-    def _parts(
-        self, kept: Sequence[int]
-    ) -> tuple[Any, tuple[Any, ...], tuple[Any, ...]]:
-        """Return the parts of a partition.
-
-        Returns
-        -------
-        order : object
-            Orders the ways to divide the mechanism.
-        mechanism, purview : tuple[tuple[int, ...], ...]
-            The positions of the units in each part.
-        """
-        n_mechanism, n_purview = len(self.mechanism), len(self.purview)
-        if self.direction == Direction.EFFECT:
-            kept = [
-                sum(1 << j for j, mask in enumerate(kept) if mask >> i & 1)
-                for i in range(n_mechanism)
-            ]
-        # Mechanism units in the same part have the same purview units.
-        order, blocks = combinatorics._set_partition_order(kept)
-        assigned = [kept[block[0]] for block in blocks]
-        # The mechanism's parts take no purview unit twice, and the rest are alone.
-        assigned.append((1 << n_purview) - 1 - sum(assigned))
-        return order, (*blocks, ()), tuple(map(_units, assigned))
+    def _kept_by_mechanism(self, kept: Sequence[int]) -> Sequence[int]:
+        """Return the purview units in the same part as each unit of the mechanism."""
+        if self.direction == Direction.CAUSE:
+            return kept
+        return [
+            sum(1 << j for j, mask in enumerate(kept) if mask >> i & 1)
+            for i in range(len(self.mechanism))
+        ]
 
     def place(self, kept: Sequence[int]) -> tuple[Any, ...]:
         """Return a key that orders partitions as the enumeration does.
 
         That is the order of :func:`pyphi.partition.all_joint_partitions`.
         """
-        order, _, assigned = self._parts(kept)
-        nonempty = tuple(sorted(filter(None, assigned)))
-        part_of = {unit: i for i, part in enumerate(nonempty) for unit in part}
-        key, _ = combinatorics._set_partition_order(
-            [part_of[unit] for unit in range(len(self.purview))]
-        )
-        return order, len(nonempty), key, assigned
+        return joint_partition_place(self._kept_by_mechanism(kept), len(self.purview))
 
     def partition(self, kept: Sequence[int]) -> JointPartition:
         """Return the partition."""
-        _, blocks, assigned = self._parts(kept)
+        _, blocks, assigned = _joint_parts(
+            self._kept_by_mechanism(kept), len(self.purview)
+        )
         labels = self.system.unit_labels
         parts = (
             Part(
