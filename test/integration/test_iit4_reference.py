@@ -258,6 +258,12 @@ NETWORKS = {
     "almost deterministic": (gates(2, lambda u: (u[1], u[0]), f"1/{2**50}"), (1, 0)),
     "tenths": random_network(1, [2, 2, 2], 10),
     "2 and 4 states": random_network(5, [2, 4], 16),
+    # An AND gate that has no effect on its two inputs. The connections allow only one cause
+    # purview for all three units together, so there is no margin.
+    "a single candidate": (
+        network([2, 2, 2], lambda i, u: ((0, "1/2")[u[i]] if i else int(u[1] and u[2]))),
+        (1, 1, 1),
+    ),
 }
 EACH_NETWORK = pytest.mark.parametrize("name", [*NETWORKS])
 MORE_NETWORKS = {
@@ -418,6 +424,8 @@ def test_mechanisms(name):
                     value = compare_purview(system, expected, direction, m, purview)
                     if is_candidate(tpm, direction, units, purview):
                         phi[purview] = value
+                candidates = system.potential_purviews(Direction[direction], units)
+                assert set(phi) == set(candidates)
                 found = search(units)
                 largest, purviews = expected.purviews(direction, m)
                 assert found.phi == approx(largest)
@@ -428,19 +436,26 @@ def test_mechanisms(name):
 
 
 def is_candidate(tpm, direction, mechanism, purview):
-    """Return whether each unit of the purview is connected with the mechanism.
+    """Return whether connections hold all units of the mechanism and the purview together.
 
-    PyPhi leaves other purviews out, because φ is at least as large without such a unit. It
-    is equal only for effects on a unit that is always in the same state, and then φₛ is 0.
+    PyPhi leaves other purviews out. φ is 0 if a unit of the mechanism has no connection with
+    the purview, or if they divide into separate groups. If a unit of the purview has no
+    connection with the mechanism, φ is at least as large without it. It is equal only for
+    effects on a unit that is always in the same state, and then φₛ is 0.
     """
 
     def connected(i, j):
         return any(row[j] != tpm[*u[:i], 0, *u[i + 1 :]][j] for u, row in tpm.items())
 
-    return all(
-        any(connected(*((m, z) if direction == EFFECT else (z, m))) for m in mechanism)
-        for z in purview
-    )
+    links = [
+        {("mechanism", m), ("purview", z)}
+        for m, z in product(mechanism, purview)
+        if connected(*((m, z) if direction == EFFECT else (z, m)))
+    ]
+    group = {("mechanism", mechanism[0])}
+    for _ in links:
+        group = group.union(*(link for link in links if link & group))
+    return len(group) == len(mechanism) + len(purview)
 
 
 def compare_purview(system, expected, direction, m, purview):
