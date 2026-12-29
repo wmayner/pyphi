@@ -627,7 +627,9 @@ def test_config_is_that_of_the_analyses():
     assert iit3.config.iit_version == "IIT_3_0"
     assert iit3.config.precision == 6
     assert reached.config.iit_version == "IIT_4_0_2023"
-    assert reached.config.formalism == reached.best_sia.config.formalism
+    assert (
+        reached.config.affecting_results() == reached.best_sia.config.affecting_results()
+    )
 
 
 def test_no_reachable_candidate_results_compare_equal():

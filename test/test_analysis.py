@@ -45,8 +45,8 @@ def test_a_request_is_estimated_and_run_with_its_own_settings():
     )
     before = config.snapshot()
     assert request.estimate().system_solver == "upper_bound"
-    settings = request.run().config.formalism.iit
-    assert (settings.version, settings.mip_search) == ("IIT_4_0_2023", "UPPER_BOUND")
+    settings = request.run().config
+    assert (settings.iit_version, settings.mip_search) == ("IIT_4_0_2023", "UPPER_BOUND")
     assert config.snapshot() == before
 
 

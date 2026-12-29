@@ -5,54 +5,18 @@ from __future__ import annotations
 import difflib
 from collections.abc import Iterable
 from collections.abc import Mapping
-from dataclasses import asdict
 from typing import Any
 
 import numpy as np
-import yaml
 
-
-def plain_builtins(value: Any) -> Any:
-    """Return ``value`` with its mappings as dicts and its sequences as lists.
-
-    ``yaml.safe_dump`` accepts the result. Other values are returned unchanged.
-    """
-    if isinstance(value, Mapping):
-        return {key: plain_builtins(v) for key, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [plain_builtins(v) for v in value]
-    return value
-
-
-def yaml_repr(self: Any) -> str:
-    """Return a group of options as YAML, which is how ``pyphi.config`` is printed."""
-    return yaml.safe_dump(
-        plain_builtins(asdict(self)), sort_keys=False, default_flow_style=False
-    ).rstrip()
-
-
-def read_only[T: type](cls: T) -> T:
-    """Make an assignment to a frozen group of options explain how to set the option.
-
-    It then raises :class:`~pyphi.exceptions.ConfigurationError` in place of
-    ``dataclasses.FrozenInstanceError``. ``cls`` is the dataclass of the group.
-    """
-
-    def __setattr__(self: Any, name: str, value: Any) -> None:
-        from pyphi.conf._field_routing import layer_write_error
-
-        raise layer_write_error(self, name, value)
-
-    # Replaces the class's ``__setattr__`` so that every write raises.
-    cls.__setattr__ = __setattr__  # pyright: ignore[reportAttributeAccessIssue]
-    return cls
+from pyphi.conf._option import LEVEL_KEYS
 
 
 def fallback(*args: Any) -> Any:
     """Return the first argument that is not ``None``, or ``None`` if every one is.
 
     It is used for arguments whose default is an option, as in
-    ``fallback(precision, config.numerics.precision)``.
+    ``fallback(precision, config.precision)``.
 
     Examples
     --------
@@ -68,7 +32,7 @@ def fallback(*args: Any) -> Any:
     return None
 
 
-PARALLEL_KWARGS = ("parallel", "progress", "chunksize", "sequential_threshold")
+PARALLEL_KWARGS = tuple(LEVEL_KEYS)
 """The keys of the ``parallel_*_evaluation`` options. Many functions also take them as
 arguments, for one call."""
 
@@ -85,9 +49,8 @@ def parallel_kwargs(
     ----------
     option_kwargs : mapping
         The value of the option, such as
-        ``config.infrastructure.parallel_purview_evaluation``. Its ``parallel``
-        and ``progress`` are replaced by ``False`` if ``config.parallel`` or
-        ``config.progress_bars`` is off.
+        ``config.parallel_purview_evaluation``. Its ``parallel`` and ``progress`` are
+        replaced by ``False`` if ``config.parallel`` or ``config.progress_bars`` is off.
     **user_kwargs
         The arguments of the call, which take the place of those values unless they
         are ``None``. Names that are not keys of the option are ignored.
@@ -110,10 +73,9 @@ def parallel_kwargs(
         if user_kwargs.get("progress") is not None:
             user_kwargs["progress"] = check_progress_flag(user_kwargs["progress"])
     kwargs = dict(option_kwargs)
-    infra = config.infrastructure
-    if not infra.progress_bars:
+    if not config.progress_bars:
         kwargs["progress"] = False
-    if not infra.parallel:
+    if not config.parallel:
         kwargs["parallel"] = False
     kwargs.update(
         {k: v for k, v in user_kwargs.items() if k in PARALLEL_KWARGS and v is not None}
@@ -125,16 +87,16 @@ def parallel_kwargs(
 # analysis pays off at the analysis levels; mechanism partitions are excluded
 # because parallelizing them was measured not to pay (see docs/howto/parallel.md).
 PARALLEL_LEVELS = {
-    "partitions": "parallel_system_partition_evaluation",
+    "system_partitions": "parallel_system_partition_evaluation",
     "purviews": "parallel_purview_evaluation",
     "distinctions": "parallel_distinction_evaluation",
     "complexes": "parallel_complex_evaluation",
     "mechanism_partitions": "parallel_mechanism_partition_evaluation",
     "macro_systems": "parallel_macro_system_evaluation",
 }
-ANALYSIS_PARALLEL_LEVELS = ("partitions", "purviews", "distinctions")
+ANALYSIS_PARALLEL_LEVELS = ("system_partitions", "purviews", "distinctions")
 DEFAULT_PARALLEL_LEVELS = (
-    "partitions",
+    "system_partitions",
     "purviews",
     "distinctions",
     "complexes",
@@ -247,14 +209,16 @@ def parallel_overrides(
         enabled = default_levels
     unknown = [name for name in enabled if name not in PARALLEL_LEVELS]
     if unknown:
+        close = difflib.get_close_matches(str(unknown[0]), PARALLEL_LEVELS, n=1)
         raise ValueError(
             f"Unknown parallel level(s) {', '.join(map(repr, unknown))}. "
-            f"Available levels: {', '.join(PARALLEL_LEVELS)}."
+            + (f"Did you mean {close[0]!r}? " if close else "")
+            + f"Available levels: {', '.join(PARALLEL_LEVELS)}."
         )
     overrides: dict[str, Any] = {"parallel": True}
     for name, option in PARALLEL_LEVELS.items():
         overrides[option] = {
-            **dict(getattr(config.infrastructure, option)),
+            **getattr(config, option),
             "parallel": name in enabled,
         }
     return overrides

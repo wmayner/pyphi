@@ -137,7 +137,7 @@ def test_repr_of_analytical_perception_and_differentiation_does_not_materialize(
 
 
 # ---------------------------------------------------------------------------
-# 2. Provenance, ConfigSnapshot, and Format 3 serialization roundtrips
+# 2. Provenance, Settings, and Format 3 serialization roundtrips
 # ---------------------------------------------------------------------------
 
 

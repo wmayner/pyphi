@@ -49,8 +49,7 @@ with pyphi.config.override(pyphi.iit3):
 To use one version for a whole script, apply its preset at the start:
 
 ```python
-for name, value in pyphi.iit3.items():
-    setattr(pyphi.config, name, value)
+pyphi.config.update(pyphi.iit3)
 ```
 
 An analysis records its version in `analysis.formalism`. For a complex, it is in
@@ -60,10 +59,8 @@ An analysis records its version in `analysis.formalism`. For a complex, it is in
 Put these lines in a file called `pyphi_config.yml`, in the folder where you start Python:
 
 ```yaml
-formalism:
-  iit:
-    version: IIT_4_0_2023
-    system_phi_measure: GENERALIZED_INTRINSIC_DIFFERENCE
+iit_version: IIT_4_0_2023
+system_phi_measure: GENERALIZED_INTRINSIC_DIFFERENCE
 ```
 
 IIT 3.0 has many more settings of its own. Copy them from

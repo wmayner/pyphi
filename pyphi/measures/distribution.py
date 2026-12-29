@@ -303,8 +303,8 @@ this registry (``config.mechanism_phi_measure``).
 composite_measures = MeasureRegistry("composite measures", COMPOSITE_PARAMETERS)
 """The registered measures for φ and intrinsic information in IIT 4.0.
 
-``mechanism_phi_measure``, ``system_phi_measure`` and ``specification_measure`` of
-``config.formalism.iit`` take their values from it. PyPhi calls a measure with the
+The options ``mechanism_phi_measure``, ``system_phi_measure`` and
+``specification_measure`` take their values from it. PyPhi calls a measure with the
 keyword arguments ``forward_repertoire``, ``partitioned_forward_repertoire`` and
 ``selectivity_repertoire``. They are arrays when every state is evaluated, and single
 probabilities when one state is. The function also takes an optional ``state``: if it is

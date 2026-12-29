@@ -41,7 +41,7 @@ from .conf import presets
 from .conf._helpers import check_on_unreachable
 from .conf._helpers import check_parallel_flag
 from .conf._helpers import check_progress_flag
-from .conf.snapshot import ConfigSnapshot
+from .conf.settings import Settings
 from .display import Description
 from .display import Displayable
 from .display import Row
@@ -777,7 +777,7 @@ class PhiPosterior(
         attribute is ``None`` if the state cannot be reached there.
     unit_labels : tuple of str or None
         The labels of all units of the substrate.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses.
     provenance : Provenance
         The software, the machine, the running time and the settings of the estimate.
@@ -794,7 +794,7 @@ class PhiPosterior(
     provenance: Provenance  # pyright: ignore[reportIncompatibleVariableOverride]
     mean_margins: dict[str, float | None] | None = None
     unit_labels: tuple[str, ...] | None = None
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
 
     def _tolerance(self) -> float:
         """The tolerance below which a φₛ value counts as zero.

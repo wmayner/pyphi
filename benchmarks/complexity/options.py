@@ -23,7 +23,6 @@ under ``benchmarks/complexity/results/``. Never run at docs-build time.
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import platform
 import time
@@ -36,7 +35,6 @@ import numpy as np
 import pandas as pd
 
 import pyphi
-
 from benchmarks.complexity.scaling import RESULTS_DIR
 from benchmarks.complexity.scaling import _versioned_path
 from benchmarks.complexity.scaling import ring_substrate
@@ -90,10 +88,7 @@ class Trial:
 
 
 def _override(preset_name: str, changes: dict[str, Any]) -> dict[str, Any]:
-    preset = dict(PRESETS[preset_name])
-    preset["iit"] = dataclasses.replace(preset["iit"], **changes)
-    preset["progress_bars"] = False
-    return preset
+    return {**PRESETS[preset_name], **changes, "progress_bars": False}
 
 
 def _time_once(substrate: Any, state: tuple[int, ...], stage: str, over: dict[str, Any]) -> float:

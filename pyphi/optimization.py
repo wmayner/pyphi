@@ -43,7 +43,7 @@ from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -255,7 +255,7 @@ class OptimizationResult(
         The number of candidates tried.
     n_unreachable : int
         The number of candidates whose state could not be reached.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
         The software, the machine and the running time.
@@ -278,7 +278,7 @@ class OptimizationResult(
     settings: dict[str, Any]
     n_evaluations: int
     n_unreachable: int
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -681,9 +681,7 @@ def optimize(
             stacklevel=2,
         )
     best_params, best_value, best_sia = candidates.best or (outcome.x, math.nan, None)
-    with config.override(
-        formalism=resolved_config.formalism, numerics=resolved_config.numerics
-    ):
+    with config.override(resolved_config.affecting_results()):
         best_substrate = builder(best_params.copy())
         if best_sia is not None:
             best_system = System(best_substrate, state, subset=subset)

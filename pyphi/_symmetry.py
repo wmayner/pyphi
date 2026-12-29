@@ -103,7 +103,7 @@ def applies() -> bool:
     """
     return _ALLOWED.get() and all(
         is_part_of_pyphi(entry) and name != _DEPEND_ON_NUMBERING.get(option)
-        for option, _, name, entry in registered_entries(config.formalism)
+        for option, _, name, entry in registered_entries(config.snapshot())
     )
 
 

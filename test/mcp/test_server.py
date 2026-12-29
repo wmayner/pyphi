@@ -374,10 +374,12 @@ def test_configure_parallel_roundtrip():
         assert state["parallel"] is False
         assert state["workers"] == -1
 
-        state = srv.configure_parallel(enable=True, levels=["partitions"], workers=2)
+        state = srv.configure_parallel(
+            enable=True, levels=["system_partitions"], workers=2
+        )
         assert state["parallel"] is True
         assert state["workers"] == 2
-        assert state["levels"]["partitions"]["parallel"] is True
+        assert state["levels"]["system_partitions"]["parallel"] is True
         assert state["levels"]["purviews"]["parallel"] is False
         # A subsequent read agrees with what was set.
         assert srv.configure_parallel() == state
@@ -386,7 +388,7 @@ def test_configure_parallel_roundtrip():
         assert state["parallel"] is False
         assert state["workers"] == -1
         for name in (
-            "partitions",
+            "system_partitions",
             "purviews",
             "distinctions",
             "complexes",

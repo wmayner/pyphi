@@ -66,7 +66,7 @@ from pyphi._workflow import formalism_preset
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -148,7 +148,7 @@ class LandscapeSection(
         The full analysis behind each row of ``df``.
     skipped : list of float
         The parameter values left out of ``df`` because the state cannot be reached.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
         The software, the machine and the running time.
@@ -163,7 +163,7 @@ class LandscapeSection(
     df: pd.DataFrame
     sias: list[Any]
     skipped: list[float]
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -403,7 +403,7 @@ class Perturbation(
         partition is compared, so Φ can jump even if this is ``True``.
     sias : tuple of SystemIrreducibilityAnalysis
         The analyses at θ − h, θ and θ + h.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
         The software, the machine and the running time.
@@ -420,7 +420,7 @@ class Perturbation(
     margin_derivatives: dict[str, float]
     same_regime: bool
     sias: tuple[Any, Any, Any]
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _pandas_record(self) -> dict[str, Any]:

@@ -51,12 +51,10 @@ pyphi.config.validate_phi_bounds = True
 #         def test_something(self):
 #             ...
 #
-# ``IIT_3_CONFIG`` and ``IIT_4_CONFIG`` are preset-sourced and complete: each
-# carries every ``iit.*`` field the formalism needs, not just ``iit_version``.
-# Any test that asserts a φ value must apply one of these — never hand-list
-# ``iit_version`` alone, which leaves the remaining fields on the ambient
-# default and can silently recompute under a different formalism once that
-# default changes.
+# ``IIT_3_CONFIG`` and ``IIT_4_CONFIG`` apply complete presets, with every option that the
+# formalism needs, not just ``iit_version``. Any test that asserts a φ value must apply
+# one of these. ``iit_version`` alone leaves the other options at their defaults, so the
+# test could silently compute under a different formalism once a default changes.
 
 # IIT 3.0 configuration for regression tests.
 # Sourced from the canonical ``presets.iit3`` so the test config and the
@@ -121,7 +119,7 @@ def _forced_dispatch(
         return future
 
     options = {
-        **getattr(config.infrastructure, level),
+        **getattr(config, level),
         "parallel": not via_argument,
         "chunksize": chunksize,
         "sequential_threshold": 1,

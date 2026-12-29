@@ -38,7 +38,7 @@ from pyphi.analysis import _structure_record
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -94,7 +94,7 @@ class SweepResult(
         The ``(substrate, formalism, subset, state)`` combinations left out of
         ``df`` because the state cannot be reached from any state, and so cannot
         be analyzed. They are given as in the first four columns of ``df``.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses. If the sweep compares versions of IIT, it is
         the active configuration, to which the preset of each version is applied.
     provenance : Provenance or None
@@ -193,7 +193,7 @@ class SweepResult(
     df: pd.DataFrame
     results: list[Any]
     skipped: list[tuple[Any, str, tuple, tuple]]
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -628,13 +628,13 @@ def _build_df(
     return pd.concat([axes, _quantity_frame(rows, compute)], axis=1)
 
 
-def _sweep_settings(formalisms: Iterable[str | None]) -> ConfigSnapshot:
+def _sweep_settings(formalisms: Iterable[str | None]) -> Settings:
     """Return the configuration of a sweep, given the version of each cell.
 
     The preset of a version is included only if there is no other version.
     """
     version, *others = set(formalisms)
-    with config.override(**({} if others else formalism_preset(version))):
+    with config.override({} if others else formalism_preset(version)):
         return config.snapshot()
 
 

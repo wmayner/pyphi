@@ -926,7 +926,7 @@ def test_result_records_the_formalism_it_was_computed_under(
     assert formalism in repr(chosen)
     with presets.use(formalism):
         ambient = phi_posterior(flipped_copy_posterior, (1, 0), **arguments)
-        assert ambient.config.formalism == pyphi.config.snapshot().formalism
+        assert ambient.config == pyphi.config.snapshot()
     assert ambient == chosen
     assert isinstance(chosen.provenance.wall_time, float)
     assert chosen.provenance.wall_time > 0

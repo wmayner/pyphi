@@ -473,9 +473,9 @@ def test_inspect_lists_the_parts_that_it_can_read(full_ref, path):
 
 
 def test_inspect_names_a_long_part_by_its_type(full_ref):
-    assert srv.inspect(full_ref, "sia")["parts"]["config"] == "ConfigSnapshot"
+    assert srv.inspect(full_ref, "sia")["parts"]["config"] == "Settings"
     config = srv.inspect(full_ref, "sia.config")["value"]
-    assert config["formalism"]["iit"]["version"] == "IIT_4_0_2023"
+    assert config["iit_version"] == "IIT_4_0_2023"
 
 
 def test_inspect_refuses_a_value_that_is_too_long(full_ref, monkeypatch):

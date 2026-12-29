@@ -258,8 +258,8 @@ these cases it raises the error all the same.
 
 ## Choose how ties are resolved
 
-Four options under `pyphi.config.formalism.iit` set the rules. Each takes the name of a rule,
-or a list of names that are applied in order:
+Four options of `pyphi.config` set the rules. Each takes the name of a rule, or a list of names
+that are applied in order:
 
 | Option | For ties between | Chooses the | Default in IIT 4.0 |
 | --- | --- | --- | --- |

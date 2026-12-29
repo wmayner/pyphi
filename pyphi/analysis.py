@@ -30,8 +30,7 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._analysis import analysis_context
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf.formalism import IITConfig
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.cost import _estimate_analysis
 from pyphi.data_structures.frozen_map import FrozenMap
 from pyphi.display import FULL
@@ -111,7 +110,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         return float(self.sia.phi)
 
     @property
-    def config(self) -> ConfigSnapshot | None:
+    def config(self) -> Settings | None:
         """The settings that the analysis was computed with.
 
         None if the results were put together without them.
@@ -272,7 +271,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         desc = self.ces._describe(verbosity)
         sections = list(desc.sections)
         # Show a version that is not the default.
-        if self.formalism != IITConfig.version:
+        if self.formalism != Settings.iit_version:
             first = sections[0]
             sections[0] = replace(
                 first, rows=(*first.rows, Row("Formalism", self.formalism))
@@ -497,7 +496,6 @@ class AnalysisRequest:
             parallel=parallel,
             progress=progress,
             mip_search=self.mip_search,
-            isolate=True,
         )
 
     def run(self, *, parallel: bool | None = None, progress: bool | None = None) -> Any:
@@ -697,7 +695,7 @@ class TrajectoryAnalysis(
     skipped : tuple[tuple[int, ...], ...]
         The states that were left out because no previous state leads to them, in the
         order in which they first occur.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The settings that were used.
     provenance : Provenance or None
         A record of how the results were computed.
@@ -709,7 +707,7 @@ class TrajectoryAnalysis(
     unique_results: Mapping[tuple[int, ...], Any]
     skipped: tuple[tuple[int, ...], ...]
     _frame: pd.DataFrame
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
     unit_labels: UnitLabels | None = None
 

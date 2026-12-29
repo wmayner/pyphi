@@ -65,7 +65,7 @@ from .ria import RepertoireIrreducibilityAnalysis
 from .state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
     from pyphi.labels import UnitLabels
     from pyphi.system import System
 
@@ -155,7 +155,7 @@ class SystemIrreducibilityAnalysis(
         probable.
     signed_normalized_phi : float
         ``normalized_phi`` before negative values are set to zero.
-    config : ConfigSnapshot
+    config : Settings
         The configuration in effect.
     provenance : Provenance
         When and with which software versions the analysis was computed.
@@ -236,7 +236,7 @@ class SystemIrreducibilityAnalysis(
     partition_margin: float | None = None
     signed_phi: float | None = None
     signed_normalized_phi: float | None = None
-    config: ConfigSnapshot | None = field(
+    config: Settings | None = field(
         default_factory=lambda: None if _DEFER_PROVENANCE.get() else config.snapshot()
     )
     provenance: Provenance | None = field(
@@ -939,7 +939,7 @@ class IIT3SystemIrreducibilityAnalysis(
     runner_up : RunnerUp or None
         The partition with the next larger Φ. ``None`` if there was no other or
         the search stopped at a partition with Φ = 0.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The settings used for the analysis.
     provenance : Provenance or None
         The versions, time and duration of the computation.
@@ -970,7 +970,7 @@ class IIT3SystemIrreducibilityAnalysis(
     current_state: tuple[int, ...]
     reasons: list[NullResultReason] = field(default_factory=list, compare=False)
     runner_up: RunnerUp | None = field(default=None, compare=False)
-    config: ConfigSnapshot | None = field(
+    config: Settings | None = field(
         default_factory=lambda: config.snapshot(), compare=False
     )
     provenance: Provenance | None = field(

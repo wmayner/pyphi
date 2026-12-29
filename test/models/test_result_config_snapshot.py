@@ -1,4 +1,4 @@
-"""Tests that result objects carry a frozen ConfigSnapshot."""
+"""Tests that each result has the settings with which it was computed."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import pytest
 from pyphi import actual
 from pyphi import examples
 from pyphi.conf import config
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.formalism import iit3
 from pyphi.system import System
 from test.conftest import IIT_3_CONFIG
@@ -25,7 +25,7 @@ def cs():
 class TestSIASnapshot:
     def test_sia_has_config_snapshot(self, cs):
         result = cs.sia()
-        assert isinstance(result.config, ConfigSnapshot)
+        assert isinstance(result.config, Settings)
 
     def test_snapshot_records_precision_at_construction(self, cs):
         with config.override(precision=7):
@@ -48,7 +48,7 @@ class TestSIASnapshot:
     def test_snapshot_override_reproduces_recorded_config(self, cs):
         with config.override(precision=11):
             result = cs.sia()
-        overrides = result.config.as_overrides()
+        overrides = result.config.as_dict()
         assert overrides["precision"] == 11
         with config.override(**overrides):
             assert config.precision == 11
@@ -56,19 +56,15 @@ class TestSIASnapshot:
             assert config.precision == 11
 
     def test_iit4_sia_recompute_under_recorded_snapshot_matches(self, cs):
-        """``install_snapshot(r1.config)`` + recompute yields ``r2 == r1``.
-
-        Closes the round-trip claim for IIT 4.0 SIA at every layer the
-        snapshot records (collision-safe via :meth:`install_snapshot`).
-        """
+        """``config.update(r1.config)`` and another analysis give an equal result."""
         with config.override(precision=11):
             r1 = cs.sia()
         original = config.snapshot()
         try:
-            config.install_snapshot(r1.config)
+            config.update(r1.config)
             r2 = cs.sia()
         finally:
-            config.install_snapshot(original)
+            config.update(original)
         assert r1 == r2
 
 
@@ -87,7 +83,7 @@ class TestIIT3SIASnapshot:
         with IIT_3_CONFIG, config.override(parallel=False):
             r = iit3.sia(cs)
         assert r.config.iit_version == "IIT_3_0", (
-            "Sequential IIT 3.0 SIA must record parent's iit.version; "
+            "Sequential IIT 3.0 SIA must record parent's iit_version; "
             f"got {r.config.iit_version!r}."
         )
 
@@ -95,7 +91,7 @@ class TestIIT3SIASnapshot:
         with IIT_3_CONFIG, forced_dispatch():
             r = iit3.sia(cs)
         assert r.config.iit_version == "IIT_3_0", (
-            "Parallel IIT 3.0 SIA must record parent's iit.version; "
+            "Parallel IIT 3.0 SIA must record parent's iit_version; "
             f"got {r.config.iit_version!r}."
         )
 
@@ -104,10 +100,10 @@ class TestIIT3SIASnapshot:
             r1 = iit3.sia(cs)
         original = config.snapshot()
         try:
-            config.install_snapshot(r1.config)
+            config.update(r1.config)
             r2 = iit3.sia(cs)
         finally:
-            config.install_snapshot(original)
+            config.update(original)
         assert r1 == r2
 
 
@@ -115,8 +111,8 @@ class TestAcSIASnapshot:
     def test_acsia_has_config_snapshot(self, transition):
         with IIT_3_CONFIG:
             result = actual.sia(transition)
-        assert isinstance(result.config, ConfigSnapshot), (
-            "AcSystemIrreducibilityAnalysis must carry a ConfigSnapshot to "
+        assert isinstance(result.config, Settings), (
+            "AcSystemIrreducibilityAnalysis must carry a Settings to "
             "satisfy the reproducibility claim."
         )
 

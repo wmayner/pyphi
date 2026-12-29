@@ -153,17 +153,15 @@ A φ value is only meaningful relative to a formalism. Any test that asserts a
 φ value must **pin its formalism explicitly** — never rely on the ambient
 default. Pin with the complete preset-sourced context managers
 (`IIT_3_CONFIG`, `IIT_4_CONFIG` in `test/conftest.py`, sourced from
-`pyphi.conf.presets`), not a hand-listed subset of `iit.*` fields: setting
+`pyphi.conf.presets`), not a hand-listed subset of the options: setting
 `iit_version` alone leaves the measures on the ambient default — the
 partial-pin trap that silently recomputes under a different formalism when the
 default changes. Tests that compute φ at module-fixture setup must pin inside
 the fixture (a function-scoped autouse pin does not wrap module-fixture setup).
 
 Flipping the default from IIT 4.0 (2026) to IIT 4.0 (2023) changes both
-`IITConfig.version` and `IITConfig.system_phi_measure` in
-`pyphi/conf/formalism.py`. Recheck defaults in
-`conf/test_config_layers.py`, validation in `conf/test_config_writes.py`
-and complete presets in `conf/test_presets.py`.
+`iit_version` and `system_phi_measure` in `pyphi/conf/settings.py`. Recheck
+the tests in `conf/`.
 
 Regenerate tutorial examples that demonstrate default behavior and run the
 suite, including doctests, after changing the default.

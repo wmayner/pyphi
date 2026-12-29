@@ -26,6 +26,7 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from dataclasses import replace
 from itertools import chain
 from itertools import islice
 from numbers import Integral
@@ -269,7 +270,7 @@ def map_fold[T, R](
         complete = following is None
         if workers is not None and following is not None and not stopped:
             # Only the first items have been evaluated here, if any.
-            settings = config.snapshot().without_parallelism()
+            settings = replace(config.snapshot(), parallel=False)
             workers.start(_workers.Job(task, folder, settings))
             count, complete = _fold_chunks(
                 workers,

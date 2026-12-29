@@ -35,7 +35,8 @@ from pyphi.conf import reject_unknown_kwargs
 from pyphi.conf._analysis import analysis_context
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
-from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
+from pyphi.conf._option import checked_value
+from pyphi.conf.settings import OPTIONS
 from pyphi.core import repertoire_algebra as ra
 from pyphi.core._unit_tables import UnitTables
 from pyphi.core.tpm import _display
@@ -277,13 +278,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         else:
             external = substrate.unit_labels.coerce_to_indices(self.external_indices)
         object.__setattr__(self, "external_indices", external)
-        if (
-            self.background_conditioning is not None
-            and self.background_conditioning not in _VALID_BACKGROUND_CONDITIONING
-        ):
-            raise ValueError(
-                f"background_conditioning={self.background_conditioning!r} "
-                f"not in {sorted(_VALID_BACKGROUND_CONDITIONING)} (or None)"
+        if self.background_conditioning is not None:
+            checked_value(
+                OPTIONS["background_conditioning"], self.background_conditioning
             )
         if self.background_state is not None:
             coerced_bg = validate._coerce_state(
@@ -1176,8 +1173,8 @@ class System(Displayable, ToPandasMixin, Serializable):
                     f"System.{query.__name__}() with the configured measure is an "
                     "IIT 3.0 quantity (the distance between a mechanism's repertoire "
                     "and the unconstrained repertoire) and is not defined under "
-                    f"{config.iit_version}; pass repertoire_distance= to choose a distance, "
-                    "such as 'KLD'. Under IIT 4.0, a mechanism's intrinsic "
+                    f"{config.iit_version}; pass repertoire_distance= to choose a "
+                    "distance, such as 'KLD'. Under IIT 4.0, a mechanism's intrinsic "
                     "specification of its purview is on System.mic() and "
                     "System.mie() (mice.specified_state.intrinsic_specification) "
                     "or System.intrinsic_specification(), and the system's is "

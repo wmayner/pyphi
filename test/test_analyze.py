@@ -12,7 +12,7 @@ from pyphi.analysis import Analysis
 from pyphi.analysis import analyze
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import Settings
 from pyphi.display import LOW
 from pyphi.formalism import iit4
 from pyphi.models.distinctions import ResolvedDistinctions
@@ -336,7 +336,7 @@ def test_analysis_reports_its_formalism():
             analysis = analyze(substrate, (0, 1, 1), subset=(0, 1))
         assert analysis.formalism == name
         card = repr(analysis)
-        if name == IITConfig.version:
+        if name == Settings.iit_version:
             assert "Formalism" not in card
             assert name not in card
         else:

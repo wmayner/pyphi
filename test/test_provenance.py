@@ -81,7 +81,7 @@ def test_every_config_carrying_result_carries_provenance():
     from pyphi import actual
     from pyphi import examples
     from pyphi.conf import presets
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
     from pyphi.direction import Direction
     from pyphi.formalism import iit3
 
@@ -93,7 +93,7 @@ def test_every_config_carrying_result_carries_provenance():
     results.append(actual.sia(transition, Direction.BIDIRECTIONAL))  # AcSIA
 
     for result in results:
-        assert isinstance(result.config, ConfigSnapshot)
+        assert isinstance(result.config, Settings)
         assert isinstance(result.provenance, Provenance)
 
 

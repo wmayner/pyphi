@@ -397,21 +397,16 @@ def test_sweep_default_formalism_honors_ambient_customizations():
     The fixture has power: under IIT_3_0 the customized ces_measure changes
     Phi from 2.3125 (preset) to 1.0833, so a preset substitution is visible.
     """
-    from dataclasses import replace
 
     substrate = examples.basic_substrate()
     state = (1, 0, 0)
     preset = presets.by_name["IIT_3_0"]
-    custom_iit = replace(preset["iit"], ces_measure="SUM_SMALL_PHI")
     with config.override(
-        preset,
-        iit=custom_iit,
-        parallel=False,
-        progress_bars=False,
+        preset, ces_measure="SUM_SMALL_PHI", parallel=False, progress_bars=False
     ):
         direct = float(System(substrate, state).sia().phi)
         preset_value = None
-        with config.override(iit=preset["iit"]):
+        with config.override(preset):
             preset_value = float(System(substrate, state).sia().phi)
         assert direct != preset_value  # the customization has an effect
         result = sweep(substrate, states=[state], parallel=False)

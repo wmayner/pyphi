@@ -34,13 +34,15 @@ class DummyPhiObject:
         return self.phi > 0
 
 
-@pytest.mark.parametrize("kind", ["state", "mip", "purview", "sia"])
+@pytest.mark.parametrize(
+    "kind", ["purview_state", "mechanism_partition", "purview", "system_partition"]
+)
 @pytest.mark.parametrize("value", [[], "NONE", ["NONE"], ["PHI", "NONE"]])
 def test_every_rule_has_to_compare_something(kind, value):
     """Without a rule, the first candidate would be taken instead of the best."""
     option = f"{kind}_tie_resolution"
     with pytest.raises(ConfigurationError, match=option) as raised:
-        config[f"iit.{option}"] = value
+        config.update({option: value})
     for rule in resolve_ties.phi_object_tie_resolution_strategies:
         assert repr(rule) in str(raised.value)
 
@@ -62,17 +64,22 @@ def test_each_rule_decides_between_what_ties_under_the_one_before():
     assert resolve_ties.resolve([larger, smaller, lower], rules) == (smaller,)
 
 
-@pytest.mark.parametrize("kind", ["state", "purview"])
-def test_configured_rules_are_the_default(kind):
+@pytest.mark.parametrize(
+    "option,choose",
+    [
+        ("purview_state_tie_resolution", resolve_ties.states),
+        ("purview_tie_resolution", resolve_ties.purviews),
+    ],
+)
+def test_configured_rules_are_the_default(option, choose):
     larger = DummyPhiObject(1.0, (0, 1))
     smaller = DummyPhiObject(1.0, (0,))
-    choose = getattr(resolve_ties, f"{kind}s")
     for rules, expected in [
         ("PHI", (larger, smaller)),
         (["PHI", "PURVIEW_SIZE"], (larger,)),
         (["PHI", "NEGATIVE_PURVIEW_SIZE"], (smaller,)),
     ]:
-        with config.override({f"iit.{kind}_tie_resolution": rules}):
+        with config.override({option: rules}):
             assert choose([larger, smaller]) == expected
 
 
@@ -239,16 +246,11 @@ def test_iit3_mechanism_consults_mip_tie_resolution():
 
 def test_unregistered_mip_tie_resolution_rejected_eagerly():
     """An unregistered strategy name fails at configuration time."""
-    from dataclasses import replace
-
     from pyphi.conf import presets
     from pyphi.exceptions import ConfigurationError
 
-    bad = {**presets.iit3}
-    bad["iit"] = replace(
-        bad["iit"], mechanism_partition_tie_resolution=["DEFINITELY_NOT_A_STRATEGY"]
-    )
-    with pytest.raises(ConfigurationError), config.override(**bad):
+    bad = {"mechanism_partition_tie_resolution": ["DEFINITELY_NOT_A_STRATEGY"]}
+    with pytest.raises(ConfigurationError), config.override(presets.iit3, **bad):
         pass
 
 

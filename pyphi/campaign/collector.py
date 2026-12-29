@@ -44,7 +44,7 @@ from pyphi.campaign.store import resolution_state_filename
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
 from pyphi.formalism._partition_search import combine_ranges
@@ -96,7 +96,7 @@ def _named_cells(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, ...]
     ]
 
 
-def _settings(manifest: CampaignManifest) -> ConfigSnapshot:
+def _settings(manifest: CampaignManifest) -> Settings:
     """Return the configuration of the analyses, as :func:`pyphi.sweep` records it."""
     with config.override(**execution_overrides(manifest.config_overrides, None)):
         return _sweep_settings(formalism for _, formalism, *_ in manifest.cells)

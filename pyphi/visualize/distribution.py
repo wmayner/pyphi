@@ -269,8 +269,7 @@ def plot_repertoires(
     recorded = sia.config
     sia = getattr(sia, "sia", sia)
     check_sia(system, sia, for_ces=False)
-    recorded = recorded or config
-    with config.override(formalism=recorded.formalism, numerics=recorded.numerics):
+    with config.override(recorded.affecting_results() if recorded else None):
         system._recheck_state()
         repertoires = _repertoire_comparison(system, sia)
 

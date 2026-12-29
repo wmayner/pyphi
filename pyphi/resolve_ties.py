@@ -2,8 +2,8 @@
 """How PyPhi chooses between candidates, and what it does when they tie.
 
 At several points an analysis selects the best of many candidates, and small,
-symmetric or deterministic systems often have more than one. Four options under
-``config.formalism.iit`` control the choice:
+symmetric or deterministic systems often have more than one. Four options of
+``pyphi.config`` control the choice:
 
 - ``purview_state_tie_resolution``: the state that a mechanism specifies for a purview.
   Keeps the candidates with the largest value.
@@ -108,11 +108,11 @@ class PhiObjectTieResolutionRegistry(Registry):
     """The strategies for choosing between candidates, by name.
 
     :data:`phi_object_tie_resolution_strategies` holds the names that can be used
-    in ``purview_state_tie_resolution``, ``purview_tie_resolution``,
-    ``mechanism_partition_tie_resolution`` and ``system_partition_tie_resolution`` under
-    ``config.formalism.iit``. A strategy gives the value to compare for a candidate. The
-    state and purview options keep the candidates with the largest value, and the two
-    partition options those with the smallest:
+    in the options ``purview_state_tie_resolution``, ``purview_tie_resolution``,
+    ``mechanism_partition_tie_resolution`` and ``system_partition_tie_resolution``. A
+    strategy gives the value to compare for a candidate. The state and purview options
+    keep the candidates with the largest value, and the two partition options those with
+    the smallest:
 
     - ``"PHI"``: φ.
     - ``"NORMALIZED_PHI"``: φ divided by the largest value possible for the

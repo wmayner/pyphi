@@ -87,8 +87,7 @@ To use IIT 3.0 for a whole script, apply its settings at the start. You can then
 `formalism=`, and methods such as `system.find_mip` compute IIT 3.0 too:
 
 ```python
-for name, value in pyphi.iit3.items():
-    setattr(pyphi.config, name, value)
+pyphi.config.update(pyphi.iit3)
 ```
 
 The other functions of `pyphi.compute` have these replacements:
@@ -252,9 +251,8 @@ grouping.
 
 ## Configuration
 
-A `pyphi_config.yml` now has three sections: `formalism` for the theory, `numerics` for
-the precision, and `infrastructure` for everything else. PyPhi rejects a file in the old
-format, and the error gives the new place of each option.
+The names of options are in lower case now, in scripts and in a `pyphi_config.yml`. Some options
+were renamed or removed. An old name is an error that says what to use.
 
 ::::{grid} 1 1 2 2
 :gutter: 3
@@ -270,35 +268,23 @@ PROGRESS_BARS: false
 :::{grid-item}
 **2.0**
 ```yaml
-numerics:
-  precision: 6
-infrastructure:
-  progress_bars: false
+precision: 6
+progress_bars: false
 ```
 :::
 ::::
-
-In a script, read an option from its section and set it at the top level:
-
-```python
-pyphi.config.precision
-pyphi.config.precision = 6
-```
 
 For the settings of a version of IIT, use `formalism=` or a preset
 ({doc}`/howto/earlier-versions`) and don't set the options one by one. PyPhi raises a
 `ConfigurationError` for combinations that match no version. {doc}`/howto/configure` has the
 rest.
 
-Option names are in lower case now, and some options were renamed or removed. The error for an
-old name says what to use.
-
 | PyPhi 1.2.x option | 2.0 option |
 | --- | --- |
 | `MEASURE` | `mechanism_phi_measure` and `system_phi_measure`. Start with the `iit3` preset. |
 | `USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` | Under IIT 3.0, `True` selects `ces_measure="SUM_SMALL_PHI"`. The default is `"EMD"`. {ref}`Φ can differ <changed-without-error>`. |
 | `CUT_ONE_APPROXIMATION` | Under IIT 3.0, `True` selects `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"`. Considering only cuts that isolate one unit can change the winning partition and Φ. |
-| `PARTITION_TYPE` | `mechanism_partition_scheme` for IIT and `actual_causation_partition_scheme` for actual causation. Set it with `pyphi.config.mechanism_partition_scheme = ...`, because the short name could mean either. Its values were renamed (see below) |
+| `PARTITION_TYPE` | `mechanism_partition_scheme` for IIT and `actual_causation_partition_scheme` for actual causation. Its values were renamed (see below) |
 | `SYSTEM_CUTS` | removed. The `iit3` preset uses `system_partition_scheme="DIRECTED_BIPARTITION"`, and concept-style cuts no longer exist |
 | `PICK_SMALLEST_PURVIEW` | `purview_tie_resolution`; the values are given below |
 | `ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS` | `assume_partitions_cannot_create_new_concepts` |
@@ -318,7 +304,7 @@ old name says what to use.
 | `LOG_FILE`, `LOG_FILE_LEVEL`, `LOG_STDOUT_LEVEL` | `pyphi.enable_logging(level, file)` |
 | `PROGRESS_BARS` | `progress_bars` |
 | `WELCOME_OFF` | `welcome_off` |
-| `REPR_VERBOSITY`, `PRINT_FRACTIONS` | the same names under `infrastructure` |
+| `REPR_VERBOSITY`, `PRINT_FRACTIONS` | `repr_verbosity`, `print_fractions` |
 | `VALIDATE_SUBSYSTEM_STATES` | `validate_system_states` |
 | `VALIDATE_CONDITIONAL_INDEPENDENCE` | `validate_conditional_independence` |
 
@@ -446,7 +432,7 @@ get the same values.
 | `STATE_TIE_RESOLUTION`, `MIP_TIE_RESOLUTION`, `PURVIEW_TIE_RESOLUTION` | `purview_state_tie_resolution`, `mechanism_partition_tie_resolution`, `purview_tie_resolution` (plus the new `system_partition_tie_resolution`); see {doc}`/howto/tie-breaking` |
 | `SHORTCIRCUIT_SIA` | `shortcircuit_partitions` |
 | `PARALLEL`, `PARALLEL_WORKERS`, `PARALLEL_BACKEND` | `parallel`, `parallel_workers`, `parallel_backend` |
-| `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION` | Use the lowercase names under `infrastructure`. Each takes a mapping. |
+| `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION` | `parallel_purview_evaluation`, `parallel_mechanism_partition_evaluation`. Each takes a mapping. |
 | `PARALLEL_RELATION_EVALUATION` | removed: listing relations in parallel took longer |
 | `RAY_CONFIG` | removed |
 | `LABEL_SEPARATOR` | `label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |

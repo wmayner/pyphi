@@ -17,24 +17,20 @@ from pyphi.parallel import map_reduce
 from pyphi.partition import partition_types
 from pyphi.registry import InstanceRegistry
 
-OPTIONS = [
-    (section, option) for section, options in REGISTRIES.items() for option in options
-]
 
-
-def _entry(section, option):
+def _entry(option):
     """Return the registry entry that an option names, and where it is."""
-    value = getattr(getattr(config.formalism, section), option)
+    value = getattr(config, option)
     name = value if isinstance(value, str) else value[0]
-    for module, attribute in REGISTRIES[section][option]:
+    for module, attribute in REGISTRIES[option]:
         registry = getattr(importlib.import_module(module), attribute)
         if name in registry:
             return registry, name
     raise LookupError(name)
 
 
-def _comes_from_the_user(_item, section, option):
-    registry, name = _entry(section, option)
+def _comes_from_the_user(_item, option):
+    registry, name = _entry(option)
     return hasattr(registry[name], "from_the_user")
 
 
@@ -66,25 +62,22 @@ def _in_workers(function, backend, **map_kwargs):
 
 
 @pytest.mark.parametrize("backend", ["local", "dask"])
-@pytest.mark.parametrize(("section", "option"), OPTIONS)
-def test_workers_use_what_the_user_registered(
-    section, option, backend, monkeypatch, request
-):
+@pytest.mark.parametrize("option", REGISTRIES)
+def test_workers_use_what_the_user_registered(option, backend, monkeypatch, request):
     """The workers follow each change, although their processes stay the same."""
     if backend == "dask":
         request.getfixturevalue("dask_client")
-    registry, name = _entry(section, option)
-    arguments = {"section": section, "option": option}
+    registry, name = _entry(option)
     with monkeypatch.context() as patch:
         patch.setitem(registry.store, name, _users_version(registry, name))
-        assert _in_workers(_comes_from_the_user, backend, **arguments) == [True, True]
-    assert _in_workers(_comes_from_the_user, backend, **arguments) == [False, False]
+        assert _in_workers(_comes_from_the_user, backend, option=option) == [True, True]
+    assert _in_workers(_comes_from_the_user, backend, option=option) == [False, False]
 
 
 def test_workers_in_the_same_process_change_no_registry(local_tcp):
     """The workers of a Dask cluster can be threads of the calling process."""
     distributed = pytest.importorskip("distributed")
-    before = {entry: _entry(*entry)[0].store.copy() for entry in OPTIONS}
+    before = {option: _entry(option)[0].store.copy() for option in REGISTRIES}
     with (
         distributed.LocalCluster(
             n_workers=2, processes=False, dashboard_address="127.0.0.1:0"
@@ -92,9 +85,9 @@ def test_workers_in_the_same_process_change_no_registry(local_tcp):
         distributed.Client(cluster),
     ):
         assert _in_workers(abs, "dask") == [0, 1]
-    for entry, store in before.items():
-        now = _entry(*entry)[0].store
-        assert all(now[name] is value for name, value in store.items()), entry
+    for option, store in before.items():
+        now = _entry(option)[0].store
+        assert all(now[name] is value for name, value in store.items()), option
 
 
 def _total_difference(p, q):

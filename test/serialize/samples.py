@@ -237,7 +237,7 @@ def one_of_each() -> dict[str, Any]:
     )
     table.attrs["seed"] = 42
     made: dict[str, Any] = {
-        "ConfigSnapshot": config.snapshot(),
+        "Settings": config.snapshot(),
         "ConcreteRelations": relations,
         "DataFrame": table,
         "FactoredTPM": system.substrate.tpm,

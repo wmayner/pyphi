@@ -38,13 +38,12 @@ def _forced(backend: str, levels=ALL_LEVELS, threshold: int = 2) -> dict:
     """Config override that sends every level in ``levels`` to ``backend``
     with two workers, one item per chunk and a sequential threshold low
     enough that a level with two or more items dispatches."""
-    c = config.infrastructure
     forced = {"parallel": True, "sequential_threshold": threshold, "chunksize": 1}
     return {
         "parallel": True,
         "parallel_backend": backend,
         "parallel_workers": 2,
-        **{k: {**getattr(c, k), **forced} for k in levels},
+        **{k: {**getattr(config, k), **forced} for k in levels},
     }
 
 

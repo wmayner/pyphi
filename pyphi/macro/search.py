@@ -47,7 +47,7 @@ from pyphi.conf import config
 from pyphi.conf import parallel_kwargs
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import Settings
 from pyphi.core.tpm._support import has_predecessor
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -1330,7 +1330,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         if self.complexes:
             rows.extend(_rows_about_equals(self.complexes, "φ_s"))
             formalism = _recorded_formalism(self.complexes[0].sia)
-            if formalism != IITConfig.version:
+            if formalism != Settings.iit_version:
                 rows.append(Row("Formalism", formalism))
         sections = [Section(rows=tuple(rows))]
         if self.complexes:

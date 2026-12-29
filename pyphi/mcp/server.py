@@ -19,7 +19,6 @@ import functools
 import json
 from collections.abc import Callable
 from dataclasses import asdict
-from dataclasses import fields
 from importlib import metadata
 from typing import Annotated
 from typing import Any
@@ -37,7 +36,7 @@ from pyphi.conf._helpers import ANALYSIS_PARALLEL_LEVELS
 from pyphi.conf._helpers import DEFAULT_PARALLEL_LEVELS
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf._helpers import parallel_overrides
-from pyphi.conf.infrastructure import InfrastructureConfig
+from pyphi.conf.settings import OPTIONS
 from pyphi.display.numbers import format_count
 
 from . import _guard
@@ -379,9 +378,9 @@ def analyze(
         binary units for a full analysis, and at 6 under IIT 3.0.
     parallel : bool or list of str, optional
         Whether this call uses several cores. True divides the work at the levels
-        ``"partitions"``, ``"purviews"`` and ``"distinctions"``. A list names the levels.
-        By default, the settings of ``configure_parallel`` apply. The result is the same
-        either way, and small amounts of work are not divided.
+        ``"system_partitions"``, ``"purviews"`` and ``"distinctions"``. A list names the
+        levels. By default, the settings of ``configure_parallel`` apply. The result is
+        the same either way, and small amounts of work are not divided.
     workers : int, optional
         The number of processes for this call, or -1 for one per core. By default, the
         setting of ``configure_parallel``.
@@ -424,8 +423,7 @@ def analyze(
             request.subset,
             request.compute,
             request.scope,
-            pyphi.config.formalism,
-            pyphi.config.numerics,
+            frozenset(pyphi.config.snapshot().affecting_results().items()),
         )
         ref = results.find(key)
         reused = ref is not None
@@ -556,10 +554,11 @@ def configure_parallel(
         True divides work among processes at the ``levels``, and at no others. False
         turns this off at every level.
     levels : list of str, optional
-        Where to divide work: ``"partitions"``, ``"purviews"``, ``"distinctions"``,
-        ``"complexes"``, ``"mechanism_partitions"`` and ``"macro_systems"``. A list
-        implies ``enable=true``. By default, all but ``"mechanism_partitions"``. Read
-        ``get_iit_reference("parallelization")`` to choose.
+        Where to divide work: ``"system_partitions"``, ``"purviews"``,
+        ``"distinctions"``, ``"complexes"``, ``"mechanism_partitions"`` and
+        ``"macro_systems"``. A list implies ``enable=true``. By default, all but
+        ``"mechanism_partitions"``. Read ``get_iit_reference("parallelization")`` to
+        choose.
     workers : int, optional
         The number of processes, or -1 for one per core. Given alone, it does not turn
         parallel work on.
@@ -575,21 +574,17 @@ def configure_parallel(
         is divided there (``sequential_threshold``).
     """
     if reset:
-        defaults = InfrastructureConfig()
         settings = {
-            field.name: getattr(defaults, field.name)
-            for field in fields(defaults)
-            if field.name.startswith("parallel")
+            name: option.default
+            for name, option in OPTIONS.items()
+            if name.startswith("parallel")
         }
     else:
         spec = levels if levels is not None and enable is not False else enable
         settings = _parallel_settings(spec, workers, DEFAULT_PARALLEL_LEVELS)
-    # The settings change together or, if one of them is not valid, not at all.
-    with pyphi.config.override(**settings):
-        snapshot = pyphi.config.snapshot()
-    pyphi.config.install_snapshot(snapshot)
+    pyphi.config.update(settings)
 
-    now = pyphi.config.infrastructure
+    now = pyphi.config
     return {
         "parallel": now.parallel,
         "workers": now.parallel_workers,

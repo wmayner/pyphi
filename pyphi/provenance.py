@@ -46,7 +46,7 @@ from pyphi.utils import NO_DEFAULT
 if TYPE_CHECKING:
     import pandas as pd
 
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
 
 _PACKAGE_ROOT = Path(__file__).resolve().parent
 
@@ -621,7 +621,7 @@ def _use_recorded_precision(
     return config.override(precision=precision)
 
 
-def _recorded_formalism(sia: Any, fallback: ConfigSnapshot | None = None) -> str:
+def _recorded_formalism(sia: Any, fallback: Settings | None = None) -> str:
     """Return the version of IIT with which a result was computed.
 
     If the result has no settings, those in ``fallback`` are used. Without these
@@ -635,7 +635,7 @@ def _recorded_formalism(sia: Any, fallback: ConfigSnapshot | None = None) -> str
 
 def _result_metadata(
     snapshot: Any, provenance: Any
-) -> tuple[ConfigSnapshot | None, Provenance | None]:
+) -> tuple[Settings | None, Provenance | None]:
     """Return the settings and the provenance for a new result.
 
     ``NO_DEFAULT`` stands for the current ones. ``None`` is kept, for a result

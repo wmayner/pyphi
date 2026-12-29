@@ -34,7 +34,7 @@ from pyphi import serialize
 from pyphi import sweep
 from pyphi import weight_axes
 from pyphi.conf import presets
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
@@ -95,7 +95,7 @@ def workflow_results():
     }
 
 
-# ---- Platform conventions: ToPandasMixin, Provenance, ConfigSnapshot --------
+# ---- Platform conventions: ToPandasMixin, Provenance, Settings --------
 
 
 def test_top_level_estimation_exports():
@@ -220,7 +220,7 @@ def test_single_config_workflow_results_record_config_snapshot(workflow_results)
         "phi_posterior",
     ):
         obj = workflow_results[key]
-        assert isinstance(obj.config, ConfigSnapshot), key
+        assert isinstance(obj.config, Settings), key
         assert obj.config.iit_version == "IIT_4_0_2026"
     assert workflow_results["optimization"].provenance.seed == 7
 

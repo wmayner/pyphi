@@ -25,7 +25,7 @@ def system_phi_label(config: Any, sia: Any = None) -> str:
 
     Parameters
     ----------
-    config : ConfigSnapshot or None
+    config : Settings or None
         The settings recorded in the result.
     sia : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis, optional
         The system analysis, which shows the formalism if ``config`` is ``None``.
@@ -35,9 +35,7 @@ def system_phi_label(config: Any, sia: Any = None) -> str:
     str
         ``"Φ"`` under IIT 3.0 and ``"φ_s"`` otherwise.
     """
-    version = getattr(
-        getattr(getattr(config, "formalism", None), "iit", None), "version", None
-    )
+    version = getattr(config, "iit_version", None)
     if version is None:
         version = getattr(sia, "_formalism_family", None)
     return "Φ" if version == "IIT_3_0" else "φ_s"

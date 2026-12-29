@@ -24,7 +24,7 @@ from pyphi import _files
 from pyphi import config
 from pyphi import examples
 from pyphi import serialize
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.exceptions import StateUnreachableForwardsError
 from pyphi.labels import UnitLabels
 from pyphi.warnings import PyPhiWarning
@@ -432,10 +432,10 @@ def test_deeply_nested_content_is_refused():
 
 def test_settings_can_differ_between_versions():
     """Unknown options are ignored, and missing ones get their default."""
-    numerics = {"dict": [["precision", 6], ["of_another_version", 1]]}
-    row = {"type": "ConfigSnapshot", "options": {"dict": [["numerics", numerics]]}}
+    options = {"dict": [["precision", 6], ["of_another_version", 1]]}
+    row = {"type": "Settings", "options": options}
     loaded = serialize.loads(write({"root": {"ref": 0}, "objects": [row]}))
-    assert loaded == ConfigSnapshot.from_builtins({"numerics": {"precision": 6}})
+    assert loaded == Settings(precision=6)
     assert loaded.precision == 6
 
 

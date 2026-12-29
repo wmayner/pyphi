@@ -86,7 +86,8 @@ class PartitionedRepertoireSchemeRegistry(Registry):
     >>> substrate = pyphi.examples.actual_causation_substrate()
     >>> gates = ("OR", "AND")
     >>> transition = pyphi.actual.Transition(substrate, (1, 0), (1, 0), gates, gates)
-    >>> with pyphi.config.override(actual_causation_partitioned_repertoire_scheme="UNIFORM"):
+    >>> settings = {"actual_causation_partitioned_repertoire_scheme": "UNIFORM"}
+    >>> with pyphi.config.override(settings):
     ...     transition.find_mip(Direction.EFFECT, gates, gates).alpha
     2.0
 

@@ -1062,17 +1062,14 @@ class TestRecursiveCondensation:
                 competing_systems(substrate, micro_unit(0), state)
 
     def test_current_state_background_rejected_eagerly(self):
-        import dataclasses
-
         import pyphi
 
         substrate = decaying_chain_substrate()
         state = (0, 0, 0, 0)
-        iit = dataclasses.replace(
-            presets.iit4_2026["iit"], background_conditioning="CONDITION_CURRENT_STATE"
-        )
         match = "background_conditioning"
-        with config.override(**{**presets.iit4_2026, "iit": iit}):
+        with config.override(
+            presets.iit4_2026, background_conditioning="CONDITION_CURRENT_STATE"
+        ):
             with pytest.raises(ValueError, match=match):
                 complexes(substrate, state, bounds=SearchBounds(max_depth=0))
             with pytest.raises(ValueError, match=match):

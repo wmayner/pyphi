@@ -1,7 +1,6 @@
 """The settings used, reported, and replayed by an analysis must agree."""
 
 from copy import copy
-from dataclasses import fields
 from dataclasses import replace
 from functools import wraps
 
@@ -15,7 +14,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import iit4_2026
 from pyphi import serialize
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import RESULT_OPTIONS
 from pyphi.exceptions import ConfigurationError
 from pyphi.formalism import FORMALISM_REGISTRY
 from pyphi.formalism import iit3
@@ -77,14 +76,13 @@ def test_overrides_keep_unrelated_scientific_settings(system):
             partition_scheme="DIRECTED_BIPARTITION",
         )
         assert config.snapshot() == before
-    assert result.config.formalism.iit == replace(
-        before.formalism.iit,
-        version="IIT_4_0_2023",
-        system_phi_measure=GID,
-        specification_measure=II,
-        system_partition_scheme="DIRECTED_BIPARTITION",
-    )
-    assert result.config.numerics == before.numerics
+    assert result.config.affecting_results() == {
+        **before.affecting_results(),
+        "iit_version": "IIT_4_0_2023",
+        "system_phi_measure": GID,
+        "specification_measure": II,
+        "system_partition_scheme": "DIRECTED_BIPARTITION",
+    }
     with config.override(result.config):
         assert result == system.sia()
 
@@ -245,22 +243,20 @@ ONLY_FOR_THE_SYSTEM = {
 @pytest.mark.parametrize("setting", OTHER_VALUES)
 def test_results_with_other_settings_are_not_reused(system, setting):
     sia, distinctions = system.sia(), system.distinctions()
-    name = setting.removeprefix("iit.")
     with config.override({setting: OTHER_VALUES[setting]}, validate_config=False):
-        with pytest.raises(ValueError, match=name):
+        with pytest.raises(ValueError, match=setting):
             system.ces(sia=sia)
-        if name not in ONLY_FOR_THE_SYSTEM:
-            with pytest.raises(ValueError, match=name):
+        if setting not in ONLY_FOR_THE_SYSTEM:
+            with pytest.raises(ValueError, match=setting):
                 system.ces(distinctions=distinctions)
 
 
 def test_every_option_is_compared_or_may_differ():
     """If an option is new, decide which of the two it is."""
-    compared = {setting.removeprefix("iit.") for setting in OTHER_VALUES} - {"precision"}
     # For the version, see test_reuse_compares_against_requested_version.
     may_differ = {"mip_search", "relation_computation", "shortcircuit_distinctions"}
-    options = {field.name for field in fields(IITConfig)}
-    assert options == compared | may_differ | {"version"}
+    options = {o for o in RESULT_OPTIONS if not o.startswith("actual_causation_")}
+    assert options == OTHER_VALUES.keys() | may_differ | {"iit_version"}
 
 
 def test_can_change_execution_options_and_search_when_reusing(system):

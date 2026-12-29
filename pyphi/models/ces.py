@@ -131,7 +131,7 @@ class CauseEffectStructure(
         The relations among those distinctions. By default they are counted and
         summed in closed form without being listed; see
         :class:`~pyphi.relations.AnalyticalRelations`.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The settings used for the computation, or ``None`` if unknown.
     provenance : Provenance or None
         The versions, time and duration of the computation, or ``None`` if they

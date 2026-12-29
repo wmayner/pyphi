@@ -11,8 +11,10 @@ kernelspec:
 
 # Configuration options
 
-Every option of `pyphi.config`, with its default and what it does. To learn how to set
-options, and which ones people change most often, see {doc}`../howto/configure`.
+Every option of `pyphi.config`, with its default and what it does. The options in the first
+three sections can change results. Those in the other sections control how PyPhi runs and what
+it prints. To learn how to set options, and which ones people change most often, see
+{doc}`../howto/configure`.
 
 ```{code-cell} python
 :tags: [remove-cell]
@@ -21,8 +23,6 @@ options, and which ones people change most often, see {doc}`../howto/configure`.
 ```
 
 ## IIT
-
-Group: `pyphi.config.formalism.iit`, {class}`~pyphi.conf.formalism.IITConfig`
 
 These options choose the version of the theory, its measures and partitions, and how ties
 are resolved. Each version needs its own values for several of them, so change the version
@@ -34,13 +34,31 @@ mystnb:
   markdown_format: myst
 tags: [remove-input, options]
 ---
-options(IITConfig)
+options(
+    "iit_version",
+    "mechanism_phi_measure",
+    "system_phi_measure",
+    "specification_measure",
+    "ces_measure",
+    "mechanism_partition_scheme",
+    "system_partition_scheme",
+    "system_partition_include_total",
+    "mip_search",
+    "distinction_phi_normalization",
+    "background_conditioning",
+    "relation_computation",
+    "assume_partitions_cannot_create_new_concepts",
+    "shortcircuit_partitions",
+    "shortcircuit_distinctions",
+    "single_micro_units_with_selfloops_have_phi",
+    "purview_state_tie_resolution",
+    "mechanism_partition_tie_resolution",
+    "purview_tie_resolution",
+    "system_partition_tie_resolution",
+)
 ```
 
 ## Actual causation
-
-Group: `pyphi.config.formalism.actual_causation`,
-{class}`~pyphi.conf.formalism.ActualCausationConfig`
 
 The defaults are the definitions of Albantakis et al. (2019). These options do not affect
 φ or Φ.
@@ -51,12 +69,14 @@ mystnb:
   markdown_format: myst
 tags: [remove-input, options]
 ---
-options(ActualCausationConfig)
+options(
+    "actual_causation_measure",
+    "actual_causation_partition_scheme",
+    "actual_causation_partitioned_repertoire_scheme",
+)
 ```
 
 ## Precision
-
-Group: `pyphi.config.numerics`, {class}`~pyphi.conf.numerics.NumericsConfig`
 
 ```{code-cell} python
 ---
@@ -64,14 +84,10 @@ mystnb:
   markdown_format: myst
 tags: [remove-input, options]
 ---
-options(NumericsConfig)
+options("precision")
 ```
 
 ## Parallel computation
-
-This group and the ones below are in `pyphi.config.infrastructure`,
-{class}`~pyphi.conf.infrastructure.InfrastructureConfig`. They control how PyPhi runs and
-what it prints, not the values that it computes.
 
 ```{code-cell} python
 ---
@@ -80,7 +96,6 @@ mystnb:
 tags: [remove-input, options]
 ---
 options(
-    InfrastructureConfig,
     "parallel",
     "parallel_workers",
     "parallel_backend",
@@ -102,7 +117,6 @@ mystnb:
 tags: [remove-input, options]
 ---
 options(
-    InfrastructureConfig,
     "maximum_cache_memory_percentage",
     "maximum_cache_memory_bytes",
     "disk_cache_results",
@@ -118,7 +132,6 @@ mystnb:
 tags: [remove-input, options]
 ---
 options(
-    InfrastructureConfig,
     "progress_bars",
     "repr_verbosity",
     "repr_max_table_rows",
@@ -131,9 +144,8 @@ options(
 
 ## Checks
 
-These decide which problems raise an error. `allow_greedy_composition` is the one option in
-this part of the configuration that can change a result: it accepts an approximate one
-where PyPhi would otherwise stop.
+These decide which problems raise an error. With `allow_greedy_composition`, PyPhi accepts an
+approximate result where it would otherwise stop, and the result says so.
 
 ```{code-cell} python
 ---
@@ -142,7 +154,6 @@ mystnb:
 tags: [remove-input, options]
 ---
 options(
-    InfrastructureConfig,
     "validate_config",
     "validate_system_states",
     "validate_connectivity",

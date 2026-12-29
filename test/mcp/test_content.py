@@ -14,10 +14,7 @@ import pytest
 
 import pyphi
 from pyphi import examples
-from pyphi.conf.formalism import FormalismConfig
-from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.conf.numerics import NumericsConfig
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.mcp import content
 
 
@@ -65,12 +62,9 @@ def test_the_list_of_settings_is_a_file_with_the_defaults(tmp_path):
     settings = content.load("configuration").rpartition("```yaml\n")[2]
     path = tmp_path / "settings.yml"
     path.write_text(settings.removesuffix("```\n"), encoding="utf-8")
-    defaults = ConfigSnapshot(
-        FormalismConfig(), InfrastructureConfig(), NumericsConfig()
-    )
     with pyphi.config.override(pyphi.iit3, repr_verbosity=1):
         pyphi.config.load_yaml(path)
-        assert pyphi.config.snapshot() == defaults
+        assert pyphi.config.snapshot() == Settings()
 
 
 def test_gotchas_do_not_rule_out_the_earth_movers_distance_for_kary_units():

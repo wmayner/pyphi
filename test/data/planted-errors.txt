@@ -316,7 +316,7 @@ test/formalism/test_scientific_mutations.py::test_tie_resolution_rejects_misalig
 
 Among purviews that tie, the smaller one is selected.
 pyphi/resolve_ties.py: return «len(m.purview) → -len(m.purview)»
-test/test_resolve_ties.py::test_configured_rules_are_the_default[purview]
+test/test_resolve_ties.py::test_configured_rules_are_the_default[purview_tie_resolution-purviews]
 
 Large systems: an upper limit leaves out the least probable effect states.
 pyphi/formalism/iit4/_large_systems.py: «max(limit, second.specification if second else 0.0) → second.specification if second else 0.0»

@@ -7,7 +7,6 @@ those of the analysis.
 
 from __future__ import annotations
 
-from dataclasses import fields
 from dataclasses import replace
 from itertools import chain
 from typing import TYPE_CHECKING
@@ -16,23 +15,27 @@ from typing import Any
 from pyphi import utils
 from pyphi import validate
 from pyphi.conf import config
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import RESULT_OPTIONS
 from pyphi.direction import Direction
 from pyphi.models.distinctions import Distinctions
 from pyphi.models.state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
     from pyphi.system import System
 
 
 # A campaign can deliberately combine an upper-bound system search with
 # exact distinctions. Each result retains its own search settings.
 _SEPARATE_OPTIONS = {"mip_search", "relation_computation", "shortcircuit_distinctions"}
-_SIA_FIELDS = tuple(f.name for f in fields(IITConfig) if f.name not in _SEPARATE_OPTIONS)
+_SIA_OPTIONS = tuple(
+    name
+    for name in RESULT_OPTIONS
+    if name not in _SEPARATE_OPTIONS and not name.startswith("actual_causation_")
+)
 # The two IIT 4.0 variants compute the same mechanisms. For collections
 # filtered for congruence, resolve_congruence also checks the actual states.
-_MECHANISM_FIELDS = (
+_MECHANISM_OPTIONS = (
     "mechanism_phi_measure",
     "specification_measure",
     "mechanism_partition_scheme",
@@ -42,44 +45,36 @@ _MECHANISM_FIELDS = (
     "purview_state_tie_resolution",
     "mechanism_partition_tie_resolution",
     "purview_tie_resolution",
+    "precision",
 )
 
 
 def _check_settings(
     argument: str,
-    snapshot: ConfigSnapshot | None,
+    snapshot: Settings | None,
     *,
-    keys: tuple[str, ...] = _SIA_FIELDS,
+    options: tuple[str, ...] = _SIA_OPTIONS,
 ) -> None:
     """Raise a ``ValueError`` if a result was computed with other settings.
 
-    Only the options in ``keys`` and the numerical precision are compared.
-    ``argument`` is the name of the result in the message.
+    Only the values of ``options`` are compared. ``argument`` is the name of the result
+    in the message.
     """
     if snapshot is None:
         return
-    source = snapshot.formalism.iit
-    target = config.formalism.iit
-    if source is not target:
-        for key in keys:
-            previous, requested = getattr(source, key), getattr(target, key)
-            if previous == requested:
-                continue
-            if key == "specification_measure" and {previous, requested} == {
-                "GENERALIZED_INTRINSIC_DIFFERENCE",
-                "INTRINSIC_SPECIFICATION",
-            }:
-                continue
-            raise ValueError(
-                f"Precomputed {argument} used {key}={previous!r}, but this "
-                f"analysis uses {key}={requested!r}. Select the matching settings "
-                f"or recompute {argument}."
-            )
-    if snapshot.numerics != config.numerics:
+    for option in options:
+        previous, requested = getattr(snapshot, option), getattr(config, option)
+        if previous == requested:
+            continue
+        if option == "specification_measure" and {previous, requested} == {
+            "GENERALIZED_INTRINSIC_DIFFERENCE",
+            "INTRINSIC_SPECIFICATION",
+        }:
+            continue
         raise ValueError(
-            f"Precomputed {argument} used precision={snapshot.precision}, "
-            f"but this analysis uses precision={config.precision}. "
-            f"Use the same precision or recompute {argument}."
+            f"Precomputed {argument} used {option}={previous!r}, but this "
+            f"analysis uses {option}={requested!r}. Select the matching settings "
+            f"or recompute {argument}."
         )
 
 
@@ -265,7 +260,7 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                 f"distinctions were computed under {previous}, "
                 f"but this analysis uses {version}."
             )
-        _check_settings("distinctions", source, keys=_MECHANISM_FIELDS)
+        _check_settings("distinctions", source, options=_MECHANISM_OPTIONS)
     units = set(system.unit_indices)
     for distinction in distinctions:
         mechanism = tuple(distinction.mechanism)

@@ -12,7 +12,7 @@ from collections.abc import Sized
 from contextlib import contextmanager
 from typing import Any
 
-from pyphi.conf import ConfigSnapshot
+from pyphi.conf import Settings
 from pyphi.conf import config
 from pyphi.display import Displayable
 
@@ -138,10 +138,10 @@ def _settings_of(result: Any) -> Iterator[None]:
     The probabilities of a system are computed when they are read, and depend on them.
     """
     recorded = getattr(result, "config", None)
-    if not isinstance(recorded, ConfigSnapshot):
+    if not isinstance(recorded, Settings):
         yield
         return
-    with config.override(formalism=recorded.formalism, numerics=recorded.numerics):
+    with config.override(recorded.affecting_results()):
         yield
 
 

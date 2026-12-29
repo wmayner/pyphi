@@ -7,7 +7,7 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi import numerics
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import Settings
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
 from pyphi.models import MaximallyIrreducibleCause
@@ -26,12 +26,12 @@ def _pin_formalism():
 
 
 def test_shortcircuit_distinctions_default_true():
-    assert IITConfig().shortcircuit_distinctions is True
+    assert Settings().shortcircuit_distinctions is True
 
 
 def test_shortcircuit_distinctions_must_be_bool():
     with pytest.raises(ValueError, match="shortcircuit_distinctions"):
-        IITConfig(shortcircuit_distinctions="yes")
+        Settings(shortcircuit_distinctions="yes")
 
 
 def test_presets_carry_shortcircuit_distinctions():

@@ -74,7 +74,7 @@ from .pandas import records_to_frame
 from .state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
     from pyphi.labels import UnitLabels
 
 _DISTINCTION_COLUMNS = [
@@ -134,7 +134,7 @@ class Distinctions(
         ``Distinctions``, the arguments below default to its values.
     scope : CESScope, optional
         The limits that were placed on the mechanisms and purviews considered.
-    config : ConfigSnapshot, optional
+    config : Settings, optional
         The settings used to compute the distinctions.
     resolution_state : tuple, optional
         The system state that the distinctions were filtered for, in the form
@@ -150,7 +150,7 @@ class Distinctions(
     """
 
     system_fingerprint: str | None
-    _config: ConfigSnapshot | None
+    _config: Settings | None
     _resolution_state: _ResolutionState | None
     _scope: CESScope | None
     _distinctions: tuple[Distinction, ...]
@@ -160,7 +160,7 @@ class Distinctions(
         distinctions: Iterable = (),
         *,
         scope: CESScope | None = None,
-        config: ConfigSnapshot | None = None,
+        config: Settings | None = None,
         resolution_state: _ResolutionState | None = None,
         system_fingerprint: str | None = None,
     ):
@@ -190,7 +190,7 @@ class Distinctions(
         )
 
     @property
-    def config(self) -> ConfigSnapshot | None:
+    def config(self) -> Settings | None:
         """The settings used to compute these distinctions, or ``None``.
 
         It is ``None`` for a collection assembled by hand.
@@ -885,7 +885,7 @@ class ResolvedDistinctions(Distinctions):
         resolution_method: str | None = None,
         composition: CompositionEvidence | None = None,
         scope: CESScope | None = None,
-        config: ConfigSnapshot | None = None,
+        config: Settings | None = None,
         resolution_state: _ResolutionState | None = None,
         system_fingerprint: str | None = None,
     ):

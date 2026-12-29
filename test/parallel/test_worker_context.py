@@ -6,7 +6,6 @@ import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import fields
 from threading import Barrier
 from threading import Timer
 from threading import get_ident
@@ -28,12 +27,7 @@ caller_context = ContextVar("caller_context", default="unset")
 
 
 def _worker_details(value):
-    settings = config.infrastructure
-    flags = tuple(
-        getattr(settings, field.name)["parallel"]
-        for field in fields(settings)
-        if field.name.startswith("parallel_") and field.name.endswith("_evaluation")
-    )
+    enabled = config.parallel
     worker = (os.getpid(), get_ident())
     with config.override(parallel=True):
         nested = map_reduce(
@@ -48,8 +42,7 @@ def _worker_details(value):
         value,
         config.iit_version,
         config.precision,
-        settings.parallel,
-        flags,
+        enabled,
         nested == [worker] * 3,
         {name: os.environ.get(name) for name in BLAS_ENV},
     )
@@ -80,11 +73,11 @@ def test_worker_configuration_prevents_nested_dispatch(backend):
         results = _outer(backend)
         assert config.parallel is True
         assert config.parallel_system_partition_evaluation["parallel"] is True
-    for index, (value, version, precision, enabled, flags, no_nested, env) in enumerate(
+    for index, (value, version, precision, enabled, no_nested, env) in enumerate(
         results
     ):
         assert (value, version, precision) == (index, formalism, 8)
-        assert not enabled and not any(flags) and no_nested
+        assert not enabled and no_nested
         if backend == "local":
             assert env == BLAS_ENV
 

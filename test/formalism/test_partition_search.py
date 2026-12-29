@@ -287,7 +287,7 @@ def test_only_partitions_that_can_matter_are_kept(kind, monkeypatch):
     with (
         config.override(presets.iit4_2026, parallel=False, progress_bars=False),
         config.override(
-            {f"iit.{kind}_partition_scheme": "WATCHED"}, shortcircuit_partitions=False
+            {f"{kind}_partition_scheme": "WATCHED"}, shortcircuit_partitions=False
         ),
     ):
         result = search()

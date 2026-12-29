@@ -6,8 +6,8 @@ the working directory. When the same one is requested again, also by another
 process, it is loaded from there.
 
 The name of a file is a checksum of everything that the result depends on: the
-system, the options in ``formalism`` and ``numerics``, the version of PyPhi and
-the format of the file. In some cases there is no such checksum, and the result
+system, the options that can change a result, the version of PyPhi and the
+format of the file. In some cases there is no such checksum, and the result
 is computed without the cache. A :class:`~pyphi.warnings.PyPhiWarning` then says
 why:
 
@@ -25,7 +25,6 @@ again.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import os
 import warnings
@@ -40,6 +39,7 @@ from pyphi.cache import _caches
 from pyphi.conf import config
 from pyphi.conf.registered import is_part_of_pyphi
 from pyphi.conf.registered import registered_entries
+from pyphi.conf.settings import Settings
 from pyphi.provenance import _PACKAGE_ROOT
 from pyphi.provenance import _git_info
 from pyphi.provenance import _pyphi_version
@@ -156,18 +156,9 @@ class DiskCache:
             file.unlink(missing_ok=True)
 
 
-def _config_digest(snapshot: Any) -> bytes:
-    """Return every option in ``formalism`` and ``numerics``, as bytes for the checksum.
-
-    Options in ``infrastructure`` are left out, because they do not affect
-    results.
-    """
-    return repr(
-        (
-            dataclasses.asdict(snapshot.formalism),
-            dataclasses.asdict(snapshot.numerics),
-        )
-    ).encode()
+def _config_digest(settings: Settings) -> bytes:
+    """Return the options that can change a result, as bytes for the checksum."""
+    return repr(settings.affecting_results()).encode()
 
 
 def _identity(entry: Any) -> str | None:
@@ -183,22 +174,22 @@ def _identity(entry: Any) -> str | None:
     return f"extension:{identity}" if isinstance(identity, str) and identity else None
 
 
-def _identities(formalism: Any) -> list[str] | None:
+def _identities(settings: Settings) -> list[str] | None:
     """Return what identifies the functions that the settings name.
 
     Returns ``None`` if one of them has no identity.
     """
     identities = []
-    for option, _, name, entry in registered_entries(formalism):
-        if not option.startswith("iit."):
-            continue
+    for option, _, name, entry in registered_entries(settings):
+        if option.startswith("actual_causation_"):
+            continue  # These do not affect φ or Φ.
         for function in (entry, getattr(entry, "partition_measure", None)):
             if function is None:
                 continue
             identity = _identity(function)
             if identity is None:
                 _warn_bypass(
-                    f"formalism.{option}={name!r} is not part of PyPhi and has no "
+                    f"{option}={name!r} is not part of PyPhi and has no "
                     "__pyphi_cache_id__"
                 )
                 return None
@@ -206,7 +197,7 @@ def _identities(formalism: Any) -> list[str] | None:
     return identities
 
 
-def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
+def result_cache_key(system: Any, kind: str, settings: Settings) -> str | None:
     """Return the name of the file for a result, or ``None`` if it cannot be cached.
 
     Parameters
@@ -215,7 +206,7 @@ def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
         The system that is analyzed.
     kind : str
         The kind of result, ``"sia"`` or ``"ces"``.
-    snapshot : ConfigSnapshot
+    settings : Settings
         The settings.
 
     Returns
@@ -229,14 +220,14 @@ def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
     if dirty:
         _warn_bypass("PyPhi's code was changed since the last commit")
         return None
-    identities = _identities(snapshot.formalism)
+    identities = _identities(settings)
     if identities is None:
         return None
     version = f"git:{sha}" if sha is not None else f"v:{_pyphi_version()}"
     h = hashlib.blake2b(digest_size=32)
     h.update(system._fingerprint)
     h.update(kind.encode())
-    h.update(_config_digest(snapshot))
+    h.update(_config_digest(settings))
     h.update(repr(identities).encode())
     h.update(version.encode())
     # A readable older document can lack alternatives available on a fresh

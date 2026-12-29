@@ -63,7 +63,8 @@ from typing import Literal
 import msgspec
 import numpy as np
 
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import OPTIONS
+from pyphi.conf.settings import Settings
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.factored import _factored_tpm_from_compact
 from pyphi.data_structures.frozen_map import FrozenMap
@@ -97,7 +98,7 @@ CLASSES = {
         " MechanismsShardSpec MissingResult PartitionRangeShardSpec"
         " PurviewRangeShardSpec SIAShardSpec SweepTask"
     ),
-    "pyphi.conf.snapshot": "ConfigSnapshot",
+    "pyphi.conf.settings": "Settings",
     "pyphi.core.tpm.factored": "FactoredTPM",
     "pyphi.cost": "AnalysisEstimate",
     "pyphi.data_structures.frozen_map": "FrozenMap",
@@ -175,7 +176,7 @@ They are lacking after loading if they are not in the file.
 """
 
 _KEYS: dict[str, Callable[[Any], Any]] = {
-    "ConfigSnapshot": lambda x: msgspec.msgpack.encode(x, enc_hook=dict),
+    "Settings": lambda x: msgspec.msgpack.encode(x, enc_hook=dict),
     "UnitLabels": lambda x: (x.labels, x.unit_indices),
 }
 """For classes whose equal objects are stored once, what must be equal."""
@@ -209,11 +210,10 @@ def _made_from[F: Callable[..., Any]](
     return register
 
 
-@_made_from(
-    "ConfigSnapshot", lambda x: {"options": msgspec.to_builtins(x, enc_hook=dict)}
-)
-def _config_snapshot(options: dict[str, Any]) -> ConfigSnapshot:
-    return ConfigSnapshot.from_builtins(options)
+@_made_from("Settings", lambda x: {"options": msgspec.to_builtins(x, enc_hook=dict)})
+def _settings(options: dict[str, Any]) -> Settings:
+    # The version of PyPhi that saved them can have other options.
+    return Settings(**{name: x for name, x in options.items() if name in OPTIONS})
 
 
 def _tables(tpm: FactoredTPM) -> dict[str, Any]:

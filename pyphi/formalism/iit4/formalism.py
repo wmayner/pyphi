@@ -187,7 +187,7 @@ def _given_or_configured(measure: Any, option: str) -> Any:
         if option == "system_phi_measure"
         else resolve_mechanism_measure
     )
-    return resolve(getattr(config.formalism.iit, option))
+    return resolve(getattr(config, option))
 
 
 def _find_mip_iit4(

@@ -13,9 +13,16 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.registered import REGISTRIES
 from pyphi.conf.registered import load_registry
+from pyphi.conf.settings import RESULT_OPTIONS
 from pyphi.measures.distribution import emd
 from pyphi.parallel import map_reduce
 from pyphi.substrate import Substrate
+
+IIT_REGISTRIES = {
+    option: registries
+    for option, registries in REGISTRIES.items()
+    if not option.startswith("actual_causation_")
+}
 
 
 @pytest.fixture(autouse=True)
@@ -99,20 +106,11 @@ def test_other_code_of_pyphi_has_other_keys(monkeypatch):
     assert len(keys) == 4
 
 
-def test_config_digest_covers_every_formalism_and_numerics_field():
-    """Complete by construction: no result-affecting config field may be
-    missing from the key digest (an omitted field means a config change can
-    silently return the previous configuration's cached result)."""
-    import dataclasses
-
-    from pyphi.conf.formalism import ActualCausationConfig
-    from pyphi.conf.formalism import IITConfig
-    from pyphi.conf.numerics import NumericsConfig
-
+def test_config_digest_covers_every_option_that_affects_results():
+    """If one were missing, the cache could return a result of other settings."""
     digest = disk._config_digest(config.snapshot()).decode()
-    for cls in (IITConfig, ActualCausationConfig, NumericsConfig):
-        for f in dataclasses.fields(cls):
-            assert f.name in digest, f"digest omits {cls.__name__}.{f.name}"
+    for option in RESULT_OPTIONS:
+        assert f"{option!r}: " in digest, option
 
 
 @pytest.mark.parametrize(
@@ -151,14 +149,14 @@ def _partial_pyphi_function():
 @pytest.mark.parametrize(
     "make", [_new_function, _wrapper_of_a_pyphi_function, _partial_pyphi_function]
 )
-@pytest.mark.parametrize("option", REGISTRIES["iit"])
+@pytest.mark.parametrize("option", IIT_REGISTRIES)
 def test_a_users_function_needs_an_id_that_is_part_of_the_key(option, make, monkeypatch):
-    module, attribute = REGISTRIES["iit"][option][0]
+    module, attribute = IIT_REGISTRIES[option][0]
     registry = getattr(importlib.import_module(module), attribute)
     function = make()
     monkeypatch.setitem(registry.store, "MINE", function)
     system = examples.basic_system()
-    with config.override({f"iit.{option}": "MINE", "validate_config": False}):
+    with config.override({option: "MINE"}, validate_config=False):
         assert disk.result_cache_key(system, "sia", config.snapshot()) is None
         keys = set()
         for version in ("v1", "v2"):
@@ -184,22 +182,17 @@ def test_the_partition_measure_of_a_measure_needs_an_id(monkeypatch):
 
 def test_every_registered_function_of_pyphi_has_an_identity():
     system = examples.basic_system()
-    for option, registries in REGISTRIES["iit"].items():
+    for option, registries in IIT_REGISTRIES.items():
         for module, attribute in registries:
             for name in getattr(importlib.import_module(module), attribute):
-                with config.override({f"iit.{option}": name}, validate_config=False):
+                with config.override({option: name}, validate_config=False):
                     key = disk.result_cache_key(system, "sia", config.snapshot())
                 assert key is not None, (option, name)
 
 
 def test_the_functions_of_pyphi_have_the_same_identity_in_a_worker():
     """Otherwise a parallel sweep doesn't use the results on disk."""
-    registries = {
-        path
-        for options in REGISTRIES.values()
-        for paths in options.values()
-        for path in paths
-    }
+    registries = {path for paths in REGISTRIES.values() for path in paths}
     entries = [
         entry for path in registries for entry in load_registry(*path).store.values()
     ]

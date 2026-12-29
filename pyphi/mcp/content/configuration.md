@@ -17,18 +17,9 @@ Prefer `override`: it restores the old values at the end of the block, even afte
 wrong name, or a value that doesn't fit the other settings, raises a `ConfigurationError`, and
 nothing changes.
 
-There are three groups:
-
-- **`formalism`**: what is computed. These settings change results.
-- **`numerics`**: `precision`, the number of decimal places at which two values of φ count as
-  equal. It matters for ties.
-- **`infrastructure`**: how it is computed and shown, such as cores, caches and output. These
-  settings don't change results.
-
-You can leave the group out, except for two names that exist both for IIT and for actual
-causation: `version` and `mechanism_partition_scheme`. Write
-`pyphi.config.mechanism_partition_scheme = ...` for these. The groups themselves are
-read-only, so `pyphi.config.precision = 6` is an error.
+Some settings change results: the version of IIT, its measures, partitions and rules for ties,
+and `precision`, the number of decimal places at which two values of φ count as equal. The
+others decide how PyPhi computes and what it shows, such as cores, caches and output.
 
 ## Settings that people change
 
@@ -78,7 +69,8 @@ with pyphi.config.override(pyphi.iit4_2023):
     complexes = substrate.complexes(state)
 ```
 
-Don't set `version` alone. The measures wouldn't match it, so PyPhi raises an error.
+Don't set `iit_version` alone. The measures wouldn't match it, so PyPhi raises an error. To use a
+version for everything that follows, write `pyphi.config.update(pyphi.iit4_2023)`.
 
 To change one setting of a version, write it after the preset. `formalism=` always applies the
 complete preset, so it would undo the change. The result is then no longer the published
@@ -95,10 +87,8 @@ If the folder in which Python starts contains a file `pyphi_config.yml`, PyPhi r
 is imported. The file needs only the settings that differ from the defaults:
 
 ```yaml
-infrastructure:
-  progress_bars: false
-numerics:
-  precision: 10
+progress_bars: false
+precision: 10
 ```
 
 Check for such a file if results differ from what you expect.

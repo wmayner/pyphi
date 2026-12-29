@@ -365,8 +365,8 @@ class TestGetNumProcesses:
 def test_parallel_turns_on_the_levels_for_which_it_helps():
     """The partitions of a mechanism take too little time."""
     levels = {
-        name: getattr(config.infrastructure, name)
-        for name in config.infrastructure.__dataclass_fields__
+        name: value
+        for name, value in config.snapshot().as_dict().items()
         if name.startswith("parallel_") and name.endswith("_evaluation")
     }
     assert not any(parallel_kwargs(level)["parallel"] for level in levels.values())

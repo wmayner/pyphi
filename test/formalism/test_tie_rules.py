@@ -28,7 +28,7 @@ from pyphi import examples
 from pyphi import resolve_ties
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import Settings
 from pyphi.formalism import iit3
 from pyphi.formalism._ranking import Criterion
 from pyphi.formalism._ranking import Evaluated
@@ -50,7 +50,7 @@ WITHOUT_SIGNED_LEVEL = ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")
 
 class TestSiaTieResolutionDefault:
     def test_field_default(self) -> None:
-        assert IITConfig().system_partition_tie_resolution == NEW_DEFAULT
+        assert Settings().system_partition_tie_resolution == NEW_DEFAULT
 
     @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
     def test_iit4_presets_pin_the_default(self, preset: str) -> None:

@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     import pandas as pd
 
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
 
     from ._overlap import ValueBlock
     from .perception import Perception
@@ -79,7 +79,7 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         if M is exact.
     noise_by_trial : tuple[float, ...]
         The same for the noise sequence of each trial.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration that the structures were computed with, or ``None`` if it was
         not the same for all of them. Not compared by ``==``.
     provenance : Provenance or None
@@ -95,7 +95,7 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     seed: int | None = None
     world_by_trial: tuple[float, ...] = ()
     noise_by_trial: tuple[float, ...] = ()
-    config: ConfigSnapshot | None = field(default=None, compare=False, hash=False)
+    config: Settings | None = field(default=None, compare=False, hash=False)
     provenance: Provenance | None = field(default=None, compare=False, hash=False)
 
     @property

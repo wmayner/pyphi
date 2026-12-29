@@ -10,10 +10,7 @@ from __future__ import annotations
 
 from importlib import resources
 
-from pyphi.conf.formalism import FormalismConfig
-from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.conf.numerics import NumericsConfig
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 
 #: Reference topics mapped to their Markdown file and a one-line description.
 TOPICS: dict[str, tuple[str, str]] = {
@@ -135,8 +132,5 @@ def load(topic: str) -> str:
         encoding="utf-8"
     )
     if topic == "configuration":
-        defaults = ConfigSnapshot(
-            FormalismConfig(), InfrastructureConfig(), NumericsConfig()
-        )
-        text += f"\n## All settings with their defaults\n\n```yaml\n{defaults}\n```\n"
+        text += f"\n## All settings with their defaults\n\n```yaml\n{Settings()}\n```\n"
     return text

@@ -38,7 +38,7 @@ from ._pool import thread_pool
 from ._resources import get_num_processes
 
 if TYPE_CHECKING:
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
 
     from .fold import Fold
 
@@ -90,7 +90,7 @@ class Job(NamedTuple):
 
     task: Task
     fold: Fold[Any, Any, Any]
-    settings: ConfigSnapshot
+    settings: Settings
 
     def run(
         self, chunk: Sequence[Item], cancelled: threading.Event | None = None
@@ -102,7 +102,7 @@ class Job(NamedTuple):
         """
         token = in_worker.set(True)
         try:
-            with config._use_snapshot(self.settings):
+            with config.override(self.settings):
                 part = self.fold.create()
                 count, stopped = self.task.evaluate(chunk, part.add, cancelled=cancelled)
                 return part.summary(), count, stopped
@@ -115,7 +115,7 @@ def _dumps(job: Job, memory_share: int | None = None) -> bytes:
 
     Unlike :mod:`pickle`, cloudpickle can send functions defined in a notebook.
     """
-    entries = entries_to_send(job.settings.formalism)
+    entries = entries_to_send(job.settings)
     return cloudpickle.dumps((job, entries, memory_share))
 
 
