@@ -31,11 +31,11 @@ from __future__ import annotations
 
 import contextlib
 from collections import Counter
+from collections import defaultdict
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
 from functools import cached_property
-from itertools import permutations
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
@@ -434,7 +434,8 @@ def canonical_partition_key_fn(
     return CanonicalPartitionKey(units, find_order)
 
 
-type _UnitStates = tuple[tuple[int, Any], ...]
+type _UnitState = tuple[int, Any]
+type _UnitStates = tuple[_UnitState, ...]
 
 
 def _unit_states(units, state) -> _UnitStates:
@@ -450,11 +451,6 @@ def _describe(
     state = None if specified is None else specified.state
     mechanism = _unit_states(mice.mechanism, mice.mechanism_state)
     return mice.direction, float(mice.phi), mechanism, _unit_states(mice.purview, state)
-
-
-def _multiset(items: Iterable[Any]) -> frozenset[Any]:
-    """Return the items with their numbers of occurrences, in a form that has a hash."""
-    return frozenset(Counter(items).items())
 
 
 class _StructureForm:
@@ -475,10 +471,12 @@ class _StructureForm:
 
     Notes
     -----
-    To compare two, the units of the first are matched with units of the second one at a
-    time, together with their states. After each, both are compared on the units matched
-    so far. A wrong match usually shows at once, so few of the possible orders of the
-    units are tried.
+    To compare two, each state of a unit gets a color. At first, all have the same. Then
+    the color comes to depend on which causes, effects and mechanisms contain the unit in
+    this state, and on the colors of the other units in them, until no more can be told
+    apart (color refinement). If several still have the same color, one of them gets a
+    color of its own, and is matched in turn with each that has this color in the other
+    structure. So the time hardly depends on how the units are numbered.
     """
 
     def __init__(
@@ -501,34 +499,69 @@ class _StructureForm:
                 self._phis.append(phi)
             number[phi] = len(self._phis)
             previous = phi
-        self._parts = [
-            ((direction, number[phi], len(mechanism), len(purview)), mechanism, purview)
+        self._parts: list[tuple[Any, frozenset[_UnitState], frozenset[_UnitState]]] = [
+            (
+                (direction, number[phi], len(mechanism), len(purview)),
+                frozenset(mechanism),
+                frozenset(purview),
+            )
             for direction, phi, mechanism, purview in parts
         ]
-        # What each unit takes part in, for each of its states.
-        places: dict[int, dict[Any, list]] = {}
-        for kind, mechanism, purview in self._parts:
-            for own in {*mechanism, *purview}:
-                unit, state = own
-                place = (kind, own in mechanism, own in purview)
-                places.setdefault(unit, {}).setdefault(state, []).append(place)
-        self._roles = {
-            unit: {state: _multiset(roles) for state, roles in states.items()}
-            for unit, states in places.items()
-        }
-        self._summary = _multiset(
-            _multiset(roles.values()) for roles in self._roles.values()
-        )
+        self._states = frozenset().union(*(m | p for _, m, p in self._parts))
+        # The states of a unit belong together.
+        by_unit: defaultdict[int, set[_UnitState]] = defaultdict(set)
+        for unit, state in self._states:
+            by_unit[unit].add((unit, state))
+        self._parts += [
+            (("unit", len(own)), frozenset(own), frozenset()) for own in by_unit.values()
+        ]
+        # How many parts there are of each kind, in a form that has a hash.
+        self._summary = frozenset(Counter(kind for kind, _, _ in self._parts).items())
 
-    def _view(self, names: dict[tuple[int, Any], int]) -> frozenset[Any]:
-        """Describe the parts by the unit states with a name, which is a power of two."""
-        return _multiset(
-            (
-                kind,
-                sum(names.get(unit, 0) for unit in mechanism),
-                sum(names.get(unit, 0) for unit in purview),
-            )
-            for kind, mechanism, purview in self._parts
+    def _refine(
+        self, colors: dict[_UnitState, int], numbers: dict[Any, int]
+    ) -> dict[_UnitState, int]:
+        """Let the color of each unit state depend on the colors in all of its parts.
+
+        ``numbers`` has the number of each description so far. The new colors of two
+        structures can be compared if they share it.
+        """
+        places: dict[_UnitState, list[tuple]] = {own: [] for own in colors}
+        for kind, mechanism, purview in self._parts:
+            seen = (tuple(sorted(colors[u] for u in x)) for x in (mechanism, purview))
+            part = numbers.setdefault((kind, *seen), len(numbers))
+            for own in mechanism | purview:
+                places[own].append((part, own in mechanism, own in purview))
+        return {
+            own: numbers.setdefault((colors[own], *sorted(found)), len(numbers))
+            for own, found in places.items()
+        }
+
+    def _can_match(
+        self,
+        other: _StructureForm,
+        colors: dict[_UnitState, int],
+        others: dict[_UnitState, int],
+    ) -> bool:
+        """Return whether each unit state can be matched with one of the same color in
+        ``other``, so that the structures are the same.
+        """
+        count, sizes = 0, Counter(colors.values())
+        while len(sizes) > count:
+            count = len(sizes)
+            numbers: dict[Any, int] = {}
+            colors = self._refine(colors, numbers)
+            others = other._refine(others, numbers)
+            sizes = Counter(colors.values())
+            if sizes != Counter(others.values()):
+                return False
+        if count == len(colors):
+            return True
+        unit = next(own for own, color in colors.items() if sizes[color] > 1)
+        return any(
+            self._can_match(other, colors | {unit: -1}, others | {match: -1})
+            for match, color in others.items()
+            if color == colors[unit]
         )
 
     def __hash__(self) -> int:
@@ -537,37 +570,15 @@ class _StructureForm:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, _StructureForm):
             return NotImplemented
-        if self._summary != other._summary or not _all_close(self._phis, other._phis):
-            return False
-        width = max(map(len, self._roles.values()), default=0)
-
-        def name(position, unit, states):
-            """Name the states of a unit by its position in the order of matching."""
-            return {
-                (unit, state): 1 << (position * width + i)
-                for i, state in enumerate(states)
-            }
-
-        names: dict[tuple[int, Any], int] = {}
-        steps = []
-        for position, (unit, roles) in enumerate(self._roles.items()):
-            names |= name(position, unit, roles)
-            steps.append(([*roles.values()], self._view(names)))
-
-        def can_match(position, names, unmatched) -> bool:
-            if not unmatched:
-                return True
-            roles, view = steps[position]
-            return any(
-                other._view(extended) == view
-                and can_match(position + 1, extended, unmatched - {unit})
-                for unit in unmatched
-                for states in permutations(other._roles[unit])
-                if [other._roles[unit][state] for state in states] == roles
-                for extended in [names | name(position, unit, states)]
+        return (
+            self._summary == other._summary
+            and _all_close(self._phis, other._phis)
+            and self._can_match(
+                other,
+                dict.fromkeys(self._states, 0),
+                dict.fromkeys(other._states, 0),
             )
-
-        return can_match(0, {}, other._roles.keys())
+        )
 
 
 class StructureSignature:
