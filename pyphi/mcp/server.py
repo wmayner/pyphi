@@ -457,6 +457,7 @@ def analyze(
 
 def estimate_cost(
     handle: str,
+    state: list[int] | None = None,
     subset: Units | None = None,
     compute: str = "full",
     formalism: str | None = None,
@@ -472,6 +473,9 @@ def estimate_cost(
     ----------
     handle : str
         The handle of a substrate.
+    state : list of int, optional
+        The current state, as for ``analyze``. Give it if some units are alike. Equal
+        units in the same state can make an analysis many times faster.
     subset, compute, formalism, mip_search : optional
         As for ``analyze``.
     scope : dict, optional
@@ -501,6 +505,7 @@ def estimate_cost(
     substrate = get_substrate(handle)
     estimate = AnalysisRequest(
         substrate,
+        state,
         subset=subset,
         formalism=formalism,
         compute=compute,

@@ -194,6 +194,15 @@ def test_estimate_cost_tool(basic_handle):
     assert est["walk_capped"] is False
 
 
+def test_estimate_cost_takes_equal_units_into_account():
+    # Each unit is ON if both were in the same state.
+    handle = srv.build_substrate([[1, 1], [0, 0], [0, 0], [1, 1]])["handle"]
+    assert srv.estimate_cost(handle)["estimate"]["equivalent_mechanisms"] == 0
+    for state, count in [([0, 0], 1), ([0, 1], 0)]:
+        estimate = srv.estimate_cost(handle, state=state)["estimate"]
+        assert estimate["equivalent_mechanisms"] == count
+
+
 def test_estimate_cost_sia_scope(basic_handle):
     est = srv.estimate_cost(basic_handle, compute="sia")["estimate"]
     assert est["system_partitions"] == 22
