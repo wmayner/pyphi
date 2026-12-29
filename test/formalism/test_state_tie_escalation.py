@@ -20,6 +20,7 @@ import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi import _symmetry
 from pyphi import serialize
 from pyphi.automorphism import are_structures_isomorphic
 from pyphi.conf import config
@@ -410,7 +411,9 @@ def test_one_structure_is_enough_for_mirror_images(monkeypatch):
         return resolve(self, system_state)
 
     monkeypatch.setattr(UnresolvedDistinctions, "resolve_congruence", count)
-    with config.override(**presets.iit4_2023):
+    # The rotations of the ring turn the tied states into each other. With them, none of
+    # the structures would be needed.
+    with config.override(**presets.iit4_2023), _symmetry.disabled():
         sia = System(Substrate(_ring_of_three()), (1, 1, 1)).sia()
     assert len(sia.state_tie.maximizers) == 3
     assert len(resolved) == 1
