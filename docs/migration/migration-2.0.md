@@ -115,6 +115,10 @@ These tables list the names that changed. Methods and functions that aren't in t
 usually kept their names, except that *node* is now *unit*, *network* is *substrate*,
 *subsystem* is *system*, and *cut* is *partition*.
 
+Many optional arguments now have to be given by name, as in
+`system.find_mice(direction, mechanism, purviews=purviews)`. Among them are `purviews=`,
+`allow_neg=`, `subset=` (formerly `nodes`) and `partition=` (formerly `cut`).
+
 If you use a removed name, as in `pyphi.Network` or `from pyphi import Network`, the error
 usually gives the new one. An import from one of PyPhi's modules, such as
 `from pyphi.convert import b2l`, gives an `ImportError` without it, because Python drops the
@@ -132,9 +136,15 @@ message.
 | `node_labels.labels2indices(labels)`, `indices2labels(indices)` | `unit_labels.coerce_to_indices(labels)`, which gives the indices in ascending order, and `coerce_to_labels(indices)` |
 | `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm`. They contain the connections that the probabilities show, not the matrix that you gave. |
 | `subsystem.tpm_size` | `system.substrate.size` |
+| `node.inputs`, `node.outputs` | `np.flatnonzero(system.cm[:, index])`, `np.flatnonzero(system.cm[index])` |
+| `subsystem.indices2nodes(indices)`, `pyphi.node.generate_nodes` | `system.indices2units(indices)`, `system.units` |
+| `causally_significant_nodes` of a network and in `pyphi.connectivity` | `causally_significant_units` |
+| `subsystem.cache_info()`, `network.purview_cache` | `pyphi.cache.info()["repertoires"]`; the purviews are no longer cached |
 | `network.tpm` (an array) | `substrate.tpm` (a `FactoredTPM`; `np.asarray(substrate.tpm)` gives the state-by-unit array when every unit is binary) |
 | `pyphi.compute.*` | `pyphi.analyze(...)` |
-| `pyphi.jsonify` | `pyphi.serialize` / `pyphi.save` / `pyphi.load` |
+| `pyphi.compute.subsystems(network, state)`, `possible_complexes(network, state)` | `pyphi.substrate.reachable_systems(substrate, state)`, `possible_complexes(substrate, state)` |
+| `pyphi.jsonify`; `to_json()` and `from_json()` of an object | `pyphi.save(object, path)` and `pyphi.load(path)`, or `pyphi.serialize.dumps` and `loads`, which use bytes instead of a string |
+| `pyphi.network.from_json(path)` | `pyphi.load(path)`. For a file from 1.x, see {ref}`below <files-from-1x>` |
 | `pyphi.utils.eq`; `pyphi.utils.is_positive`, `is_nonpositive` (the last two only on the 4.0 branch) | `pyphi.numerics.eq`, `is_positive`, `is_nonpositive` |
 
 ### Results
@@ -157,22 +167,30 @@ message.
 | `subsystem.network` | `system.substrate` |
 | `subsystem.is_cut`, `cut_indices`, `cut_node_labels`, `cut_mechanisms` | `system.is_partitioned`, `unit_indices`, `unit_labels`, `partitioned_mechanisms` |
 | `concept.expand_cause_repertoire()`, `expand_effect_repertoire()` | `system.expand_repertoire(direction, repertoire)`, with `distinction.cause_repertoire` or `distinction.effect_repertoire` |
+| `concept.expand_partitioned_cause_repertoire()`, `expand_partitioned_effect_repertoire()` | the same, with `distinction.cause.partitioned_repertoire` or `distinction.effect.partitioned_repertoire` |
 | `concept.cause.ria`, `concept.effect.ria` | `distinction.cause`, `distinction.effect`. Each is itself the analysis of the mechanism over its purview |
 | `concept.subsystem`, `sia.subsystem` | removed. Keep the `System`, or use `analysis.system` |
 | `concept.time`, `sia.time`, `sia.small_phi_time` | removed |
 | `concept.cause.damaged_by_cut(subsystem)` | removed. Ask the partition with `partition.splits_mechanism(mechanism)` and `partition.cuts_connections(from_units, to_units)` |
 | `sia.cut`, on IIT 3.0, IIT 4.0 and actual-causation results | `sia.partition` |
 | `sia.ces`, `sia.partitioned_ces` | `sia.distinctions`, `sia.partitioned_distinctions` |
+| `sia.cut_subsystem` | `system.apply_partition(sia.partition)` |
+| `sia.print()` | `print(sia)` |
 | `major_complex.subsystem`, `major_complex.subsystem.nodes` | `complex.sia` and `complex.unit_indices` |
 | `causal_nexus(...).transition` | `cause_indices` and `effect_indices` on the result |
 | `pyphi.models.Cut(from_nodes, to_nodes)` with `Subsystem(..., cut=)` | `pyphi.models.DirectedBipartition(direction, from_units, to_units)` with `System(..., partition=)` |
 | `pyphi.compute.conceptual_info` | `pyphi.formalism.iit3.conceptual_info` |
+| `pyphi.compute.evaluate_cut(subsystem, cut, ces)`, `pyphi.compute.subsystem.sia_bipartitions(nodes)` | `pyphi.formalism.iit3.evaluate_partition(partition, system, distinctions)`, `sia_partitions(units)` |
+| `pyphi.compute.ces_distance(C1, C2)`, `pyphi.compute.distance.small_phi_ces_distance(C1, C2)` | `pyphi.measures.ces.ces_distance(C1, C2, system=system)`, `sum_small_phi(C1, C2)`. The second is never negative ({ref}`see above <changed-without-error>`) |
+| `pyphi.compute.concept_distance` | removed |
+| `pyphi.compute.sia_concept_style`, `concept_cuts`, `ConceptStyleSystem` | removed, with the concept-style cuts |
 | `pyphi.distance.hamming_emd` | `pyphi.measures.distribution.hamming_emd` |
 | `effect_emd`, `l1`, `kld`, `entropy_difference`, `psq2`, `mp2q` in `pyphi.distance` | the same names in `pyphi.measures.distribution`. `psq2` and `mp2q` now have logarithms to base 2, and their values are 1.44 times as large |
 | `pyphi.distance.klm` | `pyphi.measures.distribution.absolute_intrinsic_difference`, with values that are 1.44 times as large |
 | `pyphi.distance.directional_emd(direction, r1, r2)` | `pyphi.measures.distribution.emd(r1, r2, direction)` |
 | `pyphi.distance.repertoire_distance(direction, r1, r2)`, `system_repertoire_distance(r1, r2)` | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction, measure)`. `measure` is a function, such as `emd` in the same module, and `direction` can be `None` |
-| `pyphi.tpm.marginalize_out`, `node.tpm_on` | removed. A substrate's TPM is a `FactoredTPM` (`pyphi.FactoredTPM`), with one conditional distribution per unit |
+| `@pyphi.distance.measures.register("NAME")` | `@pyphi.measures.distribution.distribution_measures.register("NAME")` for IIT 3.0. {doc}`/howto/extend` has the registries for the other versions of IIT |
+| `pyphi.tpm.marginalize_out`, `node.tpm_on`, `node.tpm_off`, `pyphi.node.expand_node_tpm` | removed. A substrate's TPM is a `FactoredTPM` (`pyphi.FactoredTPM`), with one conditional distribution per unit |
 | `pyphi.models.Bipartition`, `Tripartition`, `KPartition` | `JointBipartition`, `JointTripartition`, `JointPartition` |
 | `pyphi.models.KCut`, `pyphi.models.ActualCut` | `DirectedJointPartition(direction, partition)`, `DirectedBipartition` (applied with `Transition(..., partition=)` or `transition.apply_partition`) |
 
@@ -181,14 +199,20 @@ message.
 | 1.x | 2.0 |
 | --- | --- |
 | `pyphi.convert.l2s`, `s2l` | `le_index2state`, `state2le_index` |
-| `pyphi.convert.b2s(i, n)`, `s2b(state)` | `numpy.unravel_index(i, (2,) * n)`, `numpy.ravel_multi_index(state, (2,) * n)` |
-| `pyphi.convert.b2l(i, n)`, `l2b(i, n)` | `state2le_index(numpy.unravel_index(i, (2,) * n))`, for both |
+| `pyphi.convert.be_index2state(i, n)` or `b2s`, `state2be_index(state)` or `s2b` | `numpy.unravel_index(i, (2,) * n)`, `numpy.ravel_multi_index(state, (2,) * n)` |
+| `pyphi.convert.be2le(i, n)` or `b2l`, `le2be(i, n)` or `l2b`, `reverse_bits(i, n)` | `state2le_index(numpy.unravel_index(i, (2,) * n))`, for all of them |
 | `pyphi.convert.b2l_sbs`, `l2b_sbs` | `be2le_state_by_state`, `le2be_state_by_state`, which now also change the order of the columns ({ref}`see above <changed-without-error>`) |
 | `pyphi.convert.to_md`, `to_2d` | `to_multidimensional`, `to_2dimensional` |
 | `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
 | `pyphi.convert.state_by_node2state_by_state`, `state_by_state2state_by_node` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
 | `pyphi.convert.nodes2indices`, `nodes2state` | `system.unit_indices`, `system.proper_state` |
 | `pyphi.partition.mip_partitions`, `mip_bipartitions`, `wedge_partitions`, `all_partitions` | `mechanism_partitions`, `joint_bipartitions`, `wedge_tripartitions`, `all_joint_partitions` |
+| `pyphi.partition.partitions(units)`, `k_partitions(units, k)` | `pyphi.combinatorics.set_partitions(units)`, and `[p for p in set_partitions(units, max_blocks=k) if len(p) == k]`. The order is different |
+| `pyphi.partition.bipartition_indices(n)`, `directed_bipartition_indices(n)`, `directed_tripartition_indices(n)` | `pyphi.partition.bipartition(range(n))`, `directed_bipartition(range(n))`, `directed_tripartition(range(n))` |
+| `pyphi.connectivity.get_inputs_from_cm(i, cm)`, `get_outputs_from_cm(i, cm)` | `np.flatnonzero(cm[:, i])`, `np.flatnonzero(cm[i])` |
+| `pyphi.connectivity.is_full(cm, a, b)` | `block = cm[np.ix_(a, b)]`, then `block.any(axis=0).all() and block.any(axis=1).all()`, if neither `a` nor `b` is empty |
+| `pyphi.connectivity.block_reducible(cm, mechanism, purview)`, `block_cm(cm)`; `pyphi.network.irreducible_purviews(cm, direction, mechanism, purviews)` | `pyphi.connectivity.irreducibility_test(cm, direction, mechanism)`. It returns a function that says for a purview whether φ can be positive |
+| `pyphi.utils.combs(a, r)`, `comb_indices(n, k)` | `np.array(list(itertools.combinations(a, r)))`, with `range(n)` for the indices |
 | `pyphi.tpm.infer_cm(tpm)` | `pyphi.Substrate(tpm).tpm.infer_cm()` |
 | `pyphi.tpm.infer_edge(tpm, a, b, contexts)` | `pyphi.Substrate(tpm).tpm.infer_cm()[a, b]` |
 | `pyphi.tpm.condition_tpm(tpm, fixed_nodes, state)` | `pyphi.Substrate(tpm).tpm.condition({i: state[i] for i in fixed_nodes})` |
@@ -196,10 +220,30 @@ message.
 | `pyphi.tpm.expand_tpm`, `tpm_indices`, `is_state_by_state` | removed. A `FactoredTPM` knows its units, and `np.asarray` always gives its full table |
 | `pyphi.distribution.uniform_distribution(n)` | `pyphi.distribution.max_entropy_distribution(range(n), range(n))` |
 | `pyphi.distribution.max_entropy_distribution(node_indices, n)`, `repertoire_shape(node_indices, n)` | `max_entropy_distribution(range(n), node_indices)`, `repertoire_shape(range(n), node_indices)`. All units come first |
+| `pyphi.distribution.purview_size(repertoire)` | `len(pyphi.distribution.purview(repertoire))` |
 | `pyphi.distribution.independent(repertoire)` | removed |
 | `pyphi.actual.events(network, previous_state, current_state, next_state, nodes)`; `indices=` on `true_events` and `extrinsic_events` | `pyphi.actual.events(substrate, previous_state, current_state, next_state, subset=nodes)`; `subset=` on all three |
 | `pyphi.actual.directed_account(transition, direction)` | `pyphi.actual.account(transition, direction)` |
+| `pyphi.actual.account_distance(a1, a2)` | `sum(link.alpha for link in a1) - sum(link.alpha for link in a2)` |
+| `major_complex=` of `pyphi.actual.true_events` and `extrinsic_events` | `maximal_complex=` |
+| `pyphi.actual.nice_true_ces(links)` | `print(link)` for each of the links |
 | `transition.find_mice(direction, mechanism)` | `transition.find_causal_link(direction, mechanism)` |
+
+### Other functions and classes that were removed
+
+| Module | Removed |
+| --- | --- |
+| `pyphi.cache` | `DictCache`, `DictMICECache`, `MICECache`, `PurviewCache`, `RedisCache`, `RedisMICECache` |
+| `pyphi.compute` | the whole module. `MapReduce` in `pyphi.compute.parallel` is {func}`pyphi.parallel.map_reduce` |
+| `pyphi.connectivity` | `apply_boundary_conditions_to_cm`, `relevant_connections` |
+| `pyphi.constants` | `DATABASE`, `EPSILON`, `FILESYSTEM`, `OFF`, `ON`, `PICKLE_PROTOCOL`, `joblib_memory` |
+| `pyphi.db`, `pyphi.memory` | both modules |
+| `pyphi.examples` | `LABELS` |
+| `pyphi.exceptions` | `JSONVersionError` |
+| `pyphi.models` | `cmp.general_eq`, `cmp.numpy_aware_eq`, and the functions `fmt.fmt_...` |
+| `pyphi.partition` | `bipartition_of_one`, `reverse_elements` |
+| `pyphi.utils` | `load_data`, `np_hashable`, `time_annotated` |
+| `pyphi.validate` | `conditionally_independent`, `cut`, `network`, `node_states`, `partition`, `subsystem`, `time_scale`, `tpm`, and those for macro systems. `is_network` is `is_substrate`, and `node_labels` is `unit_labels` |
 
 ## Macro systems
 
@@ -322,6 +366,14 @@ These values changed as well:
 | `MEASURE = "PSQ2"`, `"MP2Q"` | the same names, but the values are 1.44 times as large, because the logarithm now has base 2. With `"PSQ2"`, the Φ of IIT 3.0 differs for a second reason: PyPhi now compares two concepts over all the units of the system, as the 2014 paper does, and not only over their purviews |
 | `MEASURE = "KLM"`, `"BLD"` | `"AID"`, the same measure under another name. Its values are 1.44 times as large, for the same reason |
 
+Some methods of `pyphi.config` have changed too:
+
+| 1.x | 2.0 |
+| --- | --- |
+| `pyphi.config.load_file(path)`, `load_dict(values)` | `pyphi.config.load_yaml(path)`, `pyphi.config.update(values)` |
+| `pyphi.config.defaults()`, `snapshot()`: dictionaries | `pyphi.conf.Settings().as_dict()`, `pyphi.config.snapshot().as_dict()` |
+
+(files-from-1x)=
 ## Saved results
 
 PyPhi 2.0 can't read results saved with `pyphi.jsonify`, so compute them again. A saved 1.x
@@ -340,6 +392,7 @@ substrate = pyphi.Substrate(
 {func}`pyphi.save` and {func}`pyphi.load` replace `jsonify`
 ({doc}`/howto/save-load`).
 
+(comparing-phi)=
 ## Comparing values of φ
 
 PyPhi 1.x rounded φ to `config.PRECISION` decimal places, so `==` also worked for values that
@@ -404,7 +457,16 @@ repository. Everything above applies to it too, and these names changed in addit
 | `subsystem.effect_tpm`, `proper_effect_tpm` | `system.effect_marginal`, `proper_effect_marginal` |
 | `pyphi.config.IIT_VERSION` | `pyphi.config.iit_version` |
 | `PhiStructure` | `pyphi.models.CauseEffectStructure` |
+| `FlatCauseEffectStructure` | `pyphi.models.Distinctions` |
 | `pyphi.new_big_phi` (`phi_structure`, `sia`) | `pyphi.formalism.iit4` (`ces`, `sia`) |
+| `pyphi.new_big_phi.all_complexes(network, state)`, `irreducible_complexes`, `maximal_complex` | `substrate.all_sias(state)`, `substrate.irreducible_sias(state)`, `substrate.maximal_complex(state)` |
+| `pyphi.compute.network.reachable_subsystems(network, indices, state)` | `pyphi.substrate.reachable_systems(substrate, state, subset=indices)` |
+| `pyphi.relations.all_relations(distinctions)` | `pyphi.relations.concrete_relations(distinctions)` |
+| `pyphi.visualize.plot_phi_structure(phi_structure)`, `highlight_phi_fold(phi_fold, phi_structure)` | `pyphi.visualize.plot_ces(ces)`, `highlight_phi_fold(phi_fold)` |
+| `SystemPartition`, `GeneralKCut`, `GeneralSetPartition`, `CompleteGeneralKCut` in `pyphi.models.cuts` | `DirectedBipartition`, `EdgeCut`, `DirectedSetPartition`, `TotalCut` in `pyphi.models` |
+| `pyphi.tpm.ExplicitTPM` | `pyphi.FactoredTPM` |
+| `PyPhiFloat`, for which `==` compared within `PRECISION` | ordinary numbers. Use {mod}`pyphi.numerics` to compare them ({ref}`see above <comparing-phi>`) |
+| `pyphi.parallel.MapReduce` | {func}`pyphi.parallel.map_reduce` |
 | `pyphi.network_generator` | `pyphi.substrate_generator`. The gates `"or"`, `"and"`, `"parity"` and their negations ignore the size of the weights now. The old `"or"` and `"and"` are `"logical_or"` and `"logical_and"` |
 | `pyphi.metrics` | `pyphi.measures` |
 | `ria.purview_state`, `mice.purview_state` (the current state of the purview units) | `ria.current_state`, `mice.current_state`; the state a mechanism specifies is `mice.specified_state.state` |
@@ -437,3 +499,14 @@ get the same values.
 | `RAY_CONFIG` | removed |
 | `LABEL_SEPARATOR` | `label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |
 | `VALIDATE_JSON_VERSION` | removed |
+
+The values of `SYSTEM_PARTITION_TYPE` have new names:
+
+| Value on the branch | `system_partition_scheme` in 2.0 |
+| --- | --- |
+| `"SET_UNI/BI"` (the default) | `"DIRECTED_SET_PARTITION"` |
+| `"DIRECTED_BI"`, `"DIRECTED_BI_CUT_ONE"` | `"DIRECTED_BIPARTITION"`, `"DIRECTED_BIPARTITION_CUT_ONE"` |
+| `"TEMPORAL_DIRECTED_BI"`, `"TEMPORAL_DIRECTED_BI_CUT_ONE"` | the same two. The branch evaluated each partition twice |
+| `"DIRECTED_BI_SIMPLE"` | `"DIRECTED_BIPARTITION_SEQUENTIAL"` |
+| `"GENERAL"` | `"EDGE_CUT_ALL"` |
+| `"GENERAL_BIDIRECTIONAL"` | `"EDGE_CUT_BIDIRECTIONAL"`. From four units on, the branch cut some connections in one direction only. 2.0 cuts both |

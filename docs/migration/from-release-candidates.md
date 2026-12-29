@@ -711,21 +711,22 @@ No analysis used these, or they were parts of PyPhi that now work in another way
 | --- | --- |
 | `pyphi.combinatorics` | `combinations_with_nonempty_intersection`, `exact_intersection_counts`, `intersection_closure`, `only_nonsubsets`, `pair_indices`, `pairs`, `saturating_pow2`, `sum_of_minimum_among_subsets`, `sum_of_minimum_of_size_among_subsets`, `sum_of_minimum_over_size_among_subsets`, `sum_of_ratio_of_minima_among_subsets` |
 | `pyphi.connectivity` | `apply_boundary_conditions_to_cm`, `relevant_connections` |
-| `pyphi.constants` | `ON` and `OFF`, which were `(1,)` and `(0,)` |
+| `pyphi.constants` | `ON` and `OFF`, which were `(1,)` and `(0,)`; `PICKLE_PROTOCOL`, `TPM_WARNING_THRESHOLD` |
+| `pyphi.examples` | `LABELS` |
 | `pyphi.protocols` | the whole module. Use `pyphi.System` in type annotations, and the classes in `pyphi.measures.protocols` for measures. {doc}`/howto/extend` says what your own partitions must provide |
 | `pyphi.types` | `NodeIndex` and `NodeIndices` are `UnitIndex` and `UnitIndices`; `TPMArray`, `StateArray`, `Phi`, `SmallPhi`, `BigPhi`, `Distance`, `Precision` |
 | `pyphi.utils` | `iter_with_default`, `load_data`, `np_hashable`, `state_of_system_nodes` |
 | `pyphi.validate` | `directions`, `node_states`, `relata`, `substrate`, `system`; `node_labels` is `unit_labels` |
 | `pyphi.warnings` | `MissingOptionalDependenciesWarning`, which was never given |
 | `pyphi.cost`, `pyphi.campaign` | `shard_cache_budget_bytes`; `CampaignTask`, `SIAShardTask`, `CellOutput.aux`, and the helpers in `merge`, `runner` and `shards` |
-| `pyphi.display` | `Nested`, `Inline.html`, `Row.extra`, `card_label_width`, `render.render`; `capped_table` and `tone_of` are in `pyphi.display` itself |
-| `pyphi.formalism` | `mechanism_state_pins`, `merge_pair_minima` and `sia_stride_search` in `iit4`; `AlphaAggregationRegistry` and `BackgroundStrategyRegistry` in `actual_causation.compute` |
+| `pyphi.display` | `Nested`, `Inline.html`, `Row.extra`, `card_label_width`, `description.Component`, `render.render`; `capped_table` and `tone_of` are in `pyphi.display` itself |
+| `pyphi.formalism` | `mechanism_state_pins`, `merge_pair_minima` and `sia_stride_search` in `iit4`; `AlphaAggregationRegistry` and `BackgroundStrategyRegistry` in `actual_causation.compute`; `ActualCausationFormalismRegistry` in `base` |
 | `pyphi.measures` | `distribution.DistanceResult.values_array` |
 | `pyphi.models` | `SIAInterface`, `CauseEffectStructureInterface` and `AcSIAInterface` (use the classes of the results in type annotations), `cmp.numpy_aware_eq`, `distinctions.defaultdict_set`, `distinctions.distinction_table_row`, `explanation.runner_up_from_candidates`, `explanation.sia_runner_up_key`, `pandas.ToDictFromExplicitAttrsMixin`, `fmt.labels`, `fmt.state`, and the functions `fmt.fmt_...` for nodes, mechanisms, parts, partitions, purviews and transitions |
-| `pyphi.cache.disk` | `clear`, `info` and `size` of a `DiskCache`; `cache_clear()` and `cache_info()` replace them |
+| `pyphi.cache` | `joblib_memory`; `clear`, `info` and `size` of a `DiskCache` in `pyphi.cache.disk`, which `cache_clear()` and `cache_info()` replace |
 | `pyphi.mcp` | `content.config_reference`, and the functions of `install` that wrote to `.mcp.json`. The command `pyphi-mcp` does this |
 | `pyphi.relations` | `relations_table` |
-| `pyphi.serialize` | the modules `arrays` and `schema`; `encode_document`, `decode_document`, `to_schema`, `from_schema`, `dataframe_to_schema`, `schema_to_dataframe`. `pyphi.save`, `load`, `serialize.dumps` and `serialize.loads` stay |
+| `pyphi.serialize` | the modules `arrays`, `frames` and `schema`; `encode_document`, `decode_document`, `to_schema`, `from_schema`, `dataframe_to_schema`, `schema_to_dataframe`. `pyphi.save`, `load`, `serialize.dumps` and `serialize.loads` stay |
 | `pyphi.parallel` | the modules `backends`, `sampling` and `scheduler`, and `even_partition` and `iter_chunks` in `chunking` |
 | Whole modules | `pyphi.compositional_state`, `pyphi.deferred`, `pyphi.node`, `pyphi.cache.cache_utils`, `pyphi.cache.content`, `pyphi.cache.policy`, `pyphi.cache.registry`, `pyphi.core.tpm.base`, `pyphi.core.tpm.joint`, `pyphi.data_structures.array_like`, `pyphi.data_structures.deepchainmap`, `pyphi.display.provenance`, `pyphi.display.tables`, `pyphi.display.tones`, `pyphi.mcp.resources` |
 

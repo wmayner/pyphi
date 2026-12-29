@@ -55,8 +55,7 @@ A *network* is now a *substrate*, a *subsystem* a *system*, a *node* a *unit*, a
   If a script uses such methods, choose the version at its start:
 
   ```python
-  for name, value in pyphi.iit3.items():
-      setattr(pyphi.config, name, value)
+  pyphi.config.update(pyphi.iit3)
   ```
 
 - **`CauseEffectStructure` is a different object.** In 1.x it was the list of concepts, which is now

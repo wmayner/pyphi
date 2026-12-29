@@ -1,5 +1,6 @@
 """Exercise the published Python examples that are outside MyST notebooks."""
 
+import pkgutil
 import re
 from pathlib import Path
 
@@ -70,6 +71,34 @@ def test_1x_port_preserves_calculation(guide):
     assert analysis.system.proper_state == (0, 1)
     assert inputs["phi"] == pytest.approx(0.464772, abs=1e-6)
     assert inputs["concepts"] is analysis.ces.distinctions
+
+
+def _new_names(page: Path) -> set[str]:
+    """Return PyPhi's names in the right column of the tables of old and new names."""
+    tables = re.findall(
+        r"(?:^\|.*\|\n)+", page.read_text(encoding="utf-8"), re.MULTILINE
+    )
+    replacements = [
+        row.split("|")[-2]
+        for header, *rows in map(str.splitlines, tables)
+        if not header.endswith("| Removed |")
+        for row in rows
+    ]
+    name = re.compile(r"(?<![\w.])pyphi(?:\.[A-Za-z_]\w*)+")
+    return set(name.findall("\n".join(replacements)))
+
+
+@pytest.mark.parametrize("page", ["migration-2.0.md", "from-release-candidates.md"])
+def test_the_new_names_in_the_migration_tables_exist(page):
+    names = _new_names(DOCS / "migration" / page)
+    assert len(names) > 40
+    missing = set()
+    for name in names:
+        try:
+            pkgutil.resolve_name(name)
+        except (AttributeError, ImportError):
+            missing.add(name)
+    assert not missing
 
 
 @skip_if_no_emd_backend
