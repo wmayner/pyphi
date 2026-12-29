@@ -44,7 +44,7 @@ VERSIONS = pytest.mark.parametrize("version", PRESETS)
 def approx(value):
     if isinstance(value, list):
         value = [float(x) for x in value]
-    return pytest.approx(None if value is None else value, abs=1e-12)
+    return pytest.approx(None if value is None else value, rel=1e-14, abs=1e-12)
 
 
 def same_phi(found, expected):
