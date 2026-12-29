@@ -223,11 +223,6 @@ def parallel_overrides(
     return overrides
 
 
-# Names that PyPhi 1.x and the 2.0 release candidates used for the units of the
-# candidate system, which every entry point now calls ``subset``.
-_OLD_SUBSET_NAMES = frozenset({"indices", "nodes", "node_indices", "unit_indices"})
-
-
 def reject_unknown_kwargs(
     caller: str,
     kwargs: Mapping[str, Any],
@@ -262,10 +257,7 @@ def reject_unknown_kwargs(
         if name in allowed:
             continue
         message = f"{caller}() got an unexpected keyword argument {name!r}"
-        hint = did_you_mean(name, sorted(allowed))
-        if name in _OLD_SUBSET_NAMES and "subset" in allowed:
-            message += "; pass the units of the candidate system as subset=..."
-        elif hint:
+        if hint := did_you_mean(name, sorted(allowed)):
             message += f".{hint}"
         raise TypeError(message)
 

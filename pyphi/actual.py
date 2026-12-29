@@ -307,10 +307,6 @@ class Transition(Serializable):
         state.pop("system", None)
         return state
 
-    def __getattr__(self, name: str) -> Any:
-        # Called only when normal attribute lookup fails.
-        return utils.missing_attribute(self, name, {"apply_cut": "apply_partition"})
-
     def apply_partition(self, partition: SystemPartition | None) -> "Transition":
         """A copy of this transition with a partition applied.
 

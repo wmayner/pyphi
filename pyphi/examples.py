@@ -127,7 +127,6 @@ __all__ = [
     "register_example",
     "residue_substrate",
     "residue_system",
-    "resolve_example_name",
     "rule110_substrate",
     "rule110_system",
     "rule154_substrate",
@@ -225,59 +224,13 @@ def catalog(category: str = "substrate") -> dict[str, ExampleInfo]:
     }
 
 
-def _normalize_legacy_name(name: str) -> str:
-    """Map PyPhi 1.x / release-candidate names to current module attribute names."""
-    candidate = name
-    for old, new in (("_network", "_substrate"), ("_subsystem", "_system")):
-        if candidate.endswith(old):
-            candidate = candidate.removesuffix(old) + new
-    return _RENAMED.get(candidate, candidate)
-
-
-def resolve_example_name(name: str, category: str = "substrate") -> str | None:
-    """Return the current name of an example, given any of its names.
-
-    Parameters
-    ----------
-    name : str
-        The example's name (``"basic"``), its function's name (``"basic_substrate"``) or
-        a name from an earlier version of PyPhi (``"fig4"``, ``"basic_network"``,
-        ``"frog_example"``).
-    category : str
-        ``"substrate"`` (default), ``"system"``, ``"tpm"`` or ``"transition"``.
-
-    Returns
-    -------
-    str or None
-        The example's name in ``EXAMPLES[category]``, or None if the category has no such
-        example.
-
-    Raises
-    ------
-    ValueError
-        If ``category`` is not one of these four.
-    """
-    _validate_category(category)
-    if not isinstance(name, str):
-        return None
-    if name in EXAMPLES[category]:
-        return name
-    candidate = _normalize_legacy_name(name)
-    for suffix in ("_substrate", "_system", "_tpm", "_transition"):
-        candidate = candidate.removesuffix(suffix)
-    if candidate in EXAMPLES[category]:
-        return candidate
-    return None
-
-
 def example_info(name: str, category: str = "substrate") -> ExampleInfo:
     """Return the description and builder function of one example.
 
     Parameters
     ----------
     name : str
-        The example's current name without its category, such as ``"basic"``.
-        :func:`resolve_example_name` finds it from an older name or a function name.
+        The example's name without its category, such as ``"basic"``.
     category : str
         ``"substrate"`` (default), ``"system"``, ``"tpm"`` or ``"transition"``.
 
@@ -288,8 +241,8 @@ def example_info(name: str, category: str = "substrate") -> ExampleInfo:
     Raises
     ------
     KeyError
-        If the category has no example of that name. The message gives the current name
-        of a renamed example, or names that are spelled similarly.
+        If the category has no example of that name. The message suggests names that are
+        spelled similarly.
     ValueError
         If ``category`` is not one of these four.
     """
@@ -298,13 +251,10 @@ def example_info(name: str, category: str = "substrate") -> ExampleInfo:
     if func is not None:
         return _build_example_info(name, category, func)
     known = sorted(EXAMPLES[category])
-    message = f"Unknown {category} example {name!r}."
-    resolved = resolve_example_name(name, category) if isinstance(name, str) else None
-    if resolved is not None:
-        message += f" Known as {resolved!r}."
-    else:
-        message += did_you_mean(name, known, n=3)
-    raise KeyError(f"{message} Available: {', '.join(known)}.")
+    raise KeyError(
+        f"Unknown {category} example {name!r}.{did_you_mean(name, known, n=3)} "
+        f"Available: {', '.join(known)}."
+    )
 
 
 def register_example(func):
@@ -1939,25 +1889,3 @@ def ac_2019_three_candidate_election_substrate():
         state_space=tuple(tuple(range(k)) for k in sizes),
         unit_labels=(*"ABCDEFG", "W"),
     )
-
-
-_2014_FIGURES = ("1a", "3a", "3b", "4", "5a", "5b", "6", "8", "9", "10", "14", "16")
-
-# Earlier names of renamed examples: the PyPhi 1.x names, and the unprefixed
-# names of the 2014 examples in the 2.0 release candidates.
-_RENAMED = {
-    **{f"fig{n}": f"iit3_2014_fig{n}_substrate" for n in _2014_FIGURES},
-    **{f"fig{n}_substrate": f"iit3_2014_fig{n}_substrate" for n in _2014_FIGURES},
-    **{f"fig{n}_system": f"iit3_2014_fig{n}_system" for n in ("4", "5a", "5b")},
-    "actual_causation": "actual_causation_substrate",
-    "prevention": "prevention_transition",
-    "frog_example": "frog_substrate",
-}
-
-
-def __getattr__(name: str):
-    message = f"module {__name__!r} has no attribute {name!r}"
-    renamed = _normalize_legacy_name(name)
-    if renamed in globals():
-        message += f". PyPhi 2.0 renamed it `{renamed}`"
-    raise AttributeError(message)

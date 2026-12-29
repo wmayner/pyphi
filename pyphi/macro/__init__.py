@@ -28,7 +28,6 @@ identifying a system's causal grain. *Neuroscience of Consciousness* 2026(1):
 niag013.
 """
 
-from pyphi.constants import MIGRATION_GUIDE_URL
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import UnitVerdict
 from pyphi.macro.criteria import judge_candidate
@@ -76,26 +75,3 @@ __all__ = [
     "micro_unit",
     "valid_systems",
 ]
-
-_SEARCH = "`pyphi.analyze(substrate, state, grains=True)` or `pyphi.macro.complexes`"
-# Names from PyPhi 1.x, and what to use instead of each.
-_REPLACEMENTS = {
-    "MacroSubsystem": "`MacroSystem.from_micro`",
-    "CoarseGrain": "a `MacroUnit` with the mapping `coarse_grain(...)` for each group",
-    "Blackbox": "a `MacroUnit` with the mapping `blackbox(...)` for each box",
-    "all_coarse_grains": _SEARCH,
-    "all_blackboxes": _SEARCH,
-    "all_macro_systems": _SEARCH,
-    "emergence": _SEARCH,
-    "phi_by_grain": _SEARCH,
-}
-
-
-def __getattr__(name: str):
-    message = f"module {__name__!r} has no attribute {name!r}"
-    if name in _REPLACEMENTS:
-        message += (
-            f". PyPhi 2.0 replaced it with {_REPLACEMENTS[name]}; see the migration "
-            f"guide: {MIGRATION_GUIDE_URL}"
-        )
-    raise AttributeError(message)

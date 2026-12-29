@@ -280,17 +280,16 @@ def test_actual_events_take_subset():
         ),
         (
             lambda s: s.ces((1, 0, 0), indices=(0, 1)),
-            r"Substrate\.ces\(\).*'indices'.*subset=",
+            r"Substrate\.ces\(\) got an unexpected keyword argument 'indices'$",
         ),
         (
             lambda s: s.sia((1, 0, 0), partition_schme="X"),
             r"Did you mean 'partition_scheme'",
         ),
         (lambda s: pyphi.System(s, (1, 0, 0), (0, 1)), r"subset="),
-        (lambda s: pyphi.System(s, (1, 0, 0), nodes=(0, 1)), r"'nodes'.*subset="),
     ],
 )
-def test_misspelt_and_old_keywords_name_the_called_method(call, message):
+def test_the_error_for_an_unknown_keyword_names_the_called_method(call, message):
     with pytest.raises(TypeError, match=message):
         call(examples.iit4_2023_fig1a_substrate())
 

@@ -1,8 +1,8 @@
 # Code for an earlier version of PyPhi
 
 PyPhi 2.0 has new names for most of its functions and objects, and the old ones are gone. Old code
-stops with an error until it is changed. The error usually gives the new name. This page is about
-what the errors don't say.
+stops with an error until it is changed. The error doesn't give the new name. This page has the most
+common ones, and what changes without an error.
 
 All changes, with tables of the old and new names, are on two pages of the documentation:
 
@@ -42,8 +42,7 @@ Keep both `subset=` and `formalism=`. Without `subset`, PyPhi analyzes the whole
 IIT 3.0. IIT 3.0 needs the `emd` extra.
 
 A *network* is now a *substrate*, a *subsystem* a *system*, a *node* a *unit*, a *cut* a
-*partition*, and a *concept* a *distinction*. If a name is imported from a module, as in
-`from pyphi.convert import b2l`, the error doesn't give the new one. `pyphi.convert.b2l` does.
+*partition*, and a *concept* a *distinction*.
 
 ## What changes without an error
 

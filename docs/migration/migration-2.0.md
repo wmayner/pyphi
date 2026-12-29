@@ -119,10 +119,8 @@ Many optional arguments now have to be given by name, as in
 `system.find_mice(direction, mechanism, purviews=purviews)`. Among them are `purviews=`,
 `allow_neg=`, `subset=` (formerly `nodes`) and `partition=` (formerly `cut`).
 
-If you use a removed name, as in `pyphi.Network` or `from pyphi import Network`, the error
-usually gives the new one. An import from one of PyPhi's modules, such as
-`from pyphi.convert import b2l`, gives an `ImportError` without it, because Python drops the
-message.
+A name that is gone gives Python's ordinary error, such as
+`AttributeError: module 'pyphi' has no attribute 'Network'`. Look for the new one here.
 
 ### Networks, systems and functions
 
@@ -472,9 +470,6 @@ repository. Everything above applies to it too, and these names changed in addit
 | `ria.purview_state`, `mice.purview_state` (the current state of the purview units) | `ria.current_state`, `mice.current_state`; the state a mechanism specifies is `mice.specified_state.state` |
 | `state_specification.intrinsic_information` | `state_specification.intrinsic_specification`. `sia.intrinsic_information` is a different quantity, ii(s), and keeps its name |
 | `subsystem.intrinsic_information(direction, mechanism, purview, ...)` | `system.intrinsic_specification(direction, mechanism, purview, ...)` |
-
-If you use `purview_state` or `intrinsic_information` on a result, the error doesn't give the
-new name.
 
 The branch computed the $\varphi_s$ of the 2023 paper. Pass `formalism="IIT_4_0_2023"` to
 get the same values.

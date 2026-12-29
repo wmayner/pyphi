@@ -634,27 +634,3 @@ def state_by_unit2state_by_state(sbn):
             "Joint conversion lost positive transition probabilities"
         )
     return sbs
-
-
-# The short names PyPhi 1.x defined for these functions.
-_SHORT_NAMES = {
-    "b2l": "state2le_index(numpy.unravel_index(i, (2,) * n))",
-    "l2b": "numpy.ravel_multi_index(le_index2state(i, n), (2,) * n)",
-    "l2s": "le_index2state",
-    "b2s": "numpy.unravel_index(i, (2,) * n)",
-    "s2l": "state2le_index",
-    "s2b": "numpy.ravel_multi_index(state, (2,) * len(state))",
-    "b2l_sbs": "be2le_state_by_state",
-    "l2b_sbs": "le2be_state_by_state",
-    "to_md": "to_multidimensional",
-    "to_2d": "to_2dimensional",
-    "sbn2sbs": "state_by_unit2state_by_state",
-    "sbs2sbn": "state_by_state2state_by_unit",
-}
-
-
-def __getattr__(name: str):
-    message = f"module {__name__!r} has no attribute {name!r}"
-    if name in _SHORT_NAMES:
-        message += f". PyPhi 2.0 replaced it with `{_SHORT_NAMES[name]}`"
-    raise AttributeError(message)

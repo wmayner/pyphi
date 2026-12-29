@@ -12,6 +12,7 @@ import pyphi
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.settings import OPTIONS
 from pyphi.exceptions import ConfigurationError
+from pyphi.models import IIT3SystemIrreducibilityAnalysis
 from test.conftest import skip_if_no_emd_backend
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,24 +78,27 @@ def test_1x_port_preserves_calculation(guide):
     assert inputs["concepts"] is analysis.ces.distinctions
 
 
-def _new_names(page: Path) -> set[str]:
-    """Return PyPhi's names in the right column of the tables of old and new names."""
-    tables = re.findall(
-        r"(?:^\|.*\|\n)+", page.read_text(encoding="utf-8"), re.MULTILINE
-    )
-    replacements = [
+def _new_names(page: str) -> str:
+    """Return the right column of all the tables of old and new names in a page."""
+    text = (DOCS / "migration" / page).read_text(encoding="utf-8")
+    tables = re.findall(r"(?:^\|.*\|\n)+", text, re.MULTILINE)
+    return "\n".join(
         row.split("|")[-2]
         for header, *rows in map(str.splitlines, tables)
         if not header.endswith("| Removed |")
         for row in rows
-    ]
-    name = re.compile(r"(?<![\w.])pyphi(?:\.[A-Za-z_]\w*)+")
-    return set(name.findall("\n".join(replacements)))
+    )
 
 
-@pytest.mark.parametrize("page", ["migration-2.0.md", "from-release-candidates.md"])
+MIGRATION_PAGES = pytest.mark.parametrize(
+    "page", ["migration-2.0.md", "from-release-candidates.md"]
+)
+
+
+@MIGRATION_PAGES
 def test_the_new_names_in_the_migration_tables_exist(page):
-    names = _new_names(DOCS / "migration" / page)
+    name = r"(?<![\w.])pyphi(?:\.[A-Za-z_]\w*)+"
+    names = set(re.findall(name, _new_names(page)))
     assert len(names) > 40
     missing = set()
     for name in names:
@@ -103,6 +107,29 @@ def test_the_new_names_in_the_migration_tables_exist(page):
         except (AttributeError, ImportError):
             missing.add(name)
     assert not missing
+
+
+@MIGRATION_PAGES
+def test_the_new_attributes_in_the_migration_tables_exist(page):
+    with pyphi.config.override(pyphi.iit4_2026):
+        analysis = pyphi.analyze(pyphi.examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
+    objects = {
+        "analysis": analysis,
+        "ces": analysis.ces,
+        "distinction": analysis.distinctions[0],
+        "examples": pyphi.examples,
+        "mice": analysis.distinctions[0].cause,
+        "sia": analysis.sia,
+        "substrate": analysis.system.substrate,
+        "system": analysis.system,
+        "transition": pyphi.examples.prevention_transition(),
+    }
+    attribute = rf"(?<![\w.])({'|'.join(objects)})\.(\w+)"
+    names = set(re.findall(attribute, _new_names(page)))
+    assert len(names) > 30
+    # Some of them are those of IIT 3.0.
+    names -= {("sia", field) for field in IIT3SystemIrreducibilityAnalysis.__annotations__}
+    assert not [(obj, name) for obj, name in names if not hasattr(objects[obj], name)]
 
 
 def _rows(page: str, start: str) -> list[list[str]]:

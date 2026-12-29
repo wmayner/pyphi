@@ -105,53 +105,6 @@ def _resolve_measure(argument: str, measure: Any, resolve: Any) -> Any:
     )
 
 
-# What to use instead of attributes that ``System`` does not have. All but ``big_phi``
-# are attributes of ``Subsystem`` in PyPhi 1.x or in its branch for IIT 4.0.
-_REPLACEMENTS = {
-    "phi": "sia().phi",
-    "big_phi": "ces().big_phi",
-    "concept": "distinction",
-    "null_concept": "null_distinction",
-    "phi_max": "distinction(...).phi",
-    "cause_mip": "find_mip(Direction.CAUSE, ...)",
-    "effect_mip": "find_mip(Direction.EFFECT, ...)",
-    "phi_cause_mip": "find_mip(Direction.CAUSE, ...).phi",
-    "phi_effect_mip": "find_mip(Direction.EFFECT, ...).phi",
-    "unconstrained_cause_repertoire": "unconstrained_repertoire(Direction.CAUSE, ...)",
-    "unconstrained_effect_repertoire": "unconstrained_repertoire(Direction.EFFECT, ...)",
-    "expand_cause_repertoire": "expand_repertoire(Direction.CAUSE, ...)",
-    "expand_effect_repertoire": "expand_repertoire(Direction.EFFECT, ...)",
-    "forward_cause_repertoire": "forward_repertoire(Direction.CAUSE, ...)",
-    "forward_effect_repertoire": "effect_repertoire",
-    "forward_cause_probability": "forward_probability(Direction.CAUSE, ...)",
-    "forward_effect_probability": "forward_probability(Direction.EFFECT, ...)",
-    "unconstrained_forward_cause_repertoire": (
-        "unconstrained_forward_repertoire(Direction.CAUSE, ...)"
-    ),
-    "unconstrained_forward_effect_repertoire": (
-        "unconstrained_forward_repertoire(Direction.EFFECT, ...)"
-    ),
-    "apply_cut": "apply_partition",
-    "cut": "partition",
-    "is_cut": "is_partitioned",
-    "cut_indices": "unit_indices",
-    "cut_node_labels": "unit_labels",
-    "cut_mechanisms": "partitioned_mechanisms",
-    "network": "substrate",
-    "connectivity_matrix": "cm",
-    "tpm_size": "substrate.size",
-    "intrinsic_information": "intrinsic_specification",
-    "cause_tpm": "cause_marginal",
-    "effect_tpm": "effect_marginal",
-    "proper_cause_tpm": "proper_cause_marginal",
-    "proper_effect_tpm": "proper_effect_marginal",
-    "nodes": "units",
-    "node_labels": "unit_labels",
-    "node_indices": "unit_indices",
-    "indices2nodes": "indices2units",
-}
-
-
 @dataclass(frozen=True, eq=False, repr=False)
 class System(Displayable, ToPandasMixin, Serializable):
     """A set of units of a substrate, in a state.
@@ -497,12 +450,6 @@ class System(Displayable, ToPandasMixin, Serializable):
             sections=tuple(sections),
             compact=compact,
         )
-
-    if not TYPE_CHECKING:  # so that type checkers report other names
-
-        def __getattr__(self, name: str) -> Any:
-            # Called only when normal attribute lookup fails.
-            return utils.missing_attribute(self, name, _REPLACEMENTS)
 
     def apply_partition(self, partition: SystemPartition | None) -> System:
         """Return this system with a partition that cuts some of its connections.

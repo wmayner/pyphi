@@ -38,7 +38,6 @@ from typing import Self
 
 import numpy as np
 
-from pyphi import utils
 from pyphi._composition_evidence import CompositionEvidence
 from pyphi._composition_evidence import Pair
 from pyphi._composition_evidence import Reading
@@ -383,16 +382,6 @@ class Distinctions(
 
     def __contains__(self, item: object) -> bool:
         return self._contains_item(item)
-
-    def __getattr__(self, name: str):
-        # Called only when normal attribute lookup fails.
-        if name == "concepts":
-            raise AttributeError(
-                f"{type(self).__name__!r} object has no attribute 'concepts'. PyPhi "
-                "2.0 removed it: the object is itself a sequence of distinctions, so "
-                "iterate or index it directly"
-            )
-        return utils.missing_attribute(self, name)
 
     def _selection(self, selected: Sequence) -> Self:
         """Return the selected distinctions, recording their mechanisms in ``scope``.

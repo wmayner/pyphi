@@ -4,10 +4,8 @@
 
 import difflib
 import hashlib
-import re
 from collections.abc import Generator
 from collections.abc import Iterable
-from collections.abc import Mapping
 from collections.abc import Sequence
 from itertools import chain
 from itertools import combinations
@@ -334,49 +332,3 @@ def did_you_mean(
     if not close:
         return ""
     return f" Did you mean {' or '.join(repr(spelling[each]) for each in close)}?"
-
-
-def missing_attribute(
-    obj: object, name: str, replacements: Mapping[str, str] | None = None
-) -> Any:
-    """Raise the error of an attribute that an object does not have.
-
-    This is for the ``__getattr__`` method of a class with attributes that PyPhi 2.0
-    renamed or removed. Python calls that method also when a property raises
-    :exc:`AttributeError`. The property is then read again, so that the error says
-    what the property itself was missing.
-
-    Parameters
-    ----------
-    obj : object
-        The object.
-    name : str
-        The attribute.
-    replacements : Mapping[str, str], optional
-        What to use instead of an attribute: the name of another one, or an expression
-        that starts with it, such as ``"sia().phi"``. The message gives it if ``obj``
-        has that other attribute.
-
-    Raises
-    ------
-    AttributeError
-        If ``obj`` has no such attribute, or the property raises it.
-    """
-    if hasattr(type(obj), name):
-        return object.__getattribute__(obj, name)
-    message = f"{type(obj).__name__!r} object has no attribute {name!r}"
-    new = (replacements or {}).get(name)
-    if new is not None and hasattr(obj, re.split(r"\W", new)[0]):
-        message += f". Use `{new}` instead"
-    raise AttributeError(message)
-
-
-# PyPhi 1.x comparison helpers that 2.0 moved to ``pyphi.numerics``.
-_MOVED_TO_NUMERICS = frozenset({"eq", "is_positive", "is_nonpositive"})
-
-
-def __getattr__(name: str) -> Any:
-    message = f"module {__name__!r} has no attribute {name!r}"
-    if name in _MOVED_TO_NUMERICS:
-        message += f". PyPhi 2.0 moved it to `pyphi.numerics.{name}`"
-    raise AttributeError(message)

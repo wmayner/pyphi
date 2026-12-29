@@ -37,7 +37,6 @@ from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
-from pyphi.utils import missing_attribute
 
 from . import cmp
 from . import fmt
@@ -294,10 +293,6 @@ class SystemIrreducibilityAnalysis(
         """Return φₛ, the value by which analyses are ordered."""
         return self.phi
 
-    def __getattr__(self, name: str) -> Any:
-        # Called only when normal attribute lookup fails.
-        return utils.missing_attribute(self, name, {"cut": "partition"})
-
     @property
     def ties(self):
         """The analyses that tie with this one, itself included.
@@ -314,11 +309,7 @@ class SystemIrreducibilityAnalysis(
         different structures, the system doesn't specify a unique state, and its φₛ is
         0. This analysis then isn't one of them.
         """
-        try:
-            ties = self._ties
-        except AttributeError:
-            return [self]
-        return ties if ties else [self]
+        return getattr(self, "_ties", ()) or [self]
 
     def set_ties(self, ties):
         """Record the analyses that tie with this one.
@@ -888,14 +879,6 @@ def _attach_provenance(analysis: SystemIrreducibilityAnalysis) -> None:
         _set(analysis, "provenance", Provenance.capture())
 
 
-# PyPhi 1.x attributes of the IIT 3.0 result that 2.0 renamed.
-_RENAMED_ATTRIBUTES = {
-    "cut": "partition",
-    "ces": "distinctions",
-    "partitioned_ces": "partitioned_distinctions",
-}
-
-
 @dataclass(frozen=True, eq=False, repr=False, kw_only=True)
 class IIT3SystemIrreducibilityAnalysis(
     HasProvenance,
@@ -1101,10 +1084,6 @@ class IIT3SystemIrreducibilityAnalysis(
     def __bool__(self):
         """Return whether Φ is positive at the precision of this analysis."""
         return numerics.is_positive(self.phi, precision=_recorded_precision(self))
-
-    def __getattr__(self, name: str) -> Any:
-        # Called only when normal attribute lookup fails.
-        return missing_attribute(self, name, _RENAMED_ATTRIBUTES)
 
     def order_by(self) -> tuple[Any, bytes]:
         """Return the values that comparison operators use.

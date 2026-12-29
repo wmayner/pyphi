@@ -1,7 +1,5 @@
 """The shape of result objects: one CES type, tuple-valued collections,
-frozenset relation purviews, value equality, and the removed aliases."""
-
-import importlib
+frozenset relation purviews, and value equality."""
 
 import numpy as np
 import pytest
@@ -122,93 +120,11 @@ def test_perturbation_is_unhashable():
         hash(perturbation)
 
 
-@pytest.mark.parametrize(
-    "old,new",
-    [
-        ("fig1a_substrate", "iit3_2014_fig1a_substrate"),
-        ("fig4_system", "iit3_2014_fig4_system"),
-        ("fig1a", "iit3_2014_fig1a_substrate"),
-        ("fig4", "iit3_2014_fig4_substrate"),
-        ("fig14", "iit3_2014_fig14_substrate"),
-        ("fig1a_network", "iit3_2014_fig1a_substrate"),
-        ("fig4_subsystem", "iit3_2014_fig4_system"),
-        ("actual_causation", "actual_causation_substrate"),
-        ("prevention", "prevention_transition"),
-        ("frog_example", "frog_substrate"),
-        ("xor_network", "xor_substrate"),
-    ],
-)
-def test_old_example_names_point_to_new(old, new):
-    assert hasattr(examples, new)
-    with pytest.raises(AttributeError, match=new):
-        getattr(examples, old)
-
-
 def test_iit3_2014_examples_are_registered():
     assert examples.EXAMPLES["substrate"]["iit3_2014_fig4"] is (
         examples.iit3_2014_fig4_substrate
     )
     assert "fig4" not in examples.EXAMPLES["substrate"]
-
-
-@pytest.mark.parametrize(
-    "module,name",
-    [
-        ("pyphi.models", "Concept"),
-        ("pyphi.models", "Cut"),
-        ("pyphi.convert", "b2l"),
-        ("pyphi.convert", "sbs2sbn"),
-    ],
-)
-def test_removed_aliases_name_the_replacement(module, name):
-    with pytest.raises(AttributeError, match=r"replaced|renamed"):
-        getattr(importlib.import_module(module), name)
-
-
-@pytest.mark.parametrize(
-    "old,new",
-    [
-        ("null_concept", "null_distinction"),
-        ("apply_cut", "apply_partition"),
-        ("concept", "distinction"),
-        ("network", "substrate"),
-    ],
-)
-def test_removed_system_names_name_the_replacement(old, new):
-    system = examples.xor_system()
-    with pytest.raises(AttributeError, match=f"`{new}`"):
-        getattr(system, old)
-
-
-def test_models_cut_names_the_replacement():
-    with pytest.raises(AttributeError, match="DirectedBipartition"):
-        _ = pyphi.models.Cut
-
-
-@pytest.mark.parametrize(
-    "old,new",
-    [
-        ("cut", "partition"),
-        ("ces", "distinctions"),
-        ("partitioned_ces", "partitioned_distinctions"),
-    ],
-)
-def test_removed_iit3_sia_names_name_the_replacement(old, new):
-    sia = pyphi.analyze(
-        examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0", compute="sia"
-    )
-    with pytest.raises(AttributeError, match=f"`{new}`"):
-        getattr(sia, old)
-
-
-def test_removed_transition_names_name_the_replacement():
-    from pyphi import actual
-
-    transition = examples.prevention_transition()
-    with pytest.raises(AttributeError, match="`apply_partition`"):
-        _ = transition.apply_cut
-    with pytest.raises(AttributeError, match="`partition`"):
-        _ = actual.sia(transition).cut
 
 
 def test_system_card_says_partition():

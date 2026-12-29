@@ -815,26 +815,6 @@ def test_every_example_state_fits_its_substrate():
     assert with_state >= 15
 
 
-@pytest.mark.parametrize(
-    ("given", "current"),
-    [
-        ("frog_example", "frog"),
-        ("fig4", "iit3_2014_fig4"),
-        ("fig16_substrate", "iit3_2014_fig16"),
-        ("basic_substrate", "basic"),
-        ("basic_network", "basic"),
-        ("xor_subsystem", "xor"),
-        ("actual_causation_substrate", "actual_causation"),
-    ],
-)
-def test_load_example_points_an_earlier_name_to_the_current_one(given, current):
-    with pytest.raises(KeyError) as excinfo:
-        srv.load_example(given)
-    message = str(excinfo.value)
-    assert f"Unknown substrate example {given!r}. Known as {current!r}." in message
-    assert srv.load_example(current)["num_units"] > 0
-
-
 def test_load_example_suggests_a_close_name():
     with pytest.raises(KeyError) as excinfo:
         srv.load_example("xorr")

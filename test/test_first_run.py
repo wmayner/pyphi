@@ -1,5 +1,5 @@
-"""What someone new to PyPhi 2.0 meets first: names carried over from 1.x,
-missing optional dependencies, and what a bare import leaves on disk."""
+"""What someone new to PyPhi meets first: names that do not exist, missing optional
+dependencies, and what a bare import leaves on disk."""
 
 import builtins
 import json
@@ -32,29 +32,13 @@ def test_version_attribute_matches_the_installed_metadata():
     assert pyphi.__version__ == metadata.version("pyphi")
 
 
-@pytest.mark.parametrize(
-    ("name", "replacement"),
-    [("Network", "Substrate"), ("Subsystem", "System"), ("compute", "analyze")],
-)
-def test_names_from_1x_point_to_their_replacement(name, replacement):
-    with pytest.raises(AttributeError, match=replacement) as raised:
+@pytest.mark.parametrize("name", ["Network", "no_such_name", "_no_such_name"])
+def test_an_unknown_name_gets_the_ordinary_error(name):
+    message = f"module 'pyphi' has no attribute '{name}'"
+    with pytest.raises(AttributeError, match=f"^{message}$"):
         getattr(pyphi, name)
-    assert "migration" in str(raised.value)
-
-
-def test_an_unknown_name_gets_the_ordinary_error():
-    with pytest.raises(AttributeError) as raised:
-        pyphi.no_such_name  # noqa: B018
-    assert "replaced" not in str(raised.value)
-
-
-@pytest.mark.parametrize(
-    ("name", "replacement"),
-    [("basic_network", "basic_substrate"), ("basic_subsystem", "basic_system")],
-)
-def test_example_names_from_1x_point_to_their_replacement(name, replacement):
-    with pytest.raises(AttributeError, match=replacement):
-        getattr(examples, name)
+    with pytest.raises(ImportError, match=f"cannot import name '{name}' from 'pyphi'"):
+        exec(f"from pyphi import {name}")
 
 
 def test_estimate_analysis_accepts_and_ignores_a_state():

@@ -110,7 +110,6 @@ from .conf import config
 from .conf import iit3
 from .conf import iit4_2023
 from .conf import iit4_2026
-from .constants import MIGRATION_GUIDE_URL
 from .core.tpm import FactoredTPM
 from .core.unit import Unit
 from .cost import AnalysisEstimate
@@ -196,39 +195,7 @@ def __getattr__(name: str) -> Any:
         from importlib.metadata import version
 
         return version("pyphi")
-    message = f"module {__name__!r} has no attribute {name!r}"
-    if name in _RENAMED:
-        message += (
-            f". PyPhi 2.0 replaced it with {_RENAMED[name]}; see the migration "
-            f"guide: {MIGRATION_GUIDE_URL}"
-        )
-        # ``from pyphi import Network`` shows the message of an ImportError only.
-        if sys._getframe(1).f_code.co_name == "_handle_fromlist":
-            raise ImportError(message)
-    raise AttributeError(message)
-
-
-# Names from PyPhi 1.x and from its branch for IIT 4.0, and what replaced each.
-_RENAMED = {
-    "Network": "`pyphi.Substrate`",
-    "Subsystem": "`pyphi.System`",
-    "Node": "`pyphi.Unit` (substrate-level) or `pyphi.UnitState` (system-level)",
-    "NodeLabels": "`pyphi.UnitLabels`",
-    "network": "`pyphi.substrate`",
-    "subsystem": "`pyphi.system`",
-    "node": "`pyphi.core.unit`",
-    "compute": (
-        "`pyphi.analyze(substrate, state, subset=units)`, which analyzes one system, "
-        "and `substrate.maximal_complex(state)` and `substrate.complexes(state)`, "
-        "which find complexes"
-    ),
-    "new_big_phi": "`pyphi.formalism.iit4`",
-    "tpm": "`pyphi.core.tpm`",
-    "metrics": "`pyphi.measures`",
-    "distance": "`pyphi.measures.distribution`",
-    "network_generator": "`pyphi.substrate_generator`",
-    "jsonify": "`pyphi.serialize`, `pyphi.save` and `pyphi.load`",
-}
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # The public names, as in the API reference (docs/reference/api.md), apart from those in

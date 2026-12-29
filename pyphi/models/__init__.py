@@ -128,30 +128,3 @@ __all__ = [
     "UnresolvedDistinctions",
     "normalization_factor",
 ]
-
-
-# PyPhi 1.x and IIT 4.0-branch names of ``pyphi.models``, with their 2.0
-# replacements.
-_REPLACED = {
-    "Concept": "renamed it `Distinction`",
-    "Cut": (
-        "replaced it with `DirectedBipartition(direction, from_units, to_units)`, "
-        "applied with `System(..., partition=)`"
-    ),
-    "ActualCut": (
-        "replaced it with `DirectedBipartition`, applied with "
-        "`Transition(..., partition=)` or `transition.apply_partition`"
-    ),
-    "KCut": "replaced it with `DirectedJointPartition(direction, partition)`",
-    "Bipartition": "renamed it `JointBipartition`",
-    "Tripartition": "renamed it `JointTripartition`",
-    "KPartition": "renamed it `JointPartition`",
-    "PhiStructure": "replaced it with `CauseEffectStructure`",
-}
-
-
-def __getattr__(name: str):
-    message = f"module {__name__!r} has no attribute {name!r}"
-    if name in _REPLACED:
-        message += f". PyPhi 2.0 {_REPLACED[name]}"
-    raise AttributeError(message)

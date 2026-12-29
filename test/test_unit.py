@@ -1,8 +1,6 @@
-"""Tests for Substrate.units, System.units, and the hints for renamed names."""
+"""Tests for Substrate.units and System.units."""
 
 from __future__ import annotations
-
-import pytest
 
 import pyphi
 from pyphi import examples
@@ -38,18 +36,7 @@ def test_system_units_subset_preserves_substrate_indices_and_labels(s):
     )
 
 
-def test_top_level_unit_exports_and_renamed_hints(s):
+def test_top_level_unit_exports():
     assert pyphi.Unit is Unit
     assert pyphi.UnitState is UnitState
     assert pyphi.UnitLabels is pyphi.labels.UnitLabels
-
-    with pytest.raises(AttributeError, match=r"pyphi\.Unit"):
-        _ = pyphi.Node
-    with pytest.raises(AttributeError, match=r"pyphi\.UnitLabels"):
-        _ = pyphi.NodeLabels
-    with pytest.raises(AttributeError, match="units"):
-        _ = s.nodes
-    with pytest.raises(AttributeError, match="unit_labels"):
-        _ = s.node_labels
-    with pytest.raises(AttributeError, match="unit_indices"):
-        _ = s.node_indices

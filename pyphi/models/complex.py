@@ -23,7 +23,6 @@ from pyphi.display.numbers import format_value
 from pyphi.provenance import _recorded_formalism
 from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
-from pyphi.utils import missing_attribute
 
 from . import cmp
 from . import fmt
@@ -138,18 +137,6 @@ class Complex(
     is_maximal: bool = False
     excluded: tuple[ExcludedCandidate, ...] = ()
     macro_units: tuple[MacroUnit, ...] | None = None
-
-    if not TYPE_CHECKING:  # so that type checkers report other names
-
-        def __getattr__(self, name: str) -> Any:
-            # Called only when normal attribute lookup fails. In PyPhi 1.x, a complex
-            # was the analysis of its system.
-            replacements = {
-                "subsystem": "unit_indices",
-                "network": "substrate",
-                "cut": "sia.partition",
-            }
-            return missing_attribute(self, name, replacements)
 
     @property
     def unit_labels(self) -> UnitLabels | None:

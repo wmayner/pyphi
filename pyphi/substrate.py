@@ -80,14 +80,6 @@ def _reject_unknown_options(caller: str, method: Any, options: dict[str, Any]) -
     reject_unknown_kwargs(caller, options, [*names, "subset"])
 
 
-# What to use instead of the attributes that a network had in earlier versions of PyPhi.
-_REPLACEMENTS = {
-    "connectivity_matrix": "cm",
-    "node_indices": "unit_indices",
-    "node_labels": "unit_labels",
-}
-
-
 class Substrate(Displayable, ToPandasMixin, Serializable):
     """A network of units, described by its transition probabilities.
 
@@ -695,12 +687,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             parallel=parallel,
             progress=progress,
         )
-
-    if not TYPE_CHECKING:  # so that type checkers report other names
-
-        def __getattr__(self, name: str) -> Any:
-            # Called only when normal attribute lookup fails.
-            return utils.missing_attribute(self, name, _REPLACEMENTS)
 
     def __len__(self) -> int:
         """The number of units."""

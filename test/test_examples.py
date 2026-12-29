@@ -216,7 +216,7 @@ def test_marshall_2023_fig3_cluster_phi_of_each_variant(moderate, expected):
         assert round(float(cluster.sia().phi), 2) == expected
 
 
-def test_examples_catalog_info_and_legacy_name_resolution():
+def test_the_catalog_of_examples():
     cat = examples.catalog("substrate")
     assert set(cat) == set(examples.EXAMPLES["substrate"])
     basic = examples.example_info("basic")
@@ -232,15 +232,6 @@ def test_examples_catalog_info_and_legacy_name_resolution():
     assert frog.has_system is False
     assert frog.has_transition is True
 
-    assert examples.resolve_example_name("basic") == "basic"
-    assert examples.resolve_example_name("basic_network") == "basic"
-    assert examples.resolve_example_name("fig4") == "iit3_2014_fig4"
-    assert examples.resolve_example_name("frog_example") == "frog"
-    assert examples.resolve_example_name("xor_subsystem") == "xor"
-    assert examples.resolve_example_name("unknown_xyz") is None
-
-    with pytest.raises(KeyError, match="Known as 'iit3_2014_fig4'"):
-        examples.example_info("fig4")
     with pytest.raises(KeyError, match="Did you mean 'xor'"):
         examples.example_info("xorr")
     with pytest.raises(ValueError, match="category must be one of"):
