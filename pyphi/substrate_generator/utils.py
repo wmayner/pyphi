@@ -18,13 +18,11 @@ def _number_for_one_state(function):
     return wrapper
 
 
-def _probability_of_on(function):
-    """Let a function that returns the probabilities of OFF and ON return that of ON.
+def _adding_up_to_one(function):
+    """Let the probabilities of OFF and ON that a function returns add up to exactly 1.
 
-    Its attribute ``off_and_on`` is a function that returns both. The smaller one is as
-    exact as the function calculates it, because it would lose its digits if it were what
-    the other lacks to 1. The larger one is what the smaller one lacks to 1, so they add
-    up to exactly 1.
+    The smaller one stays as it is, because it would lose its digits if it were what the
+    other lacks to 1. The larger one becomes what the smaller one lacks to 1.
     """
 
     @functools.wraps(function)
@@ -32,11 +30,21 @@ def _probability_of_on(function):
         off, on = function(*args, **kwargs)
         return np.where(off < on, (off, 1 - off), (1 - on, on))
 
+    return off_and_on
+
+
+def _probability_of_on(function):
+    """Let a function that returns the probabilities of OFF and ON return that of ON.
+
+    Its attribute ``off_and_on`` is a function that returns both.
+    """
+    off_and_on = _adding_up_to_one(function)
+
+    @_number_for_one_state
     @functools.wraps(function)
-    def probability(*args, **kwargs):
+    def on(*args, **kwargs):
         return off_and_on(*args, **kwargs)[1]
 
-    on = _number_for_one_state(probability)
     on.off_and_on = off_and_on  # pyright: ignore[reportAttributeAccessIssue]
     return on
 
@@ -48,8 +56,8 @@ def _unwrap(function):
     return function, {}
 
 
-def _off_and_on(function, element, weights, states):
-    """Return the probabilities of OFF and ON that one of PyPhi's unit functions gives.
+def _off_and_on(function, *args):
+    """Return the probabilities of OFF and ON that one of PyPhi's functions gives.
 
     A function that can give very small probabilities calculates both. For the others,
     the probability of OFF is what that of ON lacks to 1.
@@ -57,8 +65,8 @@ def _off_and_on(function, element, weights, states):
     base, parameters = _unwrap(function)
     both = getattr(base, "off_and_on", None)
     if both is not None:
-        return both(element, weights, states, **parameters)
-    on = base(element, weights, states, **parameters)
+        return both(*args, **parameters)
+    on = base(*args, **parameters)
     return 1 - on, on
 
 
