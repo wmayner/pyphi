@@ -788,9 +788,9 @@ class _Evaluator:
         seen = np.concatenate([self._seen, normalized])
         if not len(seen):
             return
-        reducible = np.unique(rows[seen <= 0], axis=0)
-        if len(reducible) > 1:
-            raise _StopError(reducible[:2])
+        reducible = rows[seen <= 0]
+        if len(reducible) > 1 and len(both := np.unique(reducible, axis=0)[:2]) > 1:
+            raise _StopError(both)
         self._seen, first = np.unique(seen, return_index=True)
         self._rows = rows[first]
         self.least = float(self._seen[0])

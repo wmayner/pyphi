@@ -48,7 +48,7 @@ EXACT_BELOW = 1e-6
 """φ below this, times the selectivity, is computed from exact fractions."""
 
 _MANY_ROWS = 100
-"""From this many partitions on, φ is added up faster one target at a time."""
+"""From this many partitions on, methods pay off that take longer to start."""
 
 
 type ExactRatio = Callable[[int, int], tuple[int, int]]
@@ -392,13 +392,17 @@ class PhiTerms:
         targets = np.arange(len(self.table))
         numbers = self._numbers[targets, rows]
         if not numbers.all():
-            for target in targets[(numbers == 0).any(axis=0)].tolist():
-                kept = rows[numbers[:, target] == 0, target]
-                for mask in np.unique(kept).tolist():
-                    self._numbers[target, mask] = self._number(target, mask)
+            row, target = np.nonzero(numbers == 0)
+            kept = rows[row, target].tolist()
+            for place in set(zip(target.tolist(), kept, strict=True)):
+                self._numbers[place] = self._number(*place)
             numbers = self._numbers[targets, rows]
         # The order of the ratios doesn't matter.
         numbers.sort(axis=1)
+        if len(rows) < _MANY_ROWS:
+            products = list(map(tuple, numbers.tolist()))
+            phi = {product: self._phi_of_product(product) for product in set(products)}
+            return np.array([phi[product] for product in products])
         first, products = _distinct_rows(numbers, len(self._ratios) + 1)
         phi = [self._phi_of_product(product) for product in numbers[first].tolist()]
         return np.array(phi, dtype=float)[products]
@@ -414,7 +418,7 @@ class PhiTerms:
             self._number_of_ratio[ratio] = number = len(self._ratios)
         return number
 
-    def _phi_of_product(self, numbers: list[int]) -> float:
+    def _phi_of_product(self, numbers: Sequence[int]) -> float:
         """Return φ if the probability changes by the product of these ratios."""
         intact = math.prod([self._ratios[number - 1][0] for number in numbers])
         cut = math.prod([self._ratios[number - 1][1] for number in numbers])

@@ -44,6 +44,10 @@ def _assert_exact(system, direction, mechanism, purview, state, rows, selectivit
     np.testing.assert_allclose(exact, expected, rtol=1e-15, atol=0)
     np.testing.assert_array_equal(np.sign(exact), np.sign(expected))
     assert np.abs(terms.phi(rows) - expected).max() <= terms.rounding
+    # The values don't depend on how many partitions are evaluated together.
+    terms = phi_terms(system, direction, mechanism, purview, state, selectivity)
+    batches = [terms.exact_phi(rows[i : i + 40]) for i in range(0, len(rows), 40)]
+    np.testing.assert_array_equal(np.concatenate(batches), exact)
 
 
 def _partitions(mechanism, purview, direction):
