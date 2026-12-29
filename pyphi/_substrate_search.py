@@ -228,12 +228,13 @@ def _orbit(
 ) -> Iterable[UnitIndices]:
     """Return the sets of units that the automorphisms turn one into, itself included.
 
-    The heuristic search for the partition of a large system is repeated for each,
-    because what it finds can depend on how the units are numbered.
+    Each system is analyzed by itself if the result can depend on how the units are
+    numbered: under IIT 3.0, which uses the first of the purviews that tie, and with the
+    heuristic search for the partition of a large system.
     """
     from pyphi.formalism.iit4 import _upper_bound_mip
 
-    if _upper_bound_mip.applies(len(units)):
+    if config.iit_version == "IIT_3_0" or _upper_bound_mip.applies(len(units)):
         return (units,)
     return _symmetry.orbit(units, symmetries, _symmetry.assigned_units)
 

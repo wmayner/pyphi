@@ -519,6 +519,34 @@ def test_concepts_are_the_same_as_without_symmetries(name):
             )
 
 
+@pytest.mark.emd
+@skip_if_no_emd_backend
+def test_every_candidate_is_analyzed_under_iit3():
+    """Units 0 and 2 can be exchanged, but Φ of (0, 1) and of (1, 2) are different.
+
+    If purviews tie, IIT 3.0 uses the first in the order of the units.
+    """
+    on = np.array(
+        [
+            [1, 0.8, 0.8, 0.8, 1, 1, 1, 0.3],
+            [1, 0.8, 1, 0.8, 0.8, 0.8, 0.8, 0.3],
+            [1, 1, 0.8, 1, 0.8, 1, 0.8, 0.3],
+        ]
+    ).reshape(3, 2, 2, 2, order="F")
+    substrate = Substrate(marginals=[np.stack([1 - p, p], axis=-1) for p in on])
+    state = (1, 1, 1)
+    with config.override(**presets.iit3, **QUIET):
+        assert _symmetry.of_substrate(substrate, state) == ({0: 2, 1: 1, 2: 0},)
+        phis = {
+            units: System(substrate, state, subset=units).sia().phi
+            for units in [(0, 1), (0, 2), (1, 2), (0, 1, 2)]
+        }
+        (complex_,) = substrate.complexes(state)
+    assert phis[0, 1] - phis[1, 2] > 0.03
+    found = {c.unit_indices: c.phi for c in (complex_, *complex_.excluded)}
+    assert found == pytest.approx(phis, abs=1e-12)
+
+
 # ---- with other settings ----
 
 
