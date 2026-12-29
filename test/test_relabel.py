@@ -20,6 +20,8 @@ from pyphi.relabel import relabel_state_specification
 from pyphi.relabel import relabel_system_state
 from test import example_substrates as es
 from test.conftest import IIT_4_CONFIG
+from test.formalism.search_results import assert_same_mice
+from test.formalism.search_results import assert_same_mip
 
 PERM = (2, 0, 1)  # new index i holds old node PERM[i]
 
@@ -93,6 +95,66 @@ def test_relabel_round_trip(grid3_ces, relabeled):
     inverse = {new: old for old, new in mapping.items()}
     back = relabeled.relabel(inverse)
     assert structure_signature(back) == structure_signature(grid3_ces)
+
+
+@pytest.mark.parametrize(
+    ("make", "purviews", "states", "partitions"),
+    [
+        (examples.rule110_system, 3, 0, 1),
+        (examples.xor_system, 0, 4, 9),
+        (es.ring_with_ties, 15, 0, 17),
+    ],
+)
+def test_ties_are_renumbered_and_listed_as_in_a_new_analysis(
+    make, purviews, states, partitions
+):
+    """The numbers say how many of the causes and effects have ties of each kind."""
+    system = make()
+    order = (1, 0, *range(2, len(system)))
+    mapping = {old: order.index(old) for old in order}
+    with IIT_4_CONFIG:
+        distinctions = system.all_distinctions()
+        new = es.permuted_system(system, order).all_distinctions()
+    counts = [0, 0, 0]
+    for distinction in distinctions:
+        moved = relabel_distinction(distinction, mapping)
+        expected = new[moved.mechanism]
+        for direction in pyphi.Direction.both():
+            tied = moved[direction].purview_ties
+            # An analysis chooses the first of those that tie.
+            first = tied[0].state_ties[0].partition_ties[0]
+            assert_same_mice(first, expected[direction])
+            for one, other in zip(tied, expected[direction].purview_ties, strict=True):
+                assert_same_mip(one.state_ties[0].partition_ties[0], other)
+                counts[1] += len(one.state_ties) > 1
+                counts[2] += sum(len(tie.partition_ties) > 1 for tie in one.state_ties)
+            counts[0] += len(tied) > 1
+    assert counts == [purviews, states, partitions]
+
+
+def test_tied_states_of_a_system_are_renumbered_and_listed_as_in_a_new_analysis():
+    system = pyphi.System(es.majority_ring_substrate(4, beta=0.7), (1, 0, 0, 0))
+    order = (1, 0, 2, 3)
+
+    def pairs(sia):
+        states = [tie.system_state for tie in sia.ties]
+        return tuple((state.cause.state, state.effect.state) for state in states)
+
+    with IIT_4_CONFIG:
+        original = system.sia()
+        new = es.permuted_system(system, order).sia()
+    renumbered = relabel_sia(original, order)
+    exchanged = [
+        tuple(tuple(state[i] for i in order) for state in pair)
+        for pair in pairs(original)
+    ]
+    assert pairs(renumbered) == pairs(new) == tuple(sorted(exchanged, reverse=True))
+    assert pairs(renumbered) != tuple(exchanged)
+    assert renumbered.state_tie == new.state_tie
+    for tie in renumbered.ties:
+        assert tie.ties == renumbered.ties
+        causes = tie.system_state.cause.ties
+        assert [spec.state for spec in causes] == [cause for cause, _ in pairs(new)]
 
 
 @pytest.mark.parametrize("direction", pyphi.Direction.both())
