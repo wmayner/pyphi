@@ -18,14 +18,12 @@ Compute a result again if one of these applies to it.
   bits when φ is normalized, where *k* is the number of states of the unit it comes from.
   Every connection used to count the same. The minimum partition can change, and with it
   $\varphi_s$, the distinctions, the relations and Φ.
-- **φ close to zero.** Values below about 10⁻¹³ used to count as 0. Now any positive φ
-  counts, however small it is, so a system with a very small $\varphi_s$ can be a complex. A
-  partition that makes no difference always wins over one with a small effect. But a computer
-  stores most decimal numbers, such as 0.3, with a small error, so a system or a mechanism
-  that is reducible on paper can have a φ of about 10⁻¹⁷ ({doc}`/theory/ties`). Don't take
-  such a system for a complex, or such a mechanism for a distinction. One case follows the
-  old rule: in the 2026 version, $\varphi_s$ is 0 if the cause or effect state of the system
-  is certain, or uncertain by less than about 10⁻¹³.
+- **φ close to zero.** Values below about 10⁻¹³ used to count as 0. Now φ is 0 only if a
+  partition makes no difference, apart from the tiny error with which a computer stores
+  numbers such as 0.3 ({doc}`/theory/ties`). So a system with a very small $\varphi_s$ can be a
+  complex, and a partition that makes no difference always wins over one with a small effect.
+  The same holds if the cause or effect state of the system is almost certain, which limits
+  $\varphi_s$ in the 2026 version.
 - **$\varphi_s = 0$ because the specified states tie.** If the states that a system could
   specify tie and are mirror images of each other, $\varphi_s$ is the value that they have in
   common. The release candidates didn't always recognize this. They missed it if the mirror
@@ -39,8 +37,11 @@ Compute a result again if one of these applies to it.
   error. φ of a cause or an effect was too low, and Φ too low or too high. In random networks
   of three units with probabilities of 10⁻⁵ to 10⁻⁸, Φ was wrong in 70 of 160, by up to 46%.
   $\varphi_s$ was right in all of them.
-- **Φ of a system with $\varphi_s = 0$ whose specified states tie.** PyPhi can choose another
-  of these states than before. The distinctions and Φ belong to the state that it chooses.
+- **Φ of a system with $\varphi_s = 0$ whose specified states tie.** The structure is now that
+  of the state with the largest Φ, as it was already if $\varphi_s > 0$. The release candidates
+  took one of the states without comparing them, so Φ could be too small. It could also
+  change if ON and OFF were exchanged for a unit. This concerns many small networks, and
+  deterministic ones in particular.
 - **Purviews that you chose yourself** with `purviews=`. If one of the units of a purview has
   no connection with the mechanism, `find_mice` gave φ = 0. Now such a purview has its own φ.
 - **Partitions that you chose yourself**, as in `system.sia(partitions=...)`, for a network with
@@ -70,9 +71,10 @@ Compute a result again if one of these applies to it.
 - **`mechanism_phi_measure="PSQ2"` together with `ces_measure="EMD"`.** The distance between
   two concepts didn't compare their repertoires over all units, so Φ was wrong. For the
   `basic` example, it is 10.27, where it was 12.14.
-- **`ces_measure="SUM_SMALL_PHI"`.** PyPhi chose the partition with the lowest signed
-  difference, even if it was far below 0. Now it chooses the one whose difference is closest to
-  0 (Gómez et al. 2020), and Φ can be different.
+- **`ces_measure="SUM_SMALL_PHI"`, if Φ was negative or you looked for complexes.** The
+  difference between the summed φ of the whole and the partitioned system had a sign. A partition
+  can add φ, so Φ could be negative, and then the system couldn't be a complex. Now Φ is the
+  smallest absolute difference (Gomez et al. 2021, Section 5.2), and such a system can be one.
 - **`pyphi.formalism.iit3.concept` while another version of IIT was selected.** The result
   mixed the two versions. This is an error now.
 
@@ -108,6 +110,14 @@ Compute a result again if one of these applies to it.
 
 ### Perception and matching
 
+- **Structures that stimuli trigger.** If you unfolded them with `Substrate.ces` or `System`,
+  PyPhi treated the sensory units like any other units outside the system: for causes, it
+  inferred their previous state from the current one. Under IIT 4.0, $\varphi_s$, Φ,
+  perceptual richness, D_p and matching then depend on how the sensory units would change by
+  themselves. In the paper, this is "irrelevant as these units are always clamped" (Mayner,
+  Juel & Tononi 2024, S1 Text). The new method
+  {meth}`~pyphi.matching.PerceptualSystem.perceptions` of `PerceptualSystem` holds them at
+  the stimulus for causes, too.
 - **D, D_p and matching.** A distinction that several stimuli trigger with the same mechanism,
   purviews, states and φ counts once. It used to count again for every stimulus that gave it
   another repertoire. In such cases, D and D_p were usually too high, and matching too low.
@@ -139,12 +149,13 @@ Compute a result again if one of these applies to it.
   input in its current state if it came from outside the system. Now it averages over the
   input, as {meth}`Substrate.lesion <pyphi.substrate.Substrate.lesion>` does.
 - **Very small probabilities.** A state-by-state TPM lost probabilities below about 10⁻¹⁶ when
-  it was converted, and so did units that follow the rules `"ising"`, `"sigmoid"` and
-  `"resonator"`. PyPhi accepted units that depend on each other within a time step by less than
-  about 10⁻¹³. A state with a probability below about 10⁻³⁰⁸ was called unreachable.
-  PyPhi inferred no connection from a difference below about 10⁻¹³. This is still so for a
-  state-by-state TPM, where such a difference can be a rounding error. Check cause repertoires
-  of rare states, TPMs over several steps, and connections inferred from small differences.
+  it was converted. Units that follow a rule such as `"sigmoid"` lost them for being OFF, so
+  PyPhi refused states that are possible. PyPhi accepted units that depend on each other
+  within a time step by less than about 10⁻¹³. A state with a probability below about 10⁻³⁰⁸
+  was called unreachable. PyPhi inferred no connection from a difference below about 10⁻¹³.
+  This is still so for a state-by-state TPM, where such a difference can be a rounding error.
+  Check cause repertoires of rare states, TPMs over several steps, and connections inferred
+  from small differences.
 - **Gates in `create_substrate`.** `"and"`, `"or"` and `"xor"` used only the first two inputs of
   a unit, and `"copy"` and `"mismatch_corrector"` only the first. Now `"and"` and `"or"` use
   all of them, and the others raise an error if there are too many. If a unit combined several
@@ -176,9 +187,7 @@ Compute a result again if one of these applies to it.
 - **A `mip_tie_resolution` or `sia_tie_resolution` that starts with another rule than
   `NORMALIZED_PHI`, `SIGNED_NORMALIZED_PHI` or `PHI`.** PyPhi chose the minimum partition by
   this rule, for example the one with the largest φ for `["NEGATIVE_PHI"]`. So φ,
-  $\varphi_s$ or the Φ of IIT 3.0 was usually too large. Such a setting is an error now. Only
-  `sia_tie_resolution` under IIT 3.0 can start with any rule, because it decides only between
-  partitions that tie.
+  $\varphi_s$ or the Φ of IIT 3.0 was usually too large. Such a setting is an error now.
 - **A `precision` of your own together with a version of IIT 4.0.** `formalism=` and the presets
   `pyphi.iit4_2023` and `pyphi.iit4_2026` left your setting as it was. Now they set it to 13. The
   precision decides which values tie, so the result can be different.

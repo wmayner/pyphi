@@ -48,6 +48,8 @@ from .mechanisms import STATE_DEPENDENT
 from .mechanisms import WEIGHTED
 from .mechanisms import input_weight_count
 from .mechanisms import look_up
+from .utils import _off_and_on
+from .utils import _unwrap
 
 UNIT_FUNCTIONS = {
     "ising": ising.probability,
@@ -184,13 +186,6 @@ def _resolve_unit_functions(
     return bound
 
 
-def _unwrap(function: Callable) -> tuple[Callable, Mapping[str, Any]]:
-    """Return a function without its :func:`functools.partial`, and what that bound."""
-    if isinstance(function, partial) and not function.args:
-        return function.func, function.keywords
-    return function, {}
-
-
 def _is_built_in(function: Callable) -> bool:
     """Return whether a unit function is one of PyPhi's, with parameters or not.
 
@@ -249,20 +244,12 @@ def _probability_tables(
         if tuple(sorted(read)) != units:
             units = tuple(sorted(read))
             states = _states(units, n)
-        base, parameters = _unwrap(function)
-        off_and_on = getattr(base, "off_and_on", None) if built_in else None
-        if off_and_on is not None:
-            off, on = off_and_on(element, weights, states, **parameters)
+        if built_in:
+            off, on = _off_and_on(function, element, weights, states)
         else:
-            if built_in:
-                on = function(element, weights, states)
-            else:
-                on = np.array(
-                    [
-                        float(function(element, weights, tuple(s)))
-                        for s in states.tolist()
-                    ]
-                )
+            on = np.array(
+                [float(function(element, weights, tuple(s))) for s in states.tolist()]
+            )
             off = 1 - on
         yield units, np.stack((off, on), axis=-1).reshape((2,) * len(units) + (2,))
 

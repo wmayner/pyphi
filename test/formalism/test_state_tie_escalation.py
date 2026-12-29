@@ -6,28 +6,37 @@ subsequent postulates in order — Integration (φ_s, the capped value under
 intrinsically identical (isomorphic up to unit relabeling) is extrinsic and
 not a violation; a Φ tie among genuinely distinct structures violates the
 information postulate and the system does not qualify as a complex. Readings
-that all fail integration (φ_s = 0) leave nothing for Φ to adjudicate: the
-choice among them is presentational and never triggers a cause-effect
-structure computation.
+that all fail integration (φ_s = 0) leave nothing for Φ to adjudicate, so
+the analysis of the system never triggers a cause-effect structure
+computation. The structure itself is that of the reading with the largest Φ
+in this case, too.
 """
 
 from __future__ import annotations
 
 import itertools
+from contextlib import nullcontext
 
 import numpy as np
 import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi import _symmetry
+from pyphi import examples
 from pyphi import serialize
 from pyphi.automorphism import are_structures_isomorphic
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.exceptions import UnresolvedCompositionError
+from pyphi.models import _composition
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.explanation import NullResultReason
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 from pyphi.utils import all_states
+from pyphi.warnings import PyPhiWarning
 from test import example_substrates
 
 
@@ -52,9 +61,8 @@ def noisy_xor_system() -> System:
 
 def test_zero_capped_state_tie_skips_composition_escalation(monkeypatch):
     """When every tied reading caps to φ_s = 0, the system is not a complex
-    under any of them; the choice is presentational and must not pay for a
-    cause-effect structure."""
-    from pyphi import examples
+    under any of them, and its analysis must not pay for a cause-effect
+    structure."""
     from pyphi.formalism import _distinctions
 
     def explode(*args, **kwargs):
@@ -400,20 +408,23 @@ def test_equivalent_states_of_a_unit_tie_extrinsically():
     assert len(sia.state_tie.maximizers) == 6
 
 
-def test_one_structure_is_enough_for_mirror_images(monkeypatch):
-    """Their structures have the same Φ, so only one of them is computed."""
+def test_mirror_images_need_no_structure(monkeypatch):
+    """Their structures have the same Φ, so none of them is computed."""
     resolve = UnresolvedDistinctions.resolve_congruence
     resolved = []
 
-    def count(self, system_state):
+    def count(self, system_state, *args):
         resolved.append(system_state.cause.state)
-        return resolve(self, system_state)
+        return resolve(self, system_state, *args)
 
     monkeypatch.setattr(UnresolvedDistinctions, "resolve_congruence", count)
-    with config.override(**presets.iit4_2023):
-        sia = System(Substrate(_ring_of_three()), (1, 1, 1)).sia()
-    assert len(sia.state_tie.maximizers) == 3
-    assert len(resolved) == 1
+    # The rotations of the ring turn the tied states into each other. Without them, the
+    # causes and effects that agree with each state are compared.
+    for symmetries in (nullcontext(), _symmetry.disabled()):
+        with config.override(**presets.iit4_2023), symmetries:
+            sia = System(Substrate(_ring_of_three()), (1, 1, 1)).sia()
+        assert len(sia.state_tie.maximizers) == 3
+        assert not resolved
 
 
 def _nonunique_tpm() -> np.ndarray:
@@ -482,10 +493,11 @@ def test_the_analyses_of_states_that_give_different_structures_are_kept():
                 [0.5, 0.25, 0.5],
                 [0.75, 0.5, 0.5],
             ],
+            # Three cause states and eight effect states tie.
             (0, 0, 0),
             NullResultReason.NO_EFFECT,
-            {(1, 0, 1)},
-            0.0,
+            {(0, 1, 1)},
+            0.286168,
             id="no-effect",
         ),
     ],
@@ -504,6 +516,125 @@ def test_the_state_of_a_reducible_system_does_not_depend_on_the_unit_order(
             assert tuple(cause[order.index(unit)] for unit in range(3)) in states
             assert structure.big_phi == pytest.approx(big_phi, abs=1e-6)
             assert len(sia.system_state.cause.ties) == 3
+
+
+# ---- φₛ is 0 for all of the tied states ----
+
+
+def _beside_a_unit_that_is_always_off(tpm: np.ndarray) -> Substrate:
+    """Return a network with one more unit, without connections. The system of all units
+    is reducible, and its distinctions and relations are those without this unit."""
+    n_states = len(tpm)
+    return Substrate(np.hstack([np.tile(tpm, (2, 1)), np.zeros((2 * n_states, 1))]))
+
+
+@pytest.mark.parametrize("flips", list(itertools.product((0, 1), repeat=2)))
+def test_the_structure_is_that_of_the_state_with_the_largest_big_phi(flips):
+    """Two units compute the XOR of both. They are followed by the current state if they
+    were in it, which gives Φ = 2, or if both were in the other state, which gives
+    Φ = 1. This doesn't depend on which state of a unit is called ON."""
+    xor = np.array([[a ^ b, a ^ b] for a, b in all_states((2, 2))], dtype=float)
+    tpm, state = _rename_binary_network(xor, (0, 0), (0, 1), flips)
+    other = tuple(1 - x for x in state)
+    with config.override(**presets.iit4_2026):
+        system = System(Substrate(tpm), state)
+        sia = system.sia()
+        structure = system.ces()
+        big_phis = {
+            tie.system_state.cause.state: system.ces(sia=tie).big_phi for tie in sia.ties
+        }
+    assert big_phis == pytest.approx({state: 2, other: 1}, abs=1e-13)
+    assert structure.big_phi == pytest.approx(2, abs=1e-13)
+    assert structure.sia.phi == sia.phi == 0
+    assert structure.sia.system_state.cause.state == state
+    assert structure.sia.cause.specified_state.state == state
+    tie = structure.sia.state_tie
+    assert (tie.status, tie.maximizers) == ("resolved", ((state, state),))
+    assert set(tie.alternatives) == {(state, state), (other, state)}
+    assert "2 states tie; this one gives the largest Φ" in str(structure)
+
+
+def test_different_structures_with_the_largest_big_phi_are_reported_at_zero():
+    """The units specify the same two states with and without the unconnected one."""
+    with config.override(**presets.iit4_2026):
+        alone = System(Substrate(_nonunique_tpm()), (1, 1, 1))
+        structures = [alone.ces(sia=tie) for tie in alone.sia().ties]
+        system = System(
+            _beside_a_unit_that_is_always_off(_nonunique_tpm()), (1, 1, 1, 0)
+        )
+        structure = system.ces()
+    sia = structure.sia
+    assert sia.phi == 0
+    assert sia.reasons == [NullResultReason.NO_STRONG_CONNECTIVITY]
+    assert sia.state_tie.status == "nonunique"
+    assert sia.state_tie.selected is None
+    assert {cause[:3] for cause, _ in sia.state_tie.maximizers} == {
+        s.sia.system_state.cause.state for s in structures
+    }
+    for other in structures:
+        assert structure.big_phi == pytest.approx(other.big_phi, abs=1e-13)
+    assert "4 states tie; several give the largest Φ, with different" in str(structure)
+    assert serialize.loads(serialize.dumps(structure)).sia.state_tie == sia.state_tie
+
+
+@pytest.mark.parametrize("given", ["scope", "distinctions"])
+def test_every_state_is_compared_if_distinctions_are_missing(given):
+    """The rotations of the ring turn three tied states into each other. The structures
+    differ in Φ nevertheless if only one mechanism is considered."""
+    with config.override(**presets.iit4_2026):
+        system = System(
+            _beside_a_unit_that_is_always_off(_ring_of_three()), (1, 1, 1, 0)
+        )
+        complete = system.ces()
+        if given == "scope":
+            options = {"scope": CESScope(mechanisms=AxisScope(explicit=((0,),)))}
+        else:
+            only = [d for d in system.all_distinctions() if d.mechanism == (0,)]
+            options = {
+                "distinctions": UnresolvedDistinctions(only),
+                "allow_unverified": True,
+            }
+        part = system.ces(**options)
+    assert complete.big_phi == pytest.approx(27.624904998, abs=1e-6)
+    assert len(complete.sia.state_tie.maximizers) == 6
+    # The other states give 0.236731.
+    assert part.big_phi == pytest.approx(0.315641, abs=1e-6)
+    assert {cause[:3] for cause, _ in part.sia.state_tie.maximizers} == {(0, 0, 1)}
+
+
+def test_distinctions_of_one_of_the_states_decide_between_them():
+    with config.override(**presets.iit4_2026):
+        system = System(example_substrates.and_xor_substrate(), (0, 1))
+        sia = system.sia()
+        assert len(sia.ties) == 2
+        for tie in sia.ties:
+            expected = system.ces(sia=tie)
+            structure = system.ces(sia=sia, distinctions=expected.distinctions)
+            assert structure == expected
+            assert structure.sia.state_tie.status == "inapplicable"
+            assert structure.sia.state_tie.selected[0] == tie.system_state.cause.state
+
+
+def test_big_phi_is_not_compared_if_the_largest_is_not_certain(monkeypatch):
+    """The search for the largest Φ of each state stops at its first combination of tied
+    causes and effects. If this is accepted, the structure is for the state that the
+    analysis of the system chose."""
+    monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", 1)
+    monkeypatch.setattr(_composition, "_MAX_WORK", 0)
+    with config.override(**presets.iit4_2026):
+        system = System(examples.basic_substrate(), (1, 1, 0))
+        sia = system.sia()
+        with pytest.raises(UnresolvedCompositionError):
+            system.ces()
+        with (
+            config.override(allow_greedy_composition=True),
+            pytest.warns(PyPhiWarning, match="reached its limit"),
+        ):
+            structure = system.ces()
+    assert structure.sia == sia
+    assert structure.sia.state_tie == sia.state_tie
+    assert sia.state_tie.status == "inapplicable"
+    assert "2 states tie; Φ is for one of them" in str(structure)
 
 
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])

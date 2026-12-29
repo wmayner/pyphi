@@ -18,20 +18,6 @@ two ways to compute the same value that disagree.
 class PyPhiWarning(UserWarning):
     """Something about a result or a request that needs attention.
 
-    The message says what. Examples are an approximate choice between ties,
-    candidate systems that a search left out, and states that were never
-    observed when a substrate was estimated from data. The other classes here
-    are subclasses.
-    """
-
-
-class StateTieFallbackWarning(PyPhiWarning):
-    """A choice between tied states of a system depends on the order of its units.
-
-    PyPhi normally compares tied states in a way that does not depend on the
-    order. If more than 5,040 orders of the units are equivalent, or the TPM is
-    too large, it uses a simpler comparison. This warning means that the simpler
-    comparison could not tell the states apart, so PyPhi took the first. The
-    choice can change Φ. Repeat the analysis with the units in another order
-    before relying on the result.
+    The message says what. Examples are candidate systems that a search left out,
+    and states that were never observed when a substrate was estimated from data.
     """

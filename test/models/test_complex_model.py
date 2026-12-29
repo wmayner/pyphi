@@ -5,17 +5,13 @@ import pytest
 
 import pyphi
 from pyphi import validate
-from pyphi.direction import Direction
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
-from pyphi.models import DirectedBipartition
-from pyphi.models import IIT3SystemIrreducibilityAnalysis
 from pyphi.models import NullCut
 from pyphi.models import NullSystemIrreducibilityAnalysis
 from pyphi.models import SystemIrreducibilityAnalysis
 from pyphi.models.complex import Complex
 from pyphi.models.complex import ExcludedCandidate
-from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
 
@@ -82,17 +78,6 @@ def test_a_complex_is_true_if_its_phi_is_positive_and_is_ordered_by_it():
     assert weak
     assert none < weak < strong
     assert max([weak, strong, none]) is strong
-
-
-def test_a_complex_with_a_negative_phi_of_iit3_is_false():
-    with IIT_3_CONFIG:
-        sia = IIT3SystemIrreducibilityAnalysis(
-            phi=-0.25,
-            partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-            unit_indices=(0, 1),
-            current_state=(1, 0),
-        )
-        assert not Complex(sia, None, unit_indices=(0, 1))
 
 
 @pytest.mark.parametrize(

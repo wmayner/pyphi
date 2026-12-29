@@ -6,9 +6,9 @@ IIT 4.0 compares signed normalized scores before the lexicographic
 fallback. When cuts of different weights still tie at a negative score,
 the unit order can determine the raw signed value.
 
-IIT 3.0: the minimum information partition is the one whose Φ is smallest in
-absolute value. Φ can be negative when ``ces_measure`` is a signed
-difference; the reported Φ keeps its sign and a negative Φ is falsy.
+IIT 3.0: the minimum information partition is the one with the smallest Φ. With
+``ces_measure="SUM_SMALL_PHI"``, Φ is the absolute change in summed φ, so it does
+not matter whether a partition lowers or raises the sum.
 
 Actual causation: the minimum information partition minimizes the signed α.
 """
@@ -25,7 +25,6 @@ import pytest
 from pyphi import Substrate
 from pyphi import System
 from pyphi import examples
-from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -365,15 +364,15 @@ def test_signed_level_changes_nothing_when_phi_is_positive(
     assert new.partition == old.partition
 
 
-# IIT 3.0: the partition with the smallest |Φ|
+# IIT 3.0: Φ as the absolute change in summed φ
 # -----------------------------------------------------------------------------
 
-IIT3_SIGNED = {**presets.iit3, "ces_measure": "SUM_SMALL_PHI", "progress_bars": False}
+IIT3_SUM = {**presets.iit3, "ces_measure": "SUM_SMALL_PHI", "progress_bars": False}
 
 # State-by-node TPMs (rows are previous states, first unit least significant).
-# Under SUM_SMALL_PHI the six partitions of the first system in state
-# (0, 0, 0) have Φ = [-0.2, 0, 0.125, -0.05, 0, -0.175].
-TPM_WITH_ZERO_AND_NEGATIVE = [
+# In this one, A is A OR B, and B is A XOR B.
+OR_XOR = [[0, 0], [1, 1], [1, 1], [1, 0]]
+THREE_UNITS_WITH_ZERO = [
     [0, 1, 1],
     [0, 1, 1],
     [0, 0, 0],
@@ -383,10 +382,7 @@ TPM_WITH_ZERO_AND_NEGATIVE = [
     [1, 1, 1],
     [0, 0, 0],
 ]
-# The six partitions of the second system in state (1, 1, 1) have
-# Φ = [0.6, 0.291666, -0.316667, -0.083334, 0.625, 0.208333]: none is zero,
-# and the smallest in absolute value is negative.
-TPM_WITH_NEGATIVE_MINIMUM = [
+THREE_UNITS_WITHOUT_ZERO = [
     [0, 1, 1],
     [1, 0, 0],
     [1, 1, 0],
@@ -408,132 +404,72 @@ def _partition_orders(n: int) -> list[tuple[int, ...]]:
     return orders
 
 
-def _iit3_partition_values(tpm, state):
-    system = System(Substrate(np.array(tpm, dtype=float)), state)
-    ces = iit3._compute_distinctions(system, progress=False)
-    cuts = list(iit3.sia_partitions(system.unit_indices, system.unit_labels))
-    values = [float(iit3.evaluate_partition(cut, system, ces).phi) for cut in cuts]
-    return system, ces, cuts, values
-
-
-def test_iit3_phi_does_not_depend_on_partition_order() -> None:
-    with config.override(**IIT3_SIGNED):
-        system, ces, cuts, values = _iit3_partition_values(
-            TPM_WITH_ZERO_AND_NEGATIVE, (0, 0, 0)
-        )
-        np.testing.assert_allclose(
-            values, [-0.2, 0.0, 0.125, -0.05, 0.0, -0.175], atol=1e-6
-        )
-        results = []
-        for order in _partition_orders(len(cuts)):
-            sia = iit3._sia_map_reduce(
-                [cuts[i] for i in order], system, ces, progress=False
-            )
-            results.append(float(sia.phi))
-        assert set(results) == {0.0}
-        assert float(system.sia().phi) == 0.0
-        assert not system.sia()
-
-
-def test_iit3_mip_has_the_smallest_absolute_phi_and_keeps_its_sign() -> None:
-    with config.override(**IIT3_SIGNED):
-        system, ces, cuts, values = _iit3_partition_values(
-            TPM_WITH_NEGATIVE_MINIMUM, (1, 1, 1)
-        )
-        assert all(abs(value) > 1e-6 for value in values)
-        smallest = min(values, key=abs)
-        assert smallest < 0
-        # The signed minimum is a different partition.
-        assert min(values) < smallest
-        results = set()
-        for order in _partition_orders(len(cuts)):
-            sia = iit3._sia_map_reduce(
-                [cuts[i] for i in order], system, ces, progress=False
-            )
-            results.add(float(sia.phi))
-        assert results == {smallest}
-        sia = system.sia()
-        assert float(sia.phi) == pytest.approx(smallest)
-        # A negative Φ means the partition does not lower the summed φ: the
-        # system is reducible, so its analysis is falsy.
-        assert not sia
-
-
-def test_iit3_emd_results_are_unchanged_by_the_absolute_value_rule() -> None:
-    # With a distance for ``ces_measure`` every Φ is non-negative, so the
-    # smallest |Φ| is the smallest Φ.
-    with config.override(**presets.iit3, progress_bars=False):
-        system = examples.basic_system()
+@pytest.mark.parametrize(
+    ("tpm", "state", "lost"),
+    [
+        (OR_XOR, (0, 0), [1 / 4, -1 / 4]),
+        (OR_XOR, (1, 1), [1 / 4, -1 / 12]),
+        (THREE_UNITS_WITH_ZERO, (0, 0, 0), [-0.2, 0, 0.125, -0.05, 0, -0.175]),
+        (
+            THREE_UNITS_WITHOUT_ZERO,
+            (1, 1, 1),
+            [0.6, 7 / 24, -19 / 60, -1 / 12, 0.625, 5 / 24],
+        ),
+    ],
+)
+def test_iit3_phi_is_the_smallest_absolute_change_in_summed_phi(tpm, state, lost):
+    """``lost`` is the φ lost over each partition. It is negative if φ is added."""
+    with config.override(**IIT3_SUM):
+        system = System(Substrate(np.array(tpm, dtype=float)), state)
         ces = iit3._compute_distinctions(system, progress=False)
-        cuts = list(iit3.sia_partitions(system.unit_indices, system.unit_labels))
-        values = [float(iit3.evaluate_partition(cut, system, ces).phi) for cut in cuts]
-        assert min(values) >= 0
-        assert float(system.sia().phi) == pytest.approx(min(values))
-
-
-@dataclass(frozen=True)
-class _Iit3Analysis:
-    phi: float
-    key: bytes
-
-    @property
-    def partition(self):
-        return self
-
-    @property
-    def cut(self):
-        return self
-
-    def lex_key(self) -> bytes:
-        return self.key
-
-
-class TestIit3PartitionSelection:
-    """IIT 3.0 takes the partition whose Φ is closest to 0. The tie rule, here the order
-    of the partitions, decides only among those."""
-
-    @staticmethod
-    def _selected(*values: float) -> set[float]:
-        """The Φ that is selected, for every order of the partitions."""
-        analyses = [_Iit3Analysis(v, bytes([i])) for i, v in enumerate(values)]
-        with config.override(**presets.iit3):
-            criterion = Criterion(
-                (iit3._absolute_phi, "PARTITION_LEX"), numerics.eq_mask, margin_rule=None
+        cuts = iit3.sia_partitions(system.unit_indices, system.unit_labels)
+        analyses = [iit3.evaluate_partition(cut, system, ces) for cut in cuts]
+        changes = [
+            sum(ces.phis) - sum(a.partitioned_distinctions.phis) for a in analyses
+        ]
+        np.testing.assert_allclose(changes, lost, atol=2e-6)
+        np.testing.assert_allclose([a.phi for a in analyses], np.abs(lost), atol=2e-6)
+        smallest = min(np.abs(lost))
+        for order in _partition_orders(len(cuts)):
+            sia = iit3._sia_map_reduce(
+                [cuts[i] for i in order], system, ces, progress=False
             )
-            return {
-                Evaluated(order, criterion).ties[0].phi
-                for order in itertools.permutations(analyses)
-            }
+            assert sia.phi == pytest.approx(smallest, abs=2e-6)
+            assert bool(sia) == (smallest > 0)
 
-    def test_smallest_absolute_phi(self) -> None:
-        assert self._selected(-0.2, 0.125, -0.05) == {-0.05}
 
-    def test_values_of_opposite_sign_and_equal_size_tie(self) -> None:
-        assert self._selected(-0.05, 0.05 + 3e-16, 0.2) == {-0.05}
-        assert self._selected(0.05 + 3e-16, -0.05, 0.2) == {0.05 + 3e-16}
+def test_iit3_search_stops_at_the_first_partition_with_zero_phi(monkeypatch) -> None:
+    evaluated = []
 
-    def test_zero_wins_over_a_negative_value(self) -> None:
-        assert self._selected(-0.2, 0.0) == {0.0}
+    def evaluate(partition, *args, **kwargs):
+        evaluated.append(partition)
+        return evaluate_partition(partition, *args, **kwargs)
+
+    evaluate_partition = iit3.evaluate_partition
+    monkeypatch.setattr(iit3, "evaluate_partition", evaluate)
+    with config.override(**IIT3_SUM, parallel=False):
+        substrate = Substrate(np.array(THREE_UNITS_WITH_ZERO, dtype=float))
+        assert System(substrate, (0, 0, 0)).sia().phi == 0
+    # Φ is 0.2 for the first of the six partitions and 0 for the second.
+    assert len(evaluated) == 2
+
+
+def test_iit3_system_is_a_complex_if_every_partition_changes_summed_phi() -> None:
+    """Also if the partition that changes it the least adds φ."""
+    with config.override(**IIT3_SUM):
+        substrate = Substrate(np.array(OR_XOR, dtype=float))
+        for state, phi in [((0, 0), 1 / 4), ((1, 1), 1 / 12)]:
+            found = substrate.maximal_complex(state)
+            assert found.unit_indices == (0, 1)
+            assert found.phi == pytest.approx(phi, abs=2e-6)
 
 
 # Truth value of results
 # -----------------------------------------------------------------------------
 
 
-class TestTruthValue:
-    def test_iit3_analysis_with_negative_phi_is_falsy(self) -> None:
-        from pyphi.models.sia import IIT3SystemIrreducibilityAnalysis
-
-        with config.override(**IIT3_SIGNED):
-            sia = System(
-                Substrate(np.array(TPM_WITH_NEGATIVE_MINIMUM, dtype=float)), (1, 1, 1)
-            ).sia()
-        assert isinstance(sia, IIT3SystemIrreducibilityAnalysis)
-        assert float(sia.phi) < 0
-        assert bool(sia) is False
-
-    def test_positive_analyses_are_truthy(self) -> None:
-        with config.override(**presets.iit4_2023, progress_bars=False):
-            assert examples.basic_system().sia()
-        with config.override(**presets.iit3, progress_bars=False):
-            assert examples.basic_system().sia()
+def test_positive_analyses_are_truthy() -> None:
+    with config.override(**presets.iit4_2023, progress_bars=False):
+        assert examples.basic_system().sia()
+    with config.override(**presets.iit3, progress_bars=False):
+        assert examples.basic_system().sia()

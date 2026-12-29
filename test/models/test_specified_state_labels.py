@@ -21,7 +21,7 @@ def test_purview_labels_use_the_specified_state():
         a = pyphi.analyze(examples.basic_substrate(), (1, 1, 0))
     assert _labels(a) == {
         (1,): ("C", "A"),
-        (2,): ("ab", "b"),
+        (2,): ("AB", "b"),
         (0, 1): ("C", "Ac"),
     }
     for d in a.ces.distinctions:

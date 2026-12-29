@@ -73,7 +73,7 @@ REMOVED_FIELDS: dict[str, str] = {
         "formalism.iit.system_partition_scheme='DIRECTED_BIPARTITION_CUT_ONE'"
     ),
     "use_small_phi_difference_for_ces_distance": (
-        "for the signed difference of summed φ under IIT 3.0, set "
+        "for the absolute difference of summed φ under IIT 3.0, set "
         "formalism.iit.ces_measure='SUM_SMALL_PHI'"
     ),
     "cache_sias": "use infrastructure.disk_cache_results for SIAs and structures",

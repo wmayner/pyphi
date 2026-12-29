@@ -427,7 +427,7 @@ class _Scored:
         return self.minimum.partition
 
     def __bool__(self) -> bool:
-        # numerics: exact — φ is zero only over a partition that changes nothing.
+        # numerics: exact — φ is exactly zero over a partition that changes nothing.
         return self.phi > 0
 
 

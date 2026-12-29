@@ -381,6 +381,11 @@ def majority_ring_substrate(n: int, beta: float = 4.0) -> pyphi.Substrate:
     return pyphi.Substrate.from_factors(factors, parents=parents)
 
 
+def ring_with_ties():
+    """A ring of four units in which most mechanisms have several best purviews."""
+    return System(majority_ring_substrate(4, beta=0.7), (1, 1, 1, 1))
+
+
 # Permutation-equivalent pair for symmetry tests
 # ================================================
 

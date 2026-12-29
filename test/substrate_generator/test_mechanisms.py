@@ -19,6 +19,7 @@ from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import build_tpm
 from pyphi.substrate_generator import create_substrate
 from pyphi.substrate_generator import mechanisms as M
+from pyphi.system import System
 from test.substrate_generator.golden_configs import GOLDEN_CONFIGS
 
 FIXTURE = Path(__file__).parents[1] / "data" / "substrate_generator" / "dynamic_tpms.npz"
@@ -187,20 +188,60 @@ def test_sigmoid_saturates_at_one_and_keeps_extreme_small_values():
     assert 0.0 < M.sigmoid(0, _PAIR, (0, 0), determinism=700.0) < 1e-300
 
 
+_WITHOUT_MODULATORS = {
+    "input_weights": (1.0, 1.0),
+    "modulation": {**_STABILIZING, "modulator": ()},
+}
+_STEEP = {"determinism": 40.0, "threshold": 1.0}
+_TAIL = math.exp(-40)
+
+
+@pytest.mark.parametrize(
+    ("rule", "parameters", "on", "off"),
+    [
+        ("sigmoid", {"determinism": 20.0}, _TAIL, _TAIL),
+        ("ising", {"temperature": 1 / 20}, _TAIL, _TAIL),
+        ("resonator", {"determinism": 16.0, "threshold": 0.5}, _TAIL, _TAIL),
+        ("modulated_sigmoid", _STEEP | _WITHOUT_MODULATORS, _TAIL, _TAIL),
+        ("stabilized_sigmoid", _STEEP | _WITHOUT_MODULATORS, _TAIL, _TAIL),
+        (
+            "biased_sigmoid",
+            {**_STEEP, "input_weights": (2.0, 4.0)},
+            _TAIL / 4,
+            _TAIL / 4,
+        ),
+        ("naka_rushton", {"exponent": 60.0}, 0.0, 1 / (2**60 + 1)),
+        (
+            "mismatch_pattern_detector",
+            {"pattern_selection": [(1, 1)], "floor": 1e-20},
+            1e-20,
+            0.0,
+        ),
+    ],
+)
+def test_small_probabilities_of_on_and_off_are_exact(rule, parameters, on, off):
+    """They would be 0 if they were calculated as a difference from 1 or from 1/2."""
+    table = build_substrate(rule, np.ones((2, 2)), **parameters).tpm.factor(0)
+    assert table[0, 0, 1] == pytest.approx(on, rel=1e-12, abs=0)
+    assert table[1, 1, 0] == pytest.approx(off, rel=1e-12, abs=0)
+
+
 @pytest.mark.parametrize(
     ("rule", "parameters"),
     [
-        ("sigmoid", {"determinism": 20.0}),
-        ("ising", {"temperature": 1 / 20}),
-        ("resonator", {"determinism": 16.0, "threshold": 0.5}),
+        ("modulated_sigmoid", _WITHOUT_MODULATORS),
+        ("stabilized_sigmoid", _WITHOUT_MODULATORS),
+        ("biased_sigmoid", {"input_weights": (1.0, 1.0)}),
     ],
 )
-def test_a_small_probability_of_off_is_as_exact_as_one_of_on(rule, parameters):
-    """It would be 0 if it were calculated as 1 minus the probability of being ON."""
-    table = build_substrate(rule, np.ones((2, 2)), **parameters).tpm.factor(0)
-    small = pytest.approx(math.exp(-40), rel=1e-12, abs=0)
-    assert table[0, 0, 1] == small
-    assert table[1, 1, 0] == small
+def test_a_very_improbable_state_is_possible(rule, parameters):
+    """Each unit is ON with a probability of at least 1 − e⁻⁴⁰, but both can be OFF."""
+    substrate = build_substrate(
+        rule, np.ones((2, 2)), determinism=40.0, threshold=-1.0, **parameters
+    )
+    cause = System(substrate, (0, 0)).cause_repertoire((0, 1), (0, 1))
+    # Unit 0 was probably OFF before, which gave both units the smaller input.
+    assert cause[0].sum() == pytest.approx(1)
 
 
 @pytest.mark.parametrize("unit_function", ["sigmoid", "ising"])

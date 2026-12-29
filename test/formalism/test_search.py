@@ -15,6 +15,7 @@ from pyphi.formalism._ranking import ties
 from pyphi.formalism.iit4 import _search as search
 from pyphi.formalism.iit4._phi_terms import PartitionPhi
 from pyphi.formalism.iit4._phi_terms import PhiTerms
+from pyphi.formalism.iit4._phi_terms import negligible_change
 from pyphi.formalism.iit4._phi_terms import severed_weight
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
@@ -260,18 +261,18 @@ def test_small_values_keep_their_sign_and_order(case, scale):
 
 
 @pytest.mark.parametrize("reducible", [False, True])
-def test_positive_sum_that_rounds_to_zero(reducible):
+def test_a_sum_that_rounding_makes_too_small(reducible):
     """A partition ends the search only if φ isn't positive over it without rounding."""
     # Without its input from the third unit, the state of the first unit gets more
-    # probable by one unit in the last place, and that of the second less by two.
+    # probable by 4 units in the last place, and that of the second less by 35.
     factors = np.full((3, 8), 0.1)
-    factors[:, 0b111] = 0.3, 0.45 + 2.0**-53, 0.3
-    factors[:, 0b011] = 0.3 + 2.0**-54, 0.45, 0.1
+    factors[:, 0b111] = 0.3 - 4 * 2.0**-54, 0.45 + 35 * 2.0**-54, 0.3
+    factors[:, 0b011] = 0.3, 0.45, 0.1
     if reducible:
         factors[2, 0b100] = 0.3  # the third unit doesn't depend on the others
     phi = PartitionPhi([_terms(factors)], _weight(3))
     cut = np.array([[0b011, 0b011, 0b111]])
-    assert phi.phi(cut) <= 0 < phi.exact_phi(cut) < 1e-15
+    assert phi.phi(cut) < negligible_change(0.1) < phi.exact_phi(cut)
     rows, complete = search.minimum_partitions(search.SystemPartitions(3), phi)
     if reducible:
         assert not complete

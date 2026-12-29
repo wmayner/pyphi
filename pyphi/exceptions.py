@@ -277,8 +277,8 @@ class UnresolvedCompositionError(RuntimeError):
 
     ``distinctions`` has the best choice that the search found. To accept such
     choices, set ``pyphi.config.allow_greedy_composition`` to ``True``. A
-    comparison between systems, or between tied states of a system, needs the
-    exact value and raises the error in either case.
+    comparison between systems, or between tied states of a system with a positive
+    φₛ, needs the exact value and raises the error in either case.
 
     See :doc:`/howto/tie-breaking`.
 

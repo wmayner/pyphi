@@ -44,7 +44,9 @@ class Perception(Displayable, ToPandasMixin, Serializable):
     Attributes
     ----------
     ces : CauseEffectStructure
-        The structure the system specifies in its response to the stimulus.
+        The structure the system specifies in its response to the stimulus, with the
+        sensory interface held at the stimulus. If you unfold it yourself, make the
+        :class:`.System` with ``background_conditioning="CONDITION_CURRENT_STATE"``.
     triggered_tpm : TriggeredTPM
         The probability of each response of the system to each stimulus.
     stimulus : tuple[int, ...]

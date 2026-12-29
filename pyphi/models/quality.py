@@ -21,8 +21,9 @@ class SystemQuality(TypedDict):
         them gives the largest Φ. ``"extrinsic"``: several do, and their structures
         differ only in the names of the units and of their states.
         ``"nonunique"``: several do, and their structures differ in other ways, so
-        φₛ is set to 0.
-        ``"inapplicable"``: their Φ was not compared, for example because φₛ is 0.
+        φₛ is set to 0 if it was positive.
+        ``"inapplicable"``: their Φ was not compared, for example because φₛ is 0
+        and no structure was computed.
         ``None``: there was no tie, or φₛ is 0 for a reason that has nothing to do with
         the specified states, so that they were not looked for.
     system_fingerprint : str or None

@@ -68,6 +68,15 @@ TIE_NOTES = {
     "uncertified": "another choice among ties may give a higher Φ",
 }
 
+#: What a card and ``explain()`` say if several states of the system tie in φₛ, by
+#: ``sia.state_tie.status``.
+STATE_TIE_NOTES = {
+    "resolved": "this one gives the largest Φ",
+    "extrinsic": "several give the largest Φ, with equivalent structures",
+    "nonunique": "several give the largest Φ, with different structures",
+    "inapplicable": "Φ is for one of them",
+}
+
 if TYPE_CHECKING:
     from pyphi.labels import UnitLabels
     from pyphi.relations import Relations
@@ -406,6 +415,13 @@ class CauseEffectStructure(
     def _to_pandas(self):
         return self.distinctions.to_pandas()
 
+    def _state_tie_note(self) -> str | None:
+        """Say how many states of the system tie, and which one the structure is for."""
+        tie = getattr(self.sia, "state_tie", None)
+        if tie is None:
+            return None
+        return f"{len(tie.alternatives)} states tie; {STATE_TIE_NOTES[tie.status]}"
+
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
         num_d = len(self.distinctions)
@@ -438,19 +454,8 @@ class CauseEffectStructure(
         if self.reading_status in TIE_NOTES:
             note = TIE_NOTES[self.reading_status]
             summary_rows.append(Row("Tied causes or effects", note))
-        state_tie = getattr(self.sia, "state_tie", None)
-        if (
-            not isinstance(self.relations, NullRelations)
-            and state_tie is not None
-            and state_tie.status == "inapplicable"
-        ):
-            n_tied = len(state_tie.alternatives)
-            summary_rows.append(
-                Row(
-                    "System state",
-                    f"{n_tied} states tie at φₛ = 0; Φ is for one of them",
-                )
-            )
+        if (note := self._state_tie_note()) is not None:
+            summary_rows.append(Row("System state", note))
         if self.distinctions.resolution_method == "greedy":
             summary_rows.append(Row("Reading selection", "Greedy (Φ may be suboptimal)"))
         elif self.distinctions.resolution_method == "exact":
@@ -783,20 +788,17 @@ class CauseEffectStructure(
                 )
             )
             findings.append(Finding("big_phi", big_phi_label, self.big_phi))
-            state_tie = getattr(self.sia, "state_tie", None)
-            if state_tie is not None and state_tie.status == "inapplicable":
-                n_tied = len(state_tie.alternatives)
+            if (note := self._state_tie_note()) is not None:
+                tie = self.sia.state_tie
                 findings.append(
                     Finding(
-                        "diagnostic_big_phi",
-                        "Diagnostic Φ",
-                        (
-                            "conditional on canonical tie-break among "
-                            f"{n_tied} tied states at φₛ = 0"
-                        ),
+                        "state_tie",
+                        "System state",
+                        note,
                         detail=(
-                            ("n_tied_states", n_tied),
-                            ("state_tie_status", state_tie.status),
+                            ("n_tied_states", len(tie.alternatives)),
+                            ("n_with_largest_big_phi", len(tie.maximizers)),
+                            ("state_tie_status", tie.status),
                         ),
                     )
                 )

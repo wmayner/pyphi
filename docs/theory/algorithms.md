@@ -44,7 +44,9 @@ its effect counts. The error is large relative to a small $q$ if a unit is OFF a
 nearly always ON, because $q$ is then calculated as 1 − P(ON) and has the error of P(ON), about
 $10^{-16}$.
 
-Zero ties only with zero, and a negative value only with a negative one. This rule is for the
+Zero ties only with zero, and a negative value only with a negative one. $\varphi$ is zero if
+the partition changes the logarithm of the probability by at most $5 \times 10^{-16}/q$. If $q$ is
+below 0.005, the limit is $10^{-13}$. Any larger change counts. These rules are for the
 partitions of IIT 4.0. All other values are compared to `config.numerics.precision` decimal
 places ({doc}`ties`).
 
@@ -199,9 +201,9 @@ The option also gives you the margins of mechanisms with $\varphi = 0$. But any 
 partitions with a value of zero or less can be reported there. To get the one with the lowest
 value, add `SIGNED_NORMALIZED_PHI` to `mip_tie_resolution`, after `NORMALIZED_PHI`.
 
-When PyPhi looks for the minimum, a positive value never counts as zero, however small. In
-this example one partition makes no difference at all, and the next best one costs about
-$10^{-13}$:
+When PyPhi looks for the minimum, a value counts as zero only if the way in which the
+probabilities are stored can explain it ({ref}`above <exact-comparison>`). In this example one
+partition makes no difference at all, and the next best one costs about $10^{-13}$:
 
 ```{code-cell} python
 a, b, e = 0.25, 0.875, 3 * 2.0**-44
@@ -271,6 +273,56 @@ the best one found. The search has a limit, which takes about half a minute to r
 then raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
 ({doc}`/reference/errors`). This happens in large systems with a lot of symmetry, such as a
 ring of ten identical units.
+
+(symmetric-networks)=
+## Units that are alike
+
+Take a ring of equal units that are all in the same state. If you turn it by one unit, only
+the names of the units change. So a mechanism has the same $\varphi_d$ as those that it becomes
+if you turn the ring or look at its mirror image, and its cause and effect move along. PyPhi
+finds the cause and effect of only one of these mechanisms, and renumbers the units in the
+result to get the others. It does the same for the systems of a network when it looks for
+complexes, and for the states that a system specifies equally well.
+
+In this ring of eight units, many mechanisms are equivalent to another one if all units are
+OFF. If one unit is ON, only the mirror image is left:
+
+```{code-cell} python
+from pyphi.substrate_generator import build_substrate
+
+ring = np.eye(8) + np.roll(np.eye(8), 1, axis=1) + np.roll(np.eye(8), -1, axis=1)
+network = build_substrate("sigmoid", ring)
+
+for state in [(0, 0, 0, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0, 0, 0)]:
+    estimate = pyphi.estimate_analysis(network, state)
+    print(estimate.equivalent_mechanisms, "of", estimate.mechanisms)
+```
+
+A *symmetry* assigns each unit to one that is in the same state, so that all connections and
+transition probabilities stay the same. Probabilities count as the same if they differ by at
+most $10^{-14}$ of their size, which allows for rounding. If all of $n$ units are alike, there
+are $n!$ symmetries. PyPhi finds at most $n - 1$ of them, from which the others follow by
+applying one after the other.
+
+To find them, PyPhi sorts the units into classes. At first, units are in the same class if
+their states are the same, and so are the probabilities of their next states. Then it compares
+how the units are connected with those of each class, divides the classes accordingly, and
+repeats this until nothing changes. This is called color refinement. Now it assigns a unit to
+another one of its class, gives both a class of their own, and divides the classes again, until
+each unit has been assigned. Finally, it compares all probabilities. The same steps give an
+order of the units that doesn't depend on how they are numbered, as in programs that compare
+graphs ([McKay & Piperno, 2014](https://doi.org/10.1016/j.jsc.2013.09.003)). PyPhi uses this order
+to choose among partitions or states that tie.
+
+The results are the same as without this shortcut. Only if several partitions tie that a
+symmetry turns into each other, another one of them can be shown under IIT 3.0, and for tied
+states of the system that weren't chosen.
+
+If you use {doc}`your own functions </howto/extend>` for the measure, the partitions or the
+ties, PyPhi computes everything, because such a function may treat units differently. It also
+doesn't use symmetries that exchange the states of a unit, such as ON and OFF. To see all
+symmetries of a network, whatever its state is, use
+{func}`~pyphi.automorphism.substrate_automorphisms`.
 
 (faster-search)=
 ## Very large systems

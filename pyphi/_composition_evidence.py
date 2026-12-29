@@ -154,8 +154,10 @@ class StateTieEvidence:
         - ``"extrinsic"``: several do, and their structures differ only in the
           names of the units and of their states.
         - ``"nonunique"``: several do, and their structures differ in other ways.
-          The system then does not specify one definite state, and φₛ is set to 0.
-        - ``"inapplicable"``: Φ was not compared, for example because φₛ is 0.
+          The system then does not specify one definite state, and φₛ is set to 0 if it
+          was positive.
+        - ``"inapplicable"``: Φ was not compared, for example because φₛ is 0 and no
+          structure was computed.
     selected : StatePair or None
         The pair that was chosen. None if the status is ``"nonunique"``.
     """

@@ -14,5 +14,4 @@ def test_which_measures_depend_on_the_order_of_their_arguments():
         "INTRINSIC_INFORMATION",
         "INTRINSIC_SPECIFICATION",
     }
-    assert not measures.ces.measures["EMD"].asymmetric
-    assert measures.ces.measures["SUM_SMALL_PHI"].asymmetric
+    assert not any(measure.asymmetric for measure in measures.ces.measures.values())

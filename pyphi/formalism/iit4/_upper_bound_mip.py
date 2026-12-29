@@ -216,9 +216,9 @@ class _DirectionPhi:
         How much the probabilities change if only the connection from one unit (row) to
         another (column) is cut.
     rounding : float
-        How far the sum can be off.
+        How far the sum can be from exact φ.
     exact : callable
-        Returns the sum without rounding, given the connections that are cut.
+        Returns exact φ, given the connections that are cut.
     """
 
     def __init__(
@@ -253,7 +253,9 @@ class _DirectionPhi:
         self._terms = selectivity * np.concatenate(tables)
         self._start = np.cumsum([0, *map(len, tables[:-1])])
         largest = np.array([np.abs(table).max() for table in tables])
-        self.rounding = rounding_error(largest, selectivity, factors.roundings)
+        self.rounding = rounding_error(
+            largest, selectivity, factors.roundings, factors.smallest()
+        )
         self.exact = partial(
             exact_phi, system, direction, units, units, state, selectivity
         )

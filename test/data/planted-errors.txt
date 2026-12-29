@@ -82,7 +82,7 @@ test/test_numerics.py::test_positive_mask_preserves_the_decimal_threshold_for_fl
 
 Inputs with three states are averaged over as if they had two.
 pyphi/core/tpm/_unit_ops.py: array /= «width → 2»
-test/integration/test_iit4_reference.py::test_mechanisms[ring of 2 and 3 states]
+test/integration/test_iit4_reference.py::test_more_networks[ring of 3 states]
 
 Severed connections still have an effect.
 pyphi/core/_unit_tables.py: i: tuple(«p if cm[p, i] else _CUT → p» for p in source.parents(i)) for i in units
@@ -144,7 +144,7 @@ test/integration/test_iit4_reference.py::test_systems[False-XOR-2023]
 
 A tied state is reported as the second best.
 pyphi/core/repertoire_algebra.py: return tied_states[«0 → -1»]
-test/integration/test_iit4_reference.py::test_mechanisms[no effect, rounded]
+test/integration/test_iit4_reference.py::test_systems[False-tied causes-2023]
 
 # Measures
 
@@ -171,7 +171,7 @@ pyphi/formalism/iit4/_phi_terms.py: np.log2(«factors[:, -1:] / factors → fact
 test/integration/test_iit4_reference.py::test_systems[False-ring-2023]
 
 A very small φ is rounded to zero.
-pyphi/formalism/iit4/_phi_terms.py: «size = max(size, numerics.SMALLEST_NORMAL) → pass»
+pyphi/formalism/iit4/_phi_terms.py: size = «max(selectivity * abs(bits), numerics.SMALLEST_NORMAL) → selectivity * abs(bits)»
 test/formalism/test_ranking.py::test_tiny_phi_is_not_zero
 
 φₛ is the larger of φ_c and φ_e.
@@ -201,6 +201,10 @@ test/integration/test_iit4_reference.py::test_mechanisms[XOR]
 The minimum partition is the one with the least φ instead of the least normalized φ.
 pyphi/formalism/iit4/_minimum.py: scores = self._normalized if «"NORMALIZED" in rule → False» else self._phi
 test/integration/test_iit4_reference.py::test_systems[False-copies of each other-2023]
+
+A rounding error in the probabilities counts as a difference.
+pyphi/formalism/iit4/_phi_terms.py: if «abs(bits) <= self._negligible → not bits»:
+test/formalism/test_ranking.py::test_exact_value_decides_zero
 
 # Lists of partitions
 
@@ -329,11 +333,11 @@ pyphi/formalism/iit4/__init__.py: selectivity = «_large_systems.selectivity(sys
 test/integration/test_iit4_reference.py::test_systems[False-NOT-2026]
 
 Among specified states that tie, the pair with the lowest φₛ is selected.
-pyphi/formalism/iit4/__init__.py: best = «max → min»(float(per_pair_sias[key].phi) for key in candidates)
+pyphi/formalism/iit4/__init__.py: best = «max → min»(float(analyses[key].phi) for key in candidates)
 test/integration/test_iit4_reference.py::test_systems[False-limit and partition-2023]
 
 Among specified states that tie, only the first pair is considered.
-pyphi/formalism/iit4/__init__.py: candidates = «positive or list(per_pair_sias) → (positive or list(per_pair_sias))[:1]»
+pyphi/formalism/iit4/__init__.py: candidates = «positive or list(analyses) → (positive or list(analyses))[:1]»
 test/integration/test_iit4_reference.py::test_systems[False-tied causes-2023]
 
 # Congruence

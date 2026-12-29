@@ -11,6 +11,7 @@ from pyphi import CESScope
 from pyphi import examples
 from pyphi.automorphism import structure_signature
 from pyphi.labels import UnitLabels
+from pyphi.partition import all_joint_partitions
 from pyphi.partition import system_partitions
 from pyphi.relabel import relabel_distinction
 from pyphi.relabel import relabel_joint_partition
@@ -20,6 +21,8 @@ from pyphi.relabel import relabel_state_specification
 from pyphi.relabel import relabel_system_state
 from test import example_substrates as es
 from test.conftest import IIT_4_CONFIG
+from test.formalism.search_results import assert_same_mice
+from test.formalism.search_results import assert_same_mip
 
 PERM = (2, 0, 1)  # new index i holds old node PERM[i]
 
@@ -95,6 +98,66 @@ def test_relabel_round_trip(grid3_ces, relabeled):
     assert structure_signature(back) == structure_signature(grid3_ces)
 
 
+@pytest.mark.parametrize(
+    ("make", "purviews", "states", "partitions"),
+    [
+        (examples.rule110_system, 3, 0, 1),
+        (examples.xor_system, 0, 4, 9),
+        (es.ring_with_ties, 15, 0, 17),
+    ],
+)
+def test_ties_are_renumbered_and_listed_as_in_a_new_analysis(
+    make, purviews, states, partitions
+):
+    """The numbers say how many of the causes and effects have ties of each kind."""
+    system = make()
+    order = (1, 0, *range(2, len(system)))
+    mapping = {old: order.index(old) for old in order}
+    with IIT_4_CONFIG:
+        distinctions = system.all_distinctions()
+        new = es.permuted_system(system, order).all_distinctions()
+    counts = [0, 0, 0]
+    for distinction in distinctions:
+        moved = relabel_distinction(distinction, mapping)
+        expected = new[moved.mechanism]
+        for direction in pyphi.Direction.both():
+            tied = moved[direction].purview_ties
+            # An analysis chooses the first of those that tie.
+            first = tied[0].state_ties[0].partition_ties[0]
+            assert_same_mice(first, expected[direction])
+            for one, other in zip(tied, expected[direction].purview_ties, strict=True):
+                assert_same_mip(one.state_ties[0].partition_ties[0], other)
+                counts[1] += len(one.state_ties) > 1
+                counts[2] += sum(len(tie.partition_ties) > 1 for tie in one.state_ties)
+            counts[0] += len(tied) > 1
+    assert counts == [purviews, states, partitions]
+
+
+def test_tied_states_of_a_system_are_renumbered_and_listed_as_in_a_new_analysis():
+    system = pyphi.System(es.majority_ring_substrate(4, beta=0.7), (1, 0, 0, 0))
+    order = (1, 0, 2, 3)
+
+    def pairs(sia):
+        states = [tie.system_state for tie in sia.ties]
+        return tuple((state.cause.state, state.effect.state) for state in states)
+
+    with IIT_4_CONFIG:
+        original = system.sia()
+        new = es.permuted_system(system, order).sia()
+    renumbered = relabel_sia(original, order)
+    exchanged = [
+        tuple(tuple(state[i] for i in order) for state in pair)
+        for pair in pairs(original)
+    ]
+    assert pairs(renumbered) == pairs(new) == tuple(sorted(exchanged, reverse=True))
+    assert pairs(renumbered) != tuple(exchanged)
+    assert renumbered.state_tie == new.state_tie
+    for tie in renumbered.ties:
+        assert tie.ties == renumbered.ties
+        causes = tie.system_state.cause.ties
+        assert [spec.state for spec in causes] == [cause for cause, _ in pairs(new)]
+
+
 @pytest.mark.parametrize("direction", pyphi.Direction.both())
 def test_a_renumbered_partition_gives_the_same_phi_in_the_renumbered_network(
     relabeled, direction
@@ -111,6 +174,16 @@ def test_a_renumbered_partition_gives_the_same_phi_in_the_renumbered_network(
                 state=found.specified_state,
             )
             assert again.phi == pytest.approx(found.phi)
+
+
+def test_the_parts_of_a_renumbered_partition_are_in_the_usual_order():
+    """Among the partitions of the renumbered units, there is the same one."""
+    mapping = {0: 2, 1: 0, 2: 1, 3: 3}
+    expected = [tuple(p) for p in all_joint_partitions((0, 1, 2), (0, 2, 3))]
+    partitions = all_joint_partitions((0, 1, 2), (0, 1, 3))
+    found = [tuple(relabel_joint_partition(p, mapping)) for p in partitions]
+    assert found != expected
+    assert sorted(found, key=expected.index) == expected
 
 
 def test_identity_relabel_is_signature_noop(grid3_ces):

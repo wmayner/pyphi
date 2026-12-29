@@ -18,7 +18,6 @@ from numpy.typing import NDArray
 from pyphi import utils
 from pyphi.formalism._ranking import Criterion
 from pyphi.formalism._ranking import Ranking
-from pyphi.formalism._ranking import Rule
 from pyphi.formalism._ranking import tie_width
 
 from ._phi_terms import PartitionPhi
@@ -36,7 +35,7 @@ PARTITION_RULES = frozenset(
 """The rules for ties that :class:`MinimumPartition` applies."""
 
 
-def deciding_rule(rules: Sequence[Rule]) -> Rule | None:
+def deciding_rule(rules: Sequence[str]) -> str | None:
     """Return the first rule that can choose among partitions with equal normalized φ.
 
     With ``"NEGATIVE_PHI"``, it is one with the largest φ, and with ``"PHI"`` one with
@@ -142,14 +141,13 @@ class MinimumPartition(Ranking):
             self._refine(np.array([row]))
         return bool(self._phi[row] <= 0)
 
-    def _scores(self, rule: Rule) -> NDArray[np.float64]:
-        assert isinstance(rule, str)
+    def _scores(self, rule: str) -> NDArray[np.float64]:
         scores = self._normalized if "NORMALIZED" in rule else self._phi
         if rule != "SIGNED_NORMALIZED_PHI":
             scores = np.maximum(scores, 0.0)
         return -scores if rule.startswith("NEGATIVE") else scores
 
-    def _contenders(self, rule: Rule, rows: NDArray[np.intp]) -> NDArray[np.intp]:
+    def _contenders(self, rule: str, rows: NDArray[np.intp]) -> NDArray[np.intp]:
         scores = self._scores(rule)[rows]
         least = float(scores.min())
         width = 2 * self._values.rounding + tie_width(least, self._values.storage_error)
@@ -205,7 +203,9 @@ class MinimumPartition(Ranking):
         These are the values before negative ones are set to zero.
         """
         rows = self._rows[self.minimum]
-        exact = bool(self._exact[self.minimum].all())
+        # If φ is far below zero in one direction, it can still be zero in the other.
+        # numerics: exact — a negative φ is no zero, however small it is.
+        exact = self.signed_phi < 0 or bool(self._exact[self.minimum].all())
         phi = self._values.by_direction(rows, exact=exact)
         return tuple(
             (self.of.partition(kept), tuple(values))

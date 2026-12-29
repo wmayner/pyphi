@@ -475,8 +475,9 @@ def test_congruence_resolution_maximizes_structure_phi():
     maximizes the system's structure integrated information Φ". On this
     substrate the purview-size proxy for that rule selects a reading
     combination whose structure has Φ = 2.411466; the joint Φ-maximal
-    combination attains 2.649812 (state (1, 0, 0)) and 4.447465 over 8
-    combinations (state (1, 1, 1)).
+    combination attains 2.649812 (state (1, 0, 0)). In state (1, 1, 1), two
+    cause states of the system tie at φₛ = 0. The largest Φ is 4.447465 over
+    8 combinations for one of them, and 4.720081 for the other.
     """
     import numpy as np
 
@@ -502,7 +503,7 @@ def test_congruence_resolution_maximizes_structure_phi():
         validate_system_states=False,
     ):
         substrate = Substrate(tpm)
-        for state, expected in [((1, 0, 0), 2.649812), ((1, 1, 1), 4.447465)]:
+        for state, expected in [((1, 0, 0), 2.649812), ((1, 1, 1), 4.720081)]:
             result = ces(
                 System(substrate, state),
                 system_measure=resolve_system_measure(

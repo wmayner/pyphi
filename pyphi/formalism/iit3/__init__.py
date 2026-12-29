@@ -25,7 +25,7 @@ from typing import Any
 from typing import cast
 
 from pyphi import conf
-from pyphi import numerics
+from pyphi import utils
 from pyphi.conf import config
 from pyphi.conf.constraints import incompatibility
 from pyphi.direction import Direction
@@ -402,16 +402,6 @@ def sia_partitions(
     return list(scheme_fn(units, unit_labels=unit_labels))
 
 
-def _absolute_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> float:
-    """Return how far Φ is from 0 for a partition."""
-    return abs(analysis.phi)
-
-
-def _has_zero_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> bool:
-    """Return whether Φ is 0 up to rounding error for a partition."""
-    return numerics.eq(analysis.phi, 0)
-
-
 def _sia_map_reduce(
     cuts: Iterable[DirectedBipartition],
     system: System,
@@ -420,7 +410,7 @@ def _sia_map_reduce(
 ) -> IIT3SystemIrreducibilityAnalysis:
     """Return the analysis for the minimum information partition of a system.
 
-    This is the partition whose Φ is closest to 0. If several tie,
+    This is the partition with the smallest Φ. If several tie,
     ``config.formalism.iit.sia_tie_resolution`` decides.
 
     Parameters
@@ -443,16 +433,7 @@ def _sia_map_reduce(
 
     Notes
     -----
-    Oizumi et al. (2014) define Φ as a distance between cause-effect structures, which
-    is never negative. It can be negative only with ``ces_measure="SUM_SMALL_PHI"``, the
-    summed φ of the whole system's cause-effect structure minus that of the partitioned
-    one, if a partition increases the summed φ. This is the measure of Gómez et al.
-    (2020, Section 5.2), who evaluate Φ from "the absolute sum of ϕ lost". So partitions
-    are compared by the absolute value, and the reported Φ keeps its sign. PyPhi 1.x
-    minimized the signed value, so it can select a different partition.
-
-    The search stops at the first partition with Φ = 0, because no other can be closer
-    to 0.
+    The search stops at the first partition with Φ = 0, because Φ is never negative.
     """
     options = conf.parallel_kwargs(
         config.infrastructure.parallel_partition_evaluation, **kwargs
@@ -461,21 +442,19 @@ def _sia_map_reduce(
     # enough work for a process, and a few of them are worth distributing.
     options["chunksize"] = 1
     options["sequential_threshold"] = min(options["sequential_threshold"], 8)
-    criterion = system_criterion(system)
+    criterion = replace(system_criterion(system), margin_rule=None)
     found = search_partitions(
         "system",
         evaluate_partition,
         cuts,
-        criterion=replace(
-            criterion, rules=(_absolute_phi, *criterion.rules), margin_rule=None
-        ),
+        criterion=criterion,
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
             "parallel": kwargs.get("parallel"),
         },
         total=len(cuts) if isinstance(cuts, Sequence) else None,
-        shortcircuit_func=_has_zero_phi,
+        shortcircuit_func=utils.is_falsy,
         desc="Evaluating cuts",
         **options,
     )
@@ -483,7 +462,7 @@ def _sia_map_reduce(
         return _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
     # The concepts of the whole system do not depend on the partition. They are added
     # here, so that each process does not have to send a copy with every analysis.
-    tied = found.least(_absolute_phi).tolist()
+    tied = found.least(criterion.rules[0]).tolist()
     ties = tuple(
         replace(
             found.analyses[row],

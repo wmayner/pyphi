@@ -73,10 +73,9 @@ even if the network doesn't have it.
   system does not specify a unique state ({ref}`specificity-zero`).
 - **Why φₛ = 0**: the reason, if it isn't that the MIP makes no difference
   ({ref}`zero-system-phi`).
-- **System state**, such as "2 states tie at φₛ = 0": several cause or effect states
-  are equally good, and $\varphi_s$ is zero for each of them. Nothing decides between
-  them then, and Φ belongs to the one that PyPhi uses ({ref}`what-to-report`).
-  `explain()` shows this as **Diagnostic Φ**.
+- **System state**, such as "2 states tie; this one gives the largest Φ": several cause
+  or effect states are equally good, and $\varphi_s$ is the same for each of them. The
+  structure is that of a state with the largest Φ ({ref}`what-to-report`).
 - **Tied causes or effects**, such as "one of several different structures with the same
   Φ": some mechanism has several equally good causes or effects, and PyPhi had to choose
   among them ({ref}`what-to-report`).

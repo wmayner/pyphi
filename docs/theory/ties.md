@@ -185,12 +185,31 @@ value that the tied states have in common is kept in `sia.pre_specificity_phi`.
 
 ### φₛ is zero for every tied state (`"inapplicable"`)
 
-The system is then not a complex whichever of the states it specifies, and IIT has no rule
-that decides between them. In a deterministic network, for example, $\varphi_s$ is always
-zero by the current definition. PyPhi uses one of the states, by a rule that gives the same
-$\Phi$ however the units are numbered. But this $\Phi$ belongs to the state that was chosen,
-and could be different for another. The card of the structure and `explain()` point this out
-({doc}`../howto/read-result`).
+The system is then not a complex whichever of the states it specifies. In a deterministic
+network, for example, $\varphi_s$ is always zero by the current definition. The analysis of
+the system leaves the tie open, because comparing $\Phi$ takes the structures.
+
+If you compute the structure, PyPhi applies the same rule as for a positive $\varphi_s$, and
+the state with the largest $\Phi$ counts. Take two units that turn ON when exactly one of
+them is ON, without noise. Both are OFF now, so they were either both OFF or both ON:
+
+```{code-cell} python
+xor_gates = pyphi.Substrate(np.array([[0, 0], [1, 1], [1, 1], [0, 0]]))
+system = pyphi.System(xor_gates, (0, 0))
+sia = system.sia()
+
+print("φₛ =", sia.phi, " status:", sia.state_tie.status)
+for tied in sia.ties:
+    print("cause", tied.system_state.cause.state, " Φ =", system.ces(sia=tied).big_phi)
+
+structure = system.ces()
+structure.sia.state_tie.status, structure.sia.system_state.cause.state
+```
+
+So the specified state in `structure.sia` can be another one than in `sia`. For the
+structure, `state_tie` has one of the first three statuses. If it is `"nonunique"`, the
+structure is that of one of several states with the largest $\Phi$, and $\Phi$ is the same
+for the others. Which of them PyPhi shows doesn't depend on how the units are numbered.
 
 If a system isn't strongly connected, $\varphi_s$ is zero whatever its state, and PyPhi
 looks for the states that it specifies only when it computes the structure. A tie is then
@@ -263,38 +282,27 @@ purviews, $\Phi$ and overlapping systems. Fewer places are correct for a unit th
   explain, whatever `precision` is. {ref}`Algorithms <exact-comparison>` gives the exact rule
   and an example.
 
-The same errors can turn a $\varphi$ that is zero on paper into one of about $10^{-17}$. By the
-first of these rules, it then counts as positive. In the following network, B is equally
-likely to be ON after either of its own states, if we average over the states of A:
-(0.6 + 0.3)/2 = (0.8 + 0.1)/2. So its connection to itself makes no difference to the cause
-of both units together, and on paper, A and B don't specify a distinction together:
+The same errors can make it look as if a partition made a difference when it makes none on
+paper. So $\varphi$ also counts as zero if the errors can explain by how much the partition
+changes the logarithm of the probability: $5 \times 10^{-16}/q$, and $10^{-13}$ at most, where
+$q$ is the smallest probability that a unit has of being in the state in question. In the
+following network, B is equally likely to be ON after either of its own states, if we average
+over the states of A: (0.6 + 0.3)/2 = (0.8 + 0.1)/2. Its connection to itself therefore makes
+no difference to the cause of both units together, and A and B don't specify a distinction
+together. The computer finds two different averages, but the right distinctions:
 
 ```{code-cell} python
 p_on = [[0.9, 0.6], [0.9, 0.3], [0.4, 0.8], [0.2, 0.1]]
 ces = pyphi.analyze(pyphi.Substrate(p_on, unit_labels=("A", "B")), (0, 1)).ces
 
-for distinction in ces.distinctions:
-    print(distinction.mechanism_label, float(distinction.phi))
-```
-
-Such values hardly change $\varphi_s$ or $\Phi$. But they do change the number of distinctions,
-the number of relations, and averages over them. Leave these distinctions out before you
-report such numbers:
-
-```{code-cell} python
-clear = ces.induce(d for d in ces.distinctions if d.phi > 1e-14)
-
-for structure in (ces, clear):
-    n_relations = structure.relations.num_relations()
-    print(len(structure.distinctions), "distinctions,", n_relations, "relations")
-    print("Φ =", round(structure.big_phi, 6))
+print((0.6 + 0.3) / 2, (0.8 + 0.1) / 2)
+print([distinction.mechanism_label for distinction in ces.distinctions])
 ```
 
 A system has no cause if its current state is equally probable after every past state, and
 no effect if it leaves the probability of every next state as it is by chance. Here too,
 equal probabilities can be rounded differently. PyPhi counts them as equal up to a relative
-difference of $5 \times 10^{-16}/q$ for each unit, and of $10^{-6}$ at most, where $q$ is the
-smallest probability that a unit has of being in the state in question.
+difference of $5 \times 10^{-16}/q$ for each unit, and of $10^{-6}$ at most.
 
 A difference that is just large enough to count can matter as much as a tie, if the
 probabilities of the network are uncertain. {doc}`../howto/tie-breaking` shows how to find out

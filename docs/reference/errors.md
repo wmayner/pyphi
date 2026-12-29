@@ -143,11 +143,6 @@ states, catch `StateUnreachableError`. All of them are of that kind.
 Most of PyPhi's warnings are of the kind `PyPhiWarning`. One filter hides them all:
 `warnings.filterwarnings("ignore", category=pyphi.warnings.PyPhiWarning)`.
 
-`StateTieFallbackWarning`
-: The system specifies several tied states, and there are too many interchangeable
-  units to choose between them independently of the order of the units. The choice
-  can affect Φ. Check a second order of the units before relying on it.
-
 `… candidate systems were dropped from the search`
 : In a {doc}`grain search <../howto/grain-search>`, some candidates could not have
   reached their state. The result covers the others.

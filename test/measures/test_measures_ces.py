@@ -98,7 +98,7 @@ def test_an_asymmetric_measure_is_refused_before_any_concept_is_computed(
             iit3.sia(s)
 
 
-# ``ces_distance`` argument types and the sign of ``SUM_SMALL_PHI``
+# ``ces_distance`` argument types and the values of ``SUM_SMALL_PHI``
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 
@@ -138,18 +138,13 @@ def test_ces_distance_accepts_structure_views(iit4_structures):
     )
 
 
-def test_sum_small_phi_is_the_signed_difference_in_summed_phi(iit4_structures):
+def test_sum_small_phi_is_the_absolute_difference_in_summed_phi(iit4_structures):
     a, b = iit4_structures
     sum_a, sum_b = sum(a.distinctions.phis), sum(b.distinctions.phis)
-    # The two structures must differ in summed φ for the sign to be tested.
     assert sum_b > sum_a > 0
-    forward = ces_distance(a, b, measure="SUM_SMALL_PHI")
-    backward = ces_distance(b, a, measure="SUM_SMALL_PHI")
-    # First argument minus second: negative when the second has more.
-    assert forward == pytest.approx(sum_a - sum_b, abs=1e-12)
-    assert forward < 0 < backward
-    # Antisymmetric, and zero between a structure and itself.
-    assert backward == pytest.approx(-forward, abs=1e-12)
+    difference = ces_distance(a, b, measure="SUM_SMALL_PHI")
+    assert difference == pytest.approx(sum_b - sum_a, abs=1e-12)
+    assert difference == ces_distance(b, a, measure="SUM_SMALL_PHI")
     assert ces_distance(a, a, measure="SUM_SMALL_PHI") == 0
 
 
@@ -159,7 +154,6 @@ def test_sum_small_phi_against_the_empty_structure_is_the_summed_phi(
     a, _ = iit4_structures
     total = sum(a.distinctions.phis)
     assert ces_distance(a, (), measure="SUM_SMALL_PHI") == pytest.approx(total)
-    assert ces_distance((), a, measure="SUM_SMALL_PHI") == pytest.approx(-total)
 
 
 def test_ces_distance_default_measure_under_iit4_accepts_structures(

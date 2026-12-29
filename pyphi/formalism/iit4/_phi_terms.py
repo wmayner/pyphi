@@ -20,8 +20,9 @@ number of sources outside A if they are binary.
 The terms are tabulated for every target and every set of sources. Their sum has a
 known rounding error. Where that error could matter, φ is computed again from exact
 fractions: a stored probability is an integer divided by a power of two, so means,
-products and ratios of probabilities are fractions too. φ is zero only if the
-fraction is one.
+products and ratios of probabilities are fractions too. φ is zero if the fraction is
+one, or so close to one that only the storage of the probabilities can make the
+difference (:func:`negligible_change`).
 """
 
 from __future__ import annotations
@@ -47,8 +48,11 @@ UNIT_ROUNDOFF = 2.0**-53
 EXACT_BELOW = 1e-6
 """φ below this, times the selectivity, is computed from exact fractions."""
 
+MAX_NEGLIGIBLE = 1e-13
+"""A partition that changes the logarithm of the probability by more always counts."""
+
 _MANY_ROWS = 100
-"""From this many partitions on, φ is added up faster one target at a time."""
+"""From this many partitions on, methods pay off that take longer to start."""
 
 
 type ExactRatio = Callable[[int, int], tuple[int, int]]
@@ -146,17 +150,17 @@ class TargetFactors:
         numbers = {source: i for i, (source, _) in enumerate(self._sources)}
         return cells, tuple(numbers[source] for source in inputs)
 
-    def storage_error(self, selectivity: float) -> float:
-        """Return how much storing the probabilities can change normalized φ.
-
-        This doesn't need the whole :meth:`table`, which is large for many sources.
-        """
+    def smallest(self) -> float:
+        """Return the smallest entry of :meth:`table`, without computing all of it."""
         given = dict(self._sources)
-        smallest = min(
+        return min(
             float(self._tables.subsets(unit, state, given)[0].min())
             for unit, state in self._targets
         )
-        return storage_error(selectivity, smallest)
+
+    def storage_error(self, selectivity: float) -> float:
+        """Return how much storing the probabilities can change normalized φ."""
+        return storage_error(selectivity, self.smallest())
 
     def ratio(self, target: int, kept: int) -> tuple[int, int]:
         """Return the exact ratio of the entries for all sources and for ``kept``.
@@ -211,10 +215,26 @@ def information_lost(
     return bits
 
 
+def negligible_change(smallest: float) -> float:
+    """Return up to which change of the logarithm of the probability φ is zero.
+
+    Most probabilities are rounded when they are stored, so a partition that makes no
+    difference on paper can still change the probability a little. The limit is what this
+    can explain. It is at most :data:`MAX_NEGLIGIBLE`, because the probability of a very
+    improbable state can also be stored exactly.
+
+    Parameters
+    ----------
+    smallest : float
+        The smallest probability of a target's state.
+    """
+    return min(storage_error(1.0, smallest), MAX_NEGLIGIBLE)
+
+
 def rounding_error(
-    largest: NDArray[np.float64], selectivity: float, n_roundings: int
+    largest: NDArray[np.float64], selectivity: float, n_roundings: int, smallest: float
 ) -> float:
-    """Return how far a sum of one term per target can be off.
+    """Return how far a sum of one term per target can be from exact φ.
 
     Parameters
     ----------
@@ -224,27 +244,28 @@ def rounding_error(
         The selectivity π, which scales every term.
     n_roundings : int
         The largest number of rounded operations by which a probability was averaged.
+    smallest : float
+        The smallest probability of a target's state.
     """
     # A ratio has the roundings of two averages and of the division. The logarithm, the
     # product and the sum are off by a few times the last digit of their values.
     n = len(largest)
     ratios = n * (2 * n_roundings + 2) / math.log(2)
     sums = (n + 8) * float(largest.sum())
-    return UNIT_ROUNDOFF * selectivity * (ratios + sums)
+    rounding = UNIT_ROUNDOFF * (ratios + sums)
+    # Exact φ is zero up to the negligible change.
+    return selectivity * (rounding + negligible_change(smallest))
 
 
-def _phi_of_ratio(numerator: int, denominator: int, selectivity: float) -> float:
-    """Return φ if a partition divides the probability by a ratio of integers.
+def _phi_of_change(bits: float, selectivity: float) -> float:
+    """Return φ if a partition changes the logarithm of the probability by ``bits``.
 
-    It is zero only if the probability stays the same. If φ is closer to zero than the
-    smallest normal float, it is replaced by that float with the same sign, so that
-    dividing it by a number of connections doesn't make it zero.
+    If φ is closer to zero than the smallest normal float, it is replaced by that float
+    with the same sign, so that dividing it by a number of connections doesn't make it
+    zero.
     """
-    if numerator == denominator:
-        return 0.0
-    size = selectivity * abs(log2_ratio(numerator, denominator))
-    size = max(size, numerics.SMALLEST_NORMAL)
-    return size if numerator > denominator else -size
+    size = max(selectivity * abs(bits), numerics.SMALLEST_NORMAL)
+    return math.copysign(size, bits)
 
 
 def exact_phi(
@@ -280,7 +301,12 @@ def exact_phi(
         numerator, denominator = factors.ratio(number, kept)
         intact *= numerator
         cut *= denominator
-    return _phi_of_ratio(intact, cut, selectivity)
+    bits = log2_ratio(intact, cut)
+    # The limit takes longer to find than φ, so it is found only if it can matter.
+    change = abs(bits)
+    if change <= MAX_NEGLIGIBLE and change <= negligible_change(factors.smallest()):
+        return 0.0
+    return _phi_of_change(bits, selectivity)
 
 
 def _distinct_rows(
@@ -312,7 +338,7 @@ class PhiTerms:
     selectivity : float
         The selectivity π, which scales every term.
     rounding : float
-        How far a sum of one term per target can be off.
+        How far :meth:`phi` can be from :meth:`exact_phi`.
     exact_ratio : ExactRatio
         Computes the ratio of the unpartitioned to the partitioned probability of a
         target without rounding.
@@ -332,6 +358,7 @@ class PhiTerms:
         self.selectivity = selectivity
         self.rounding = rounding
         self.storage_error = storage_error(selectivity, smallest)
+        self._negligible = negligible_change(smallest)
         self._exact_ratio = exact_ratio
         # Many partitions multiply the same ratios. So each ratio, in lowest terms, gets
         # a number, from one on, and φ is computed once for each product of ratios.
@@ -360,8 +387,8 @@ class PhiTerms:
         """
         bits = information_lost(factors, exact_ratio)
         largest = np.abs(bits).max(axis=1)
-        rounding = rounding_error(largest, selectivity, n_roundings)
         smallest = float(factors.min())
+        rounding = rounding_error(largest, selectivity, n_roundings, smallest)
         return cls(selectivity * bits, selectivity, rounding, exact_ratio, smallest)
 
     @classmethod
@@ -387,18 +414,23 @@ class PhiTerms:
     def exact_phi(self, rows: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return φ over each partition, correct to the last digits.
 
-        It is zero only if the partition leaves the probability unchanged.
+        It is zero if the partition leaves the probability unchanged, apart from how the
+        probabilities are stored.
         """
         targets = np.arange(len(self.table))
         numbers = self._numbers[targets, rows]
         if not numbers.all():
-            for target in targets[(numbers == 0).any(axis=0)].tolist():
-                kept = rows[numbers[:, target] == 0, target]
-                for mask in np.unique(kept).tolist():
-                    self._numbers[target, mask] = self._number(target, mask)
+            row, target = np.nonzero(numbers == 0)
+            kept = rows[row, target].tolist()
+            for place in set(zip(target.tolist(), kept, strict=True)):
+                self._numbers[place] = self._number(*place)
             numbers = self._numbers[targets, rows]
         # The order of the ratios doesn't matter.
         numbers.sort(axis=1)
+        if len(rows) < _MANY_ROWS:
+            products = list(map(tuple, numbers.tolist()))
+            phi = {product: self._phi_of_product(product) for product in set(products)}
+            return np.array([phi[product] for product in products])
         first, products = _distinct_rows(numbers, len(self._ratios) + 1)
         phi = [self._phi_of_product(product) for product in numbers[first].tolist()]
         return np.array(phi, dtype=float)[products]
@@ -414,11 +446,14 @@ class PhiTerms:
             self._number_of_ratio[ratio] = number = len(self._ratios)
         return number
 
-    def _phi_of_product(self, numbers: list[int]) -> float:
+    def _phi_of_product(self, numbers: Sequence[int]) -> float:
         """Return φ if the probability changes by the product of these ratios."""
         intact = math.prod([self._ratios[number - 1][0] for number in numbers])
         cut = math.prod([self._ratios[number - 1][1] for number in numbers])
-        return _phi_of_ratio(intact, cut, self.selectivity)
+        bits = log2_ratio(intact, cut)
+        if abs(bits) <= self._negligible:
+            return 0.0
+        return _phi_of_change(bits, self.selectivity)
 
 
 def phi_terms(
@@ -537,6 +572,7 @@ class PartitionPhi:
 
 __all__ = [
     "EXACT_BELOW",
+    "MAX_NEGLIGIBLE",
     "UNIT_ROUNDOFF",
     "ExactRatio",
     "PartitionPhi",
@@ -545,6 +581,7 @@ __all__ = [
     "exact_phi",
     "information_lost",
     "log2_ratio",
+    "negligible_change",
     "phi_terms",
     "rounding_error",
     "severed_weight",

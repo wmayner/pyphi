@@ -9,9 +9,8 @@ The networks are small, but chosen for what goes wrong most easily: ties, probab
 are not floats, units with more than two states, and unequal numbers of states. The examples
 that other tests use are among them.
 
-If φ is exactly 0, PyPhi can find about 1e-17 instead, because probabilities such as 0.1 are
-rounded when they are stored. Which states, partitions and distinctions have a φ of 0 is
-therefore not compared.
+Probabilities such as 0.1 are rounded when PyPhi stores them, and the reference takes them as
+they are. Where φ is 0, PyPhi has to find exactly 0.
 """
 
 import random
@@ -46,6 +45,11 @@ def approx(value):
     if isinstance(value, list):
         value = [float(x) for x in value]
     return pytest.approx(None if value is None else value, abs=1e-12)
+
+
+def same_phi(found, expected):
+    """Return whether φ is the same. It is 0 only if it should be."""
+    return found == approx(expected) and (found > 0) == (expected > iit4.EQUAL)
 
 
 # Networks
@@ -193,6 +197,31 @@ NETWORKS = {
         ),
         (1, 1),
     ),
+    # On paper, one partition makes no difference to all three units, so φₛ is 0. Rounding makes
+    # it look as if every partition made one.
+    "reducible system, rounded": (
+        network(
+            [2, 2, 2],
+            lambda i, u: Fraction(
+                (4 + 2 * u[1], 3 + 2 * u[0] + 2 * u[2], 1 + 3 * u[0])[i], 10
+            ),
+        ),
+        (0, 1, 0),
+    ),
+    # The same for the distinction of both units. The second one is equally likely to be ON after
+    # either of its own states, on average over those of the first.
+    "reducible mechanism, rounded": (
+        network(
+            [2, 2],
+            lambda i, u: {
+                (0, 0): ("9/10", "6/10"),
+                (1, 0): ("9/10", "3/10"),
+                (0, 1): ("4/10", "8/10"),
+                (1, 1): ("2/10", "1/10"),
+            }[u][i],
+        ),
+        (0, 1),
+    ),
     # Here the limit would lead to another partition if it were applied to each of them.
     "limit and partition": (
         network(
@@ -225,6 +254,8 @@ NETWORKS = {
         (0, 0),
     ),
     "deterministic": random_network(3, [2, 2, 2], 1),
+    # In the version of 2026, φₛ is very small, but not 0.
+    "almost deterministic": (gates(2, lambda u: (u[1], u[0]), f"1/{2**50}"), (1, 0)),
     "tenths": random_network(1, [2, 2, 2], 10),
     "2 and 4 states": random_network(5, [2, 4], 16),
 }
@@ -424,7 +455,7 @@ def compare_purview(system, expected, direction, m, purview):
     }
     best = iit4.largest(minima, lambda z: minima[z].phi)
     found = system.find_mip(Direction[direction], mechanism, purview)
-    assert found.phi == approx(minima[best[0]].phi), where
+    assert same_phi(found.phi, minima[best[0]].phi), where
     compare_information(found.specified_state, expected, direction, m)
 
     minimum = minima[state_of(found.specified_state)]
@@ -513,7 +544,7 @@ def compare_system(found, expected, version):
         assert found.pre_specificity_phi == approx(expected.phi_s(version)), where
         assert len(expected.structures(version)) > 1, where
         return
-    assert found.phi == approx(expected.phi_s(version)), where
+    assert same_phi(found.phi, expected.phi_s(version)), where
     if found.system_state is None:  # not strongly connected
         assert found.phi == 0, where
         return
@@ -526,6 +557,9 @@ def compare_system(found, expected, version):
             assert found.intrinsic_differentiation[key] == approx(differentiation), where
 
     minimum = expected.solutions(version)[states]
+    if NullResultReason.NO_STRONG_CONNECTIVITY in (found.reasons or ()):
+        assert minimum.phi == 0, where
+        return
     if found.reasons:  # no cause or no effect
         assert minimum == iit4.Minimum(0), where
         return
@@ -568,16 +602,20 @@ def test_structures(name, version):
 
 
 def compare_structure(found, expected, version, tpm):
-    if found.sia.system_state is None:  # not strongly connected
-        return
-    distinctions = [d for d in found.distinctions if d.phi > 1e-12]
-    states = states_of(found.sia)
-    tied = {
-        units: [
-            d for d in ds if is_candidate(tpm, EFFECT, units, iit4.units_of(d.effect))
-        ]
-        for units, ds in expected.distinctions(*states).items()
+    # The states with the largest φₛ, also if it is 0. That with the largest Φ counts.
+    structures = {
+        states: {
+            units: [
+                d
+                for d in tied
+                if is_candidate(tpm, EFFECT, units, iit4.units_of(d.effect))
+            ]
+            for units, tied in expected.distinctions(*states).items()
+        }
+        for states in expected.solutions(version)
     }
+    distinctions = found.distinctions
+    tied = structures[states_of(found.sia)]
     assert {d.mechanism for d in distinctions} == set(tied)
     chosen = [
         d
@@ -591,10 +629,7 @@ def compare_structure(found, expected, version, tpm):
     assert found.big_phi == approx(iit4.big_phi(chosen))
     if len(chosen) < 10:  # every further distinction doubles the number of sets
         compare_relations(distinctions, chosen)
-    assert found.big_phi == approx(iit4.largest_big_phi(tied))
-    if expected.phi_s(version) > iit4.EQUAL:
-        assert states in expected.structures(version)
-        assert found.big_phi == approx(expected.big_phi(version))
+    assert found.big_phi == approx(max(map(iit4.largest_big_phi, structures.values())))
 
 
 def compare_relations(found, expected):

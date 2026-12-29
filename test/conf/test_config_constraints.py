@@ -9,6 +9,7 @@ conventions that a call or a system brings with it.
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import product
 
 import pytest
 
@@ -42,7 +43,7 @@ ACCEPTED = {
             "DIRECTED_BIPARTITION_CUT_ONE",
         },
         "mip_tie_resolution": _FIRST_RULES,
-        "sia_tie_resolution": {"NEGATIVE_PHI", "PARTITION_LEX", "PHI"},
+        "sia_tie_resolution": {"PHI"},
         "background_conditioning": {"CONDITION_CURRENT_STATE"},
         "mip_search": {"EXACT"},
     },
@@ -115,18 +116,20 @@ def test_a_rule_of_a_user_decides_between_partitions_that_tie(preset, option, ow
     """It can't choose the minimum partition, whose φ is the smallest."""
     with config.override(**getattr(presets, preset)):
         config[f"iit.{option}"] = ["PHI", own_rule]
-        if (preset, option) == ("iit3", "sia_tie_resolution"):
-            # Here the size of Φ is compared first in any case.
-            config[f"iit.{option}"] = own_rule
-            return
         for rules in (own_rule, [own_rule, "PHI"]):
             with pytest.raises(ConfigurationError, match="first rule has to be one of"):
                 config[f"iit.{option}"] = rules
 
 
-@pytest.mark.parametrize("preset", sorted(ACCEPTED))
-@pytest.mark.parametrize("rule", ["PURVIEW_SIZE", "NEGATIVE_PURVIEW_SIZE"])
-def test_the_partitions_of_a_system_have_no_purview(preset, rule):
+@pytest.mark.parametrize(
+    ("preset", "rule"),
+    [
+        *product(sorted(ACCEPTED), ["PURVIEW_SIZE", "NEGATIVE_PURVIEW_SIZE"]),
+        ("iit3", "NEGATIVE_PHI"),
+    ],
+)
+def test_a_rule_that_cannot_decide_between_partitions_of_a_system(preset, rule):
+    """They have no purview. Under IIT 3.0, those that tie also have the same Φ."""
     with (
         config.override(**getattr(presets, preset)),
         pytest.raises(ConfigurationError, match=f"{rule}.* is not compatible"),
