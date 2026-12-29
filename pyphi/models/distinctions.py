@@ -540,7 +540,9 @@ class Distinctions(
         return tuple(list(map(str, mechanism)) for mechanism in self.mechanisms)
 
     def resolve_congruence(
-        self, system_state: SystemStateSpecification
+        self,
+        system_state: SystemStateSpecification,
+        current_state: tuple[int, ...] | None = None,
     ) -> ResolvedDistinctions:
         """Keep the distinctions that are congruent with the system's specified state.
 
@@ -562,6 +564,13 @@ class Distinctions(
         system_state : SystemStateSpecification
             The cause and effect states that the system specifies, such as
             ``sia.system_state``.
+        current_state : tuple[int, ...], optional
+            The current state of the system's units. If several combinations of tied
+            causes and effects give the largest Φ, it helps to tell whether their
+            structures differ only in names (see
+            :attr:`CauseEffectStructure.reading_status
+            <pyphi.models.ces.CauseEffectStructure.reading_status>`). Without it, the
+            current states of units that are in no mechanism are ignored.
 
         Returns
         -------
@@ -605,7 +614,9 @@ class Distinctions(
             self.check_composition()
             return self
         with _use_recorded_precision(self):
-            readings, method, evidence = _choose_congruent_readings(self, system_state)
+            readings, method, evidence = _choose_congruent_readings(
+                self, system_state, current_state
+            )
         result = ResolvedDistinctions(
             readings,
             resolution_method=method,
@@ -695,7 +706,9 @@ def _reading(pair: _Pair) -> Pair:
 
 
 def _choose_congruent_readings(
-    distinctions: Distinctions, system_state: SystemStateSpecification
+    distinctions: Distinctions,
+    system_state: SystemStateSpecification,
+    current_state: tuple[int, ...] | None,
 ) -> tuple[list[Distinction], str, CompositionEvidence | None]:
     """Choose one congruent cause and one congruent effect for each distinction.
 
@@ -715,6 +728,8 @@ def _choose_congruent_readings(
     system_state : SystemStateSpecification
         The system's specified cause and effect states, against which
         congruence is judged.
+    current_state : tuple[int, ...] or None
+        The current state of the system's units, if it is known.
 
     Returns
     -------
@@ -776,14 +791,21 @@ def _choose_congruent_readings(
 
     selected = pairs_of(best.choice)
 
+    def form_of(pairs: Iterable[_Pair]) -> _StructureForm:
+        mice = chain.from_iterable(pairs)
+        if current_state is None:
+            return _StructureForm(mice)
+        units = system_state.require(Direction.CAUSE).purview
+        return _StructureForm(mice, units, current_state)
+
     # There can be very many alternatives. Look for a different structure only
     # among the first few of them.
-    form = _StructureForm(chain.from_iterable(selected))
+    form = form_of(selected)
     witness = next(
         (
             tuple(_reading(pairs[i]) for i in tied)
             for pairs in itertools.islice(alternatives(), 8)
-            if _StructureForm(chain.from_iterable(pairs)) != form
+            if form_of(pairs) != form
         ),
         None,
     )

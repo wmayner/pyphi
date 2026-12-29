@@ -44,7 +44,9 @@ its effect counts. The error is large relative to a small $q$ if a unit is OFF a
 nearly always ON, because $q$ is then calculated as 1 − P(ON) and has the error of P(ON), about
 $10^{-16}$.
 
-Zero ties only with zero, and a negative value only with a negative one. This rule is for the
+Zero ties only with zero, and a negative value only with a negative one. $\varphi$ is zero if
+the partition changes the logarithm of the probability by at most $5 \times 10^{-16}/q$. If $q$ is
+below 0.005, the limit is $10^{-13}$. Any larger change counts. These rules are for the
 partitions of IIT 4.0. All other values are compared to `config.numerics.precision` decimal
 places ({doc}`ties`).
 
@@ -199,9 +201,9 @@ The option also gives you the margins of mechanisms with $\varphi = 0$. But any 
 partitions with a value of zero or less can be reported there. To get the one with the lowest
 value, add `SIGNED_NORMALIZED_PHI` to `mip_tie_resolution`, after `NORMALIZED_PHI`.
 
-When PyPhi looks for the minimum, a positive value never counts as zero, however small. In
-this example one partition makes no difference at all, and the next best one costs about
-$10^{-13}$:
+When PyPhi looks for the minimum, a value counts as zero only if the way in which the
+probabilities are stored can explain it ({ref}`above <exact-comparison>`). In this example one
+partition makes no difference at all, and the next best one costs about $10^{-13}$:
 
 ```{code-cell} python
 a, b, e = 0.25, 0.875, 3 * 2.0**-44

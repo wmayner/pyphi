@@ -203,7 +203,9 @@ class MinimumPartition(Ranking):
         These are the values before negative ones are set to zero.
         """
         rows = self._rows[self.minimum]
-        exact = bool(self._exact[self.minimum].all())
+        # If φ is far below zero in one direction, it can still be zero in the other.
+        # numerics: exact — a negative φ is no zero, however small it is.
+        exact = self.signed_phi < 0 or bool(self._exact[self.minimum].all())
         phi = self._values.by_direction(rows, exact=exact)
         return tuple(
             (self.of.partition(kept), tuple(values))

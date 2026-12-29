@@ -166,9 +166,12 @@ def test_cycle_minimum_agrees_across_searches(monkeypatch, precision):
             assert result.runner_up.gap == distance
 
 
-def test_grid_average_that_rounds_to_intact_is_strictly_smaller():
-    # Noising A and C averages all eight ON cells of B. The intact case
-    # fixes A=1 and C=0. For both, C's contribution is unchanged.
+def test_a_difference_that_storage_can_explain():
+    """A partition makes no difference if only the storage of probabilities makes one.
+
+    Noising A and C averages all eight ON cells of B. The intact case fixes A=1 and C=0.
+    Both averages are 1/2 on paper.
+    """
     with IIT_4_CONFIG, config.override(precision=6, parallel=False, progress_bars=False):
         system = System(examples.grid3_substrate(), (1, 0, 0))
         cells = system.substrate.tpm.compact_factor(1)[..., 1]
@@ -187,15 +190,15 @@ def test_grid_average_that_rounds_to_intact_is_strictly_smaller():
             )
 
         losses = list(map(evaluate, cuts))
-        witness = next(i for i, x in enumerate(losses) if not x)
-        assert any(0 < x.phi < 1e-17 for x in losses[:witness])
-        assert r.partition == cuts[witness]
-        assert r.signed_phi < 0
+        assert min(x.phi for x in losses if x) > 1e-3
+        first = next(i for i, x in enumerate(losses) if not x)
+        assert r.partition == cuts[first]
+        assert r.signed_phi == losses[first].signed_phi == 0
         with _tables.disabled():
             query = partial(_queries.find_mip, system, direction, m, z)
             in_ranges = divided(query, "mechanism", 0, len(cuts) // 2)
         assert in_ranges.partition == r.partition
-        assert in_ranges.signed_phi == pytest.approx(r.signed_phi)
+        assert in_ranges.signed_phi == 0
 
 
 @pytest.mark.parametrize("q", [0.3, 0.1, 0.2, 1.0 / 3.0])

@@ -861,12 +861,13 @@ def intrinsic_differentiation(p, state=None):
     -------
     numpy.ndarray or DistanceResult
         The value of each state, or the value at ``state`` if it is given. A value
-        is 0 where it isn't positive to within ``config.numerics.precision``, and
-        also, instead of infinite, where p = 0.
+        is 0 where p differs from 1 by a rounding error at most
+        (:data:`~pyphi.numerics.STORAGE_TOLERANCE`), and also, instead of infinite,
+        where p = 0.
     """
     p = np.asarray(p, dtype=float)
     surprisal = -np.log2(p, out=np.zeros_like(p), where=p > 0)
-    surprisal = np.where(numerics.positive_mask(surprisal), surprisal, 0.0)
+    surprisal = np.where(surprisal > numerics.STORAGE_TOLERANCE, surprisal, 0.0)
     if state is None:
         return surprisal
     return DistanceResult(

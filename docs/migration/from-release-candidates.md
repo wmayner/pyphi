@@ -18,14 +18,12 @@ Compute a result again if one of these applies to it.
   bits when φ is normalized, where *k* is the number of states of the unit it comes from.
   Every connection used to count the same. The minimum partition can change, and with it
   $\varphi_s$, the distinctions, the relations and Φ.
-- **φ close to zero.** Values below about 10⁻¹³ used to count as 0. Now any positive φ
-  counts, however small it is, so a system with a very small $\varphi_s$ can be a complex. A
-  partition that makes no difference always wins over one with a small effect. But a computer
-  stores most decimal numbers, such as 0.3, with a small error, so a system or a mechanism
-  that is reducible on paper can have a φ of about 10⁻¹⁷ ({doc}`/theory/ties`). Don't take
-  such a system for a complex, or such a mechanism for a distinction. One case follows the
-  old rule: in the 2026 version, $\varphi_s$ is 0 if the cause or effect state of the system
-  is certain, or uncertain by less than about 10⁻¹³.
+- **φ close to zero.** Values below about 10⁻¹³ used to count as 0. Now φ is 0 only if a
+  partition makes no difference, apart from the tiny error with which a computer stores
+  numbers such as 0.3 ({doc}`/theory/ties`). So a system with a very small $\varphi_s$ can be a
+  complex, and a partition that makes no difference always wins over one with a small effect.
+  The same holds if the cause or effect state of the system is almost certain, which limits
+  $\varphi_s$ in the 2026 version.
 - **$\varphi_s = 0$ because the specified states tie.** If the states that a system could
   specify tie and are mirror images of each other, $\varphi_s$ is the value that they have in
   common. The release candidates didn't always recognize this. They missed it if the mirror
