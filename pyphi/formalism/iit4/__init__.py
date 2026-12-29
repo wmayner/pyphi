@@ -1130,15 +1130,29 @@ def _escalate_state_tie_to_composition(
     """
     if distinctions is None:
         distinctions = _escalation.distinctions(system)
+    # States that differ only in units that no cause or effect contains have the same
+    # congruent causes and effects.
+    contained = {
+        (mice.direction, unit)
+        for mice in distinctions.flat
+        for tie in mice.purview_ties
+        for unit in tie.purview
+    }
+    places = itertools.product(Direction.both(), system.unit_indices)
+    matters = [place in contained for place in places]
+    same: defaultdict[tuple[int, ...], list[StatePair]] = defaultdict(list)
+    for key in states:
+        unit_states = itertools.chain(*filter(None, key))
+        same[tuple(itertools.compress(unit_states, matters))].append(key)
     groups: defaultdict[_StructureForm, list[StatePair]] = defaultdict(list)
-    for key, state in states.items():
-        readings = _congruent_readings(distinctions, state)
+    for keys in same.values():
+        readings = _congruent_readings(distinctions, states[keys[0]])
         form = _StructureForm(
             [mice for _, causes, effects in readings for mice in (*causes, *effects)],
             system.unit_indices,
             system.proper_state,
         )
-        groups[form].append(key)
+        groups[form] += keys
     if len(groups) == 1:
         return list(states), False
 

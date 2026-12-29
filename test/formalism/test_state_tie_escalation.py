@@ -25,11 +25,13 @@ from pyphi import System
 from pyphi import _symmetry
 from pyphi import examples
 from pyphi import serialize
+from pyphi.automorphism import _StructureForm
 from pyphi.automorphism import are_structures_isomorphic
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.exceptions import UnresolvedCompositionError
+from pyphi.formalism import iit4
 from pyphi.models import _composition
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.explanation import NullResultReason
@@ -600,6 +602,32 @@ def test_every_state_is_compared_if_distinctions_are_missing(given):
     # The other states give 0.236731.
     assert part.big_phi == pytest.approx(0.315641, abs=1e-6)
     assert {cause[:3] for cause, _ in part.sia.state_tie.maximizers} == {(0, 0, 1)}
+
+
+def test_states_with_the_same_causes_and_effects_are_compared_once(monkeypatch):
+    """No unit depends on the last four, so each could have been in either state. This
+    makes no difference for the causes and effects of the mechanisms."""
+    compared = []
+
+    def record(causes_and_effects, *args):
+        compared.append(len(causes_and_effects))
+        return _StructureForm(causes_and_effects, *args)
+
+    monkeypatch.setattr(iit4, "_StructureForm", record)
+    first = np.array([[0.1, 0.6], [0.7, 0.9]])
+    second = np.array([[0.2, 0.8], [0.5, 0.9]])
+    p_on = [
+        [first[a, b], second[a, b], *((0.1, 0.2, 0.3, 0.4) if a else (0.9,) * 4)]
+        for a, b, *_ in all_states((2,) * 6)
+    ]
+    cm = np.zeros((6, 6), dtype=int)
+    cm[0], cm[1, :2] = 1, 1
+    with config.override(**presets.iit4_2026):
+        structure = System(Substrate(np.array(p_on), cm=cm), (1,) * 6).ces()
+    tie = structure.sia.state_tie
+    assert tie.status == "extrinsic"
+    assert len(tie.maximizers) == len(tie.alternatives) == 16
+    assert len(compared) == 1
 
 
 def test_distinctions_of_one_of_the_states_decide_between_them():
