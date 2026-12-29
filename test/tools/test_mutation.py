@@ -34,9 +34,10 @@ y = -x + «1.5 → 2.5»
 """
 
 
-def test_random_edits_change_one_expression_or_statement(tmp_path):
+@pytest.mark.parametrize("line_end", ["\n", "\r\n"])
+def test_random_edits_change_one_expression_or_statement(tmp_path, line_end):
     path = tmp_path / "code.py"
-    path.write_text(CODE, encoding="utf-8")
+    path.write_text(CODE, encoding="utf-8", newline=line_end)
     edits = mutation.random_edits(path)
     assert {str(edit) for edit in edits} == {
         f"{path.as_posix()}: {line}" for line in EDITS.splitlines()
