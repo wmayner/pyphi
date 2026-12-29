@@ -147,12 +147,13 @@ Compute a result again if one of these applies to it.
   input in its current state if it came from outside the system. Now it averages over the
   input, as {meth}`Substrate.lesion <pyphi.substrate.Substrate.lesion>` does.
 - **Very small probabilities.** A state-by-state TPM lost probabilities below about 10⁻¹⁶ when
-  it was converted, and so did units that follow the rules `"ising"`, `"sigmoid"` and
-  `"resonator"`. PyPhi accepted units that depend on each other within a time step by less than
-  about 10⁻¹³. A state with a probability below about 10⁻³⁰⁸ was called unreachable.
-  PyPhi inferred no connection from a difference below about 10⁻¹³. This is still so for a
-  state-by-state TPM, where such a difference can be a rounding error. Check cause repertoires
-  of rare states, TPMs over several steps, and connections inferred from small differences.
+  it was converted. Units that follow a rule such as `"sigmoid"` lost them for being OFF, so
+  PyPhi refused states that are possible. PyPhi accepted units that depend on each other
+  within a time step by less than about 10⁻¹³. A state with a probability below about 10⁻³⁰⁸
+  was called unreachable. PyPhi inferred no connection from a difference below about 10⁻¹³.
+  This is still so for a state-by-state TPM, where such a difference can be a rounding error.
+  Check cause repertoires of rare states, TPMs over several steps, and connections inferred
+  from small differences.
 - **Gates in `create_substrate`.** `"and"`, `"or"` and `"xor"` used only the first two inputs of
   a unit, and `"copy"` and `"mismatch_corrector"` only the first. Now `"and"` and `"or"` use
   all of them, and the others raise an error if there are too many. If a unit combined several

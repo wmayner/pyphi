@@ -73,6 +73,19 @@ def test_unit_functions_take_one_state_or_an_array_of_states(name):
     assert together.ravel().tolist() == pytest.approx(one_by_one, abs=1e-15)
 
 
+@pytest.mark.parametrize("name", MECHANISMS)
+def test_the_probabilities_of_off_and_on_add_up_to_exactly_one(name):
+    """So no rounding error enters where they are added."""
+    parameters = {"floor": 0.03, "ceiling": 0.9, **PARAMETERS.get(name, {})}
+    inputs = parameters.pop("inputs", (1, 2))
+    if name in ("sigmoid", "resonator", "weighted_mean"):
+        parameters["input_weights"] = (0.7, 0.4)
+    unit = {"mechanism": name, "inputs": inputs, "params": parameters}
+    gate = {"mechanism": "or", "inputs": (0,)}
+    table = create_substrate([unit, gate, gate]).tpm.factor(0)
+    assert np.all(table.sum(axis=-1) == 1)
+
+
 @pytest.mark.parametrize("gate", GATES)
 @pytest.mark.parametrize("n", [0, 1, 2, 3])
 def test_gates_read_only_the_states_of_their_inputs(gate, n):

@@ -21,30 +21,51 @@ def _number_for_one_state(function):
 def _probability_of_on(function):
     """Let a function that returns the probabilities of OFF and ON return that of ON.
 
-    The function itself stays available as the attribute ``off_and_on``.
+    Its attribute ``off_and_on`` is a function that returns both. The smaller one is as
+    exact as the function calculates it, because it would lose its digits if it were what
+    the other lacks to 1. The larger one is what the smaller one lacks to 1, so they add
+    up to exactly 1.
     """
 
     @functools.wraps(function)
+    def off_and_on(*args, **kwargs):
+        off, on = function(*args, **kwargs)
+        return np.where(off < on, (off, 1 - off), (1 - on, on))
+
+    @functools.wraps(function)
     def probability(*args, **kwargs):
-        return function(*args, **kwargs)[1]
+        return off_and_on(*args, **kwargs)[1]
 
     on = _number_for_one_state(probability)
-    on.off_and_on = function  # pyright: ignore[reportAttributeAccessIssue]
+    on.off_and_on = off_and_on  # pyright: ignore[reportAttributeAccessIssue]
     return on
 
 
-def _logistic(logits, floor=0.0, ceiling=1.0):
-    """Return the probabilities that a logistic unit is OFF and ON.
+def _unwrap(function):
+    """Return a function without its :func:`functools.partial`, and what that bound."""
+    if isinstance(function, functools.partial) and not function.args:
+        return function.func, function.keywords
+    return function, {}
 
-    The smaller one is computed directly, because it would lose its digits if it were
-    what the other lacks to 1.
+
+def _off_and_on(function, element, weights, states):
+    """Return the probabilities of OFF and ON that one of PyPhi's unit functions gives.
+
+    A function that can give very small probabilities calculates both. For the others,
+    the probability of OFF is what that of ON lacks to 1.
     """
-    smaller = expit(-np.abs(logits))
-    larger = 1 - smaller
+    base, parameters = _unwrap(function)
+    both = getattr(base, "off_and_on", None)
+    if both is not None:
+        return both(element, weights, states, **parameters)
+    on = base(element, weights, states, **parameters)
+    return 1 - on, on
+
+
+def _logistic(logits, floor=0.0, ceiling=1.0):
+    """Return the probabilities that a logistic unit is OFF and ON."""
     span = ceiling - floor
-    off = (1 - ceiling) + span * np.where(logits > 0, smaller, larger)
-    on = floor + span * np.where(logits > 0, larger, smaller)
-    return off, on
+    return (1 - ceiling) + span * expit(-logits), floor + span * expit(logits)
 
 
 def inputs(element, weights, state):
