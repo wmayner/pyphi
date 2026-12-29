@@ -87,6 +87,7 @@ def _forced_dispatch(
     chunksize=1,
 ):
     """Require the chosen backend to submit work at the requested level."""
+    from pyphi import _symmetry
     from pyphi.formalism.iit4 import _tables
     from pyphi.parallel import _workers
 
@@ -126,10 +127,11 @@ def _forced_dispatch(
         "sequential_threshold": 1,
     }
     # The search with tables runs in one process. Only the general search
-    # sends partitions to workers.
+    # sends partitions to workers. With symmetries, one mechanism may be enough.
     with (
         pytest.MonkeyPatch.context() as patch,
         _tables.disabled(),
+        _symmetry.disabled(),
         config.override(
             parallel=not via_argument,
             parallel_backend=backend,
