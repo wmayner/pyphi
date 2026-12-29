@@ -2,6 +2,7 @@
 # utils.py
 """General-purpose functions for states, subsets and arrays."""
 
+import difflib
 import hashlib
 import re
 from collections.abc import Generator
@@ -298,6 +299,41 @@ def assume_integer(x: float) -> int:
 
 NO_DEFAULT = object()
 """Stands for an argument that was not given, where ``None`` is a valid value."""
+
+
+def did_you_mean(
+    name: object, known: Iterable[str], n: int = 1, cutoff: float = 0.6
+) -> str:
+    """Return a question that suggests known names similar to an unknown one.
+
+    Parameters
+    ----------
+    name : object
+        The unknown name. Upper and lower case count as the same.
+    known : iterable of str
+        The known names.
+    n : int, optional
+        The largest number of names to suggest.
+    cutoff : float, optional
+        How similar a name has to be, from 0 to 1 (see
+        :func:`difflib.get_close_matches`).
+
+    Returns
+    -------
+    str
+        The question with a space in front, to add to a message. It is empty if no name
+        is similar enough.
+
+    Examples
+    --------
+    >>> did_you_mean("parms", ["mechanism", "inputs", "params"])
+    " Did you mean 'params'?"
+    """
+    spelling = {each.lower(): each for each in known}
+    close = difflib.get_close_matches(str(name).lower(), spelling, n=n, cutoff=cutoff)
+    if not close:
+        return ""
+    return f" Did you mean {' or '.join(repr(spelling[each]) for each in close)}?"
 
 
 def missing_attribute(

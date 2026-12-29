@@ -13,7 +13,6 @@ To make a substrate from a transition probability matrix you already have, use
 :class:`~pyphi.substrate.Substrate`.
 """
 
-import difflib
 import inspect
 import string
 from collections.abc import Callable
@@ -37,6 +36,7 @@ from pyphi._units import as_integer
 from pyphi._units import in_order
 from pyphi.labels import UnitLabels
 from pyphi.substrate import Substrate
+from pyphi.utils import did_you_mean
 
 from . import ising
 from . import unit_functions
@@ -138,11 +138,9 @@ def _check_unit_function_kwargs(
         )
     for key in kwargs:
         if key not in names:
-            close = difflib.get_close_matches(key, names, n=1)
-            hint = f" Did you mean {close[0]!r}?" if close else ""
             raise TypeError(
                 f"unexpected keyword argument {key!r}: no unit function takes "
-                f"it (they take {sorted(names)}).{hint}"
+                f"it (they take {sorted(names)}).{did_you_mean(key, names)}"
             )
 
 
@@ -431,8 +429,7 @@ def _reject_unknown(
     allowed = sorted(allowed)
     for name in names:
         if name not in allowed:
-            close = difflib.get_close_matches(name, allowed, n=1)
-            hint = f" Did you mean {close[0]!r}?" if close else ""
+            hint = did_you_mean(name, allowed)
             if name in params:
                 hint = f" Give it in 'params', as in 'params': {{{name!r}: ...}}."
             raise TypeError(

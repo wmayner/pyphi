@@ -31,7 +31,6 @@ other.
 
 from __future__ import annotations
 
-import difflib
 from collections.abc import Collection
 from typing import TYPE_CHECKING
 from typing import Any
@@ -43,6 +42,7 @@ from pyphi.conf.settings import OPTIONS
 from pyphi.conf.settings import Settings
 from pyphi.exceptions import ConfigurationError
 from pyphi.exceptions import UnregisteredValueError
+from pyphi.utils import did_you_mean
 
 if TYPE_CHECKING:
     from pyphi.formalism.base import PhiFormalism
@@ -56,6 +56,12 @@ _ACCEPTED_IN: dict[str, str] = {
 
 CHECKED_OPTIONS = REGISTRIES.keys() | _ACCEPTED_IN.keys()
 """The options that :func:`check_settings` checks."""
+
+MISSPELLED = 7 / 8
+"""How similar a suggestion has to be to the name that was given.
+
+Two names of eight letters are this similar if one letter differs. A name that is less
+similar can belong to another option or measure, which gives other results."""
 
 _FIRST_RULES = ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "PHI")
 """The rules that can choose the minimum partition, before others decide between ties."""
@@ -124,8 +130,7 @@ def _check_registered(option: str, value: Any) -> None:
         ):
             continue
         known = sorted({n for registry in registries for n in load_registry(*registry)})
-        close = difflib.get_close_matches(str(name), known, n=1)
-        hint = f" Did you mean {close[0]!r}?" if close else ""
+        hint = did_you_mean(name, known, cutoff=MISSPELLED)
         given = f"{option}={value!r}"
         if name is not value:
             given += f": {name!r}"

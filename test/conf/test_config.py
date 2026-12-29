@@ -201,7 +201,10 @@ def test_a_version_that_does_not_exist_recommends_a_preset(version):
 
 
 def test_options_that_must_agree_have_to_change_together():
-    changes = {"iit_version": "IIT_4_0_2023", "system_phi_measure": "INTRINSIC_INFO"}
+    changes = {
+        "iit_version": "IIT_4_0_2023",
+        "system_phi_measure": "INTRINSIC_INFORMATON",
+    }
     with pytest.raises(ConfigurationError, match="cannot change one assignment at a"):
         config.mechanism_phi_measure = "EMD"
     with pytest.raises(UnregisteredValueError) as raised:

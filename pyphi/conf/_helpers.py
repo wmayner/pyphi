@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import difflib
 from collections.abc import Iterable
 from collections.abc import Mapping
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from pyphi.conf._option import LEVEL_KEYS
+from pyphi.utils import did_you_mean
 
 
 def fallback(*args: Any) -> Any:
@@ -209,11 +209,10 @@ def parallel_overrides(
         enabled = default_levels
     unknown = [name for name in enabled if name not in PARALLEL_LEVELS]
     if unknown:
-        close = difflib.get_close_matches(str(unknown[0]), PARALLEL_LEVELS, n=1)
         raise ValueError(
-            f"Unknown parallel level(s) {', '.join(map(repr, unknown))}. "
-            + (f"Did you mean {close[0]!r}? " if close else "")
-            + f"Available levels: {', '.join(PARALLEL_LEVELS)}."
+            f"Unknown parallel level(s) {', '.join(map(repr, unknown))}."
+            f"{did_you_mean(unknown[0], PARALLEL_LEVELS)} "
+            f"Available levels: {', '.join(PARALLEL_LEVELS)}."
         )
     overrides: dict[str, Any] = {"parallel": True}
     for name, option in PARALLEL_LEVELS.items():
@@ -263,11 +262,11 @@ def reject_unknown_kwargs(
         if name in allowed:
             continue
         message = f"{caller}() got an unexpected keyword argument {name!r}"
-        close = difflib.get_close_matches(name, sorted(allowed), n=1)
+        hint = did_you_mean(name, sorted(allowed))
         if name in _OLD_SUBSET_NAMES and "subset" in allowed:
             message += "; pass the units of the candidate system as subset=..."
-        elif close:
-            message += f". Did you mean {close[0]!r}?"
+        elif hint:
+            message += f".{hint}"
         raise TypeError(message)
 
 

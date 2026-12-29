@@ -25,7 +25,6 @@ Under the default formalism, IIT 4.0 (2026), a system whose next state is certai
 # pylint: disable=too-many-lines
 # flake8: noqa
 
-import difflib
 import functools
 import inspect
 from collections import defaultdict
@@ -43,6 +42,7 @@ from .substrate import Substrate
 from .substrate_generator import build_substrate, build_tpm, create_substrate, ising
 from .system import System
 from .utils import all_states
+from .utils import did_you_mean
 
 EXAMPLE_CATEGORIES = ("substrate", "system", "tpm", "transition")
 """The kinds of example. Each is the last word of its examples' function names."""
@@ -303,9 +303,7 @@ def example_info(name: str, category: str = "substrate") -> ExampleInfo:
     if resolved is not None:
         message += f" Known as {resolved!r}."
     else:
-        close = difflib.get_close_matches(str(name), known, n=3)
-        if close:
-            message += f" Did you mean {' or '.join(map(repr, close))}?"
+        message += did_you_mean(name, known, n=3)
     raise KeyError(f"{message} Available: {', '.join(known)}.")
 
 

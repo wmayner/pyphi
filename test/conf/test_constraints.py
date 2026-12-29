@@ -319,16 +319,32 @@ def test_a_value_that_is_not_a_name_is_refused(option):
         assert config.snapshot() == before, value
 
 
-def test_the_message_suggests_the_closest_name():
-    with pytest.raises(UnregisteredValueError) as raised:
-        config.distinction_phi_normalization = "NUM_CONNECTION_CUT"
-    assert "Did you mean 'NUM_CONNECTIONS_CUT'?" in str(raised.value)
+def test_the_message_corrects_a_misspelled_name():
+    for value in ("NUM_CONNECTION_CUT", "num_connections_cut"):
+        with pytest.raises(UnregisteredValueError) as raised:
+            config.distinction_phi_normalization = value
+        assert "Did you mean 'NUM_CONNECTIONS_CUT'?" in str(raised.value)
     for preset in sorted(ACCEPTED):
         with (
             config.override(getattr(presets, preset)),
             pytest.raises(UnregisteredValueError, match="Did you mean 'INTRINSIC_INF"),
         ):
             config.system_phi_measure = "INTRINSIC_INFORMATIO"
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("mechanism_phi_measure", "KLM"),  # not KLD, which gives other values of φ
+        ("mechanism_phi_measure", "ABSOLUTE_INTRINSIC_DIFFERENCE"),
+        ("system_partition_scheme", "DIRECTED_BI_SIMPLE"),
+    ],
+)
+def test_the_message_does_not_suggest_another_measure_or_scheme(option, value):
+    with pytest.raises(UnregisteredValueError) as raised:
+        setattr(config, option, value)
+    assert "Did you mean" not in str(raised.value)
+    assert "Registered: [" in str(raised.value)
 
 
 @pytest.mark.parametrize("option", REGISTRIES)

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import difflib
 import json
 import re
 import types
@@ -15,6 +14,7 @@ from typing import Any
 from pyphi.conf import Settings
 from pyphi.conf import config
 from pyphi.display import Displayable
+from pyphi.utils import did_you_mean
 
 from ._state import call_text
 from ._state import get_result
@@ -102,8 +102,7 @@ def _follow_path(obj: Any, path: str) -> Any:
                     # The attribute exists and declined to give a value.
                     raise PathError(f"cannot read {here!r}: {error}") from None
                 public = [n for n in dir(obj) if n[:1].islower()]
-                close = difflib.get_close_matches(name, public, n=3)
-                hint = f" Did you mean {' or '.join(map(repr, close))}?" if close else ""
+                hint = did_you_mean(name, public, n=3)
                 raise PathError(
                     f"{holder} has no attribute {name!r}.{hint} inspect with "
                     f"path={where!r} lists its parts."
