@@ -30,7 +30,6 @@ from pyphi.formalism._ranking import Criterion
 from pyphi.formalism._ranking import Evaluated
 from pyphi.formalism._ranking import mechanism_criterion
 from pyphi.formalism._ranking import ties
-from pyphi.formalism.iit3 import _absolute_phi
 from test.conftest import IIT_4_CONFIG
 from test.hypothesis_utils import example_budget
 
@@ -70,18 +69,7 @@ class _Analysis:
         return self.phi / self.maximum
 
 
-@dataclass(frozen=True, eq=False)
-class _IIT3Analysis(_Analysis):
-    """Φ of IIT 3.0, which can be negative."""
-
-    @property
-    def phi(self):
-        return self.signed_phi
-
-
 def _value(rule, analysis):
-    if not isinstance(rule, str):
-        return rule(analysis)
     return resolve_ties.phi_object_tie_resolution_strategies[rule](analysis)
 
 
@@ -125,9 +113,8 @@ def _assert_ranks(found, analyses, criterion):
     assert found.runner_up.partition == expected.partition
     assert found.runner_up.phi == expected.phi
     assert found.runner_up.gap == _value(first, expected) - _value(first, best[0])
-    normalized = isinstance(first, str) and "NORMALIZED" in first
     assert found.runner_up.normalized_phi == (
-        expected.normalized_phi if normalized else None
+        expected.normalized_phi if "NORMALIZED" in first else None
     )
 
 
@@ -143,10 +130,10 @@ def _in_chunks(analyses, criterion, size):
     return result.finish(complete=True, evaluated=len(analyses))
 
 
-def _analyses(kind, values):
+def _analyses(values):
     return st.lists(
         st.builds(
-            kind,
+            _Analysis,
             st.sampled_from(values),
             maximum=st.sampled_from([1.0, 2.0, 4.0]),
             key=st.integers(0, 7),
@@ -159,7 +146,6 @@ def _analyses(kind, values):
 @settings(max_examples=example_budget(200), deadline=None)
 @given(
     analyses=_analyses(
-        _Analysis,
         # Some of these tie, and some differ by a little more than what ties.
         [
             *(-0.2, -0.2 + 1e-15, -0.05, 0.0, 1e-14, 1e-14 * (1 + 1e-9)),
@@ -191,24 +177,16 @@ def test_iit4(analyses, rules, size, waiting):
 @settings(max_examples=example_budget(200), deadline=None)
 @given(
     analyses=_analyses(
-        _IIT3Analysis,
-        [
-            *(-0.2, -0.1, -1e-7, 0.0, 1e-8, 1e-6, 1e-5),
-            *(0.1, 0.1 + 1e-8, 0.1 + 1e-5, 0.3, math.inf),
-        ],
+        [0.0, 1e-8, 1e-6, 1e-5, 0.1, 0.1 + 1e-8, 0.1 + 1e-5, 0.3, math.inf]
     ),
-    rules=st.sampled_from(
-        [("PHI", "PARTITION_LEX"), ("PHI",), ("NEGATIVE_PHI",), ("PARTITION_LEX",)]
-    ),
+    rules=st.sampled_from([("PHI", "PARTITION_LEX"), ("PHI",)]),
     size=st.integers(1, 7),
     waiting=st.integers(2, 6),
 )
 def test_iit3(analyses, rules, size, waiting):
-    """The minimum partition has the smallest absolute value of Φ."""
+    """Φ ties up to the configured precision, and there is no margin."""
     with config.override(**presets.iit3), pytest.MonkeyPatch.context() as patch:
-        criterion = Criterion(
-            (_absolute_phi, *rules), numerics.eq_mask, margin_rule=None
-        )
+        criterion = Criterion(rules, numerics.eq_mask, margin_rule=None)
         _assert_ranks(Evaluated(analyses, criterion), analyses, criterion)
         patch.setattr(_partition_search, "MAX_WAITING", waiting)
         _assert_ranks(_in_chunks(analyses, criterion, size), analyses, criterion)

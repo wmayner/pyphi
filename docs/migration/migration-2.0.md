@@ -40,6 +40,13 @@ candidates on {doc}`their own page <from-release-candidates>`.
   many exact ties and chose a smaller purview. You can tell by a concept that has a larger
   purview in 2.0. Φ then differs by several percent, in rare cases by more than 20 %. In random
   networks of three units, this happened in 7 of 40 without noise and in 3 of 120 with noise.
+- **`USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` never gives a negative Φ.** In 1.x, the
+  difference in summed φ had a sign. A partition can add φ, so Φ could be negative, and then the
+  system couldn't be a complex. In 2.0, the option is `ces_measure="SUM_SMALL_PHI"`, and Φ is the
+  smallest absolute difference (Gomez et al. 2021, Section 5.2). Compute a negative Φ again, and
+  also complexes, because such a system can be one. Any other Φ is the same. In random systems of
+  two or three units, Φ was negative in 17 of 333. The branch `nonbinary` of PyPhi already looked
+  for the smallest absolute difference, but its Φ kept the sign.
 - **State-by-state matrices in big-endian order are converted correctly.** `b2l_sbs`, `l2b_sbs`
   and `be2le_state_by_state` of 1.x changed the order of the rows, but not that of the columns,
   which gave the matrix of another network. 2.0 changes both. Compute results again if they
@@ -289,7 +296,7 @@ old name says what to use.
 | PyPhi 1.2.x option | 2.0 option |
 | --- | --- |
 | `MEASURE` | `formalism.iit.mechanism_phi_measure` and `formalism.iit.system_phi_measure`. Start with the `iit3` preset. |
-| `USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` | Under IIT 3.0, `True` selects `ces_measure="SUM_SMALL_PHI"` (the signed difference of summed φ). The default is `"EMD"`. 2.0 looks for the partition with the smallest absolute difference (Gómez et al. 2020, Section 5.2). 1.x looked for the smallest signed one, so the partition and Φ can differ if a partition increases the sum. |
+| `USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` | Under IIT 3.0, `True` selects `ces_measure="SUM_SMALL_PHI"`. The default is `"EMD"`. {ref}`Φ can differ <changed-without-error>`. |
 | `CUT_ONE_APPROXIMATION` | Under IIT 3.0, `True` selects `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"`. Considering only cuts that isolate one unit can change the winning partition and Φ. |
 | `PARTITION_TYPE` | `formalism.iit.mechanism_partition_scheme` for IIT and `formalism.actual_causation.mechanism_partition_scheme` for actual causation. Set it with `pyphi.config["iit.mechanism_partition_scheme"] = ...`, because the short name could mean either. Its values were renamed (see below) |
 | `SYSTEM_CUTS` | removed. The `iit3` preset uses `system_partition_scheme="DIRECTED_BIPARTITION"`, and concept-style cuts no longer exist |

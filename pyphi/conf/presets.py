@@ -69,8 +69,7 @@ class _ReadOnlyMapping(Mapping[str, Any]):
 #
 # Ties: ``mip_tie_resolution`` decides between the partitions of a mechanism and a
 # purview, ``purview_tie_resolution`` between purviews, and ``sia_tie_resolution``
-# between the partitions of a system with the smallest |Φ|. Φ can only be negative
-# with ``ces_measure="SUM_SMALL_PHI"``. No option decides between overlapping
+# between the partitions of a system. No option decides between overlapping
 # systems with the same Φ, and then none of them is a complex.
 #
 # These options have no effect on the results: ``system_phi_measure``,

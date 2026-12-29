@@ -201,13 +201,14 @@ def test_partition_lex_strategy_returns_partition_bytes():
 
 
 def test_iit3_sia_consults_sia_tie_resolution():
-    """Six partitions of this system tie, so the rule is looked up."""
+    """Six partitions of this system tie, so the second rule is looked up."""
     from pyphi import examples
     from pyphi.conf import presets
 
+    rules = ["PHI", "NOT_A_RULE"]
     with (
         config.override(**presets.iit3),
-        config.override(sia_tie_resolution=["NOT_A_RULE"], validate_config=False),
+        config.override(sia_tie_resolution=rules, validate_config=False),
         pytest.raises(KeyError, match="NOT_A_RULE"),
     ):
         examples.xor_system().sia()
