@@ -339,11 +339,11 @@ different structures have the same Φ, and the one you get is only a representat
 
 - **An option with its former name**, as in `pyphi.config.formalism.iit.version` or
   `pyphi.config["numerics.precision"]`. Options are no longer in groups, and some have a clearer
-  name ([Options](#former-option-names)). The error gives the new name.
-- **A configuration file from a release candidate**, for the same reason. The error lists the new
-  name of each option. A file that `pyphi.config.to_yaml` wrote contains all options. Keep only
-  those that you changed yourself. The others would replace the new defaults, and PyPhi would
-  compute on one core even with `config.parallel = True`.
+  name. The table under [Options](#former-option-names) lists these.
+- **A configuration file from a release candidate**, for the same reason. Write each option without
+  its group, as in `precision: 13`. A file that `pyphi.config.to_yaml` wrote contains all options.
+  Keep only those that you changed yourself. The others would replace the new defaults, and PyPhi
+  would compute on one core even with `config.parallel = True`.
 - **States that no state leads to.** `Substrate.complexes`, `all_sias`, `irreducible_sias` and
   the search over grains raise a `StateUnreachableForwardsError`, where they found no
   complexes. So does `sweep` with `subsets="all"`, which left out the state.
@@ -672,7 +672,7 @@ different structures have the same Φ, and the one you get is only a representat
 | The option `parallel_relation_evaluation`; `parallel=`, `progress=`, `chunksize=` and `sequential_threshold=` of `pyphi.relations.concrete_relations` | removed, because it took longer to list relations in parallel |
 | The option `single_micro_nodes_with_selfloops_have_phi` | `single_micro_units_with_selfloops_have_phi` |
 | `label_separator = ""`, the default | the default is `None`: commas separate the labels only if one of them is longer than a letter |
-| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `system_partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
+| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complexes`, `distinctions`, `system_partitions`, `purviews` and `macro_systems`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 | The tie rule `"NONE"`, for example in `purview_tie_resolution` | removed, because it compared nothing. Leave it out of a list of rules |
 | `pyphi.config.override(**pyphi.iit3)` | `pyphi.config.override(pyphi.iit3)`. The asterisks still work, but not together with another value for an option of the preset |
 | `for name, value in pyphi.iit3.items(): setattr(pyphi.config, name, value)`; `pyphi.config.install_snapshot(snapshot)` | `pyphi.config.update(pyphi.iit3)`; `pyphi.config.update(snapshot)` |

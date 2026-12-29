@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from pyphi.conf._former_names import GROUPS
 from pyphi.exceptions import ConfigurationError
 
 
@@ -36,17 +34,6 @@ def _syntax_error(error: yaml.YAMLError) -> str:
     return f"it is not valid YAML{where}: {problem.rstrip('.')}."
 
 
-def _without_groups(options: Mapping[Any, Any], group: str = "") -> Iterator[Any]:
-    """Yield the options in a file, those in a former group with its name in front."""
-    for name, value in options.items():
-        path = f"{group}{name}" if group else name
-        is_group = any(f"{former}.".startswith(f"{path}.") for former in GROUPS)
-        if is_group and value and isinstance(value, Mapping):
-            yield from _without_groups(value, f"{path}.")
-        else:
-            yield path, value
-
-
 def read_options(path: str | Path) -> dict[Any, Any]:
     """Return the options in a YAML configuration file.
 
@@ -61,8 +48,6 @@ def read_options(path: str | Path) -> dict[Any, Any]:
     -------
     dict
         The value of each option by its name. An empty file gives an empty dictionary.
-        In a file from a release candidate of PyPhi 2.0, whose options are in groups,
-        the names contain the group. They are then not the names of options.
 
     Raises
     ------
@@ -85,4 +70,4 @@ def read_options(path: str | Path) -> dict[Any, Any]:
             "it must have a line 'option: value' for each option; it parses to "
             f"{type(options).__name__}."
         )
-    return dict(_without_groups(options))
+    return options

@@ -23,21 +23,20 @@ from threading import RLock
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
-from typing import NoReturn
 
 from pyphi._files import write_text
 from pyphi.conf import presets
-from pyphi.conf._former_names import advice
-from pyphi.conf._former_names import attribute_error
 from pyphi.conf._io import as_yaml
 from pyphi.conf._io import read_options
 from pyphi.conf._option import checked_value
 from pyphi.conf.constraints import CHECKED_OPTIONS
+from pyphi.conf.constraints import MISSPELLED
 from pyphi.conf.constraints import check_settings
 from pyphi.conf.settings import OPTIONS
 from pyphi.conf.settings import Settings
 from pyphi.exceptions import ConfigurationError
 from pyphi.exceptions import UnregisteredValueError
+from pyphi.utils import did_you_mean
 
 _overrides: ContextVar[tuple[tuple[Override, Settings], ...]] = ContextVar(
     "pyphi_overrides", default=()
@@ -86,7 +85,8 @@ def _changed(
     if unknown:
         raise ConfigurationError(
             "\n".join(
-                f"Unknown option {n!r}. {advice(str(n), OPTIONS)}" for n in unknown
+                f"Unknown option {n!r}.{did_you_mean(n, OPTIONS, cutoff=MISSPELLED)}"
+                for n in unknown
             )
         )
     present = vars(before)
@@ -372,24 +372,6 @@ class Config(_Options):
 
     def __repr__(self) -> str:
         return repr(self.snapshot())
-
-    def __getitem__(self, name: Any) -> NoReturn:
-        """Say how to read and set an option, for code from before PyPhi 2.0."""
-        if name in OPTIONS:
-            hint = f"Write pyphi.config.{name}."
-        elif isinstance(name, str):
-            hint = advice(name, OPTIONS)
-        else:  # dict(pyphi.config), for example, begins with the item 0.
-            hint = "pyphi.config.snapshot().as_dict() returns all of them by name."
-        raise ConfigurationError(f"Options are not read or set by item. {hint}")
-
-    def __setitem__(self, name: Any, _: Any) -> None:
-        self[name]
-
-    if not TYPE_CHECKING:
-
-        def __getattr__(self, name: str) -> Any:
-            raise attribute_error(self, name, OPTIONS)
 
 
 def _reader(name: str) -> property:

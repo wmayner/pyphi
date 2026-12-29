@@ -2,10 +2,8 @@
 
 import contextvars
 import inspect
-import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from pathlib import Path
 from threading import Barrier
 
 import pytest
@@ -15,9 +13,6 @@ from pyphi import examples
 from pyphi.conf import _config
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.conf._former_names import REMOVED
-from pyphi.conf._former_names import RENAMED
-from pyphi.conf._former_names import advice
 from pyphi.conf._helpers import PARALLEL_KWARGS
 from pyphi.conf._helpers import parallel_kwargs
 from pyphi.conf._helpers import parallel_overrides
@@ -161,11 +156,31 @@ def test_any_error_in_the_check_leaves_the_settings_as_they_were(change, monkeyp
 
 def test_every_unknown_option_is_in_the_message():
     with pytest.raises(ConfigurationError) as raised:
-        config.update({"precison": 6, 3: 4, "PARALLEL": True})
-    lines = str(raised.value).splitlines()
-    assert lines[0] == "Unknown option 'precison'. Did you mean precision?"
-    assert lines[1].startswith("Unknown option 3. See the 2.0 migration guide")
-    assert lines[2] == "Unknown option 'PARALLEL'. It is now parallel."
+        config.update({"precison": 6, 3: 4, "PARALLEL": True, "numerics": {}})
+    assert str(raised.value).splitlines() == [
+        "Unknown option 'precison'. Did you mean 'precision'?",
+        "Unknown option 3.",
+        "Unknown option 'PARALLEL'. Did you mean 'parallel'?",
+        "Unknown option 'numerics'.",
+    ]
+
+
+@pytest.mark.parametrize("option", OPTIONS)
+def test_an_option_with_a_wrong_letter_is_recognized(option):
+    for i in (0, len(option) // 2, len(option) - 1):
+        with pytest.raises(ConfigurationError, match=f"Did you mean '{option}'"):
+            config.update({f"{option[:i]}q{option[i + 1 :]}": 1})
+
+
+@pytest.mark.parametrize("name", ["MEASURE", "numerics", "numerics.precision"])
+def test_only_options_can_be_read_and_set(name):
+    for change in (assign, update, override):
+        with pytest.raises(ConfigurationError, match=f"Unknown option '{name}'"):
+            change(name, 6)
+    for settings in (config, config.snapshot()):
+        assert not hasattr(settings, name)
+        with pytest.raises(TypeError, match="not subscriptable"):
+            settings[name]
 
 
 @WAYS
@@ -225,198 +240,6 @@ def test_a_preset_or_a_result_with_options_that_do_not_agree_is_refused():
         with pytest.raises(ConfigurationError, match="mechanism_phi_measure='EMD'"):
             change(replace(mixed, validate_config=True))
         assert config.snapshot() == before
-
-
-# ---- Names that options had before
-
-
-def test_former_names_are_not_names_of_options():
-    assert not OPTIONS.keys() & {name.rpartition(".")[2] for name in RENAMED} - {
-        "mechanism_partition_scheme"  # still the name of the option for IIT
-    }
-    assert not OPTIONS.keys() & REMOVED.keys()
-    for new in RENAMED.values():
-        assert set(new.split(" and ")) <= OPTIONS.keys()
-
-
-# The options of PyPhi 1.2.0 and 1.2.1.
-OPTIONS_OF_1_2 = {
-    *("ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS", "CACHE_POTENTIAL_PURVIEWS"),
-    *("CACHE_REPERTOIRES", "CACHE_SIAS", "CACHING_BACKEND"),
-    *("CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA", "CUT_ONE_APPROXIMATION"),
-    *("FS_CACHE_DIRECTORY", "FS_CACHE_VERBOSITY", "LOG_FILE", "LOG_FILE_LEVEL"),
-    *("LOG_STDOUT_LEVEL", "MAXIMUM_CACHE_MEMORY_PERCENTAGE", "MEASURE"),
-    *("MONGODB_CONFIG", "NUMBER_OF_CORES", "PARALLEL_COMPLEX_EVALUATION"),
-    *("PARALLEL_CONCEPT_EVALUATION", "PARALLEL_CUT_EVALUATION", "PARTITION_TYPE"),
-    *("PICK_SMALLEST_PURVIEW", "PRECISION", "PRINT_FRACTIONS", "PROGRESS_BARS"),
-    *("REDIS_CACHE", "REDIS_CONFIG", "REPR_VERBOSITY"),
-    *("SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI", "SYSTEM_CUTS"),
-    *("USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE", "VALIDATE_CONDITIONAL_INDEPENDENCE"),
-    *("VALIDATE_SUBSYSTEM_STATES", "WELCOME_OFF"),
-}
-
-# The options of the release candidates of PyPhi 2.0, by their groups.
-OPTIONS_OF_THE_RELEASE_CANDIDATES = {
-    "formalism.iit": """
-        assume_partitions_cannot_create_new_concepts background_conditioning
-        ces_measure distinction_phi_normalization mechanism_partition_scheme
-        mechanism_phi_measure mip_tie_resolution purview_tie_resolution
-        relation_computation shortcircuit_distinctions shortcircuit_sia
-        sia_tie_resolution single_micro_nodes_with_selfloops_have_phi
-        specification_measure state_tie_resolution system_partition_include_total
-        system_partition_scheme system_phi_measure version""",
-    "formalism.actual_causation": """
-        alpha_aggregation alpha_measure background_scheme mechanism_partition_scheme
-        partitioned_repertoire_scheme version""",
-    "infrastructure": """
-        agent_note_off cache_macro_construction cache_potential_purviews
-        cache_repertoires clear_system_caches_after_computing_sia disk_cache_results
-        label_separator memory_ceiling_bytes memory_ceiling_percentage parallel
-        parallel_backend parallel_complex_evaluation parallel_distinction_evaluation
-        parallel_macro_system_evaluation parallel_mechanism_partition_evaluation
-        parallel_partition_evaluation parallel_purview_evaluation
-        parallel_relation_evaluation parallel_workers print_fractions progress_bars
-        repr_max_table_rows repr_verbosity validate_conditional_independence
-        validate_config validate_connectivity validate_phi_bounds
-        validate_system_states welcome_off""",
-    "numerics": "precision",
-}
-FORMER_NAMES = sorted(
-    {*OPTIONS_OF_1_2, *RENAMED, *REMOVED}
-    | {
-        f"{group}.{name}"
-        for group, names in OPTIONS_OF_THE_RELEASE_CANDIDATES.items()
-        for name in names.split()
-    }
-)
-
-
-def errors(name):
-    """Yield the error of each way to use a name that is not that of an option."""
-    for change in (assign, update, override, lambda name, _: config[name]):
-        with pytest.raises(ConfigurationError) as raised:
-            change(name, 1)
-        yield str(raised.value)
-    if "." not in name:
-        for owner in (config, config.snapshot()):
-            with pytest.raises(AttributeError) as raised:
-                getattr(owner, name)
-            yield str(raised.value)
-
-
-@pytest.mark.parametrize("name", FORMER_NAMES)
-def test_every_former_name_is_an_error_that_says_what_to_write(name):
-    """With its group, with a part of it or without it, and in upper or lower case."""
-    path = name.lower()
-    option = path.rpartition(".")[2]
-    if path in RENAMED:
-        answer = f"It is now {RENAMED[path]}."
-    elif path in REMOVED or option in REMOVED:
-        answer = "PyPhi 2.0 removed it"
-    else:
-        answer = f"It is now {RENAMED.get(option, option)}."
-        assert RENAMED.get(option, option) in OPTIONS
-    spellings = {name, name.upper(), path, path.removeprefix("formalism.")}
-    if path != "formalism.actual_causation.version":  # `version` was that of IIT
-        spellings |= {option, option.upper()}
-    for spelling in spellings - OPTIONS.keys():
-        if spelling.lower() == "mechanism_partition_scheme":
-            continue  # the name of the option for IIT
-        for message in errors(spelling):
-            assert answer in message, spelling
-
-
-@pytest.mark.parametrize(
-    "group", ["formalism", "iit", "actual_causation", *OPTIONS_OF_THE_RELEASE_CANDIDATES]
-)
-def test_a_former_group_is_an_error_with_the_new_names(group):
-    messages = [*errors(group)]
-    if group in ("iit", "actual_causation"):
-        with pytest.raises(KeyError) as raised:
-            pyphi.iit3[group]
-        messages.append(str(raised.value))
-    for message in messages:
-        assert "Options are no longer in groups, so write pyphi.config.prec" in message
-        for former, new in RENAMED.items():
-            if f".{group}." in f".{former}":
-                assert f"{former.partition(f'{group}.')[2]} is now {new}" in message
-
-
-@pytest.mark.parametrize(
-    ("name", "message"),
-    [
-        ("precison", "Did you mean precision?"),
-        ("PRECISION", "It is now precision."),
-        ("MECHANISM_PARTITION_SCHEME", "It is now mechanism_partition_scheme."),
-        ("sia_tie_resolution", "It is now system_partition_tie_resolution."),
-        ("IIT_VERSION", "It is now iit_version."),
-        ("LOG_FILE", "PyPhi 2.0 removed it: call pyphi.enable_logging(level, file)."),
-        ("background_scheme", "PyPhi 2.0 removed it: it had a single value"),
-        ("numerics", "Options are no longer in groups, so write pyphi.config.precision"),
-        ("formalism", "iit.version is now iit_version"),
-        ("iit", "Some have a new name: version is now iit_version"),
-        ("version", "It is now iit_version."),
-        ("completely_different", "See the 2.0 migration guide"),
-    ],
-)
-def test_advice_when_reading(name, message):
-    for owner in (config, config.snapshot()):
-        with pytest.raises(AttributeError) as raised:
-            getattr(owner, name)
-        assert message in str(raised.value)
-
-
-@pytest.mark.parametrize(
-    ("path", "message"),
-    [
-        ("precision", "Write pyphi.config.precision."),
-        ("numerics.precision", "It is now precision."),
-        ("iit.version", "It is now iit_version."),
-        ("formalism.iit.version", "It is now iit_version."),
-        ("iit.mechanism_partition_scheme", "It is now mechanism_partition_scheme."),
-        ("actual_causation.mechanism_partition_scheme", "It is now actual_causation_p"),
-        ("actual_causation.version", "PyPhi 2.0 removed it: actual causation has a"),
-        ("infrastructure.memory_ceiling_bytes", "It is now maximum_cache_memory_bytes."),
-        (0, "pyphi.config.snapshot().as_dict() returns all of them by name."),
-    ],
-)
-def test_options_are_not_read_or_set_by_item(path, message):
-    with pytest.raises(ConfigurationError, match=re.escape(message)):
-        config[path]
-    with pytest.raises(ConfigurationError, match=re.escape(message)):
-        config[path] = 6
-    assert config.precision != 6
-
-
-PAGES = Path(__file__).parents[2] / "docs/migration"
-
-
-def test_the_page_for_release_candidates_lists_every_new_name():
-    text = (PAGES / "from-release-candidates.md").read_text(encoding="utf-8")
-    rows = [row.split("|") for row in text.splitlines() if row.startswith("| ")]
-    for former, new in RENAMED.items():
-        if "." in former:
-            assert any(
-                f"`{former}`" in row[1] and f"`{new}`" in row[2] for row in rows
-            ), former
-
-
-def test_the_migration_guide_lists_every_option_of_earlier_versions():
-    text = (PAGES / "migration-2.0.md").read_text(encoding="utf-8")
-
-    def rows(header):
-        table = text.split(f"| {header} option | 2.0 option |", 1)[1].split("\n\n")[0]
-        for row in table.splitlines()[2:]:
-            _, former, new, *_ = row.split("|")
-            yield from ((n, new) for n in re.findall(r"`([A-Z_0-9]+)`", former))
-
-    released = dict(rows("PyPhi 1.2.x"))
-    assert released.keys() == OPTIONS_OF_1_2
-    for name, new in (released | dict(rows("Development"))).items():
-        text = advice(name, OPTIONS)
-        assert text.startswith(("It is now", "PyPhi 2.0 removed it")), name
-        for option in re.findall(r"It is now (.*)\.", text):
-            assert all(f"`{o}`" in new for o in option.split(" and ")), name
 
 
 # ---- Threads, generators and coroutines

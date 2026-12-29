@@ -34,7 +34,7 @@ names. Keep `pyphi_config_3.0.yml` consistent with any new options.
 - **Errors.** `ConfigurationError` (a `ValueError`) naming the option. A name
   that nothing is registered under raises its subclass `UnregisteredValueError`,
   which lists the registered names. If an option is renamed or removed, add it
-  to `_former_names.py`, so that the error says what to write instead.
+  to the table of options in the migration guide.
 - **Registries are read at the time of the write**, so an entry registered
   after import can be selected. They are in modules that import `pyphi.conf`, so
   they are imported inside the check. A new option of this kind gets

@@ -15,7 +15,6 @@ from dataclasses import fields
 from typing import TYPE_CHECKING
 from typing import Any
 
-from pyphi.conf._former_names import attribute_error
 from pyphi.conf._io import as_yaml
 from pyphi.conf._option import Registries
 from pyphi.conf._option import checked_value
@@ -561,11 +560,6 @@ class Settings:
 
     def __repr__(self) -> str:
         return as_yaml(self.as_dict())
-
-    if not TYPE_CHECKING:
-
-        def __getattr__(self, name: str) -> Any:
-            raise attribute_error(self, name, OPTIONS)
 
 
 OPTIONS = {each.name: each for each in fields(Settings)}

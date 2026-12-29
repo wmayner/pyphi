@@ -74,12 +74,6 @@ def test_unknown_node_labels_are_listed_with_the_known_ones():
         pyphi.analyze(examples.basic_substrate(), (1, 0, 0), subset=("A", "Z"))
 
 
-def test_unknown_config_option_links_to_the_published_guide():
-    with pytest.raises(Exception, match="https://") as raised:
-        pyphi.config.no_such_option = 1
-    assert "docs/" not in str(raised.value)
-
-
 def _without(monkeypatch, package):
     real = builtins.__import__
 

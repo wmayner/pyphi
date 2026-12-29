@@ -30,9 +30,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from pyphi.conf._former_names import advice
 from pyphi.conf._io import as_yaml
-from pyphi.conf.settings import OPTIONS
 from pyphi.conf.settings import Settings
 from pyphi.data_structures import FrozenMap
 from pyphi.warnings import PyPhiWarning
@@ -61,11 +59,6 @@ class _Preset(FrozenMap[str, Any]):
     """The options of a version of IIT, with their values."""
 
     __slots__ = ()
-
-    def __getitem__(self, name: str) -> Any:
-        if name in self._dict or name in OPTIONS:
-            return self._dict[name]
-        raise KeyError(f"{name!r}. {advice(str(name), OPTIONS)}")
 
     def __repr__(self) -> str:
         return as_yaml(self)

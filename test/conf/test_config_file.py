@@ -148,9 +148,9 @@ def test_a_file_that_is_missing(path):
         ("mechanism_phi_measure: EMD", "is not compatible with iit_version"),
         ("iit_version: IIT_3_0", "For IIT_3_0, these lines are missing:"),
         ("iit_version: IIT_4_0", "For IIT_4_0_2023, these lines are missing:"),
-        ("precison: 6", "Unknown option 'precison'. Did you mean precision?"),
+        ("precison: 6", "Unknown option 'precison'. Did you mean 'precision'?"),
         ("1: 2", "Unknown option 1."),
-        ("cache_repertoires: true", "PyPhi 2.0 removed it: to keep no repertoires"),
+        ("numerics:\n  precision: 6", "Unknown option 'numerics'."),
     ],
 )
 def test_one_bad_line_makes_the_whole_file_fail(path, line, message):
@@ -168,52 +168,6 @@ def test_the_message_lists_the_lines_that_a_version_needs(path, name):
     path.write_text(f"{lines}{missing}\n")
     config.load_yaml(path)
     assert config.snapshot().as_dict().items() >= dict(preset).items()
-
-
-def test_each_option_of_a_file_for_pyphi_1_gets_its_new_name(path):
-    path.write_text(
-        "PRECISION: 6\nPARALLEL_CUT_EVALUATION: false\nSYSTEM_CUTS: 3.0_STYLE\n"
-    )
-    assert_refused(
-        path,
-        "'PRECISION'. It is now precision.",
-        "'PARALLEL_CUT_EVALUATION'. It is now parallel_system_partition_evaluation.",
-        "'SYSTEM_CUTS'. PyPhi 2.0 removed it: the iit3 preset sets",
-    )
-
-
-def test_each_option_of_a_file_with_groups_gets_its_new_name(path):
-    path.write_text("""\
-formalism:
-  iit:
-    version: IIT_4_0_2023
-    mechanism_partition_scheme: JOINT_PARTITION_ALL
-  actual_causation:
-    mechanism_partition_scheme: JOINT_BIPARTITION
-infrastructure:
-  parallel_purview_evaluation:
-    chunksize: 3
-numerics:
-  precision: 6
-""")
-    message = assert_refused(path)
-    assert message.partition(": ")[2].splitlines() == [
-        "Unknown option 'formalism.iit.version'. It is now iit_version.",
-        "Unknown option 'formalism.iit.mechanism_partition_scheme'. It is now "
-        "mechanism_partition_scheme.",
-        "Unknown option 'formalism.actual_causation.mechanism_partition_scheme'. It is "
-        "now actual_causation_partition_scheme.",
-        "Unknown option 'infrastructure.parallel_purview_evaluation'. It is now "
-        "parallel_purview_evaluation.",
-        "Unknown option 'numerics.precision'. It is now precision.",
-    ]
-
-
-@pytest.mark.parametrize("text", ["numerics:\n", "formalism:\n  iit: {}\n", "iit: 5\n"])
-def test_a_group_without_options_is_refused_too(path, text):
-    path.write_text(text)
-    with pytest.raises(ConfigurationError, match="Options are no longer in groups"):
-        config.load_yaml(path)
 
 
 # ---- The file in the working directory
@@ -240,7 +194,7 @@ def test_the_file_in_the_working_directory_is_applied_at_import(path, text):
         ("precision: [unclosed\n", "it is not valid YAML (line 2, column 1)"),
         ('precision: "six"\n', "precision must be int"),
         ("iit_version: IIT_3_0\n", "mechanism_phi_measure: EMD"),
-        ("numerics:\n  precision: 6\n", "'numerics.precision'. It is now precision."),
+        ("PRECISION: 6\n", "Unknown option 'PRECISION'. Did you mean 'precision'?"),
     ],
 )
 def test_a_file_that_is_refused_at_import(path, text, message):

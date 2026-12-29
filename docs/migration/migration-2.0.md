@@ -296,7 +296,7 @@ grouping.
 ## Configuration
 
 The names of options are in lower case now, in scripts and in a `pyphi_config.yml`. Some options
-were renamed or removed. An old name is an error that says what to use.
+were renamed or removed, and the table below lists them. An old name is an error.
 
 ::::{grid} 1 1 2 2
 :gutter: 3

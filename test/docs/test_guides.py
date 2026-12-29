@@ -1,5 +1,6 @@
 """Exercise the published Python examples that are outside MyST notebooks."""
 
+import ast
 import pkgutil
 import re
 from pathlib import Path
@@ -8,6 +9,9 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi.conf._helpers import PARALLEL_LEVELS
+from pyphi.conf.settings import OPTIONS
+from pyphi.exceptions import ConfigurationError
 from test.conftest import skip_if_no_emd_backend
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,6 +103,48 @@ def test_the_new_names_in_the_migration_tables_exist(page):
         except (AttributeError, ImportError):
             missing.add(name)
     assert not missing
+
+
+def _rows(page: str, start: str) -> list[list[str]]:
+    """Return the old and the new names in the first table from some text on."""
+    text = (DOCS / "migration" / page).read_text(encoding="utf-8")
+    table = re.search(r"(?:^\|.*\|\n)+", text[text.index(start) :], re.MULTILINE)
+    assert table is not None
+    return [row.split("|")[1:3] for row in table[0].splitlines()[2:]]
+
+
+OPTION_TABLES = pytest.mark.parametrize(
+    ("page", "start"),
+    [
+        ("migration-2.0.md", "| PyPhi 1.2.x option |"),
+        ("migration-2.0.md", "| 1.x setting |"),
+        ("migration-2.0.md", "| Development option |"),
+        ("from-release-candidates.md", "### Options\n"),
+    ],
+)
+
+
+@OPTION_TABLES
+def test_the_new_options_in_the_migration_tables_exist(page, start):
+    new = "\n".join(new for _, new in _rows(page, start))
+    names = set(re.findall(r"`([a-z0-9]+(?:_[a-z0-9]+)+)(?: ?= ?[^`]*)?`", new))
+    assert names
+    assert names <= {*OPTIONS, *PARALLEL_LEVELS}
+    for name, value in re.findall(r"`(\w+) ?= ?([^`]+)`", new):
+        with pyphi.config.override(pyphi.iit3, **{name: ast.literal_eval(value)}):
+            pass
+
+
+@OPTION_TABLES
+def test_the_error_for_an_old_option_does_not_suggest_a_wrong_one(page, start):
+    for old, new in _rows(page, start):
+        for name in re.findall(r"`(?:[\w.]+\.)?(\w+)`", old):
+            if name in OPTIONS:
+                continue
+            with pytest.raises(ConfigurationError) as raised:
+                pyphi.config.update({name: None})
+            for suggestion in re.findall(r"Did you mean '(\w+)'", str(raised.value)):
+                assert suggestion in new, name
 
 
 @skip_if_no_emd_backend
