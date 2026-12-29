@@ -21,6 +21,7 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import _symmetry
 from pyphi import config
+from pyphi import estimate_analysis
 from pyphi import resolve_ties
 from pyphi.conf import presets
 from pyphi.direction import Direction
@@ -34,6 +35,7 @@ from pyphi.macro import blackbox
 from pyphi.macro import coarse_grain
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.partition import system_partitions
+from pyphi.scope import enumerate_scoped_mechanisms
 from pyphi.utils import all_states
 from test.conftest import skip_if_no_emd_backend
 from test.example_substrates import dense_substrate
@@ -569,6 +571,57 @@ def test_only_the_mechanisms_in_a_scope_are_searched(searched):
     found = System(substrate, state).all_distinctions(scope=scope)
     assert searched["mechanisms"] == [(3,), (0, 3)]
     assert [d.mechanism for d in found] == [(3,), (0, 3), (1, 3), (2, 3)]
+
+
+@pytest.mark.parametrize("name", [*NETWORKS, "background"])
+def test_an_estimate_counts_the_mechanisms_that_are_searched(searched, name):
+    if name == "background":
+        network = majority_ring_substrate(6, beta=0.7), (1,) * 6
+        subset = (0, 1, 2, 3)
+    else:
+        network, subset = NETWORKS[name], None
+    system = System(*network, subset=subset)
+    possible = len(enumerate_scoped_mechanisms(system, CESScope()))
+    system.all_distinctions()
+    options = {"subset": subset, "compute": "all_distinctions"}
+    estimate = estimate_analysis(*network, **options)
+    assert estimate.equivalent_mechanisms == possible - len(searched["mechanisms"])
+    every = estimate_analysis(network[0], **options)
+    assert every.equivalent_mechanisms == 0
+    assert every.purview_evaluations == estimate.purview_evaluations
+    if estimate.equivalent_mechanisms:
+        assert "not searched" in str(estimate)
+        assert estimate.estimated_seconds < every.estimated_seconds
+    else:
+        assert "not searched" not in str(estimate)
+        assert estimate == every
+
+
+def test_an_estimate_is_for_the_time_of_the_mechanisms_that_are_searched():
+    substrate, state = NETWORKS["equal units"]
+    with config.override(**presets.iit4_2026):
+        estimate = estimate_analysis(substrate, state)
+        sizes = [tuple(range(size)) for size in (1, 2, 3, 4)]
+        one_of_each = CESScope(mechanisms=AxisScope(explicit=sizes))
+        expected = estimate_analysis(substrate, scope=one_of_each)
+        assert estimate.distinction_seconds == pytest.approx(
+            expected.distinction_seconds
+        )
+        # These name units, so every mechanism is searched.
+        named = CESScope(cause_purviews=AxisScope(containing=(0,)))
+        assert estimate_analysis(substrate, state, scope=named) == estimate_analysis(
+            substrate, scope=named
+        )
+        # Counting stops before all mechanisms have been compared.
+        few_steps = estimate_analysis(substrate, state, limit=30)
+        assert not few_steps.walk_capped
+        assert few_steps == estimate_analysis(substrate)
+    with config.override(**presets.iit3):
+        # Most partitions leave no symmetries.
+        assert (
+            estimate_analysis(substrate, state).system_partition_seconds
+            == estimate_analysis(substrate).system_partition_seconds
+        )
 
 
 def test_everything_is_computed_with_a_function_of_the_user(searched):

@@ -564,18 +564,16 @@ def canonical_order(graph: UnitGraph, roles: Sequence[Any]) -> CanonicalOrder:
 def _generators(
     tpms: Iterable[FactoredTPM],
     cm: NDArray[Any],
-    state: tuple[int, ...],
+    roles: Sequence[Any],
     units: tuple[int, ...],
 ) -> tuple[Assignment, ...]:
-    """Return the generators for units with these transition probabilities and state."""
+    """Return the generators for units with these transition probabilities and roles."""
     # If the TPM for causes is the same as that for effects, once is enough.
     distinct = dict.fromkeys(tpms)
     graph = UnitGraph((RankedTPM.of(tpm, relative=TOLERANCE) for tpm in distinct), cm)
-    roles = list(zip(next(iter(distinct)).alphabet_sizes, state, strict=True))
-    return tuple(
-        {units[i]: units[j] for i, j in enumerate(order)}
-        for order in generators(graph, roles, MAX_FAILURES)
-    )
+    sizes = next(iter(distinct)).alphabet_sizes
+    found = generators(graph, list(zip(sizes, roles, strict=True)), MAX_FAILURES)
+    return tuple({units[i]: units[j] for i, j in enumerate(order)} for order in found)
 
 
 def of_system(system: System) -> tuple[Assignment, ...]:
@@ -603,15 +601,32 @@ def of_system(system: System) -> tuple[Assignment, ...]:
     return _generators(tpms, system.proper_cm, system.proper_state, system.unit_indices)
 
 
-def of_substrate(substrate: Substrate, state: tuple[int, ...]) -> tuple[Assignment, ...]:
+def of_substrate(
+    substrate: Substrate,
+    state: tuple[int, ...],
+    subset: tuple[int, ...] | None = None,
+) -> tuple[Assignment, ...]:
     """Return automorphisms of a substrate in a state from which all others follow.
 
     They turn each system of the substrate into one with the same φₛ and Φ. The result
     is empty in the same cases as for :func:`of_system`.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    state : tuple[int, ...]
+        The current state of each unit.
+    subset : tuple[int, ...], optional
+        The units of a system. If they are given, only automorphisms that turn this
+        system into itself are returned.
     """
     if not applies() or len(substrate) < 2:
         return ()
-    return _generators([substrate.tpm], substrate.cm, state, substrate.unit_indices)
+    units = substrate.unit_indices
+    members = frozenset(units if subset is None else subset)
+    roles = [(value, unit in members) for unit, value in enumerate(state)]
+    return _generators([substrate.tpm], substrate.cm, roles, units)
 
 
 # ---- orbits ----
