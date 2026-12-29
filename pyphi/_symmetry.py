@@ -423,6 +423,17 @@ class _Search:
                 break
         return colorings
 
+    def _exchange(self, one: int, other: int) -> Order | None:
+        """Return the exchange of two units if it is an automorphism."""
+        pairs = self._graph.pairs
+        order = list(range(len(pairs)))
+        order[one], order[other] = other, one
+        # The color of a pair also shows that of the same two units the other way round,
+        # so a row is enough.
+        if not np.array_equal(pairs[one, order], pairs[other]):
+            return None
+        return tuple(order) if self._graph.key(order) == self._identity else None
+
     def _find(self, colorings: _Ints) -> Order | None:
         """Find an automorphism that assigns each unit to one of the same color.
 
@@ -495,7 +506,11 @@ class _Search:
             for other in units[1:]:
                 if other in reached:
                     continue
-                image = self._find(np.stack([alone, _with_own_color(coloring, other)]))
+                # It is often enough to exchange these two, which is checked quickly.
+                image = self._exchange(units[0], other)
+                if image is None:
+                    both = np.stack([alone, _with_own_color(coloring, other)])
+                    image = self._find(both)
                 if image is not None:
                     found.append(image)
                     reached = set(orbit(units[0], found, _image))

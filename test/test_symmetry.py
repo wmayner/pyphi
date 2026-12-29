@@ -24,6 +24,7 @@ from pyphi import config
 from pyphi import estimate_analysis
 from pyphi import resolve_ties
 from pyphi.conf import presets
+from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.direction import Direction
 from pyphi.exceptions import StateUnreachableError
 from pyphi.formalism import _distinctions
@@ -248,6 +249,21 @@ def test_large_groups_of_symmetries_are_not_listed():
     assert len(generators) <= 11
     units = _symmetry.orbit((0, 1, 2), generators, _symmetry.assigned_units)
     assert len(units) == 220
+
+
+def test_equal_units_only_need_exchanges_of_two(monkeypatch):
+    """So the symmetries of a hundred equal units are found quickly.
+
+    The search for an automorphism that moves more units would take many steps.
+    """
+    monkeypatch.setattr(_symmetry._Search, "_find", None)
+    n = 100
+    copies = FactoredTPM.from_factors([np.eye(2)] * n, [(unit,) for unit in range(n)])
+    for substrate in (dense_substrate(8), Substrate(copies)):
+        state = (0,) * len(substrate)
+        exchanges = _symmetry.of_substrate(substrate, state)
+        assert len(exchanges) == len(state) - 1
+        assert {sum(a != b for a, b in each.items()) for each in exchanges} == {2}
 
 
 def one_pair_or_the_other():
