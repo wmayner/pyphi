@@ -56,7 +56,8 @@ MID_GREY = "#80858c"
 RULE = "#d5d1c8"
 TEAL = "#007c85"
 BLUE = "#0072B2"
-CAUSE = "#d55c00"
+VERMILION = "#d55c00"
+CAUSE = VERMILION
 EFFECT = "#009e73"
 
 WORKLOAD_ORDER = [
@@ -73,8 +74,11 @@ WORKLOAD_ORDER = [
 ]
 
 
-# Commits that are better known by the name of a release.
-RELEASES = {"4ebee8686d703e68e602f74236b8a600b55247f8": "2.0.0rc4"}
+# Commits that are better known by another name.
+RELEASES = {
+    "4ebee8686d703e68e602f74236b8a600b55247f8": "2.0.0rc4",
+    "bffcf18ead745db4f426e7589983766f750c9760": "main, 26 December 2026",
+}
 
 
 def _baseline_label(metrics: dict[str, Any]) -> str:
@@ -301,7 +305,11 @@ def _measured_workloads(
 
 
 def _draw_performance_figure(
-    metrics: dict[str, Any], sans: str, *, transparent: bool
+    metrics: dict[str, Any],
+    sans: str,
+    *,
+    transparent: bool,
+    also: dict[str, Any] | None = None,
 ) -> Figure:
     """Render the three-panel performance figure for transparent or white ground."""
     face = "none" if transparent else "#ffffff"
@@ -422,6 +430,33 @@ def _draw_performance_figure(
         zorder=4,
     )
 
+    # A second baseline, only where it was measured
+    if also is not None:
+        measured = [
+            (r["units"], r["baseline_seconds"])
+            for r in also["sia_scaling"]
+            if r["provenance"] == "measured_live"
+        ]
+        ax.plot(
+            *zip(*measured, strict=True),
+            color=VERMILION,
+            linewidth=1.9,
+            marker="o",
+            markersize=5.2,
+            zorder=3,
+        )
+        last_units, last_seconds = measured[-1]
+        ax.text(
+            last_units - 0.25,
+            last_seconds * 1.5,
+            f"{_baseline_label(also)}\n{_fmt_time(last_seconds)}",
+            color=VERMILION,
+            fontsize=8.8,
+            ha="right",
+            va="bottom",
+            fontweight="semibold",
+        )
+
     # Callouts on Panel A
     y_6_base = base_live_y[base_live_x == 6][0]
     y_10_base = base_ext_y[base_ext_x == 10][0]
@@ -439,14 +474,14 @@ def _draw_performance_figure(
         zorder=2,
     )
     ax.text(
-        9.88 if short_series else 10.22,
-        600 if short_series else np.sqrt(y_10_20 * y_10_base),
+        9.88,
+        600 if short_series else 20,
         f"Estimated {_fmt_speedup(y_10_base / y_10_20)}",
         color=BLUE,
         fontsize=9.0,
         fontweight="semibold",
         va="center",
-        ha="right" if short_series else "left",
+        ha="right",
     )
 
     ax.text(
@@ -477,9 +512,9 @@ def _draw_performance_figure(
     )
     if units[-1] > 10:
         ax.text(
-            float(units[-1]) - 0.15,
-            v20_s[-1] * 2.1,
-            f"{_fmt_time(v20_s[-1])}\n({_fmt_count(parts[-1])} cuts)",
+            float(units[-1]) + 0.1,
+            v20_s[-1] * 0.2,
+            _fmt_time(v20_s[-1]),
             color=BLUE,
             fontsize=8.8,
             ha="right",
@@ -500,8 +535,8 @@ def _draw_performance_figure(
     )
     label_x = 4.5 if short_series else 13.5
     ax.text(
-        4.5 if short_series else 12.2,
-        2e5 if short_series else 1.1,
+        label_x,
+        2e5 if short_series else 0.17,
         "PyPhi 2.0",
         color=BLUE,
         fontsize=9.0,
@@ -616,13 +651,16 @@ def _draw_performance_figure(
 
 
 def build_performance_figure(
-    metrics: dict[str, Any], out_dir: Path, sans: str
+    metrics: dict[str, Any],
+    out_dir: Path,
+    sans: str,
+    also: dict[str, Any] | None = None,
 ) -> list[Path]:
     """Build the transparent SVG (docs) and white-ground PNG (sharing)."""
     svg_path = out_dir / "whats-new-performance.svg"
     png_path = out_dir / "whats-new-performance.png"
 
-    fig_svg = _draw_performance_figure(metrics, sans, transparent=True)
+    fig_svg = _draw_performance_figure(metrics, sans, transparent=True, also=also)
     fig_svg.savefig(
         svg_path,
         format="svg",
@@ -636,7 +674,7 @@ def build_performance_figure(
         "".join(line.rstrip() + "\n" for line in lines), encoding="utf-8"
     )
 
-    fig_png = _draw_performance_figure(metrics, sans, transparent=False)
+    fig_png = _draw_performance_figure(metrics, sans, transparent=False, also=also)
     fig_png.savefig(png_path, format="png", dpi=220, facecolor="#ffffff")
     plt.close(fig_png)
 
@@ -1142,6 +1180,11 @@ def build_social_card(out_dir: Path, sans: str) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metrics", type=Path, default=METRICS_PATH)
+    parser.add_argument(
+        "--also",
+        type=Path,
+        help="results of a run with --live-baseline; its baseline is drawn too",
+    )
     parser.add_argument("--out-dir", type=Path, default=STATIC_DIR)
     parser.add_argument("--font-dir", type=Path, default=None)
     parser.add_argument(
@@ -1151,12 +1194,14 @@ def main() -> int:
         help="Which figure(s) to build.",
     )
     args = parser.parse_args()
+    args.out_dir.mkdir(parents=True, exist_ok=True)
 
     sans = _load_font(args.font_dir)
     written: list[Path] = []
     if args.only in ("all", "performance"):
         metrics = json.loads(args.metrics.read_text(encoding="utf-8"))
-        written.extend(build_performance_figure(metrics, args.out_dir, sans))
+        also = json.loads(args.also.read_text(encoding="utf-8")) if args.also else None
+        written.extend(build_performance_figure(metrics, args.out_dir, sans, also))
     if args.only in ("all", "social"):
         written.append(build_social_card(args.out_dir, sans))
     for p in written:

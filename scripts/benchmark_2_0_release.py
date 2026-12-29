@@ -38,7 +38,9 @@ Method
   uniform random sample of them (``sample_batches`` batches of
   ``sample_size``). Where the sweep is also run live (5 and 6 units), both
   numbers are saved, so the extrapolation can be checked against a
-  measurement.
+  measurement. It holds only for a version that evaluates every partition, and
+  no result is written if the two differ by more than a factor of 2.
+  ``--live-baseline`` measures the baseline at every size instead.
 - Besides the timings, the harness counts code and tests at four git refs,
   builds a wheel of each commit, counts the tests pytest collects in each
   tree, and checks the list of papers PyPhi implements (``PAPERS``): every
@@ -1560,7 +1562,7 @@ def planned_runs(args: argparse.Namespace) -> list[dict[str, Any]]:
                 "cap": args.candidate_cap,
             }
         )
-        if n in SIA_RING_BASELINE_LIVE:
+        if n in SIA_RING_BASELINE_LIVE or args.live_baseline:
             runs.append(
                 {
                     "workload": workload,
@@ -1569,7 +1571,7 @@ def planned_runs(args: argparse.Namespace) -> list[dict[str, Any]]:
                     "params": {
                         "n": n,
                         "mode": "live",
-                        "repeats": SIA_RING_BASELINE_LIVE[n],
+                        "repeats": SIA_RING_BASELINE_LIVE.get(n, 0),
                     },
                     "cap": args.baseline_cap,
                 }
@@ -1603,9 +1605,12 @@ def planned_runs(args: argparse.Namespace) -> list[dict[str, Any]]:
             )
     for spec in WORKLOADS:
         for role in ("candidate", "baseline", "sampled"):
-            if role not in spec:
+            source = role
+            if role == "baseline" and "sampled" in spec and args.live_baseline:
+                source = "candidate"
+            if source not in spec:
                 continue
-            params = dict(spec[role])
+            params = dict(spec[source])
             if "formalism" in spec:
                 params["formalism"] = spec["formalism"]
             run = {
@@ -3154,7 +3159,21 @@ def assemble_sia_scaling(
                     entry["baseline"]["phi"] - entry["candidate"]["phi"]
                 )
         series.append(entry)
+    _check_estimates(series)
     return series
+
+
+def _check_estimates(series: list[dict[str, Any]]) -> None:
+    """Refuse estimated times that measured ones contradict."""
+    checked = [entry for entry in series if "extrapolation_check" in entry]
+    used = any("extrapolated" in entry.get("provenance", "") for entry in series)
+    if used and checked:
+        ratio = checked[-1]["extrapolation_check"]["predicted_over_measured"]
+        if not 0.5 < ratio < 2:
+            raise ValueError(
+                f"For {checked[-1]['units']} units, the estimated time of the baseline "
+                f"is {ratio:.3g} times the measured one. Use --live-baseline."
+            )
 
 
 def assemble_large_systems(
@@ -3342,6 +3361,12 @@ def main(argv: list[str] | None = None) -> int:
         help="run the baselines that exceed the cap to completion",
     )
     parser.add_argument("--long-cap", type=float, default=7200.0)
+    parser.add_argument(
+        "--live-baseline",
+        action="store_true",
+        help="measure the baseline at every size instead of estimating its time; "
+        "needed for a version that doesn't evaluate every partition",
+    )
     parser.add_argument(
         "--replicates",
         type=int,
