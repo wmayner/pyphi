@@ -58,19 +58,23 @@ def triggered_perceptions(
 ):
     """``{stimulus: Perception}`` with closed-form relation summaries.
 
-    With ``fixed_background`` every structure is unfolded with the sensory
-    units in state 0, so that structures depend only on the triggered system
-    state, and stimuli that trigger the same state share one structure while
-    their triggering coefficients differ. That is not the procedure of the
-    matching paper; it is a way to make structures overlap.
+    The sensory units are held at the stimulus. With ``fixed_background`` every
+    structure is unfolded with the sensory units in state 0 instead, so that
+    structures depend only on the triggered system state, and stimuli that
+    trigger the same state share one structure while their triggering
+    coefficients differ. That is not the procedure of the matching paper; it is
+    a way to make structures overlap.
     """
     ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
     ttpm = ps.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
     n = len(substrate.unit_indices)
     by_state = {}
     result = {}
+    settings = dict(presets.iit4_2026)
+    if not fixed_background:
+        settings["background_conditioning"] = "CONDITION_CURRENT_STATE"
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(**settings),
         pyphi.config.override(relation_computation="ANALYTICAL", progress_bars=False),
     ):
         for stimulus in ttpm.stimuli:

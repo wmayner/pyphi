@@ -145,7 +145,9 @@ system = pyphi.System(pyphi.Substrate(marginals=[table]), (0,))
 system.cause_repertoire((0,), (0,)).ravel()
 ```
 
-The unit is OFF, which is three times as likely if it was OFF before.
+The unit is OFF, which is three times as likely if it was OFF before. The
+{doc}`built-in unit rules </reference/mechanisms>` give PyPhi both probabilities, but a rule
+that you write yourself returns only that of being ON.
 
 In the other direction, `np.asarray(substrate.tpm)` and
 {func}`~pyphi.convert.state_by_state2state_by_unit` give the probabilities of being ON only.

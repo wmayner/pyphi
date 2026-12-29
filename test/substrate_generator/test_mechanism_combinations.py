@@ -1,8 +1,11 @@
 """Tests for the composite-unit combination strategies."""
 
+import math
+
 import numpy as np
 import pytest
 
+from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import mechanism_combinations as C
 
 
@@ -97,6 +100,30 @@ def test_rules_combine_the_probabilities_of_each_state_separately(name):
         expected[state] = rule([float(p) for p in probs[:, *state]])
     assert np.isnan(expected).any()
     np.testing.assert_allclose(rule(probs), expected, rtol=0, atol=1e-15)
+
+
+_TAIL = math.exp(-40)
+
+
+@pytest.mark.parametrize(
+    ("name", "on", "off"),
+    [
+        ("selective", _TAIL, _TAIL),
+        ("average", _TAIL, _TAIL),
+        ("maximal", _TAIL, _TAIL),
+        ("first_necessary", _TAIL, _TAIL / (1 + math.exp(2.5))),
+        ("integrator", 2 * _TAIL, 0.0),
+        ("serial", 2 * _TAIL, _TAIL**2),
+    ],
+)
+def test_composite_units_keep_small_probabilities_of_on_and_off(name, on, off):
+    """Each of two mechanisms is in the other state than its inputs with e⁻⁴⁰."""
+    steep = {"mechanism": "sigmoid", "params": {"determinism": 20.0}}
+    unit = C.composite([steep, steep], name)
+    table = build_substrate(unit, np.ones((2, 2))).tpm.factor(0)
+    assert table[0, 0, 1] == pytest.approx(on, rel=1e-12, abs=0)
+    assert table[1, 1, 0] == pytest.approx(off, rel=1e-12, abs=0)
+    assert np.all(table.sum(axis=-1) == 1)
 
 
 def test_composite_evaluates_and_combines_subspecs():
