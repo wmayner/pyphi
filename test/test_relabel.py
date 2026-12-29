@@ -11,10 +11,15 @@ from pyphi import CESScope
 from pyphi import examples
 from pyphi.automorphism import structure_signature
 from pyphi.labels import UnitLabels
+from pyphi.models import partitions as partition_classes
+from pyphi.models.partitions import DirectedJointPartition
+from pyphi.models.partitions import NullCut
+from pyphi.models.partitions import TotalCut
 from pyphi.partition import all_joint_partitions
+from pyphi.partition import partition_types
+from pyphi.partition import system_partition_types
 from pyphi.partition import system_partitions
 from pyphi.relabel import relabel_distinction
-from pyphi.relabel import relabel_joint_partition
 from pyphi.relabel import relabel_ria
 from pyphi.relabel import relabel_sia
 from pyphi.relabel import relabel_state_specification
@@ -181,9 +186,47 @@ def test_the_parts_of_a_renumbered_partition_are_in_the_usual_order():
     mapping = {0: 2, 1: 0, 2: 1, 3: 3}
     expected = [tuple(p) for p in all_joint_partitions((0, 1, 2), (0, 2, 3))]
     partitions = all_joint_partitions((0, 1, 2), (0, 1, 3))
-    found = [tuple(relabel_joint_partition(p, mapping)) for p in partitions]
+    found = [tuple(p.relabel(mapping)) for p in partitions]
     assert found != expected
     assert sorted(found, key=expected.index) == expected
+
+
+def test_a_partition_of_every_class_can_be_renumbered():
+    units = 0, 2, 7
+    mapping = {0: 5, 2: 3, 7: 4}
+    inverse = {new: old for old, new in mapping.items()}
+    of_mechanisms = [
+        partition
+        for scheme in partition_types.values()
+        for partition in scheme((0, 2), (2, 7))
+    ]
+    partitions = [
+        NullCut(units),
+        TotalCut(units),
+        *of_mechanisms,
+        *(
+            DirectedJointPartition(direction, partition)
+            for direction in pyphi.Direction.both()
+            for partition in of_mechanisms
+        ),
+        *(p for scheme in system_partition_types.values() for p in scheme(units)),
+    ]
+    labels = UnitLabels("XYZ", (3, 4, 5))
+    for partition in partitions:
+        moved = partition.relabel(mapping, labels)
+        assert type(moved) is type(partition)
+        assert moved.indices == (3, 4, 5)
+        assert moved.removed_edges() == {
+            (mapping[a], mapping[b]) for a, b in partition.removed_edges()
+        }
+        assert moved.unit_labels is labels
+        assert moved.relabel(inverse) == partition
+    base = partition_classes._PartitionBase
+    assert {type(partition) for partition in partitions} == {
+        value
+        for value in vars(partition_classes).values()
+        if isinstance(value, type) and issubclass(value, base) and value is not base
+    }
 
 
 def test_identity_relabel_is_signature_noop(grid3_ces):
@@ -530,7 +573,7 @@ def test_a_renumbered_part_has_the_labels_of_the_renumbered_structure(grid3_ces)
         assert cause.unit_labels == cause.partition.unit_labels == labels
         specified = relabel_state_specification(cause.specified_state, mapping)
         assert specified.unit_labels == labels
-        assert relabel_joint_partition(cause.partition, mapping).unit_labels == labels
+        assert distinction.cause.partition.relabel(mapping).unit_labels == labels
 
 
 def test_a_renumbered_part_needs_labels_for_the_new_indices(grid3_ces):

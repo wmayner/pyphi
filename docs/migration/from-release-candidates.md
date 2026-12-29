@@ -557,6 +557,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `SystemIrreducibilityAnalysis.to_pandas()` column `system` | `subset` (since rc4) |
 | `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` (since rc4) |
 | `pyphi.relabel.relabel_mice(mice, mapping)` | `relabel_ria(mice, mapping)` |
+| `pyphi.relabel.relabel_joint_partition(partition, mapping)`; `partition.relabel(node_indices)` of a `DirectedSetPartition`, with the new indices in the order of the current ones | `partition.relabel(mapping)`, with the new index of each unit by its current index. Every partition has this method |
 | `AnalysisEstimate.compute == "full"` | `None`, as the `compute=` argument spells the full analysis (since rc4) |
 | `AnalysisEstimate.capped` | `walk_capped`, which says whether the counting stopped at its limit |
 | `AnalysisEstimate.distinction_units` | `distinction_seconds`. The times of the other steps are `system_partition_seconds` and `specified_state_seconds` |
