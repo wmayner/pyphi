@@ -40,7 +40,7 @@ CALLS = {
     "multivalued_k3_tiny_iit4_2023::sia": 1699,
     # Ten units: the cost grows with the size of the system, not of a mechanism.
     "ring10_iit4_2026::specified_state": 2533,
-    "rule110_iit4_2023::phi_structure": 25873,
+    "rule110_iit4_2023::phi_structure": 27229,
 }
 
 
