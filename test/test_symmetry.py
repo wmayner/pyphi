@@ -210,20 +210,30 @@ def test_large_groups_of_symmetries_are_not_listed():
     assert len(units) == 220
 
 
+def one_pair_or_the_other():
+    """The last unit is ON if the first two are, or the two after them. These copy
+    themselves.
+
+    If the first unit trades places with the third, the second has to do so with the
+    fourth. No two units show this by themselves.
+    """
+    tpm = [
+        [*state[:4], (state[0] & state[1]) | (state[2] & state[3])]
+        for state in all_states((2,) * 5)
+    ]
+    return Substrate(np.array(tpm) * 0.8 + 0.1)
+
+
 def test_the_search_for_symmetries_can_end_early():
-    """What it has found by then is still right."""
-    ring = majority_ring_substrate(6)
-    search = _symmetry._AutomorphismSearch(
-        [_symmetry.RankedTPM.of(ring.tpm)], np.ones((6, 6)), [0] * 6, limit=0
-    )
-    # Only the current states tell these units apart, but the search doesn't know them.
-    assert set(search.generators()) <= set(
-        _symmetry.orbit(
-            tuple(range(6)),
-            [(1, 2, 3, 4, 5, 0), (0, 5, 4, 3, 2, 1)],
-            lambda order, to: tuple([to[unit] for unit in order]),
-        )
-    )
+    """What it has found by then is right."""
+    substrate = one_pair_or_the_other()
+    system = System(substrate, (1,) * 5)
+    everything = all_symmetries(system)
+    assert len(everything) == 8
+    assert generated(system) == everything
+    graph = _symmetry.UnitGraph([_symmetry.RankedTPM.of(substrate.tpm)], substrate.cm)
+    found = set(_symmetry.generators(graph, [0] * 5, limit=0))
+    assert found < set(_symmetry.generators(graph, [0] * 5)) <= everything
 
 
 def test_probabilities_that_differ_by_rounding_are_equal():

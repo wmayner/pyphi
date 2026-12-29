@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
-from collections.abc import Hashable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -35,6 +34,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import NamedTuple
 
 import numpy as np
 
@@ -55,7 +55,7 @@ TOLERANCE = 1e-14
 """Relative difference up to which two probabilities count as equal."""
 
 MAX_FAILURES = 100
-"""How many times the search for automorphisms can try an assignment in vain.
+"""How many assignments the search for the automorphisms of a system can try in vain.
 
 It then ends with those that it has found. This only limits the time that the search
 takes: more candidates are then computed than necessary.
@@ -167,13 +167,150 @@ class RankedTPM:
         return tuple(parents), b"".join(tables)
 
 
-# ---- the search for automorphisms ----
+# ---- the search for automorphisms and for a canonical order ----
 
 
-def _numbers(keys: Sequence[Hashable]) -> list[int]:
-    """Number the distinct keys, and return the number of each."""
-    number: dict[Hashable, int] = {}
-    return [number.setdefault(key, len(number)) for key in keys]
+type Order = tuple[int, ...]
+"""An order of some units, in which unit ``order[i]`` is the ``i``-th.
+
+An automorphism is written in the same way. It assigns unit ``i`` to unit ``order[i]``.
+"""
+
+
+def _places(keys: Sequence[Any]) -> list[int]:
+    """Return the place of each key among the distinct ones in ascending order."""
+    place = {key: i for i, key in enumerate(sorted(set(keys)))}
+    return [place[key] for key in keys]
+
+
+def _scrambled(values: NDArray[np.uint64]) -> NDArray[np.uint64]:
+    """Return a pseudorandom number for each value, the same for equal values.
+
+    A sum of such numbers is a summary of the values that doesn't depend on their order.
+    This is the last step of the generator SplitMix64.
+    """
+    values = (values ^ (values >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+    values = (values ^ (values >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+    return values ^ (values >> np.uint64(31))
+
+
+def _summary(table: _Ints, colors: Sequence[int]) -> list[tuple[int, ...]]:
+    """Summarize a unit's table of transition probabilities.
+
+    Each entry gets a number that depends on the probability and on how many inputs of
+    each color are in each state. The summary has the sums of these numbers.
+
+    Parameters
+    ----------
+    table : numpy.ndarray
+        The ranks of the probabilities, as in :class:`RankedTPM`.
+    colors : Sequence[int]
+        A color for each input.
+
+    Returns
+    -------
+    list
+        For each input, the sums over the entries with each of its states. The last item
+        has the sums over all entries. There is one for each next state of the unit.
+    """
+    *sizes, own = table.shape
+    kinds = np.array(colors, dtype=np.uint64)[:, np.newaxis] << np.uint64(32)
+    numbers = _scrambled(
+        kinds + np.arange(1, max(sizes, default=0) + 1, dtype=np.uint64)
+    )
+    # One number for each joint state of the inputs, in the order of the table.
+    states = np.zeros(1, dtype=np.uint64)
+    for axis, size in enumerate(sizes):
+        states = np.add.outer(states, numbers[axis, :size]).ravel()
+    ranks = table.reshape(-1, own).astype(np.uint64)
+    entries = _scrambled(states[:, np.newaxis] + ranks)
+    sums: list[NDArray[np.uint64]] = []
+    for size in sizes:
+        entries = entries.reshape(size, -1, own)
+        sums.append(entries.sum(axis=1))
+        entries = entries.sum(axis=0)
+    return [tuple(each.ravel().tolist()) for each in (*sums, entries)]
+
+
+class UnitGraph:
+    """Units with the transition probabilities and connections between them.
+
+    This is what an automorphism has to leave unchanged.
+
+    Parameters
+    ----------
+    tpms : Iterable[RankedTPM]
+        The transition probabilities.
+    cm : numpy.ndarray
+        The connections.
+
+    Attributes
+    ----------
+    pairs : numpy.ndarray
+        A number for each two units, their *color*. It depends on the connections
+        between them and on how each affects the other. If an automorphism turns two
+        units into two others, both pairs have the same color, but the opposite need
+        not hold. The diagonal has a color for each unit.
+    """
+
+    def __init__(self, tpms: Iterable[RankedTPM], cm: NDArray[Any]) -> None:
+        self._tpms = tuple(tpms)
+        self._cm = np.asarray(cm).astype(bool)
+        self.pairs: _Ints = 2 * self._cm.astype(np.int64) + self._cm.T
+        tables = [(i, unit) for i in range(len(self._tpms)) for unit in range(len(cm))]
+        sizes = [table.shape[-1] for table in self._tpms[0].tables]
+        self.pairs = self._compare(tables, [sizes])[0]
+        # In which way a unit depends on two others is clear from this. The tables of
+        # units with more inputs can show more once some of these have been told apart.
+        self._tables = [
+            (i, unit)
+            for i, unit in tables
+            if len({unit, *self._tpms[i].parents[unit]}) > 3
+        ]
+
+    def pairs_given(self, colorings: _Ints) -> _Ints:
+        """Return a color for each pair of units, given the colors of all units.
+
+        It also depends on how the two act together with all units of each color. Each
+        row of ``colorings`` has the colors of all units. The result has one matrix for
+        each row, and their colors can be compared.
+        """
+        return self._compare(self._tables, colorings.tolist())
+
+    def _compare(
+        self, tables: Sequence[tuple[int, int]], colorings: Sequence[Sequence[int]]
+    ) -> _Ints:
+        """Tell pairs of units apart by some of the tables, given colors of all units.
+
+        ``tables`` has the number of a TPM and of a unit for each table.
+        """
+        n = len(self._cm)
+        pairs = self.pairs.tolist()
+        keys: list[Any] = []
+        for coloring in colorings:
+            effects: list[list[tuple[int, ...]]] = [[()] * n for _ in range(n)]
+            for number, unit in tables:
+                inputs = self._tpms[number].parents[unit]
+                # The unit's own state is told apart from those of its other inputs.
+                colors = [2 * coloring[i] + (i == unit) for i in inputs]
+                sums = _summary(self._tpms[number].tables[unit], colors)
+                for source, each in zip((*inputs, unit), sums, strict=True):
+                    effects[source][unit] += (number, *each)
+            keys += [
+                (pairs[u][v], effects[u][v], effects[v][u])
+                for u in range(n)
+                for v in range(n)
+            ]
+        return np.array(_places(keys), dtype=np.int64).reshape(-1, n, n)
+
+    def key(self, order: Sequence[int]) -> tuple[Any, ...]:
+        """Return a key for the units in this order.
+
+        Two orders have the same key exactly if they give the same connections and
+        transition probabilities.
+        """
+        connections = self._cm[np.ix_(order, order)].tobytes()
+        return connections, *[tpm.key(order) for tpm in self._tpms]
 
 
 def _refine(pairs: _Ints, colorings: _Ints) -> _Ints:
@@ -181,21 +318,23 @@ def _refine(pairs: _Ints, colorings: _Ints) -> _Ints:
 
     This is repeated until units of the same color can't be told apart in this way. Each
     row of ``colorings`` has the colors of all units. The rows are refined together, so
-    that their new colors can be compared.
+    that their new colors can be compared. ``pairs`` has a matrix for each row, or one
+    for all of them. Colors keep their order.
     """
+    n = colorings.shape[1]
+    width = int(pairs.max()) + 1
+    keys: list[Any] = colorings.ravel().tolist()
     count = 0
     while True:
-        _, first = np.unique(colorings, return_inverse=True)
-        colors = first.reshape(colorings.shape)
-        size = int(colors.max()) + 1
-        if size == count:
-            return colors
+        colors = _places(keys)
+        colorings = np.array(colors, dtype=np.int64).reshape(-1, n)
+        size = max(colors) + 1
+        if size == count or size >= n:
+            return colorings
         count = size
-        seen = np.sort(colors[:, np.newaxis, :] * (int(pairs.max()) + 1) + pairs, axis=2)
-        keys = np.concatenate([colors[:, :, np.newaxis], seen], axis=2)
-        rows = keys.reshape(-1, keys.shape[2])
-        _, inverse = np.unique(rows, axis=0, return_inverse=True)
-        colorings = inverse.reshape(colorings.shape)
+        seen = np.sort(colorings[:, np.newaxis, :] * width + pairs, axis=2)
+        rows = seen.reshape(-1, n).tolist()
+        keys = [(color, *row) for color, row in zip(colors, rows, strict=True)]
 
 
 def _with_own_color(coloring: _Ints, unit: int) -> _Ints:
@@ -206,90 +345,78 @@ def _with_own_color(coloring: _Ints, unit: int) -> _Ints:
 
 
 class _TooManyFailuresError(Exception):
-    """The search has tried more than :data:`MAX_FAILURES` assignments in vain."""
+    """The search has tried more assignments in vain than it may."""
 
 
-class _AutomorphismSearch:
-    """The search for assignments that leave some TPMs and connections unchanged.
+class _Step(NamedTuple):
+    """A step of the search in which units have the same color but aren't all equivalent.
+
+    Attributes
+    ----------
+    coloring : numpy.ndarray
+        The colors.
+    units : list
+        The units of this color.
+    automorphisms : tuple
+        Automorphisms that keep the coloring, from which all others of these follow.
+    """
+
+    coloring: _Ints
+    units: list[int]
+    automorphisms: tuple[Order, ...]
+
+
+class _Search:
+    """A search through the orders of some units.
+
+    It gives one unit after another a color of its own, and refines the coloring each
+    time, until all colors differ.
+
+    Pairs of units are enough to do this in most networks. In others, a unit combines
+    its inputs in a way that no two of them show, such as (A and B) or (C and D). Pairs
+    are then compared again for each coloring (:meth:`UnitGraph.pairs_given`), which
+    takes longer.
 
     Parameters
     ----------
-    tpms : Sequence[RankedTPM]
-        The transition probabilities.
-    cm : numpy.ndarray
-        The connections.
-    roles : Sequence[Hashable]
-        What each unit has to have in common with the unit it is assigned to.
-    limit : int or None
-        The most assignments to try in vain.
+    graph : UnitGraph
+        The units.
+    roles : Sequence
+        What each unit has to have in common with the unit it is assigned to, such as
+        its current state.
+    limit : int, optional
+        How many assignments to try in vain.
     """
 
     def __init__(
-        self,
-        tpms: Sequence[RankedTPM],
-        cm: NDArray[Any],
-        roles: Sequence[Hashable],
-        limit: int | None = MAX_FAILURES,
+        self, graph: UnitGraph, roles: Sequence[Any], limit: int | None = None
     ) -> None:
-        self.tpms = tpms
-        self.n = len(roles)
-        self.limit = limit
-        self.failures = 0
-        self._identity = [tpm.key(range(self.n)) for tpm in tpms]
-        units = range(self.n)
-        self.coloring = np.array(
-            _numbers(
-                [
-                    (
-                        role,
-                        *(
-                            np.sort(tpm.tables[unit], axis=None).tobytes()
-                            for tpm in tpms
-                        ),
-                    )
-                    for unit, role in enumerate(roles)
-                ]
-            ),
-            dtype=np.int64,
-        )
-        # What each unit contributes to the probabilities of each other one.
-        effects: dict[tuple[int, int], list[Hashable]] = {
-            (source, target): [bool(cm[source, target])]
-            for source in units
-            for target in units
-        }
-        for number, tpm in enumerate(tpms):
-            for target in units:
-                table = tpm.tables[target]
-                for axis, source in enumerate(tpm.parents[target]):
-                    rows = np.moveaxis(table, axis, 0).reshape(table.shape[axis], -1)
-                    summary = rows.sum(axis=1), (rows * rows).sum(axis=1)
-                    effects[source, target] += [number, *(s.tobytes() for s in summary)]
-        connections = {pair: tuple(effect) for pair, effect in effects.items()}
-        self.pairs = np.array(
-            _numbers(
-                [(connections[u, v], connections[v, u]) for u in units for v in units]
-            ),
-            dtype=np.int64,
-        ).reshape(self.n, self.n)
+        self._graph = graph
+        self._limit = limit
+        self._failures = 0
+        self._identity = graph.key(range(len(roles)))
+        colors = _places(list(zip(roles, graph.pairs.diagonal().tolist(), strict=True)))
+        self.coloring: _Ints = np.array(colors, dtype=np.int64)
 
-    def _is_automorphism(self, order: _Ints) -> bool:
-        units = order.tolist()
-        return np.array_equal(self.pairs[np.ix_(order, order)], self.pairs) and all(
-            tpm.key(units) == same
-            for tpm, same in zip(self.tpms, self._identity, strict=True)
-        )
+    def _refine(self, colorings: _Ints, *, closely: bool) -> _Ints:
+        """Refine colorings together, and compare pairs again if ``closely`` is set."""
+        colorings = _refine(self._graph.pairs, colorings)
+        while closely and (count := colorings.max()) < colorings.shape[1] - 1:
+            colorings = _refine(self._graph.pairs_given(colorings), colorings)
+            if colorings.max() == count:
+                break
+        return colorings
 
-    def _find(self, colorings: _Ints) -> _Ints | None:
+    def _find(self, colorings: _Ints) -> Order | None:
         """Find an automorphism that assigns each unit to one of the same color.
 
         The first row has the colors of the units, and the second one those of the units
         that they are assigned to.
         """
-        colorings = _refine(self.pairs, colorings)
-        first, second = colorings
-        counts = np.bincount(first, minlength=self.n)
-        if not np.array_equal(counts, np.bincount(second, minlength=self.n)):
+        # An assignment that fails shows that pairs aren't enough.
+        first, second = self._refine(colorings, closely=self._failures > 0)
+        counts = np.bincount(first, minlength=colorings.size)
+        if not np.array_equal(counts, np.bincount(second, minlength=colorings.size)):
             return None
         shared = np.flatnonzero(counts > 1)
         if len(shared):
@@ -300,47 +427,138 @@ class _AutomorphismSearch:
                 if found is not None:
                     return found
             return None
-        order = np.empty(self.n, dtype=np.int64)
-        order[np.argsort(first)] = np.argsort(second)
-        if self._is_automorphism(order):
+        images = np.empty(len(first), dtype=np.int64)
+        images[np.argsort(first)] = np.argsort(second)
+        order = tuple(images.tolist())
+        if self._graph.key(order) == self._identity:
             return order
-        self.failures += 1
-        if self.limit is not None and self.failures > self.limit:
+        self._failures += 1
+        if self._limit is not None and self._failures > self._limit:
             raise _TooManyFailuresError
         return None
 
-    def generators(self) -> list[tuple[int, ...]]:
-        """Return automorphisms from which all others follow.
+    def explore(self, coloring: _Ints, found: list[Order]) -> tuple[Order, _Step | None]:
+        """Find the automorphisms that keep a coloring, and an order of the units.
 
-        The search fixes units until no automorphism is left but the identity. Then it
-        frees them again, the last one first. For each it looks for an automorphism that
-        assigns the unit to every other one, unless those found already do, and that
-        leaves the units alone that are still fixed. (These are the strong generators of
-        the Schreier-Sims algorithm.)
+        Once a unit has its own color, only automorphisms that leave it alone are left.
+        They are found first, so the search goes from the last step to the first. In
+        each, it looks for an automorphism that assigns the unit to each other one of
+        the same color, unless those found already do. (The result is a strong
+        generating set, as in the Schreier-Sims algorithm.)
+
+        Parameters
+        ----------
+        coloring : numpy.ndarray
+            The colors.
+        found : list
+            The search adds automorphisms to it from which all others follow.
+
+        Returns
+        -------
+        order : Order
+            The units in the order of their colors after the last step.
+        step : _Step or None
+            The first step in which the units of one color aren't all equivalent. The
+            order then depends on how the units are numbered. If there is no such step,
+            it is canonical.
         """
-        coloring = _refine(self.pairs, self.coloring[np.newaxis])[0]
-        steps: list[tuple[_Ints, int]] = []
+        steps: list[tuple[_Ints, list[int]]] = []
         while True:
+            coloring = _refine(self._graph.pairs, coloring[np.newaxis])[0]
             shared = np.flatnonzero(np.bincount(coloring) > 1)
             if not len(shared):
                 break
-            unit = int(np.flatnonzero(coloring == shared[0])[0])
-            steps.append((coloring, unit))
-            fixed = _with_own_color(coloring, unit)
-            coloring = _refine(self.pairs, fixed[np.newaxis])[0]
-        found: list[tuple[int, ...]] = []
-        with contextlib.suppress(_TooManyFailuresError):
-            for coloring, unit in reversed(steps):
-                reached = {unit}
-                for other in np.flatnonzero(coloring == coloring[unit]).tolist():
-                    if other in reached:
-                        continue
-                    changed = [_with_own_color(coloring, u) for u in (unit, other)]
-                    order = self._find(np.stack(changed))
-                    if order is not None:
-                        found.append(tuple(order.tolist()))
-                        reached = set(orbit(unit, found, lambda u, image: image[u]))
-        return found
+            units = np.flatnonzero(coloring == shared[0]).tolist()
+            steps.append((coloring, units))
+            coloring = _with_own_color(coloring, units[0])
+        order = tuple(np.argsort(coloring).tolist())
+        undecided = None
+        for coloring, units in reversed(steps):
+            alone = _with_own_color(coloring, units[0])
+            reached = {units[0]}
+            for other in units[1:]:
+                if other in reached:
+                    continue
+                image = self._find(np.stack([alone, _with_own_color(coloring, other)]))
+                if image is not None:
+                    found.append(image)
+                    reached = set(orbit(units[0], found, _image))
+            if not reached.issuperset(units):
+                undecided = _Step(coloring, units, tuple(found))
+        return order, undecided
+
+    def canonical(self, coloring: _Ints, found: list[Order]) -> Order:
+        """Return a canonical order of the units, given a coloring.
+
+        The parameters are as for :meth:`explore`.
+        """
+        order, step = self.explore(coloring, found)
+        if step is None:
+            return order
+        # These units should have had different colors.
+        (closer,) = self._refine(step.coloring[np.newaxis], closely=True)
+        if closer.max() > step.coloring.max():
+            return self.canonical(closer, [])
+        # They can't be told apart in this way. Each kind of them leads to an order.
+        orders: list[Order] = []
+        reached: set[int] = set()
+        for unit in step.units:
+            if unit not in reached:
+                reached.update(orbit(unit, step.automorphisms, _image))
+                orders.append(self.canonical(_with_own_color(step.coloring, unit), []))
+        return min(orders, key=self._graph.key)
+
+
+def _image(unit: int, automorphism: Order) -> int:
+    """Return the unit that an automorphism assigns a unit to."""
+    return automorphism[unit]
+
+
+def generators(
+    graph: UnitGraph, roles: Sequence[Any], limit: int | None = None
+) -> tuple[Order, ...]:
+    """Return automorphisms of some units from which all others follow.
+
+    Parameters
+    ----------
+    graph : UnitGraph
+        The units.
+    roles : Sequence
+        What each unit has to have in common with the unit it is assigned to. It must be
+        possible to sort them.
+    limit : int, optional
+        How many assignments to try in vain. The search then ends with the automorphisms
+        that it has found.
+    """
+    search = _Search(graph, roles, limit)
+    found: list[Order] = []
+    with contextlib.suppress(_TooManyFailuresError):
+        search.explore(search.coloring, found)
+    return tuple(found)
+
+
+class CanonicalOrder(NamedTuple):
+    """An order of some units that doesn't depend on how they are numbered.
+
+    If the units have automorphisms, several orders are canonical. Automorphisms turn
+    one into another, and all give the same transition probabilities, connections and
+    roles.
+    """
+
+    order: Order
+    """One of these orders."""
+    automorphisms: tuple[Order, ...]
+    """Automorphisms from which all others follow."""
+
+
+def canonical_order(graph: UnitGraph, roles: Sequence[Any]) -> CanonicalOrder:
+    """Return a canonical order of some units, with their automorphisms.
+
+    The parameters are as for :func:`generators`.
+    """
+    search = _Search(graph, roles)
+    found: list[Order] = []
+    return CanonicalOrder(search.canonical(search.coloring, found), tuple(found))
 
 
 def _generators(
@@ -350,12 +568,13 @@ def _generators(
     units: tuple[int, ...],
 ) -> tuple[Assignment, ...]:
     """Return the generators for units with these transition probabilities and state."""
-    distinct = set(tpms)
-    ranked = [RankedTPM.of(tpm, relative=TOLERANCE) for tpm in distinct]
-    roles = list(zip(distinct.pop().alphabet_sizes, state, strict=True))
+    # If the TPM for causes is the same as that for effects, once is enough.
+    distinct = dict.fromkeys(tpms)
+    graph = UnitGraph((RankedTPM.of(tpm, relative=TOLERANCE) for tpm in distinct), cm)
+    roles = list(zip(next(iter(distinct)).alphabet_sizes, state, strict=True))
     return tuple(
         {units[i]: units[j] for i, j in enumerate(order)}
-        for order in _AutomorphismSearch(ranked, cm, roles).generators()
+        for order in generators(graph, roles, MAX_FAILURES)
     )
 
 
