@@ -32,7 +32,6 @@ All `pyphi/**` docstrings follow one standard, enforced by the docs build
   exact equation/section/figure number, verified against the actual paper
   (`papers/`) — in a `References` section (`[1]_` entries) or inline
   short-form ("Albantakis et al. (2023), Eq. 33"). Never cite a number from
-  memory. `graphify-out/bridge-edges.json` maps code files to paper
-  concepts.
+  memory.
 - **Doctests are executable and tested** (`--doctest-modules`); keep `>>>`
   lines and their output correct.

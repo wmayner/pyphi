@@ -102,7 +102,6 @@ test = [
     "pytest-cov",
     "pytest-xdist>=3.9.0",
 ]
-graph = ["graphifyy>=0.9.70"]
 dev = [
     { include-group = "test" },
     { include-group = "release" },

@@ -12,7 +12,7 @@ and distinguish a deterministic representative from an intrinsic choice.
   Python commands and `uv pip` for pip operations. After sync,
   `uv run --no-sync` keeps that environment intact.
 - See [Contributing](docs/contributing.md) for a small calculation,
-  architecture, testing, optional paper index and pull requests.
+  architecture, testing and pull requests.
 - Read [package guidance](pyphi/AGENTS.md) for docstrings,
   [configuration guidance](pyphi/conf/AGENTS.md) for settings and
   [testing guidance](test/AGENTS.md) for scientific checks. Read the

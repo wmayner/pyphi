@@ -76,13 +76,6 @@ the code. `test/reference/iit4.py` computes each equation of IIT 4.0 by plain
 enumeration in exact arithmetic, and `test/integration/test_iit4_reference.py`
 compares PyPhi with it on small networks.
 
-For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
-then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review
-the relationships manually before using `extract` to update the index.
-Run `uv run --no-sync python scripts/graphify_bridge.py check` to verify
-file paths and symbols. For a method, set `symbol` to `Class.method`
-on the endpoint. Source lines are derived from the current Python files.
-
 ## Tests
 
 Run `uv run --no-sync pytest` without a path so the default suite includes package
