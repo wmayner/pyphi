@@ -6,13 +6,9 @@ default:
 test *args:
     uv run pytest {{ args }}
 
-# Check the scientific tests against deliberate code changes
-mutation:
-    UV_PROJECT_ENVIRONMENT=.venv-mutation uv run --locked --python 3.13 --group mutation python -m scripts.mutation
-
-# Survey mutations in changed lines, specified modules, or the whole package
-mutation-survey *args:
-    UV_PROJECT_ENVIRONMENT=.venv-survey uv run --locked --python 3.14 --all-extras --group mutation python -m scripts.mutation_survey {{ args }}
+# Make errors in a copy of the code and check that the tests notice them
+mutation *args:
+    uv run python -m scripts.mutation {{ args }}
 
 # Measure branches in a separate Python 3.14 environment and write HTML and XML reports
 coverage-report *args:

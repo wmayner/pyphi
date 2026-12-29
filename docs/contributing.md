@@ -106,8 +106,8 @@ paper, pin the formalism the paper used, build the substrate from the
 paper's weights, and check that a perturbation of the fixture changes the
 value, so the test is not vacuous.
 
-For targeted mutation checks and the rotating package survey, see the
-[mutation testing guide](mutation-testing.md).
+To check that the tests notice errors in the code, see
+[mutation testing](mutation-testing.md).
 
 ## Changelog fragments
 
@@ -189,6 +189,6 @@ Open a pull request to `main` with the behavior, tests and any effect on
 scientific results or runtime. Include an independent numerical check
 for a new formula or optimization. The same standards apply to changes
 written with assistants. CI checks style, supported platforms, dependency
-floors, installed packages and focused mutations. Documentation changes
-also run the executed site build. See [platforms](platforms.md) for
-the scope of each check.
+floors, installed packages and whether the tests notice planted errors.
+Documentation changes also run the executed site build. See
+[platforms](platforms.md) for the scope of each check.

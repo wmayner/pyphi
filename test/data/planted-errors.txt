@@ -1,0 +1,513 @@
+# Representation
+
+A repertoire is normalized by its largest entry instead of its sum.
+pyphi/distribution.py: sum_a = a.«sum → max»()
+test/test_distribution.py::test_normalize
+
+A flattened repertoire has the states in the opposite order.
+pyphi/distribution.py: repertoire.squeeze().ravel(order=«order → "C"»)
+test/test_distribution.py::test_flatten
+
+The first unit is the most significant bit of a state's index.
+pyphi/convert.py: index |= int(unit_state) << «shift → (len(state) - shift - 1)»
+test/macro/test_macro_tpm.py::test_macro_tpms_match_their_definition[1]
+
+The distribution of one unit is that of all the others.
+pyphi/distribution.py: index = tuple(i for i in range(repertoire.ndim) if i «! → =»= unit)
+test/test_distribution.py::test_marginal
+
+Inputs are averaged over where they should keep their state, and the reverse.
+pyphi/core/tpm/_unit_ops.py: np.concatenate((«averaged, table[:, state] → table[:, state], averaged»))
+test/formalism/test_phi_terms.py::test_subset_table[3-1-True]
+
+# Comparing numbers
+
+A given precision is ignored where a number can be less than or equal to another.
+pyphi/numerics.py: return eq(x, y, precision=«precision → None») or bool(x < y)
+test/test_numerics.py::test_recorded_precision_takes_precedence_over_live_precision
+
+A given precision is ignored where a number must be less than another.
+pyphi/numerics.py: return not eq(x, y, precision=«precision → None») and bool(x < y)
+test/test_numerics.py::test_explicit_precision_on_all_tolerant_helpers
+
+Only equal numbers are less than or equal to each other.
+pyphi/numerics.py: or bool(«x < y → False»)
+test/test_numerics.py::test_le_accepts_tolerant_equality
+
+A missing value is the same as any number.
+pyphi/numerics.py: math.isnan(x) «and → or» math.isnan(y)
+test/test_numerics.py::test_same_treats_a_missing_value_as_different_from_every_number
+
+Zero counts as positive.
+pyphi/numerics.py: return bool(x <«= → » 0)
+test/test_numerics.py::test_is_nonpositive
+
+A probability that decreases counts as one that increases.
+pyphi/numerics.py: return bool(p > q «and → or» not math.isclose(
+test/test_numerics.py::test_probability_increase_uses_relative_precision_even_for_rare_events
+
+Values are rounded to one digit too few.
+pyphi/numerics.py: return round(x, int(precision)« →  - 1»)
+test/test_numerics.py::test_round_to_precision
+
+Numbers with a relative difference of exactly the tolerance aren't close.
+pyphi/numerics.py: (np.abs(x - y) <«= → » rtol * np.abs(y))
+test/test_numerics.py::test_relative_closeness_uses_the_reference_scale_and_includes_the_boundary
+
+Arrays: numbers that differ by exactly the tolerance aren't equal.
+pyphi/numerics.py: return np.abs(a - value) <«= → » epsilon
+test/test_numerics.py::test_exact_positivity_and_the_decimal_tolerance_have_different_boundaries
+
+Arrays: the tolerance doesn't grow with the number that is compared.
+pyphi/numerics.py: base = max(epsilon« * abs_value → », epsilon)
+test/test_numerics.py::test_eq_mask_uses_both_relative_scales_at_and_above_one
+
+Arrays: any two finite numbers are equal if one is larger than 1.
+pyphi/numerics.py: return np.isfinite(a) «& → |» (np.abs(a - value) <= tol)
+test/test_numerics.py::test_extreme_values_compare_without_floating_point_exceptions
+
+Arrays: without a tolerance, numbers are equal if they differ.
+pyphi/numerics.py: return a «= → !»= value
+test/test_numerics.py::test_unrepresentable_decimal_tolerance_reduces_to_exact_equality
+
+Arrays: with a tolerance of 1, finite numbers can be positive.
+pyphi/numerics.py: if epsilon >«= → » 1.0:
+test/test_numerics.py::test_positive_mask_edge_cases_match_is_positive
+
+Arrays: the tolerance is rounded to the precision of the array.
+pyphi/numerics.py: return np.asarray(a > «epsilon → np.asarray(array).dtype.type(epsilon)», dtype=bool)
+test/test_numerics.py::test_positive_mask_preserves_the_decimal_threshold_for_float32
+
+# Causal model: conditioning, averaging and the background
+
+Inputs with three states are averaged over as if they had two.
+pyphi/core/tpm/_unit_ops.py: array /= «width → 2»
+test/integration/test_iit4_reference.py::test_mechanisms[ring of 2 and 3 states]
+
+Severed connections still have an effect.
+pyphi/core/_unit_tables.py: i: tuple(«p if cm[p, i] else _CUT → p» for p in source.parents(i)) for i in units
+test/test_system.py::test_apply_partition_partition_dependent_state_still_differs
+
+A partition severs the connections in the opposite direction.
+pyphi/core/_unit_tables.py: i: tuple(p if cm[«p, i → i, p»] else _CUT for p in source.parents(i)) for i in units
+test/integration/test_iit4_reference.py::test_systems[False-ring-2023]
+
+For causes, all past states of the background are equally likely.
+pyphi/core/tpm/marginalization.py: total = (rows * «weight.reshape(-1, 1) → weight.mean()»).reshape(*weight.shape, -1)
+test/core/test_cause_inversion.py::test_background_units_with_a_common_output_are_weighed_together
+
+The current state of the system doesn't count for the past state of the background.
+pyphi/core/tpm/marginalization.py: outputs = «_observed(parents, units, system) → [k for k in _observed(parents, units, system) if k not in system]»
+test/integration/test_iit4_reference.py::test_mechanisms[no effect, rounded]
+
+For effects, the background is averaged over instead of held in its current state.
+pyphi/system.py: return self.substrate.tpm.«condition(self._background) → marginalize_out(tuple(self._background))»
+test/integration/test_iit4_reference.py::test_systems[False-XOR-2023]
+
+IIT 3.0: for causes, the background is averaged over instead of held in its current state.
+pyphi/core/tpm/marginalization.py: conditioned = tpm.«condition(background) → marginalize_out(tuple(background))»
+test/integration/test_background_conditioning_oracle.py::TestEndToEnd::test_conditioned_phi_matches_1x
+
+# Repertoires and specified states
+
+A cause repertoire isn't normalized.
+pyphi/core/repertoire_algebra.py: return (likelihood / total if «total → False» else likelihood).reshape(shape)
+test/integration/test_iit4_reference.py::test_systems[False-NOT-2023]
+
+The unconstrained cause probability is the largest over the purview's states instead of the mean.
+pyphi/core/repertoire_algebra.py: return _freeze(np.full(forward.shape, forward.«mean → max»()))
+test/integration/test_iit4_reference.py::test_mechanisms[XOR]
+
+The unconstrained effect repertoire is a product of averages instead of an average of products.
+pyphi/core/repertoire_algebra.py: tables = cs._unit_tables(Direction.EFFECT).averages(sorted(purview), «mechanism → ()»)
+test/integration/test_iit4_reference.py::test_systems[False-XOR-2023]
+
+The selectivity of a cause is its likelihood instead of its posterior probability.
+pyphi/core/repertoire_algebra.py: selectivity_repertoire = «repertoire → forward_repertoire»(cs, direction, mechanism, purview)
+test/integration/test_iit4_reference.py::test_systems[False-NOT-2023]
+
+The informativeness of a cause is computed from its posterior probability.
+pyphi/core/repertoire_algebra.py: rep = «forward_repertoire → repertoire»(cs, direction, mechanism, purview)
+test/integration/test_iit4_reference.py::test_systems[False-XOR-2023]
+
+States tie only if their values are the same float.
+pyphi/core/repertoire_algebra.py: tied_indices = np.flatnonzero(«numerics.eq_mask(flat, float(flat.max())) → flat == flat.max()»)
+test/test_intrinsic_specification_pins.py::test_tolerance_tied_winner_precedes_raw_argmax
+
+Only the first of the tied states is reported.
+pyphi/core/repertoire_algebra.py: tied_indices = np.flatnonzero(numerics.eq_mask(flat, float(flat.max()))«) → )[:1]»
+test/integration/test_iit4_reference.py::test_systems[False-tied causes-2023]
+
+The last of the tied states is the default.
+pyphi/core/repertoire_algebra.py: winner_index = int(tied_indices[«0 → -1»])
+test/integration/test_iit4_reference.py::test_systems[False-XOR-2023]
+
+A tied state is reported as the second best.
+pyphi/core/repertoire_algebra.py: return tied_states[«0 → -1»]
+test/integration/test_iit4_reference.py::test_mechanisms[no effect, rounded]
+
+# Measures
+
+A negative φ counts with its absolute value instead of as zero.
+pyphi/utils.py: return «0.0 if x <= 0 else x → abs(x)»
+test/integration/test_iit4_reference.py::test_systems[False-OR of the others-2023]
+
+2026: a state's intrinsic information is the larger of its specification and differentiation.
+pyphi/measures/distribution.py: return np.«minimum → maximum»(specification, differentiation)
+test/measures/test_intrinsic_differentiation.py::test_public_intrinsic_specification_purview_rank_and_value
+
+IIT 3.0: the earth mover's distance counts how many states differ instead of how many units.
+pyphi/measures/distribution.py: return float(np.«abs(_cube_potentials(len(alphabet_sizes)) @ diff).max() → abs(diff).sum() / 2»)
+test/formalism/test_big_phi.py::test_conceptual_info
+
+IIT 3.0: the same, for more than four units or more than two states.
+pyphi/measures/distribution.py: matrix = («differs[:, None, :, None] + matrix[None, :, None, :] → np.maximum(differs[:, None, :, None], matrix[None, :, None, :])»).reshape(n, n)
+test/measures/test_measures_distribution.py::test_hamming_matrix_counts_the_units_that_differ[sizes2]
+
+# φ over a partition
+
+φ has the opposite sign.
+pyphi/formalism/iit4/_phi_terms.py: np.log2(«factors[:, -1:] / factors → factors / factors[:, -1:]»)
+test/integration/test_iit4_reference.py::test_systems[False-ring-2023]
+
+A very small φ is rounded to zero.
+pyphi/formalism/iit4/_phi_terms.py: «size = max(size, numerics.SMALLEST_NORMAL) → pass»
+test/formalism/test_ranking.py::test_tiny_phi_is_not_zero
+
+φₛ is the larger of φ_c and φ_e.
+pyphi/formalism/iit4/_phi_terms.py: np.«minimum → maximum»(values, terms.phi(rows), out=values)
+test/integration/test_iit4_reference.py::test_systems[False-AND, OR and XOR-2023]
+
+φ_d is the larger of φ_c and φ_e.
+pyphi/models/distinction.py: return «min → max»(self.cause.phi, self.effect.phi)
+test/integration/test_iit4_reference.py::test_structures[tied causes-2023]
+
+A severed connection from a unit with three states counts like one from a unit with two.
+pyphi/formalism/iit4/_phi_terms.py: weight = np.concatenate([weight + «math.log2(size) → 1», weight])
+test/integration/test_iit4_reference.py::test_mechanisms[2 and 4 states]
+
+The same, for one partition at a time.
+pyphi/models/partitions.py: return math.fsum(«count * math.log2(size) → count» for size, count in sorted(counts.items()))
+test/integration/test_iit4_reference.py::test_systems[False-2 and 4 states-2023]
+
+The same, for the faster search in large systems.
+pyphi/formalism/iit4/_upper_bound_mip.py: np.log2([«sizes[unit] → 2» for unit in units])
+test/formalism/test_upper_bound_mip.py::test_a_unit_with_three_states_counts_log2_of_3_bits
+
+A severed connection counts by the number of states of its target instead of its source.
+pyphi/models/partitions.py: return _summed_log2_alphabet(«self._severed_sources(direction) → ((b, a) for a, b in self._severed_sources(direction))», alphabet_sizes)
+test/integration/test_iit4_reference.py::test_mechanisms[XOR]
+
+The minimum partition is the one with the least φ instead of the least normalized φ.
+pyphi/formalism/iit4/_minimum.py: scores = self._normalized if «"NORMALIZED" in rule → False» else self._phi
+test/integration/test_iit4_reference.py::test_systems[False-copies of each other-2023]
+
+# Lists of partitions
+
+Systems: the partition that severs all connections is missing.
+pyphi/partition.py: keep[0] = «True → False»
+test/test_partition.py::test_number_of_directed_set_partitions[3-22]
+
+Mechanisms: the partition that severs everything is missing.
+pyphi/partition.py: «yield JointPartition(pair(mechanism, ()), pair((), purview), unit_labels=unit_labels) → yield from ()»
+test/test_partition.py::test_all_joint_partitions
+
+Mechanisms: there are at most two parts.
+pyphi/partition.py: mechanism, nontrivial=True, max_blocks=«len(purview) + 1 → 2»
+test/test_partition.py::test_number_of_joint_partitions[6-4-40341]
+
+Mechanisms: no unit of the purview can be separated from the whole mechanism.
+pyphi/partition.py: if «r <= k → r <= k and r != k - 1»:
+test/test_partition.py::test_number_of_joint_partitions[11-1-2047]
+
+IIT 3.0: only one of the two directions of each partition is tried.
+pyphi/partition.py: «directed_bipartition(units, nontrivial=True) → bipartition(units, nontrivial=True)», unit_labels
+test/formalism/test_big_phi.py::test_iit3_minimum_partitions
+
+# The search for the minimum partition
+
+A partition that leaves the cause of a system in one part is admitted.
+pyphi/formalism/iit4/_search.py: (rows[:, 0] == 0) | «(rows != rows[:, :1]) → rows».any(axis=1)
+test/formalism/test_search.py::test_lists_every_partition_once[cause-3x3-121]
+
+Partitions that could tie are compared by rounded values.
+pyphi/formalism/iit4/_search.py: near = normalized <= «least + rounding + self.tie_width(least) → least»
+test/formalism/test_search.py::test_ties_that_rounding_would_break[cause-3x3-121]
+
+Nearly tied partitions are ranked by rounded values.
+pyphi/formalism/iit4/_minimum.py: «self._refine(uncertain) → pass»
+test/formalism/test_selection_margins.py::test_partitions_that_differ_by_less_than_rounding_are_ranked
+
+The least terms of the larger sets of sources are assigned to the wrong sets.
+pyphi/formalism/iit4/_search.py: return _subset_minima(values[..., ::-1])[..., ::«-1 → 1»]
+test/formalism/test_system_search.py::test_matches_if_many_partitions_nearly_tie[searched-NORMALIZED_PHI]
+
+The least term of the smaller sets of sources ignores the last source.
+pyphi/formalism/iit4/_search.py: for bit in range(out.shape[-1].bit_length() - «1 → 2»):
+test/formalism/test_mechanism_search.py::test_a_mechanism_in_one_piece_is_not_partitioned[5-5-0.0005154765883176474]
+
+All units together aren't divided into parts.
+pyphi/formalism/iit4/_search.py: for size in range(1, int(sizes[-1])« + 1 → »):
+test/formalism/test_search.py::test_cheapest_divisions
+
+Each way to divide a set of units is listed twice.
+pyphi/formalism/iit4/_search.py: table = np.zeros((«1 → 2», len(sets)), dtype=np.intp)
+test/formalism/test_search.py::test_ties_that_rounding_would_break[system-4x4-150]
+
+If the least value is infinite, all values but this one tie.
+pyphi/formalism/_ranking.py: return values «= → !»= least
+test/formalism/test_ranking.py::TestTies::test_rule[1.0--inf-1e-15-False]
+
+Signed normalized φ is used to choose among partitions with equal normalized φ.
+pyphi/formalism/iit4/_minimum.py: normalized = {"NORMALIZED_PHI", «"SIGNED_NORMALIZED_PHI", → » "NEGATIVE_NORMALIZED_PHI"}
+test/formalism/test_ranking.py::test_which_rule_decides_if_normalized_phi_ties[rules1-NEGATIVE_PHI]
+
+The same for negative normalized φ.
+pyphi/formalism/iit4/_minimum.py: "SIGNED_NORMALIZED_PHI"«, "NEGATIVE_NORMALIZED_PHI" → »}
+test/formalism/test_ranking.py::test_which_rule_decides_if_normalized_phi_ties[rules5-PHI]
+
+If no rule can choose among them, the last one is used.
+pyphi/formalism/iit4/_minimum.py: return next((rule for rule in rules if rule not in normalized), «None → rules[-1]»)
+test/formalism/test_ranking.py::test_which_rule_decides_if_normalized_phi_ties[rules2-None]
+
+Two partitions are taken for one, because the numbers that stand for them overflow.
+pyphi/formalism/iit4/_phi_terms.py: if largest * bound >= «2 → 3»**62:
+test/formalism/test_phi_terms.py::test_distinct_rows_with_large_entries[1099511627776-rows0]
+
+The same, because the numbers are floats.
+pyphi/formalism/iit4/_phi_terms.py: codes, largest = np.zeros(len(rows), dtype=«np.int64 → float»), 1
+test/formalism/test_phi_terms.py::test_distinct_rows_with_large_entries[1048576-rows1]
+
+The same, because these numbers are divided where they should be multiplied.
+pyphi/formalism/iit4/_phi_terms.py: codes, largest = codes «* → /» bound + column
+test/formalism/test_phi_terms.py::test_distinct_rows[1048576]
+
+Values that are nearly zero don't tie with an integer zero.
+pyphi/resolve_ties.py: if «_is_inexact(extremum) or any(_is_inexact(k) for k in keys) → _is_inexact(extremum)»:
+test/test_resolve_ties.py::TestTiedKeys::test_which_objects_tie[keys0-ab]
+
+Integers tie within a tolerance.
+pyphi/resolve_ties.py: return isinstance(key, Real) and «not isinstance(key, Integral) → True»
+test/test_resolve_ties.py::TestTiedKeys::test_which_objects_tie[keys3-a]
+
+Integers don't tie with an extremum that is nearly the same.
+pyphi/resolve_ties.py: if «_is_inexact(extremum) or → » any(_is_inexact(k) for k in keys):
+test/formalism/test_scientific_mutations.py::test_float_extremum_alone_selects_tolerant_comparison
+
+Candidates without a value to compare are left out without an error.
+pyphi/resolve_ties.py: strict=«True → False») if k == extremum)
+test/formalism/test_scientific_mutations.py::test_tie_resolution_rejects_misaligned_keys[1]
+
+The same, if values can tie within a tolerance.
+pyphi/resolve_ties.py: strict=«True → False») if numerics.eq(k, extremum)
+test/formalism/test_scientific_mutations.py::test_tie_resolution_rejects_misaligned_keys[1.0]
+
+Among purviews that tie, the smaller one is selected.
+pyphi/resolve_ties.py: return «len(m.purview) → -len(m.purview)»
+test/test_resolve_ties.py::test_configured_rules_are_the_default[purview]
+
+Large systems: an upper limit leaves out the least probable effect states.
+pyphi/formalism/iit4/_large_systems.py: «max(limit, second.specification if second else 0.0) → second.specification if second else 0.0»
+test/formalism/test_large_systems.py::test_a_noisy_system_has_too_many_states_to_evaluate
+
+# φₛ and the version of 2026
+
+2026: φₛ isn't limited by the intrinsic information of the state.
+pyphi/formalism/iit4/__init__.py: capped_signed = «min(float(sia.signed_phi), ii) → float(sia.signed_phi)»
+test/integration/test_iit4_reference.py::test_systems[False-tied causes-2026]
+
+2026: the normalized φₛ isn't limited.
+pyphi/formalism/iit4/__init__.py: capped_norm = «capped_signed → float(sia.signed_phi)» * sia.partition.normalization_factor(alphabet_sizes)
+test/integration/test_iit4_reference.py::test_systems[False-copies of each other-2026]
+
+2026: the limit leaves out the differentiation.
+pyphi/models/sia.py: «terms.append(float(utils.positive_part(differentiation))) → pass»
+test/integration/test_iit4_reference.py::test_structures[tied causes-2026]
+
+2026: the differentiation of a cause is computed from its likelihood.
+pyphi/formalism/iit4/__init__.py: selectivity = «_large_systems.selectivity(system, direction, tuple(specified_state)) → ra.forward_probability(system, direction, system.unit_indices, system.unit_indices, tuple(specified_state))»
+test/integration/test_iit4_reference.py::test_systems[False-NOT-2026]
+
+Among specified states that tie, the pair with the lowest φₛ is selected.
+pyphi/formalism/iit4/__init__.py: best = «max → min»(float(per_pair_sias[key].phi) for key in candidates)
+test/integration/test_iit4_reference.py::test_systems[False-limit and partition-2023]
+
+Among specified states that tie, only the first pair is considered.
+pyphi/formalism/iit4/__init__.py: candidates = «positive or list(per_pair_sias) → (positive or list(per_pair_sias))[:1]»
+test/integration/test_iit4_reference.py::test_systems[False-tied causes-2023]
+
+# Congruence
+
+Distinctions that contradict the system's specified state are kept.
+pyphi/models/distinctions.py: readings = [tie for tie in ties.values() if «tie.is_congruent(state) → True»]
+test/integration/test_iit4_reference.py::test_structures[tied causes-2023]
+
+States don't matter for congruence.
+pyphi/models/state_specification.py: «ours[node] == state → True»
+test/integration/test_iit4_reference.py::test_structures[no cause-2023]
+
+# Exclusion
+
+Complexes can overlap.
+pyphi/condensation.py: return [c for c in candidates if c not in done and «c.footprint.isdisjoint(covered) → not c.footprint <= covered»]
+test/test_condensation.py::test_chain_recursion_accepts_disjoint_lower_candidate
+
+A system that isn't a complex excludes those that overlap it.
+pyphi/condensation.py: covered = frozenset().union(*(c.footprint for c in «winners → done»))
+test/test_condensation.py::test_units_of_candidates_with_tied_big_phi_stay_available
+
+Among overlapping systems with equal φₛ, the first is a complex.
+pyphi/condensation.py: winners, tied = «_separate(best) → best[:1], []»
+test/integration/test_iit4_reference.py::test_complexes[OR of the others-2023]
+
+Among overlapping systems with equal φₛ, the one with the lowest Φ is a complex.
+pyphi/condensation.py: top = «max → min»(values)
+test/integration/test_iit4_reference.py::test_complexes[AND, OR and XOR-2023]
+
+The system with the lowest φₛ is a complex.
+pyphi/condensation.py: top = «max → min»(c.phi for c in remaining)
+test/integration/test_iit4_reference.py::test_complexes[tied causes-2023]
+
+# Relations
+
+φ_d is divided by the units of the cause plus those of the effect instead of their union.
+pyphi/relations.py: return float(distinction.phi) / «len(distinction.purview_union) → (len(distinction.cause.purview) + len(distinction.effect.purview))»
+test/integration/test_iit4_reference.py::test_structures[limit and partition-2023]
+
+The same, for one relation at a time.
+pyphi/relations.py: return (relatum.phi / «len(relatum.purview_union) → (len(relatum.cause.purview) + len(relatum.effect.purview))» for relatum in self)
+test/integration/test_iit4_reference.py::test_structures[copies of each other-2023]
+
+φ_r is taken from the distinction with the most φ per unit instead of the least.
+pyphi/relations.py: len(self.purview) * «min → max»(self.distinction_phi_per_unique_purview_unit())
+test/integration/test_iit4_reference.py::test_structures[AND, OR and XOR-2023]
+
+The same, for the largest φ_r of a structure.
+pyphi/relations.py: phi = overlap.bit_count() * («di if di < dj else dj → di if di > dj else dj»)
+test/formalism/test_scientific_mutations.py::test_relation_maximum_from_intersections
+
+Purviews overlap in units that they specify in different states.
+pyphi/models/ria.py: UnitState(index, «state → 0», label=self.unit_labels.index2label(index))
+test/integration/test_iit4_reference.py::test_structures[no cause, rounded-2023]
+
+The purview of a relation is the union of its distinctions' purviews.
+pyphi/relations.py: return frozenset.«intersection → union»(*(d.purview_union for d in self))
+test/integration/test_iit4_reference.py::test_structures[ring-2023]
+
+Φ leaves out the self-relations.
+pyphi/relations.py: return «alone + sum → sum»(map(self._sum_of_minima, self._densities.values()))
+test/integration/test_iit4_reference.py::test_structures[copies of each other-2023]
+
+Φ counts each distinction as a relation with itself.
+pyphi/combinatorics.py: return «total - sum(ordered) → total»
+test/integration/test_iit4_reference.py::test_structures[tied causes-2023]
+
+# IIT 3.0
+
+After a partition, a mechanism's cause is kept if its outputs are intact.
+pyphi/formalism/iit3/__init__.py: d.cause if d is not None and not cut_matrix[«:, m → m, :»].any() else None
+test/formalism/test_big_phi.py::test_iit3_minimum_partitions
+
+After a partition, a mechanism's effect is kept if its inputs are intact.
+pyphi/formalism/iit3/__init__.py: d.effect if d is not None and not cut_matrix[«m, : → :, m»].any() else None
+test/formalism/test_big_phi.py::test_iit3_minimum_partitions
+
+The distance between two sets of concepts doesn't depend on their φ.
+pyphi/measures/ces.py: phis = [[*«_phis(concepts) → (1.0 for _ in concepts)», total - math.fsum(_phis(concepts))] for concepts in moved]
+test/formalism/test_big_phi.py::test_conceptual_info
+
+The distance between two concepts leaves out their effects.
+pyphi/measures/ces.py: for direction in «Direction.both() → [Direction.CAUSE]»:
+test/formalism/test_big_phi.py::test_conceptual_info
+
+# Actual causation
+
+α is weighted by the probability.
+pyphi/formalism/actual_causation/compute.py: if «weighted → True»:
+test/test_actual.py::test_preventive_link_of_a_mechanism_with_an_unconnected_unit[CAUSE-None]
+
+α is the largest over partitions instead of the smallest.
+pyphi/formalism/actual_causation/compute.py: ties = AlphaTies«() → (maximize=True)»(candidates())
+test/test_actual.py::test_paper_fig6_second_order_or_and_cause_alpha
+
+An actual cause can contain another purview with the same α.
+pyphi/formalism/actual_causation/compute.py: if not any(«purview > other → False» for other in purviews)
+test/test_actual.py::test_paper_figure_9b_fixed_background_in_disjunction
+
+The background is held in its state after the transition.
+pyphi/actual.py: background_state=self.«before_state → after_state»,
+test/test_actual.py::test_systems_hold_the_background_at_the_earlier_state[CAUSE]
+
+# Macro units
+
+Micro units respond to inputs from outside their unit.
+pyphi/macro/tpm.py: kept = tuple(p for p in inputs if «p in responds_to.get(i, ()) → True»)
+test/macro/test_macro_tpm.py::test_macro_tpms_match_their_definition[7]
+
+The background of a unit responds only to itself.
+pyphi/macro/tpm.py: (w, «source.micro_constituents + source.background_apportionment → source.background_apportionment»)
+test/macro/test_macro_tpm.py::test_macro_tpms_match_their_definition[4]
+
+All micro states that a macro state can end in are equally likely.
+pyphi/macro/tpm.py: counts = np.broadcast_to(«counts → np.sign(counts)», (2,) * counts.ndim).reshape(-1, 2)
+test/macro/test_macro_tpm.py::test_macro_tpms_match_their_definition[4]
+
+Macro units: for causes, all past states of the background are equally likely.
+pyphi/macro/tpm.py: cause = «weights → np.ones_like(weights)».ravel() @ table.reshape(weights.size, -1)
+test/macro/test_macro_tpm.py::test_macro_tpms_match_their_definition[3]
+
+The past state of the background is inferred from the last micro state instead of the first.
+pyphi/macro/tpm.py: earliest = history[«len(history) - unit.micro_grain → -1»]
+test/macro/test_macro_tpm.py::test_macro_tpms_match_their_definition[4]
+
+A macro unit is intrinsic although a competitor has the same φₛ.
+pyphi/macro/criteria.py: elif «numerics.eq(phi, best_phi) and numerics.strictly_positive(best_phi) → False»:
+test/macro/test_macro_criteria.py::TestJudgeCandidate::test_exact_tie
+
+A competitor can have a coarser grain than the unit.
+pyphi/macro/search.py: and «unit.micro_grain <= tau → True»
+test/macro/test_competitor_grain.py::test_competitors_have_update_grain_at_most_the_units
+
+A competitor can have background that the unit doesn't have.
+pyphi/macro/search.py: and «set(unit.background_apportionment) <= allowed → True»
+test/macro/test_competitor_grain.py::test_competitors_use_only_background_that_the_unit_has[2-background0]
+
+# Perception and matching
+
+The information in a mechanism's state is its number of units.
+pyphi/matching/triggering.py: information = «_self_information(q) → len(tuple(mechanism)) * math.log(2)»
+test/matching/test_triggering.py::test_coefficient_matches_direct_formula_away_from_edges[1.0-0.25]
+
+The stimulus is held for one update too few.
+pyphi/matching/triggered_tpm.py: rows[part] = _advance(rows[part], clamped, «tau_clamp → tau_clamp - 1»)
+test/matching/test_triggered_tpm.py::test_relay_triggered_tpm_hand_computed
+
+After the stimulus, all units receive the same noise.
+pyphi/matching/triggered_tpm.py: noisy = «_joint_transitions([response.mean(axis=0) for response in responses]) → _joint_transitions(responses).mean(axis=0)»
+test/matching/test_triggered_tpm.py::test_kary_triggered_tpm_matches_enumeration_of_paths[3-0]
+
+The triggering of a relation is the least of its distinctions instead of their mean.
+pyphi/matching/perception.py: mean_t = «math.fsum(tc[rel.mechanism].value for rel in relation) / len(relation) → min(tc[rel.mechanism].value for rel in relation)»
+test/matching/test_closed_forms.py::test_richness_matches_enumeration_of_relations[fixed background]
+
+Differentiation counts a component once for each structure that has it.
+pyphi/matching/differentiation.py: return math.fsum(«entry[1] → entry[1] * len(entry[3])» for entry in self._components.values())
+test/matching/test_differentiation.py::test_differentiation_hand_computed
+
+The largest richness that is expected by chance has one sample too few.
+pyphi/matching/matching.py: gained = np.power(reached[..., None], «lengths → lengths - 1») * -np.expm1(
+test/matching/test_closed_forms.py::test_exact_matching_matches_enumeration_of_all_sequences[fixed background-closed form]
+
+# Estimates and bounds
+
+The posterior leaves out the prior where a transition was observed.
+pyphi/inference.py: parameters.append(«counts + prior → np.where(counts > 0, counts, prior)»)
+test/test_inference.py::test_dirichlet_parameters_are_prior_plus_transition_counts
+
+A derivative is divided by one step instead of two.
+pyphi/landscape.py: derivative=(right - left) / «(2 * h) → h»,
+test/test_landscape.py::test_perturb_generic_point
+
+The upper bound on φₛ counts connections from a unit to itself.
+pyphi/formalism/iit4/bounds.py: n * «(n - 1) → n»
+test/integration/test_bounds.py::TestObjectBounds::test_system_phi_upper_bound

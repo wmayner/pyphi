@@ -1,8 +1,6 @@
 .cache
 .venv
 .venv-coverage
-.venv-mutation
-.venv-survey
 .env
 .env.leave
 .agignore
@@ -27,7 +25,7 @@ dist
 build
 docs/_build
 htmlcov
-/mutants/
+.tests-by-line*
 benchmarks/pyphi_config.yml
 benchmarks/env
 /benchmarks/results/*
