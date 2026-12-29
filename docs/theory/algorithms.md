@@ -288,6 +288,10 @@ finds the cause and effect of only one of these mechanisms, and renumbers the un
 result to get the others. It does the same for the systems of a network when it looks for
 complexes, and for the states that a system specifies equally well.
 
+Under IIT 3.0, it does this only for mechanisms, and analyzes every system. If purviews of the
+same size tie there, PyPhi uses the first in the order of the units, and $\Phi$ can depend on
+this order ({doc}`/reference/papers`).
+
 In this ring of eight units, many mechanisms are equivalent to another one if all units are
 OFF. If one unit is ON, only the mirror image is left:
 

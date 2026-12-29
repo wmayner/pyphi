@@ -639,8 +639,9 @@ def of_substrate(
 ) -> tuple[Assignment, ...]:
     """Return automorphisms of a substrate in a state from which all others follow.
 
-    They turn each system of the substrate into one with the same φₛ and Φ. The result
-    is empty in the same cases as for :func:`of_system`.
+    They turn each system of the substrate into one with the same φₛ and Φ, except that
+    Φ of IIT 3.0 can depend on the order of the units if purviews tie. The result is
+    empty in the same cases as for :func:`of_system`.
 
     Parameters
     ----------
