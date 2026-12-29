@@ -214,6 +214,10 @@ If a state is very improbable, a difference counts as a rounding error.
 pyphi/formalism/iit4/_phi_terms.py: return «min(storage_error(1.0, smallest), MAX_NEGLIGIBLE) → storage_error(1.0, smallest)»
 test/formalism/test_phi_terms.py::test_probabilities_near_the_smallest_float[300]
 
+The rounding error doesn't depend on how large the terms of φ are.
+pyphi/formalism/iit4/_phi_terms.py: largest = np.abs(bits).«max → min»(axis=1)
+test/formalism/test_phi_terms.py::test_rounding_error_of_large_terms
+
 # Lists of partitions
 
 Systems: the partition that severs all connections is missing.
@@ -317,6 +321,10 @@ test/formalism/test_scientific_mutations.py::test_tie_resolution_rejects_misalig
 Among purviews that tie, the smaller one is selected.
 pyphi/resolve_ties.py: return «len(m.purview) → -len(m.purview)»
 test/test_resolve_ties.py::test_configured_rules_are_the_default[purview_tie_resolution-purviews]
+
+The bound on φ over a purview is that of the least probable of the tied states.
+pyphi/formalism/iit4/_purview_search.py: return «max → min»(states.selectivities()) * most
+test/formalism/test_purview_search.py::test_the_bound_holds_for_the_most_probable_state
 
 Large systems: an upper limit leaves out the least probable effect states.
 pyphi/formalism/iit4/_large_systems.py: «max(limit, second.specification if second else 0.0) → second.specification if second else 0.0»

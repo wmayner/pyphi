@@ -145,6 +145,20 @@ def test_probabilities_near_the_smallest_float(exponent):
         _assert_exact(system, Direction.EFFECT, units, units, (1, 1, 1), rows)
 
 
+def test_rounding_error_of_large_terms():
+    """The rounding error of φ grows with its terms, here about -1000 bits each."""
+    rng = np.random.default_rng(SEED)
+    on = rng.uniform(0.1, 0.9, (6, 2, 2))
+    on[:, 1, 1] *= 1e-300
+    factors = [np.full((2, 2), 0.5)] * 2 + list(np.stack([1 - on, on], axis=-1))
+    substrate = Substrate.from_factors(factors, parents=[(0,), (1,)] + [(0, 1)] * 6)
+    rows = rng.integers(4, size=(20, 6))
+    with config.override(**settings("iit4_2026", True)):
+        system = System(substrate, (1, 1) + (0,) * 6)
+        purview = tuple(range(2, 8))
+        _assert_exact(system, Direction.EFFECT, (0, 1), purview, (1,) * 6, rows)
+
+
 @pytest.mark.parametrize("b", [0, 1])
 def test_a_difference_too_small_for_a_float(b):
     """φ is zero, as for any difference that storing the probabilities can explain.

@@ -319,6 +319,38 @@ def test_phi_over_the_linked_units_bounds_phi(rule):
     assert checked > 50
 
 
+def test_the_bound_holds_for_the_most_probable_state(monkeypatch):
+    """Only one of two tied states has φ, and it is twice as probable as the other.
+
+    The first two states of a target have the same intrinsic information, 1/2 · 1/2 and
+    1/4 · 1. The probability of the second one doesn't depend on unit 1, so severing that
+    unit loses nothing. Unit 4 isn't linked and is nearly always in one state, so it
+    doesn't change φ.
+    """
+    p = math.sqrt(2) - 1
+    target = np.array(
+        [
+            [[0.5, 0.25, 0.25], [0.25, 0.25, 0.5]],
+            [[0.25, 0, 0.75], [p, 0, 1 - p]],
+        ]
+    )
+    substrate = Substrate.from_factors(
+        [IDLE, IDLE, target, target, _hidden_link(1 - 1e-14, 1e-14), IDLE],
+        parents=[(0,), (1,), (0, 1), (0, 1), (0, 5), (5,)],
+    )
+    purviews = [(2,), (3,), (2, 4)]
+    with IIT_4_CONFIG, config.override(**QUIET):
+        found = assert_finds_the_best(
+            monkeypatch,
+            lambda: System(substrate, (0,) * 6),
+            EFFECT,
+            (0, 1),
+            purviews=purviews,
+        )
+    assert [tie.purview for tie in found.purview_ties] == purviews
+    assert [tie.phi for tie in found.state_ties] == pytest.approx([0.25])
+
+
 @pytest.mark.parametrize(
     ("direction", "mechanism", "largest"),
     [(EFFECT, (0, 1, 2), 2), (CAUSE, (0, 1, 2, 3, 4), 8)],
