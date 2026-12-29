@@ -711,7 +711,7 @@ No analysis used these, or they were parts of PyPhi that now work in another way
 | --- | --- |
 | `pyphi.combinatorics` | `combinations_with_nonempty_intersection`, `exact_intersection_counts`, `intersection_closure`, `only_nonsubsets`, `pair_indices`, `pairs`, `saturating_pow2`, `sum_of_minimum_among_subsets`, `sum_of_minimum_of_size_among_subsets`, `sum_of_minimum_over_size_among_subsets`, `sum_of_ratio_of_minima_among_subsets` |
 | `pyphi.connectivity` | `apply_boundary_conditions_to_cm`, `relevant_connections` |
-| `pyphi.constants` | `ON` and `OFF`, which were `(1,)` and `(0,)`; `PICKLE_PROTOCOL`, `TPM_WARNING_THRESHOLD` |
+| `pyphi.constants` | `ON` and `OFF`, which were `(1,)` and `(0,)`; `MIGRATION_GUIDE_URL`, `PICKLE_PROTOCOL`, `TPM_WARNING_THRESHOLD` |
 | `pyphi.examples` | `LABELS` |
 | `pyphi.protocols` | the whole module. Use `pyphi.System` in type annotations, and the classes in `pyphi.measures.protocols` for measures. {doc}`/howto/extend` says what your own partitions must provide |
 | `pyphi.types` | `NodeIndex` and `NodeIndices` are `UnitIndex` and `UnitIndices`; `TPMArray`, `StateArray`, `Phi`, `SmallPhi`, `BigPhi`, `Distance`, `Precision` |
