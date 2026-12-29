@@ -356,6 +356,14 @@ If φₛ is 0, only the first of these states is considered.
 pyphi/formalism/iit4/__init__.py: system, «first → dict([*first.items()][:1])», distinctions
 test/formalism/test_state_tie_escalation.py::test_the_structure_is_that_of_the_state_with_the_largest_big_phi[flips1]
 
+Tied causes and effects count as equivalent even if they have more or fewer units in common.
+pyphi/models/distinctions.py: same[causes | effects«, len(causes & effects) → »].append((cause, effect))
+test/integration/test_iit4_reference.py::test_structures[a single candidate-2026]
+
+Tied causes and effects that give the same Φ are told apart by a rounding error.
+pyphi/models/distinctions.py: same[«causes | effects, len(causes & effects) → _contribution(cause, effect)»].append((cause, effect))
+test/test_symmetry.py::test_results_are_the_same_as_without_symmetries[tied causes-iit4_2026]
+
 Structures count as the same if each of their units looks alike.
 pyphi/automorphism.py: if «count == len(colors) → True»:
 test/test_automorphism.py::test_structures_that_look_alike_from_each_unit_are_told_apart
@@ -393,6 +401,14 @@ test/test_symmetry.py::test_everything_is_computed_with_a_function_of_the_user
 Symmetries are used with partitions that depend on the order of the units.
 pyphi/_symmetry.py: is_part_of_pyphi(entry) and «name != _DEPEND_ON_NUMBERING.get(option) → True»
 test/test_symmetry.py::test_every_candidate_is_analyzed_with_partitions_in_the_order_of_the_units
+
+Symmetries are used with a rule for tied purviews that depends on the order of the units.
+pyphi/_symmetry.py: "iit.purview_tie_resolution": «"PARTITION_LEX" → None»,
+test/test_symmetry.py::test_symmetries_are_only_used_with_functions_that_treat_all_units_alike
+
+Units can be exchanged if their connections with each single unit are alike.
+pyphi/_symmetry.py: return tuple(order) if «self._graph.key(order) == self._identity → True» else None
+test/test_automorphism.py::test_units_that_look_alike_have_a_canonical_order[a unit that combines others in pairs]
 
 If units look alike but no symmetry exchanges them, a choice depends on their order.
 pyphi/_symmetry.py: return «min(orders, key=self._graph.key) → orders[0]»

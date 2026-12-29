@@ -24,6 +24,7 @@ from pyphi import config
 from pyphi import estimate_analysis
 from pyphi import resolve_ties
 from pyphi.conf import presets
+from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.direction import Direction
 from pyphi.exceptions import StateUnreachableError
 from pyphi.formalism import _distinctions
@@ -116,6 +117,12 @@ def parity_or_next(states):
     return (0.1, 0.9) if on else (0.9, 0.1)
 
 
+def mostly_off(states):
+    """At most one unit ON turns a unit ON. Otherwise it depends on which one is OFF."""
+    on = 0.8 if sum(states) < 2 else 0.25 if states[-1] else 0.1
+    return 1 - on, on
+
+
 def hub(n):
     """The first unit takes the majority of the others, which copy it."""
     tpm = [
@@ -139,6 +146,7 @@ NETWORKS = {
         (1, 1, 1),
     ),
     "tied states that rotations exchange": (follow(parity_or_next, 3), (1, 1, 1)),
+    "tied causes": (follow(mostly_off, 3), (1, 1, 1)),
     "two pairs": (two_pairs(), (0, 0, 0, 0)),
     "two units that turn each other OFF": (
         counting(2, [[0.5, 0], [0, 0]]),
@@ -148,7 +156,7 @@ NETWORKS = {
     "no symmetry": (random_substrate(12, 3), (1, 1, 1)),
 }
 COUNTS = dict(
-    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 8, 2, 6, 1), strict=True)
+    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 3, 8, 2, 6, 1), strict=True)
 )  # of symmetries, with the identity
 
 
@@ -248,6 +256,21 @@ def test_large_groups_of_symmetries_are_not_listed():
     assert len(generators) <= 11
     units = _symmetry.orbit((0, 1, 2), generators, _symmetry.assigned_units)
     assert len(units) == 220
+
+
+def test_equal_units_only_need_exchanges_of_two(monkeypatch):
+    """So the symmetries of a hundred equal units are found quickly.
+
+    The search for an automorphism that moves more units would take many steps.
+    """
+    monkeypatch.setattr(_symmetry._Search, "_find", None)
+    n = 100
+    copies = FactoredTPM.from_factors([np.eye(2)] * n, [(unit,) for unit in range(n)])
+    for substrate in (dense_substrate(8), Substrate(copies)):
+        state = (0,) * len(substrate)
+        exchanges = _symmetry.of_substrate(substrate, state)
+        assert len(exchanges) == len(state) - 1
+        assert {sum(a != b for a, b in each.items()) for each in exchanges} == {2}
 
 
 def one_pair_or_the_other():
@@ -363,6 +386,7 @@ def assert_same_structure(make):
         expected = system.ces()
         assert_same_analysis(system, found.sia, expected.sia)
     assert_same_distinctions(found.distinctions, expected.distinctions)
+    assert found.distinctions.composition == expected.distinctions.composition
     assert found.big_phi == pytest.approx(expected.big_phi, rel=1e-12)
 
 

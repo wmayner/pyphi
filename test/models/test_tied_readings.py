@@ -213,19 +213,20 @@ def test_combinations_tie_with_the_largest_sum(monkeypatch, bound):
     first.
     """
     monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", bound)
-    # The tolerance is 0.1. The φ_r of the relation of a distinction with itself is
-    # half of the φ of the effect for the pair, and a third for the triple.
+    # The tolerance is 0.1. The φ_r of the relation of a distinction with itself is a
+    # third of the φ of the effect for the pair, and a quarter for the triple.
     with IIT_4_CONFIG, config.override(precision=1):
         pair = [
-            _distinction((0,), {0, 1}, {(0,): 0.66, (1,): 0.50}),
-            _distinction((1,), {2, 3}, {(2,): 0.50, (3,): 0.66}),
+            _distinction((0,), {0, 1}, {(0, 4): 0.99, (1, 5): 0.75}),
+            _distinction((1,), {2, 3}, {(2, 6): 0.75, (3, 7): 0.99}),
         ]
         # The sums are 0.58, 0.66, 0.50 and 0.58.
         for listing in (pair, pair[::-1]):
-            assert _effects(_resolve(*listing)) == [(0,), (2,)]
+            assert _effects(_resolve(*listing)) == [(0, 4), (2, 6)]
         # The sums are 0.50, 0.58 and 0.66.
-        triple = _distinction((0,), {0, 1, 2}, {(0,): 1.50, (1,): 1.74, (2,): 1.98})
-        assert _effects(_resolve(triple)) == [(1,)]
+        effects = {(0, 3): 2.00, (1, 4): 2.32, (2, 5): 2.64}
+        triple = _distinction((0,), {0, 1, 2}, effects)
+        assert _effects(_resolve(triple)) == [(1, 4)]
 
 
 def test_the_choice_maximizes_the_sum_over_the_relations():

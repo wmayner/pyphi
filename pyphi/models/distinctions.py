@@ -27,6 +27,7 @@ import itertools
 import math
 import os
 import warnings
+from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence
 from functools import cached_property
@@ -765,16 +766,19 @@ def _choose_congruent_readings(
     if not tied:
         return build(pairs[0] for _, pairs in entries), "unique", None
 
-    # Readings with the same contribution give the same Φ whatever the other
-    # readings are, so only the first of them is compared.
-    groups: list[dict[_composition.Reading, list[_Pair]]] = []
+    # All readings of a mechanism have the same φ_d, apart from rounding. So those with
+    # the same units in both purviews together, and with as many in common, give the
+    # same Φ whatever the other readings are. Only the first of them is compared.
+    readings: list[list[list[_Pair]]] = []
     for _, pairs in entries:
-        same: dict[_composition.Reading, list[_Pair]] = {}
-        for pair in pairs:
-            same.setdefault(_contribution(*pair), []).append(pair)
-        groups.append(same)
-    best = _composition.choose([list(same) for same in groups])
-    readings = [list(same.values()) for same in groups]
+        same: defaultdict[Any, list[_Pair]] = defaultdict(list)
+        for cause, effect in pairs:
+            causes, effects = cause.purview_units, effect.purview_units
+            same[causes | effects, len(causes & effects)].append((cause, effect))
+        readings.append(list(same.values()))
+    best = _composition.choose(
+        [[_contribution(*group[0]) for group in groups] for groups in readings]
+    )
 
     def pairs_of(choice: Sequence[int]) -> list[_Pair]:
         return [row[j][0] for row, j in zip(readings, choice, strict=True)]
