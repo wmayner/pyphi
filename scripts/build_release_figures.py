@@ -188,7 +188,7 @@ def _draw_workloads_panel(
     """Draw Panel B: time ratios for workloads with completed measurements."""
     y_pos = np.arange(len(w_rows))[::-1]
     ax2.set_xscale("log")
-    ax2.set_xlim(1.0, 2.0e5)
+    ax2.set_xlim(1.0, max(2.0e5, 1.5 * w_rows[0][1]))
     ax2.set_ylim(-0.65, len(w_rows) - 0.35)
     for spine in ("top", "right", "left"):
         ax2.spines[spine].set_visible(False)

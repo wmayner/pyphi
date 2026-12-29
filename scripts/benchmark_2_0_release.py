@@ -26,10 +26,10 @@ Method
   Every repeat is saved, not only the summary.
 - Each run is made in ``--replicates`` fresh processes (three by default),
   one round of all the runs after another, so a workload's processes are
-  minutes apart. The process with the median headline time supplies the
-  numbers reported, so its first call, its repeats and its results belong
-  together, and ``replicates`` lists the headline time of every process. The
-  long baselines and the sampled sweeps run in one process.
+  minutes apart. The process with the shortest headline time supplies the
+  numbers reported, because other programs on the machine can only make a run
+  slower. ``replicates`` lists the headline time of every process. The long
+  baselines and the sampled sweeps run in one process.
 - A baseline run that exceeds ``--baseline-cap`` seconds is stopped and
   recorded as a lower bound. ``--long-baselines`` lifts the cap for the
   workloads marked ``long_baseline`` and records them as measured.
@@ -3041,9 +3041,8 @@ def _has_timings(run: dict[str, Any]) -> bool:
 def merge_replicates(runs: list[dict[str, Any]], statistic: str) -> dict[str, Any]:
     """Return one record for a run made in several fresh processes.
 
-    The record is a copy of the process with the median headline time, the
-    lower of the two middle ones when their number is even, so that its first
-    call, its repeats and its results belong together. Its timings gain
+    The record is a copy of the process with the shortest headline time, so that
+    its first call, its repeats and its results belong together. Its timings gain
     ``replicates``: the headline time of every process, in the order run.
     """
     timed = [r for r in runs if _has_timings(r)]
@@ -3051,8 +3050,7 @@ def merge_replicates(runs: list[dict[str, Any]], statistic: str) -> dict[str, An
         finished = [r for r in runs if r["status"] == "ok"]
         return (timed or finished or runs)[0]
     values = [_headline(_timing_summary(r["result"]), statistic) for r in timed]
-    ranked = sorted(range(len(timed)), key=values.__getitem__)
-    chosen = copy.deepcopy(timed[ranked[(len(timed) - 1) // 2]])
+    chosen = copy.deepcopy(timed[values.index(min(values))])
     chosen["result"]["timings"]["replicates"] = values
     return chosen
 
@@ -3371,7 +3369,7 @@ def main(argv: list[str] | None = None) -> int:
         "--replicates",
         type=int,
         default=3,
-        help="fresh processes per run; the one with the median time is reported",
+        help="fresh processes per run; the fastest one is reported",
     )
     parser.add_argument("--only", help="comma-separated workload ids to run")
     parser.add_argument(
@@ -3470,7 +3468,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not keep_earlier:
             gathered[key] = record
-    # One record per run: the process with the median headline time.
+    # One record per run: the process with the shortest headline time.
     statistic_of = {
         spec["id"]: spec.get("statistic", "first_call") for spec in WORKLOADS
     }
@@ -3536,10 +3534,9 @@ def main(argv: list[str] | None = None) -> int:
             "replicates": (
                 "each run is made in that many fresh processes, except the "
                 "long baselines and the sampled sweeps, which are made in "
-                "one; the process with the median headline time (the lower "
-                "middle one of an even number) supplies cold, warm, steady "
-                "and the results, and 'replicates' lists the headline time "
-                "of every process in the order run"
+                "one; the process with the shortest headline time supplies "
+                "cold, warm, steady and the results, and 'replicates' lists "
+                "the headline time of every process in the order run"
             ),
             "headline": (
                 "first_call compares cold with cold; per_call_steady "
