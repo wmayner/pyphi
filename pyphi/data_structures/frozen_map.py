@@ -65,6 +65,10 @@ class FrozenMap(typing.Mapping[K, V]):
             self._hash = hash(frozenset(self._dict.items()))
         return self._hash
 
+    def __reduce__(self) -> tuple[typing.Any, ...]:
+        # Without the hash, because strings have another one in another process.
+        return type(self), (self._dict,)
+
     def replace(self, /, **changes: V) -> "FrozenMap[K, V]":
         """Return a copy with some values added or changed.
 

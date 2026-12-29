@@ -8,6 +8,10 @@ every cache operation into a linear scan.
 from __future__ import annotations
 
 import itertools
+import os
+import pickle
+import subprocess
+import sys
 from collections import OrderedDict
 from types import MappingProxyType
 
@@ -94,6 +98,28 @@ def test_replace_returns_a_new_map():
     assert a["x"] == 1
     assert b["x"] == 2
     assert hash(a) != hash(b)
+
+
+def test_a_map_from_another_process_is_the_same_key():
+    """The hash of a string differs between processes, so it can't be sent along."""
+    code = """
+import pickle, sys
+from pyphi.data_structures import FrozenMap
+
+sent = FrozenMap(parallel=True)
+hash(sent)
+sys.stdout.buffer.write(pickle.dumps(sent))
+"""
+    for seed in ("1", "2"):
+        environment = {**os.environ, "PYTHONHASHSEED": seed, "PYPHI_WELCOME_OFF": "1"}
+        sent = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            env=environment,
+            check=True,
+            timeout=60,
+        ).stdout
+        assert {FrozenMap(parallel=True): "found"}[pickle.loads(sent)] == "found"
 
 
 def test_defining_equality_left_the_type_hashable():
