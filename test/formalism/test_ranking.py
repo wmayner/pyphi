@@ -278,15 +278,29 @@ ROW = np.array([[0]])
 """The partition that severs the only connection."""
 
 
-@pytest.mark.parametrize(("exponent", "counts"), [(51, True), (52, False), (80, False)])
+@pytest.mark.parametrize(
+    ("smallest", "exponent", "counts"),
+    [
+        (1.0, 51, True),
+        (1.0, 52, False),
+        (1.0, 80, False),
+        # The logarithm of a small probability is less exact,
+        (0.01, 44, True),
+        (0.01, 45, False),
+        # but a change of more than 1e-13 always counts.
+        (1e-9, 43, True),
+        (1e-9, 44, False),
+    ],
+)
 @pytest.mark.parametrize("sign", [1, -1])
-def test_exact_value_decides_zero(exponent, counts, sign):
+def test_exact_value_decides_zero(smallest, exponent, counts, sign):
     """A change counts if it is larger than storing the probabilities can explain.
 
-    The logarithm changes by 6.4e-16, 3.2e-16 or 1.2e-24. The rounded value is always 0.
+    The logarithm changes by 1.4 times 2 to the power of minus the exponent. The rounded
+    value is always 0.
     """
     ratio = 2**exponent + sign, 2**exponent
-    terms = PhiTerms(np.zeros((1, 2)), 1.0, 1e-15, lambda *_: ratio)
+    terms = PhiTerms(np.zeros((1, 2)), 1.0, 1e-12, lambda *_: ratio, smallest)
     phi = PartitionPhi([terms], np.array([1.0, 0.0]))
     found = _minimum_partition(phi, ROW, RULES[0]).signed_phi
     assert np.sign(found) == (sign if counts else 0)

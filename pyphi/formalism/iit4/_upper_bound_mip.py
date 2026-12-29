@@ -253,7 +253,9 @@ class _DirectionPhi:
         self._terms = selectivity * np.concatenate(tables)
         self._start = np.cumsum([0, *map(len, tables[:-1])])
         largest = np.array([np.abs(table).max() for table in tables])
-        self.rounding = rounding_error(largest, selectivity, factors.roundings)
+        self.rounding = rounding_error(
+            largest, selectivity, factors.roundings, factors.smallest()
+        )
         self.exact = partial(
             exact_phi, system, direction, units, units, state, selectivity
         )

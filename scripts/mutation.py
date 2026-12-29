@@ -107,7 +107,7 @@ FAULTS = {
     ),
     "take a rounding error for a difference": Fault(
         PHI_TERMS,
-        "if abs(bits) <= numerics.STORAGE_TOLERANCE:",
+        "if abs(bits) <= self._negligible:",
         "if not bits:",
         "test/formalism/test_ranking.py::test_exact_value_decides_zero",
     ),

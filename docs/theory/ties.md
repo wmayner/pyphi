@@ -264,12 +264,13 @@ purviews, $\Phi$ and overlapping systems. Fewer places are correct for a unit th
   and an example.
 
 The same errors can make it look as if a partition made a difference when it makes none on
-paper. So $\varphi$ also counts as zero if the partition changes the logarithm of the
-probability by no more than $5 \times 10^{-16}$. In the following network, B is equally likely
-to be ON after either of its own states, if we average over the states of A:
-(0.6 + 0.3)/2 = (0.8 + 0.1)/2. Its connection to itself therefore makes no difference to the
-cause of both units together, and A and B don't specify a distinction together. The computer
-finds two different averages, but the right distinctions:
+paper. So $\varphi$ also counts as zero if the errors can explain by how much the partition
+changes the logarithm of the probability: $5 \times 10^{-16}/q$, and $10^{-13}$ at most, where
+$q$ is the smallest probability that a unit has of being in the state in question. In the
+following network, B is equally likely to be ON after either of its own states, if we average
+over the states of A: (0.6 + 0.3)/2 = (0.8 + 0.1)/2. Its connection to itself therefore makes
+no difference to the cause of both units together, and A and B don't specify a distinction
+together. The computer finds two different averages, but the right distinctions:
 
 ```{code-cell} python
 p_on = [[0.9, 0.6], [0.9, 0.3], [0.4, 0.8], [0.2, 0.1]]
@@ -282,8 +283,7 @@ print([distinction.mechanism_label for distinction in ces.distinctions])
 A system has no cause if its current state is equally probable after every past state, and
 no effect if it leaves the probability of every next state as it is by chance. Here too,
 equal probabilities can be rounded differently. PyPhi counts them as equal up to a relative
-difference of $5 \times 10^{-16}/q$ for each unit, and of $10^{-6}$ at most, where $q$ is the
-smallest probability that a unit has of being in the state in question.
+difference of $5 \times 10^{-16}/q$ for each unit, and of $10^{-6}$ at most.
 
 A difference that is just large enough to count can matter as much as a tie, if the
 probabilities of the network are uncertain. {doc}`../howto/tie-breaking` shows how to find out

@@ -45,9 +45,10 @@ nearly always ON, because $q$ is then calculated as 1 − P(ON) and has the erro
 $10^{-16}$.
 
 Zero ties only with zero, and a negative value only with a negative one. $\varphi$ is zero if
-the partition changes the logarithm of the probability by at most $5 \times 10^{-16}$. Any larger
-change counts. These rules are for the partitions of IIT 4.0. All other values are compared to
-`config.numerics.precision` decimal places ({doc}`ties`).
+the partition changes the logarithm of the probability by at most $5 \times 10^{-16}/q$. If $q$ is
+below 0.005, the limit is $10^{-13}$. Any larger change counts. These rules are for the
+partitions of IIT 4.0. All other values are compared to `config.numerics.precision` decimal
+places ({doc}`ties`).
 
 In this example, two units copy each other's state with 30% noise. Cutting one of the two
 connections has the same normalized $\varphi$ as cutting both, but the computer stores 0.3 and

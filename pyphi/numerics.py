@@ -29,10 +29,10 @@ that falls below this value can be far off.
 """
 
 STORAGE_TOLERANCE = 5e-16
-"""Change of the binary logarithm of a probability up to which rounding can explain it.
+"""Change of the binary logarithm of a probability near one that rounding can explain.
 
 Most probabilities, such as 0.3, are rounded when they are stored. The error is about
-1e-16 near one, and several such errors can add up.
+1e-16, and several such errors can add up. Relative to a small probability, it is larger.
 """
 
 

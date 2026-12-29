@@ -455,7 +455,7 @@ def compare_purview(system, expected, direction, m, purview):
     }
     best = iit4.largest(minima, lambda z: minima[z].phi)
     found = system.find_mip(Direction[direction], mechanism, purview)
-    assert found.phi == approx(minima[best[0]].phi), where
+    assert same_phi(found.phi, minima[best[0]].phi), where
     compare_information(found.specified_state, expected, direction, m)
 
     minimum = minima[state_of(found.specified_state)]
