@@ -608,9 +608,9 @@ class SystemIrreducibilityAnalysis(
         # ``ties`` leaves out partitions that a rule decided between, so a count of 0
         # would not mean that no other partition ties. If the state isn't unique, they
         # are the analyses of the tied states, and this one has no partition.
-        tied_partitions = len({tie.partition for tie in self.ties}) - 1
-        if tied_partitions and any(tie is self for tie in self.ties):
-            mip_rows.append(Row("Tied MIPs", tied_partitions))
+        partitions = {tie.partition for tie in self.ties}
+        if len(partitions) > 1 and self.partition in partitions:
+            mip_rows.append(Row("Tied MIPs", len(partitions) - 1))
         if self.state_tie is not None:
             tied_states = len(self.state_tie.alternatives) - 1
             mip_rows.append(Row("Tied specified states", tied_states))

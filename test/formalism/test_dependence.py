@@ -838,9 +838,9 @@ def test_unused_cm_edge_to_constant_unit_does_not_change_phi_issue_164(preset):
             assert float(analysis.big_phi) == pytest.approx(2.330075, abs=1e-6)
 
 
-def test_diagnostic_big_phi_flagged_when_phi_s_zero_and_states_tie():
-    """At φₛ = 0 with tied specified states, ``analyze`` keeps ``sia``
-    consistent with ``compute='sia'`` and flags conditional diagnostic Φ."""
+def test_a_tie_between_states_with_zero_phi_s_is_explained():
+    """``compute="sia"`` leaves the choice between the states open, because it takes
+    their Φ. The full analysis is for the state with the largest Φ."""
     import pyphi
 
     tpm = np.array([[0.1, 0.9], [0.9, 0.9], [0.1, 0.9], [0.1, 0.1]])
@@ -849,17 +849,19 @@ def test_diagnostic_big_phi_flagged_when_phi_s_zero_and_states_tie():
         analysis = pyphi.analyze(substrate, (1, 0))
         sia_only = pyphi.analyze(substrate, (1, 0), compute="sia")
 
-    assert analysis.sia == sia_only
-    assert float(analysis.phi) == 0.0
-    assert analysis.sia.state_tie is not None
-    assert analysis.sia.state_tie.status == "inapplicable"
-    assert "2 states tie at φₛ = 0; Φ is for one of them" in str(analysis)
-    assert "2 states tie at φₛ = 0; Φ is for one of them" in str(analysis.ces)
+    assert analysis.phi == sia_only.phi == 0
+    assert sia_only.state_tie.status == "inapplicable"
+    # The structure for the other cause state, (1, 0), has Φ = 3.571449.
+    assert analysis.big_phi == pytest.approx(4.071461, abs=1e-6)
+    assert analysis.sia.system_state.cause.state == (1, 1)
+    assert analysis.sia in sia_only.ties
+    assert "2 states tie; this one gives the largest Φ" in str(analysis)
+    assert "2 states tie; this one gives the largest Φ" in str(analysis.ces)
     by_kind = {f.kind: f for f in analysis.explain().findings}
-    assert "diagnostic_big_phi" in by_kind
-    assert dict(by_kind["diagnostic_big_phi"].detail) == {
+    assert dict(by_kind["state_tie"].detail) == {
         "n_tied_states": 2,
-        "state_tie_status": "inapplicable",
+        "n_with_largest_big_phi": 1,
+        "state_tie_status": "resolved",
     }
 
 
@@ -894,7 +896,7 @@ def test_diagnostic_big_phi_flagged_when_phi_s_zero_and_states_tie():
 def test_tied_states_are_recorded_without_a_partition_search(
     tpm, state, reason, n_causes, n_effects, monkeypatch
 ):
-    """φₛ is 0 without a search, but the structure depends on a choice among states."""
+    """φₛ is 0 without a search, and the structure is that with the largest Φ."""
     with config.override(**presets.iit4_2023, **QUIET):
         system = System(Substrate(tpm), state)
         ces = system.ces()
@@ -912,15 +914,20 @@ def test_tied_states_are_recorded_without_a_partition_search(
             )
             big_phi = distinctions.sum_phi() + relations(distinctions).sum_phi()
             big_phis[tuple(spec.state for spec in pair)] = float(big_phi)
-        assert ces.sia == system.sia()
         monkeypatch.setattr("pyphi.formalism.iit4.MAX_RECORDED_STATE_PAIRS", 2)
         assert system.ces().sia.state_tie is None
     assert ces.sia.reasons == [reason]
     assert len(pairs) == n_causes * n_effects
     tie = ces.sia.state_tie
-    assert tie.status == "inapplicable"
+    assert tie.status == "extrinsic"
     assert set(tie.alternatives) == set(big_phis)
-    assert ces.big_phi == pytest.approx(big_phis[tie.selected], abs=1e-12)
+    largest = pytest.approx(max(big_phis.values()), abs=1e-12)
+    assert ces.big_phi == largest
+    assert set(tie.maximizers) == {
+        pair for pair in big_phis if big_phis[pair] == largest
+    }
     assert max(big_phis.values()) - min(big_phis.values()) > 0.1
-    assert f"{len(pairs)} states tie at φₛ = 0; Φ is for one of them" in str(ces)
-    assert "diagnostic_big_phi" in {f.kind for f in ces.explain().findings}
+    states = (ces.sia.system_state[direction].state for direction in Direction.both())
+    assert tie.selected == tuple(states)
+    note = f"{len(pairs)} states tie; several give the largest Φ, with equivalent"
+    assert note in str(ces)

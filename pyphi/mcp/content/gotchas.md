@@ -51,8 +51,8 @@ S1 Text):
 
 - **Specified states of a system:** φₛ decides, then Φ. If the states tie in both and their
   structures differ in more than the names of units and states, φₛ is 0. If φₛ is 0 for all
-  tied states, nothing decides between them. Φ then depends on which one PyPhi uses, and
-  `explain` lists it as `Diagnostic Φ`.
+  tied states anyway, the structure is still that of a state with the largest Φ. `explain`
+  lists such ties as `System state`.
 - **Systems that share units and have the same φₛ:** Φ decides. If they tie in that too,
   none of them is a complex. `substrate.complexes(state).ties` lists them.
 - **Partitions with the same normalized φₛ:** the one with the largest φₛ counts. Values

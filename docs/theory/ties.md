@@ -185,12 +185,31 @@ value that the tied states have in common is kept in `sia.pre_specificity_phi`.
 
 ### φₛ is zero for every tied state (`"inapplicable"`)
 
-The system is then not a complex whichever of the states it specifies, and IIT has no rule
-that decides between them. In a deterministic network, for example, $\varphi_s$ is always
-zero by the current definition. PyPhi uses one of the states, by a rule that gives the same
-$\Phi$ however the units are numbered. But this $\Phi$ belongs to the state that was chosen,
-and could be different for another. The card of the structure and `explain()` point this out
-({doc}`../howto/read-result`).
+The system is then not a complex whichever of the states it specifies. In a deterministic
+network, for example, $\varphi_s$ is always zero by the current definition. The analysis of
+the system leaves the tie open, because comparing $\Phi$ takes the structures.
+
+If you compute the structure, PyPhi applies the same rule as for a positive $\varphi_s$, and
+the state with the largest $\Phi$ counts. Take two units that turn ON when exactly one of
+them is ON, without noise. Both are OFF now, so they were either both OFF or both ON:
+
+```{code-cell} python
+xor_gates = pyphi.Substrate(np.array([[0, 0], [1, 1], [1, 1], [0, 0]]))
+system = pyphi.System(xor_gates, (0, 0))
+sia = system.sia()
+
+print("φₛ =", sia.phi, " status:", sia.state_tie.status)
+for tied in sia.ties:
+    print("cause", tied.system_state.cause.state, " Φ =", system.ces(sia=tied).big_phi)
+
+structure = system.ces()
+structure.sia.state_tie.status, structure.sia.system_state.cause.state
+```
+
+So the specified state in `structure.sia` can be another one than in `sia`. For the
+structure, `state_tie` has one of the first three statuses. If it is `"nonunique"`, the
+structure is that of one of several states with the largest $\Phi$, and $\Phi$ is the same
+for the others. Which of them PyPhi shows doesn't depend on how the units are numbered.
 
 If a system isn't strongly connected, $\varphi_s$ is zero whatever its state, and PyPhi
 looks for the states that it specifies only when it computes the structure. A tie is then

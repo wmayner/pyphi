@@ -12,10 +12,10 @@ COUNTS = {
     "basic_noisy_selfloop": (2, 2),
     "iit3_2014_fig4": (4, 15),
     "iit3_2014_fig5a": (2, 3),
-    "iit3_2014_fig5b": (1, 0),
+    "iit3_2014_fig5b": (1, 1),
     "grid3": (7, 39),
     "residue": (0, 0),
-    "rule110": (0, 0),
+    "rule110": (4, 11),
     "rule154": (11, 121),
     "xor": (4, 15),
 }

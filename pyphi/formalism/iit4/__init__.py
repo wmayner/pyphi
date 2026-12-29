@@ -53,6 +53,7 @@ from pyphi.condensation import composition_score
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
+from pyphi.exceptions import UnresolvedCompositionError
 from pyphi.formalism import _distinctions
 from pyphi.formalism._partition_search import search_partitions
 from pyphi.formalism._ranking import WEAK_TOLERANCE
@@ -109,7 +110,8 @@ MAX_ENUMERATED_PARTITIONS = 10**12
 
 MAX_RECORDED_STATE_PAIRS = 2**16
 """If more pairs of a cause state and an effect state than this tie in a system that is
-found to be reducible without a search, they are not listed in ``state_tie``."""
+found to be reducible without a search, they are not listed in ``state_tie``, and
+:func:`ces` does not compare their Φ."""
 
 
 def _resolve_directions(directions: Iterable[Direction] | None) -> tuple[Direction, ...]:
@@ -217,42 +219,6 @@ def _specify_states(
     return state, None
 
 
-def diagnostic_system_state(
-    system: System,
-    *,
-    specification_measure: DistributionMeasure | CompositeMeasure,
-) -> SystemStateSpecification:
-    """Return one specified state for a system whose analysis records none.
-
-    A system that is not strongly connected, for example, has a null analysis
-    without a specified state. Its distinctions are then tested for congruence
-    with this state.
-
-    Parameters
-    ----------
-    system : System
-        The system in its current state.
-    specification_measure : callable
-        The measure of intrinsic specification.
-
-    Returns
-    -------
-    SystemStateSpecification
-        The cause and effect states of greatest intrinsic specification, with one
-        state in each direction. When states tie,
-        :func:`~pyphi.automorphism.canonical_state_pair` chooses the cause, then
-        the effect given that cause. The choice does not depend on the order of the
-        units. The states that tie with each are in ``cause.ties`` and
-        ``effect.ties``.
-    """
-    return _canonical_system_state(
-        system,
-        system_intrinsic_specification(
-            system, specification_measure=specification_measure
-        ),
-    )
-
-
 def _canonical_system_state(
     system: System, system_state: SystemStateSpecification
 ) -> SystemStateSpecification:
@@ -277,6 +243,26 @@ def _canonical_system_state(
     )
 
 
+def _state_tie(
+    alternatives: Iterable[StatePair],
+    maximizers: Iterable[StatePair],
+    selected: StatePair | None,
+) -> StateTieEvidence:
+    """Return the record of a tie between specified states.
+
+    ``maximizers`` is empty if Φ was not compared, and ``selected`` is ``None`` if the
+    structures with the largest Φ are not isomorphic.
+    """
+    maximizers = tuple(maximizers)
+    if selected is None:
+        status = "nonunique"
+    elif not maximizers:
+        status = "inapplicable"
+    else:
+        status = "resolved" if len(maximizers) == 1 else "extrinsic"
+    return StateTieEvidence(tuple(alternatives), maximizers, status, selected)
+
+
 def _state_tie_at_zero(
     system_state: SystemStateSpecification | None,
 ) -> StateTieEvidence | None:
@@ -291,12 +277,7 @@ def _state_tie_at_zero(
     effects = [tie.state for tie in _spec_candidates(effect)] or [None]
     if not 1 < len(causes) * len(effects) <= MAX_RECORDED_STATE_PAIRS:
         return None
-    return StateTieEvidence(
-        alternatives=tuple(itertools.product(causes, effects)),
-        maximizers=(),
-        status="inapplicable",
-        selected=_states(cause, effect),
-    )
+    return _state_tie(itertools.product(causes, effects), (), _states(cause, effect))
 
 
 ##############################################################################
@@ -943,6 +924,15 @@ def _assigned_states(pair: StatePair, assignment: _symmetry.Assignment) -> State
     return cause, effect
 
 
+def _members(
+    representatives: Iterable[StatePair],
+    orbits: dict[StatePair, _symmetry.Orbit[StatePair]],
+) -> tuple[StatePair, ...]:
+    """Return every pair that is in the orbit of one of ``representatives``."""
+    among = set(representatives)
+    return tuple(pair for pair in orbits if orbits[pair].representative in among)
+
+
 def _check_system_phi_bounds(
     system: System,
     mip_sia: SystemIrreducibilityAnalysis,
@@ -1015,7 +1005,7 @@ def _resolve_pair_sias(
     system: System,
     analyses: dict[StatePair, SystemIrreducibilityAnalysis],
     system_state: SystemStateSpecification,
-    orbits: dict[StatePair, _symmetry.Orbit],
+    orbits: dict[StatePair, _symmetry.Orbit[StatePair]],
 ) -> SystemIrreducibilityAnalysis:
     """Select one pair of tied specified states and return its analysis.
 
@@ -1031,12 +1021,6 @@ def _resolve_pair_sias(
     case, and its ``ties`` become the analyses of all the tied pairs, each with its tied
     partitions.
     """
-
-    def members(representatives: Iterable[StatePair]) -> tuple[StatePair, ...]:
-        """Return every pair in the orbits of these."""
-        among = set(representatives)
-        return tuple(key for key in orbits if orbits[key].representative in among)
-
     # numerics: exact — zero does not tie with a positive φₛ, however small.
     positive = [key for key, sia in analyses.items() if sia.phi > 0]
     candidates = positive or list(analyses)
@@ -1045,16 +1029,15 @@ def _resolve_pair_sias(
     tied_keys = [
         key for key in candidates if numerics.eq(float(analyses[key].phi), best)
     ]
-    alternatives = members(tied_keys)
+    alternatives = _members(tied_keys, orbits)
     information_violation = False
     winners: list = []
-    # S1: readings tied at φ_s escalate to Composition (Φ) — but only
-    # among readings that exist. When every tied reading has φ_s = 0
-    # the system is not a complex under any of them; nothing remains
-    # for Φ to adjudicate, and the choice below is presentational.
-    # A single-direction analysis has no cause-effect structure, so Φ
-    # is undefined and the tie falls through to the canonical
-    # representative.
+    # S1: readings tied at φ_s escalate to Composition (Φ). When every
+    # tied reading has φ_s = 0, the system is not a complex under any of
+    # them. Φ then matters only for its structure, so ``ces`` compares it,
+    # and the choice below is presentational. A single-direction analysis
+    # has no cause-effect structure, so Φ is undefined and the tie falls
+    # through to the canonical representative.
     if len(alternatives) > 1 and (
         numerics.strictly_positive(float(analyses[tied_keys[0]].phi))
         and system_state.cause is not None
@@ -1076,7 +1059,7 @@ def _resolve_pair_sias(
             # not comply with the information postulate and does not qualify as a
             # complex (S1). Otherwise any of them is legitimate.
             winners, information_violation = _escalate_state_tie_to_composition(
-                system, analyses, tied_keys
+                system, {key: analyses[key].system_state for key in tied_keys}
             )
             tied_keys = winners
     # The canonical tie-break makes the reported state, and the structure
@@ -1100,7 +1083,7 @@ def _resolve_pair_sias(
             original_effect=system_state.effect,
         )
         tie.set_ties(ties)
-    maximizers = members(winners)
+    maximizers = _members(winners, orbits)
     if information_violation:
         null = NullSystemIrreducibilityAnalysis(
             system_state=chosen.system_state,
@@ -1110,32 +1093,24 @@ def _resolve_pair_sias(
             reasons=[NullResultReason.NONUNIQUE_SYSTEM_STATE],
             # numerics: exact — symmetric summary across the Φ-maximal tied readings.
             pre_specificity_phi=max(float(analyses[key].phi) for key in winners),
-            state_tie=StateTieEvidence(alternatives, maximizers, "nonunique", None),
+            state_tie=_state_tie(alternatives, maximizers, None),
         )
         null.set_ties(ties)
         return null
     if len(alternatives) > 1:
-        status = (
-            "inapplicable"
-            if not maximizers
-            else "resolved"
-            if len(maximizers) == 1
-            else "extrinsic"
-        )
-        _set(
-            chosen,
-            "state_tie",
-            StateTieEvidence(alternatives, maximizers, status, chosen_key),
-        )
+        if not maximizers:
+            # It stands for all of the states, while each of ``ties`` is for one of them.
+            chosen = copy.copy(chosen)
+        _set(chosen, "state_tie", _state_tie(alternatives, maximizers, chosen_key))
     return chosen
 
 
 def _escalate_state_tie_to_composition(
     system: System,
-    per_pair_sias: dict,
-    tied_keys: list,
-) -> tuple[list, bool]:
-    """Compare specified states that tie at a positive φₛ on the Φ of their structures.
+    states: dict[StatePair, Any],
+    distinctions: Distinctions | None = None,
+) -> tuple[list[StatePair], bool]:
+    """Compare specified states that tie in φₛ on the Φ of their structures.
 
     The state whose cause-effect structure has the largest Φ is selected (Albantakis
     et al. 2023, S1 Text). If several have the largest Φ, the tie is acceptable when
@@ -1143,33 +1118,40 @@ def _escalate_state_tie_to_composition(
     units and of the states of each unit. Otherwise the system violates the
     information postulate and does not qualify as a complex.
 
-    The distinctions are computed once. Each state has its own congruent causes and
-    effects, among which its structure is chosen. If those of two states differ only in
-    names, so do the structures, and only one of them is computed. This is so for states
-    that are mirror images of each other. They can have several structures with the same
-    Φ, and then the ones chosen for each need not be mirror images.
+    The distinctions are computed once, unless they are given. Each state has its own
+    congruent causes and effects, among which its structure is chosen. If those of two
+    states differ only in names, so do the structures, and at most one of them is
+    computed. This is so for states that are mirror images of each other. They can have
+    several structures with the same Φ, and then the ones chosen for each need not be
+    mirror images.
 
-    Returns ``(winners, violation)``: the members of ``tied_keys`` with the largest Φ,
-    and whether their structures are not all isomorphic.
+    Returns ``(winners, violation)``: the keys of ``states`` with the largest Φ, and
+    whether their structures are not all isomorphic.
     """
-    distinctions = _escalation.distinctions(system)
-    groups: defaultdict[_StructureForm, list] = defaultdict(list)
-    for key in tied_keys:
-        readings = _congruent_readings(distinctions, per_pair_sias[key].system_state)
+    if distinctions is None:
+        distinctions = _escalation.distinctions(system)
+    groups: defaultdict[_StructureForm, list[StatePair]] = defaultdict(list)
+    for key, state in states.items():
+        readings = _congruent_readings(distinctions, state)
         form = _StructureForm(
             [mice for _, causes, effects in readings for mice in (*causes, *effects)],
             system.unit_indices,
             system.proper_state,
         )
         groups[form].append(key)
+    if len(groups) == 1:
+        return list(states), False
 
     structures = []
     for key, *_ in groups.values():
-        sia = per_pair_sias[key]
-        resolved = distinctions.resolve_congruence(sia.system_state, system.proper_state)
+        resolved = distinctions.resolve_congruence(states[key], system.proper_state)
         structures.append(
             CauseEffectStructure(
-                sia=sia,
+                sia=NullSystemIrreducibilityAnalysis(
+                    system_state=states[key],
+                    current_state=system.proper_state,
+                    unit_indices=system.unit_indices,
+                ),
                 distinctions=resolved,
                 relations=AnalyticalRelations(resolved),
             )
@@ -1183,7 +1165,70 @@ def _escalate_state_tie_to_composition(
     extrinsic = all(
         automorphism.are_structures_isomorphic(first, other) for other in others
     )
-    return [key for key in tied_keys if key in winners], not extrinsic
+    return [key for key in states if key in winners], not extrinsic
+
+
+def _choose_state_at_zero(
+    system: System, analysis: Any, distinctions: Distinctions
+) -> SystemIrreducibilityAnalysis:
+    """Choose one of the tied states for which φₛ is 0, and return its analysis.
+
+    The system is not a complex, whichever of these states it specifies, so :func:`sia`
+    leaves the choice open. As for states with a positive φₛ, it is the one whose
+    structure has the largest Φ (Albantakis et al. 2023, S1 Text). If several have the
+    largest Φ, one of them is chosen independently of the order of the units, and
+    ``state_tie`` says whether their structures are isomorphic.
+
+    ``distinctions`` can be a part of those of the system, if the mechanisms or purviews
+    are limited. If they were already filtered for one of the states, it is this one, and
+    Φ is not compared. Neither is it if the largest Φ cannot be found for certain and
+    ``config.infrastructure.allow_greedy_composition`` is on.
+    """
+    states = {
+        _states(cause, effect): SystemStateSpecification(cause, effect)
+        for cause in _spec_candidates(analysis.system_state.cause)
+        for effect in _spec_candidates(analysis.system_state.effect)
+    }
+    shown = analysis.state_tie.selected
+    if distinctions.resolution_state is not None:
+        _, cause, effect = zip(*distinctions.resolution_state, strict=True)
+        if (cause, effect) in states:
+            shown = cause, effect
+        tie = _state_tie(states, (), shown)
+    elif not len(distinctions):
+        # The structure of every state is empty.
+        tie = _state_tie(states, states, shown)
+    else:
+        # Automorphisms turn a state into one with the same Φ if none of the
+        # distinctions are missing.
+        complete = distinctions.scope is None and distinctions.system_fingerprint
+        symmetries = _symmetry.of_system(system) if complete else ()
+        orbits = _symmetry.orbits(states, symmetries, _assigned_states)
+        orbits = {pair: orbits[pair] for pair in states}
+        first = {p: s for p, s in states.items() if orbits[p].representative == p}
+        try:
+            winners, violation = _escalate_state_tie_to_composition(
+                system, first, distinctions
+            )
+        except UnresolvedCompositionError:
+            if config.infrastructure.allow_greedy_composition:
+                return analysis
+            raise
+        maximizers = _members(winners, orbits)
+        if shown not in maximizers:
+            shown = canonical_state_pair(system, winners)
+        tie = _state_tie(states, maximizers, None if violation else shown)
+
+    # φₛ was computed for each state, or it is 0 for a reason that they share.
+    analyzed = (
+        sia
+        for sia in analysis.ties
+        if _states(sia.system_state.cause, sia.system_state.effect) == shown
+    )
+    found = copy.copy(next(analyzed, analysis))
+    _set(found, "system_state", states[shown])
+    _set(found, "state_tie", tie)
+    return found
 
 
 def _spec_candidates(state_spec: StateSpecification | None) -> tuple:
@@ -1514,9 +1559,12 @@ def ces(
 
     Notes
     -----
-    If the analysis of the system records no specified state, as when the system is
-    not strongly connected, the distinctions are tested for congruence with
-    :func:`diagnostic_system_state`.
+    If several specified states tie in φₛ, the structure is that of the state with the
+    largest Φ, also if φₛ is 0 (Albantakis et al. 2023, S1 Text). Its ``sia`` is the
+    analysis for this state, and ``sia.state_tie`` describes the tie. With a ``scope``,
+    Φ is compared among the mechanisms and purviews that are evaluated. If you pass
+    ``distinctions`` that were already filtered for one of the states, or if φₛ is 0 and
+    more than 65,536 pairs of a cause state and an effect state tie, Φ is not compared.
     """
     with _evaluation_context(
         system, specification_measure, system_measure=system_measure
@@ -1551,7 +1599,7 @@ def _ces(
             raise ValueError("cannot pass both distinctions and scope")
 
     system._check_precomputed(sia=precomputed_sia, distinctions=distinctions)
-    analysis = precomputed_sia
+    analysis: Any = precomputed_sia
     if analysis is None:
         # A registered version of IIT can define this analysis in its own way.
         formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
@@ -1567,18 +1615,23 @@ def _ces(
     # Compute distinctions if not provided
     if distinctions is None:
         distinctions = _distinctions.compute_distinctions(system, scope=resolved_scope)
-    resolution_state = analysis.system_state
-    if resolution_state is None:
+    if analysis.system_state is None:
         # The analysis found that φₛ is 0, for example because the system is not
-        # strongly connected, before it looked for the specified states. The structure
-        # needs one of each, and Φ can depend on the choice if several tie.
-        resolution_state = diagnostic_system_state(
-            system, specification_measure=specification_measure
-        )
+        # strongly connected, before it looked for the specified states.
         analysis = copy.copy(analysis)
-        _set(analysis, "state_tie", _state_tie_at_zero(resolution_state))
+        state = _canonical_system_state(
+            system,
+            system_intrinsic_specification(
+                system, specification_measure=specification_measure
+            ),
+        )
+        _set(analysis, "system_state", state)
+        _set(analysis, "state_tie", _state_tie_at_zero(state))
+    tie = analysis.state_tie
+    if tie is not None and tie.status == "inapplicable":
+        analysis = _choose_state_at_zero(system, analysis, distinctions)
     resolved_distinctions = distinctions.resolve_congruence(
-        resolution_state, system.proper_state
+        analysis.system_state, system.proper_state
     )
 
     result = CauseEffectStructure(
