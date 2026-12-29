@@ -51,4 +51,7 @@ variable `PYTHONUTF8` to 1 to prevent it. The console and Jupyter don't need thi
 - [Every week](https://github.com/wmayner/pyphi/actions/workflows/platforms.yml), PyPhi is
   also installed on Linux (ARM64), macOS (Intel) and Windows (ARM64), where it has to
   reproduce a published example.
-- Python 3.15 and builds of Python without the global interpreter lock are experimental.
+- Python 3.15 and builds of Python without the global interpreter lock are experimental. On
+  Python 3.15, the tests run
+  [every week](https://github.com/wmayner/pyphi/actions/workflows/upgrade.yml), with the
+  newest version of each package.
