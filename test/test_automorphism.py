@@ -659,6 +659,12 @@ def test_states_of_a_unit_can_have_other_names():
     assert not auto.are_structures_isomorphic(
         make((1, 1), (0, 0), (1, 1)), make((1, 1), (1, 1), (1, 1))
     )
+    # The cause of a unit is its own other state in one, and that of another unit in the
+    # other.
+    own, others = (
+        _structure([_mice(Direction.CAUSE, (0,), (unit,), (0,))]) for unit in (0, 1)
+    )
+    assert not auto.are_structures_isomorphic(own, others)
     # Exchanging the states 1 and 2 of the first unit, but not its current state 0.
     assert auto.are_structures_isomorphic(
         make((0, 0), (1, 1), (2, 1)), make((0, 0), (2, 1), (1, 1))
@@ -684,3 +690,30 @@ def test_structures_that_look_alike_from_each_unit_are_told_apart():
     triangles = make([(0, 1), (1, 2), (0, 2), (3, 4), (4, 5), (3, 5)])
     assert auto.are_structures_isomorphic(ring, other_ring)
     assert not auto.are_structures_isomorphic(ring, triangles)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_structures_of_many_units_can_be_compared(seed):
+    """This takes little time however the units are numbered."""
+    n = 40
+
+    def make(name, phis):
+        """A ring, in which the φ values of the mechanisms can differ."""
+        return _structure(
+            [
+                _mice(direction, (name[i],), pair, (1, 1), phi, current=(1,) * n)
+                for i, phi in enumerate(phis)
+                for direction in Direction.both()
+                for pair in [tuple(sorted((name[i], name[(i + 1) % n])))]
+            ],
+            current=(1,) * n,
+        )
+
+    names = np.random.default_rng(seed).permutation(n).tolist()
+    same = [0.5] * n
+    # Two mechanisms have a smaller φ. Between them are 18 others on the shorter way in
+    # one structure, and 19 in the other.
+    near, far = ([0.4, *[0.5] * k, 0.4, *[0.5] * (n - k - 2)] for k in (18, 19))
+    for phis in (same, near, far):
+        assert auto.are_structures_isomorphic(make(range(n), phis), make(names, phis))
+    assert not auto.are_structures_isomorphic(make(range(n), near), make(names, far))
