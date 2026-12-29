@@ -21,17 +21,21 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import _symmetry
 from pyphi import config
+from pyphi import estimate_analysis
 from pyphi import resolve_ties
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.exceptions import StateUnreachableError
 from pyphi.formalism import _distinctions
 from pyphi.formalism import iit4
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
 from pyphi.macro import blackbox
 from pyphi.macro import coarse_grain
 from pyphi.models.partitions import DirectedBipartition
+from pyphi.partition import system_partitions
+from pyphi.scope import enumerate_scoped_mechanisms
 from pyphi.utils import all_states
 from test.conftest import skip_if_no_emd_backend
 from test.example_substrates import dense_substrate
@@ -101,6 +105,13 @@ def two_pairs():
     )
 
 
+def parity_or_next(states):
+    """An OFF unit takes the parity of its neighbors, and an ON unit does the opposite of
+    the next one."""
+    on = states[1] != states[-1] if states[0] == 0 else states[1] == 0
+    return (0.1, 0.9) if on else (0.9, 0.1)
+
+
 def hub(n):
     """The first unit takes the majority of the others, which copy it."""
     tpm = [
@@ -123,12 +134,13 @@ NETWORKS = {
         counting(3, [[0, 0.5, 0], [0.5, 0.1, 0.5]]),
         (1, 1, 1),
     ),
+    "tied states that rotations exchange": (follow(parity_or_next, 3), (1, 1, 1)),
     "two pairs": (two_pairs(), (0, 0, 0, 0)),
     "hub": (hub(4), (1, 1, 1, 1)),
     "no symmetry": (random_substrate(12, 3), (1, 1, 1)),
 }
 COUNTS = dict(
-    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 8, 6, 1), strict=True)
+    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 8, 6, 1), strict=True)
 )  # of symmetries, with the identity
 
 
@@ -199,6 +211,26 @@ def test_a_background_or_a_partition_can_leave_fewer_symmetries(
         expected = all_symmetries(system)
         assert len(expected) == count
         assert generated(system) == expected
+
+
+def test_units_that_differ_only_in_their_effects_are_not_exchanged():
+    """While C is 1, A and B trade the roles that they have while C is 0. So they are
+    interchangeable for the causes, where C could have been either, but not for the
+    effects, where C is 0."""
+    on = np.random.default_rng(0).random((2, 2, 2, 3))
+    on[..., 2] = 0.5
+    on[:, :, 1] = on[:, :, 0].transpose(1, 0, 2)[..., [1, 0, 2]]
+    system = System(Substrate(on), (0, 0, 0), subset=(0, 1))
+    causes = Substrate(system.proper_cause_marginal)
+    assert len(_symmetry.of_substrate(causes, (0, 0))) == 1
+    assert not _symmetry.of_system(system)
+
+
+def test_a_symmetry_moves_the_state_of_each_unit():
+    turn = {2: 5, 5: 7, 7: 2}
+    assert _symmetry.assigned_units((2, 5), turn) == (5, 7)
+    # The state of unit 7 is now that of unit 2, and so on.
+    assert _symmetry.assigned_state((0, 1, 2), turn) == (2, 0, 1)
 
 
 def test_large_groups_of_symmetries_are_not_listed():
@@ -484,7 +516,11 @@ def test_one_candidate_of_each_kind_is_analyzed(searched):
 
 @pytest.mark.parametrize(
     ("name", "count", "ties"),
-    [("tied states", 1, 3), ("tied states of two kinds", 2, 4)],
+    [
+        ("tied states", 1, 3),
+        ("tied states of two kinds", 2, 4),
+        ("tied states that rotations exchange", 1, 3),
+    ],
 )
 def test_one_tied_state_of_each_kind_is_analyzed(searched, name, count, ties):
     substrate, state = NETWORKS[name]
@@ -495,6 +531,21 @@ def test_one_tied_state_of_each_kind_is_analyzed(searched, name, count, ties):
     with _symmetry.disabled():
         System(substrate, state).sia()
     assert len(searched["states"]) == count + ties
+
+
+def test_every_tied_state_is_analyzed_with_given_partitions(searched):
+    """The partitions need not have the symmetries of the system."""
+    substrate, state = NETWORKS["tied states"]
+    system = System(substrate, state)
+    partition = next(p for p in system_partitions((0, 1, 2)) if not p.is_null)
+    found = system.sia(partitions=iter([partition]))
+    assert len(searched["states"]) == 3
+    with _symmetry.disabled():
+        expected = system.sia(partitions=[partition])
+    assert found.partition == expected.partition == partition
+    assert [(specified(tie), tie.phi) for tie in found.ties] == [
+        (specified(tie), tie.phi) for tie in expected.ties
+    ]
 
 
 @pytest.mark.parametrize("axis", ["cause_purviews", "effect_purviews"])
@@ -522,6 +573,57 @@ def test_only_the_mechanisms_in_a_scope_are_searched(searched):
     assert [d.mechanism for d in found] == [(3,), (0, 3), (1, 3), (2, 3)]
 
 
+@pytest.mark.parametrize("name", [*NETWORKS, "background"])
+def test_an_estimate_counts_the_mechanisms_that_are_searched(searched, name):
+    if name == "background":
+        network = majority_ring_substrate(6, beta=0.7), (1,) * 6
+        subset = (0, 1, 2, 3)
+    else:
+        network, subset = NETWORKS[name], None
+    system = System(*network, subset=subset)
+    possible = len(enumerate_scoped_mechanisms(system, CESScope()))
+    system.all_distinctions()
+    options = {"subset": subset, "compute": "all_distinctions"}
+    estimate = estimate_analysis(*network, **options)
+    assert estimate.equivalent_mechanisms == possible - len(searched["mechanisms"])
+    every = estimate_analysis(network[0], **options)
+    assert every.equivalent_mechanisms == 0
+    assert every.purview_evaluations == estimate.purview_evaluations
+    if estimate.equivalent_mechanisms:
+        assert "not searched" in str(estimate)
+        assert estimate.estimated_seconds < every.estimated_seconds
+    else:
+        assert "not searched" not in str(estimate)
+        assert estimate == every
+
+
+def test_an_estimate_is_for_the_time_of_the_mechanisms_that_are_searched():
+    substrate, state = NETWORKS["equal units"]
+    with config.override(**presets.iit4_2026):
+        estimate = estimate_analysis(substrate, state)
+        sizes = [tuple(range(size)) for size in (1, 2, 3, 4)]
+        one_of_each = CESScope(mechanisms=AxisScope(explicit=sizes))
+        expected = estimate_analysis(substrate, scope=one_of_each)
+        assert estimate.distinction_seconds == pytest.approx(
+            expected.distinction_seconds
+        )
+        # These name units, so every mechanism is searched.
+        named = CESScope(cause_purviews=AxisScope(containing=(0,)))
+        assert estimate_analysis(substrate, state, scope=named) == estimate_analysis(
+            substrate, scope=named
+        )
+        # Counting stops before all mechanisms have been compared.
+        few_steps = estimate_analysis(substrate, state, limit=30)
+        assert not few_steps.walk_capped
+        assert few_steps == estimate_analysis(substrate)
+    with config.override(**presets.iit3):
+        # Most partitions leave no symmetries.
+        assert (
+            estimate_analysis(substrate, state).system_partition_seconds
+            == estimate_analysis(substrate).system_partition_seconds
+        )
+
+
 def test_everything_is_computed_with_a_function_of_the_user(searched):
     """It may treat units differently."""
     rules = resolve_ties.phi_object_tie_resolution_strategies
@@ -541,6 +643,19 @@ def test_systems_that_the_caller_made_are_all_analyzed(searched):
     systems = [System(substrate, state, subset=units) for units in [(0, 1), (1, 2)]]
     substrate.complexes(state, candidates=systems)
     assert [units for units, _ in searched["states"]] == [(0, 1), (1, 2)]
+
+
+@pytest.mark.parametrize(("search", "count"), [("EXACT", 2), ("UPPER_BOUND", 5)])
+def test_the_heuristic_search_is_repeated_for_every_candidate(
+    searched, monkeypatch, search, count
+):
+    """What it finds can depend on how the units are numbered."""
+    substrate, state = NETWORKS["ring"]
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 2)
+    with config.override(mip_search=search):
+        substrate.complexes(state)
+    larger = [units for units, _ in searched["states"] if len(units) > 2]
+    assert len(larger) == len(set(larger)) == count
 
 
 def test_processes_get_one_mechanism_of_each_kind():

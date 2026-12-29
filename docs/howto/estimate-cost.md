@@ -33,8 +33,9 @@ sizes, see {doc}`large-systems`.
 ## Estimate an analysis
 
 Give {func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` the same arguments as
-{func}`pyphi.analyze`. It counts the work without computing any $\varphi$, and it needs no
-state.
+{func}`pyphi.analyze`. It counts the work without computing any $\varphi$. The state is
+optional. Give it if some units of your network are alike, because equal units in the same state
+save much of the work ({ref}`symmetric-networks`).
 
 ```{code-cell} python
 import pyphi
@@ -148,14 +149,16 @@ different quantity.
   `compute="sia"`. To see how much work that could be, estimate
   `compute="all_distinctions"`. Ties are common in symmetric networks
   ({doc}`/theory/ties`). They can make $\varphi_s$ take hundreds of times longer than
-  estimated: 36 seconds instead of 0.07 for a ring of 12 parity gates, for example.
+  estimated: 13 seconds instead of 0.07 for a ring of 12 parity gates, for example.
+- **Ties between causes or effects.** If units are alike, a mechanism can have dozens of tied
+  causes and effects, and hundreds of tied partitions. PyPhi lists them and chooses among them.
+  For 8 equal units that are all connected, this takes about 40 seconds, and the rest of the
+  Φ-structure 6 seconds.
 - **The search for complexes.** It takes about as long as $\varphi_s$ of all systems of the
-  network together, unless overlapping systems tie for the highest $\varphi_s$. PyPhi then
-  compares their Φ, which takes the Φ-structure of each. In a symmetric network, many large
-  systems can tie. In a ring of 17 majority gates, for example, 17 systems of 14 units do, and
-  the search never finishes in practice. If all units are the same and all are connected, both
-  kinds of ties are common, and finding the complexes of 9 units takes longer than for 12
-  units with random weights.
+  network together. If units are alike, it is much faster, because PyPhi analyzes only one of
+  the systems that differ only in which of the equal units they have. If overlapping systems
+  tie for the highest $\varphi_s$, PyPhi also compares their Φ, which takes the Φ-structure of
+  each of them that isn't equivalent to another one.
 - **Memory.** {doc}`cache` explains how to limit it, which matters most when several
   processes run at once.
 

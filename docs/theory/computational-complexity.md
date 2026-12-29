@@ -245,12 +245,13 @@ other input is unknown, and PyPhi skips the purviews to which this applies.
 In fully connected random networks of 16 units, $\varphi_s$ took about 20 seconds if it was
 above 0, and about 1 second if it was 0.
 
-**Symmetry.** If all units are alike, many causes and effects are tied, and PyPhi has to
-compare the combinations of them. A system of nine units that are all the same and all
-connected, for example, can specify 126 causes and 9 effects equally well. PyPhi then looks
-for a minimum partition 1,134 times instead of once. The structure of the ring in the table
-can't be completed for ten units because of ties: PyPhi raises an
-{ref}`UnresolvedCompositionError <unresolved-composition>`. Networks with irregular
+**Symmetry.** If units are alike and in the same state, PyPhi computes only one of the
+mechanisms and systems that differ only in which of these units they have
+({ref}`symmetric-networks`). It finds all complexes of 12 equal units that are all connected in
+about three seconds, for example. But many causes and effects of such units are tied, and PyPhi
+has to compare the combinations of them, which can take longer than everything else. The
+structure of the ring in the table can't be completed for ten units for this reason: PyPhi raises
+an {ref}`UnresolvedCompositionError <unresolved-composition>`. Networks with irregular
 probabilities don't have this problem.
 
 **Processor cores.** The mechanisms of a structure, the systems of a network and the states

@@ -11,6 +11,7 @@ from pyphi import CESScope
 from pyphi import examples
 from pyphi.automorphism import structure_signature
 from pyphi.labels import UnitLabels
+from pyphi.partition import all_joint_partitions
 from pyphi.partition import system_partitions
 from pyphi.relabel import relabel_distinction
 from pyphi.relabel import relabel_joint_partition
@@ -173,6 +174,16 @@ def test_a_renumbered_partition_gives_the_same_phi_in_the_renumbered_network(
                 state=found.specified_state,
             )
             assert again.phi == pytest.approx(found.phi)
+
+
+def test_the_parts_of_a_renumbered_partition_are_in_the_usual_order():
+    """Among the partitions of the renumbered units, there is the same one."""
+    mapping = {0: 2, 1: 0, 2: 1, 3: 3}
+    expected = [tuple(p) for p in all_joint_partitions((0, 1, 2), (0, 2, 3))]
+    partitions = all_joint_partitions((0, 1, 2), (0, 1, 3))
+    found = [tuple(relabel_joint_partition(p, mapping)) for p in partitions]
+    assert found != expected
+    assert sorted(found, key=expected.index) == expected
 
 
 def test_identity_relabel_is_signature_noop(grid3_ces):

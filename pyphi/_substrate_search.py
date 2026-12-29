@@ -226,7 +226,15 @@ def all_sias(
 def _orbit(
     units: UnitIndices, symmetries: Sequence[_symmetry.Assignment]
 ) -> Iterable[UnitIndices]:
-    """Return the sets of units that the automorphisms turn one into, itself included."""
+    """Return the sets of units that the automorphisms turn one into, itself included.
+
+    The heuristic search for the partition of a large system is repeated for each,
+    because what it finds can depend on how the units are numbered.
+    """
+    from pyphi.formalism.iit4 import _upper_bound_mip
+
+    if _upper_bound_mip.applies(len(units)):
+        return (units,)
     return _symmetry.orbit(units, symmetries, _symmetry.assigned_units)
 
 

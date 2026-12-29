@@ -21,7 +21,9 @@ and under IIT 3.0 about 20 times.
 ## Estimate first
 
 Use `estimate_cost`, or `pyphi.estimate_analysis` in Python, with the same arguments as the
-analysis. It takes a few seconds and computes no φ. Then tell the user what to expect.
+analysis. It takes a few seconds and computes no φ. Then tell the user what to expect. Give it
+the state too if some units are alike: of the mechanisms that differ only in which of the equal
+units they have, PyPhi computes only one.
 
 - `estimated_seconds` is the time on one core. It is usually right within a factor of three.
   The time for φₛ alone varies more. For some networks, the estimate is sixty times too high or
@@ -29,7 +31,8 @@ analysis. It takes a few seconds and computes no φ. Then tell the user what to 
 - If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
   can be far too low. In Python, raise `limit`.
 - Ties are not included. If a symmetric system specifies several states equally well, even
-  φₛ can take hundreds of times longer than estimated.
+  φₛ can take hundreds of times longer than estimated. The structure of a system of equal
+  units, whose causes and effects tie, can take ten times longer.
 
 `analyze` refuses an analysis that is estimated to take more than five minutes on one core. If
 all units are connected, that is a complete analysis of 9 binary units or more, or one of 6
