@@ -149,7 +149,7 @@ different quantity.
   `compute="sia"`. To see how much work that could be, estimate
   `compute="all_distinctions"`. Ties are common in symmetric networks
   ({doc}`/theory/ties`). They can make $\varphi_s$ take hundreds of times longer than
-  estimated: 13 seconds instead of 0.07 for a ring of 12 parity gates, for example.
+  estimated: 9 seconds instead of 0.07 for a ring of 12 parity gates, for example.
 - **Ties between causes or effects.** If units are alike, a mechanism can have dozens of tied
   causes and effects, and hundreds of tied partitions. PyPhi lists them and chooses among them.
   For 8 equal units that are all connected, this takes about 40 seconds, and the rest of the
