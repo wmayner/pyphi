@@ -28,9 +28,6 @@ from pyphi.models.ces import StructureView
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.frozen import set_fields
-from pyphi.models.partitions import JointPartition
-from pyphi.models.partitions import NullCut
-from pyphi.models.partitions import Part
 from pyphi.models.sia import NullSystemIrreducibilityAnalysis
 from pyphi.models.sia import SystemIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
@@ -179,30 +176,11 @@ class _Renumbering:
 
     # ---- partitions ----
 
-    def joint_partition(self, partition):
-        parts = [
-            Part(self.units(part.mechanism), self.units(part.purview), self.unit_labels)
-            for part in partition
-        ]
-        if type(partition) is JointPartition:
-            # The order of `pyphi.partition.all_joint_partitions`.
-            parts.sort(key=lambda part: (not part.mechanism, part.mechanism[-1:]))
-        return type(partition)(*parts, unit_labels=self.unit_labels)
-
     def partition(self, partition):
         """Renumber a partition of a system, or of a mechanism and purview."""
         if partition is None:
             return None
-        if isinstance(partition, JointPartition):
-            return self.joint_partition(partition)
-        if isinstance(partition, NullCut):
-            return NullCut(self.units(partition.indices), self.unit_labels)
-        if hasattr(partition, "relabel"):
-            indices = tuple(self.mapping[i] for i in partition.unit_indices)
-            return partition.relabel(indices, self.unit_labels)
-        raise NotImplementedError(
-            f"cannot relabel a system partition of type {type(partition).__name__}"
-        )
+        return partition.relabel(self.mapping, self.unit_labels)
 
     # ---- mechanisms ----
 
@@ -400,30 +378,6 @@ def relabel_system_state(system_state, mapping, unit_labels=None):
         return None
     specified = system_state.cause or system_state.effect
     return _Renumbering.of(specified, mapping, unit_labels).system_state(system_state)
-
-
-def relabel_joint_partition(partition, mapping, unit_labels=None):
-    """Return a partition of a mechanism and purview with its units renumbered.
-
-    Parameters
-    ----------
-    partition : JointPartition or None
-        The partition.
-    mapping : Mapping[int, int]
-        The new index of each unit in it, keyed by its current index.
-    unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the current labels are
-        kept, so that a unit takes the label of its new index.
-
-    Returns
-    -------
-    JointPartition or None
-        The renumbered partition, of the same class, or ``None`` if ``partition``
-        is ``None``.
-    """
-    if partition is None:
-        return None
-    return _Renumbering.of(partition, mapping, unit_labels).joint_partition(partition)
 
 
 def relabel_ria(ria, mapping, unit_labels=None):

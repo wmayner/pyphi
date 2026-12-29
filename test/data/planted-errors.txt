@@ -383,8 +383,12 @@ pyphi/_symmetry.py: bool((table != table.take([0], axis=axis)).«any → all»()
 test/integration/test_iit4_reference.py::test_complexes[AND, OR and XOR-2023]
 
 Symmetries are used with a measure of the user, which may not treat all units alike.
-pyphi/_symmetry.py: return _ALLOWED.get() and «all(is_part_of_pyphi(entry.entry) for entry in entries) → True»
+pyphi/_symmetry.py: «is_part_of_pyphi(entry) and name → name» != _DEPEND_ON_NUMBERING.get(option)
 test/test_symmetry.py::test_everything_is_computed_with_a_function_of_the_user
+
+Symmetries are used with partitions that depend on the order of the units.
+pyphi/_symmetry.py: is_part_of_pyphi(entry) and «name != _DEPEND_ON_NUMBERING.get(option) → True»
+test/test_symmetry.py::test_every_candidate_is_analyzed_with_partitions_in_the_order_of_the_units
 
 If units look alike but no symmetry exchanges them, a choice depends on their order.
 pyphi/_symmetry.py: return «min(orders, key=self._graph.key) → orders[0]»
@@ -395,7 +399,7 @@ pyphi/relabel.py: state=«_reorder(spec.state, order) → spec.state»,
 test/test_relabel.py::test_ties_are_renumbered_and_listed_as_in_a_new_analysis[rule110_system-3-0-1]
 
 When units are renumbered, the purviews in a partition stay as they are.
-pyphi/relabel.py: Part(self.units(part.mechanism), «self.units(part.purview) → part.purview», self.unit_labels)
+pyphi/models/partitions.py: «_renumbered(part.purview, mapping) → part.purview»,
 test/test_relabel.py::test_ties_are_renumbered_and_listed_as_in_a_new_analysis[xor_system-0-4-9]
 
 # Congruence

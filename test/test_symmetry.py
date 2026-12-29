@@ -34,7 +34,10 @@ from pyphi.macro import MacroUnit
 from pyphi.macro import blackbox
 from pyphi.macro import coarse_grain
 from pyphi.models.partitions import DirectedBipartition
+from pyphi.partition import partition_types
+from pyphi.partition import system_partition_types
 from pyphi.partition import system_partitions
+from pyphi.relabel import relabel_ria
 from pyphi.scope import enumerate_scoped_mechanisms
 from pyphi.utils import all_states
 from test.conftest import skip_if_no_emd_backend
@@ -48,6 +51,7 @@ from test.hypothesis_utils import random_substrate
 
 QUIET = {"parallel": False, "progress_bars": False}
 IIT4 = ("iit4_2026", "iit4_2023")
+RULES = resolve_ties.phi_object_tie_resolution_strategies
 
 
 # ---- networks ----
@@ -136,11 +140,15 @@ NETWORKS = {
     ),
     "tied states that rotations exchange": (follow(parity_or_next, 3), (1, 1, 1)),
     "two pairs": (two_pairs(), (0, 0, 0, 0)),
+    "two units that turn each other OFF": (
+        counting(2, [[0.5, 0], [0, 0]]),
+        (0, 0),
+    ),
     "hub": (hub(4), (1, 1, 1, 1)),
     "no symmetry": (random_substrate(12, 3), (1, 1, 1)),
 }
 COUNTS = dict(
-    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 8, 6, 1), strict=True)
+    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 8, 2, 6, 1), strict=True)
 )  # of symmetries, with the identity
 
 
@@ -475,6 +483,112 @@ def test_concepts_are_the_same_as_without_symmetries(name):
             )
 
 
+# ---- with other settings ----
+
+
+def found(substrate, state):
+    """Return what an analysis finds, and the values of φ and Φ."""
+    ces = System(substrate, state).ces()
+    complexes = substrate.complexes(state)
+    chosen = [
+        (d.mechanism, d[side].purview, d[side].specified_state.state)
+        for d in ces.distinctions
+        for side in Direction.both()
+    ]
+    values = [ces.sia.phi, ces.big_phi]
+    values += [part.phi for part in (*ces.distinctions, *complexes)]
+    return (specified(ces.sia), chosen, [c.unit_indices for c in complexes]), values
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["tied states that rotations exchange", "two units that turn each other OFF"],
+)
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        *(("iit.system_partition_scheme", scheme) for scheme in system_partition_types),
+        *(("iit.mechanism_partition_scheme", scheme) for scheme in partition_types),
+        ("iit.state_tie_resolution", ("PHI", "PARTITION_LEX")),
+        ("iit.purview_tie_resolution", ("PHI", "PARTITION_LEX")),
+        ("iit.mip_tie_resolution", ("NORMALIZED_PHI", "PARTITION_LEX")),
+        ("iit.sia_tie_resolution", ("NORMALIZED_PHI", "PARTITION_LEX")),
+    ],
+)
+def test_values_with_other_settings_are_the_same_as_without_symmetries(
+    option, value, name
+):
+    """The partitions can differ if several are equivalent."""
+    with (
+        config.override(**presets.iit4_2026, **QUIET),
+        config.override({option: value}),
+    ):
+        results, values = found(*NETWORKS[name])
+        with _symmetry.disabled():
+            expected, expected_values = found(*NETWORKS[name])
+    assert results == expected
+    assert values == pytest.approx(expected_values, rel=1e-12)
+
+
+def test_every_candidate_is_analyzed_with_partitions_in_the_order_of_the_units():
+    """Sets of units that a rotation exchanges then have different values of φₛ."""
+    on = [[[0.1, 0.5], [0.1, 0.9]], [[0.5, 0.1], [0.1, 0.5]]]
+
+    def rule(states):
+        p = on[states[-1]][states[0]][states[1]]
+        return 1 - p, p
+
+    ring, state = follow(rule, 4), (1, 1, 1, 1)
+    scheme = {"iit.system_partition_scheme": "DIRECTED_BIPARTITION_SEQUENTIAL"}
+    with config.override(**presets.iit4_2026, **QUIET), config.override(scheme):
+        phis = {
+            units: System(ring, state, subset=units).sia().phi
+            for units in itertools.combinations(range(4), 3)
+        }
+        (complex_,) = ring.complexes(state)
+    assert complex_.unit_indices == max(phis, key=phis.__getitem__) == (0, 2, 3)
+    assert complex_.phi == phis[0, 2, 3] > 0
+    assert phis[0, 1, 2] == phis[0, 1, 3] == phis[1, 2, 3] == 0
+
+
+def depends_on_numbering(option, name):
+    """Whether one of PyPhi's functions changes when three units are renumbered."""
+    units = 0, 1, 2
+    if option == "iit.system_partition_scheme":
+        given = set(system_partition_types[name](units))
+    elif option == "iit.mechanism_partition_scheme":
+        given = set(partition_types[name](units, units))
+    else:
+        cause = System(*NETWORKS["no symmetry"]).mic(units)
+        return any(
+            RULES[name](relabel_ria(cause, dict(enumerate(order)))) != RULES[name](cause)
+            for order in itertools.permutations(units)
+        )
+    return any(
+        {partition.relabel(order) for partition in given} != given
+        for order in itertools.permutations(units)
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "registry"),
+    [
+        ("iit.system_partition_scheme", system_partition_types),
+        ("iit.mechanism_partition_scheme", partition_types),
+        ("iit.state_tie_resolution", RULES),
+        ("iit.purview_tie_resolution", RULES),
+    ],
+)
+def test_symmetries_are_only_used_with_functions_that_treat_all_units_alike(
+    option, registry
+):
+    with config.override(**presets.iit4_2026, **QUIET):
+        for name in registry:
+            value = ("PHI", name) if registry is RULES else name
+            with config.override({option: value}):
+                assert _symmetry.applies() != depends_on_numbering(option, name), name
+
+
 # ---- how much is computed ----
 
 
@@ -626,14 +740,13 @@ def test_an_estimate_is_for_the_time_of_the_mechanisms_that_are_searched():
 
 def test_everything_is_computed_with_a_function_of_the_user(searched):
     """It may treat units differently."""
-    rules = resolve_ties.phi_object_tie_resolution_strategies
     substrate, state = NETWORKS["equal units"]
-    rules.register("OWN")(lambda analysis: analysis.purview)
+    RULES.register("OWN")(lambda analysis: analysis.purview)
     try:
         with config.override({"iit.purview_tie_resolution": ("PHI", "OWN")}):
             System(substrate, state).all_distinctions()
     finally:
-        del rules.store["OWN"]
+        del RULES.store["OWN"]
     assert len(searched["mechanisms"]) == 15
 
 

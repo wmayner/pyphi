@@ -81,14 +81,29 @@ def disabled() -> Iterator[None]:
         _ALLOWED.reset(token)
 
 
+_DEPEND_ON_NUMBERING = {
+    "iit.system_partition_scheme": "DIRECTED_BIPARTITION_SEQUENTIAL",
+    "iit.state_tie_resolution": "PARTITION_LEX",
+    "iit.purview_tie_resolution": "PARTITION_LEX",
+}
+"""For some options, the value with which results depend on how units are numbered.
+
+For ``PARTITION_LEX``, this is not so in the options for partitions. They put them in an
+order in which the numbers of the units don't matter
+(:func:`~pyphi.automorphism.canonical_partition_key_fn`).
+"""
+
+
 def applies() -> bool:
     """Whether the configuration allows the use of automorphisms.
 
-    PyPhi's own measures, partition schemes and rules for ties treat all units alike.
-    One that a user registers may not.
+    Nearly all of PyPhi's own measures, partition schemes and rules for ties treat all
+    units alike. One that a user registers may not.
     """
-    entries = registered_entries(config.formalism)
-    return _ALLOWED.get() and all(is_part_of_pyphi(entry.entry) for entry in entries)
+    return _ALLOWED.get() and all(
+        is_part_of_pyphi(entry) and name != _DEPEND_ON_NUMBERING.get(option)
+        for option, _, name, entry in registered_entries(config.formalism)
+    )
 
 
 # ---- transition probabilities that can be compared exactly ----
