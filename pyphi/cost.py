@@ -378,8 +378,9 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         The number of these that need no search, because a symmetry of the system turns
         another one into them. In a ring of equal units that are all in the same state,
         for example, one mechanism stands for all its rotations and reflections. The
-        other counts include them, but not the time. This is 0 if no ``state`` was
-        given, because it depends on the state.
+        other counts include them, but not the time. A mechanism that needs no search
+        anyway, because its connections make φ zero, is not included. This is 0 if no
+        ``state`` was given, because it depends on the state.
     purview_evaluations : int or None
         The number of combinations of a mechanism, a purview and a direction to
         evaluate. Combinations that the connections alone rule out are left out.

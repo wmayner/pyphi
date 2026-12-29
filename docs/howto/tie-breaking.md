@@ -199,9 +199,9 @@ partitions of the system.
 `purview_margin` compares only the purviews that {meth}`System.potential_purviews
 <pyphi.system.System.potential_purviews>` returns, and is `None` if there is only one. The
 others are those for which missing connections make $\varphi$ zero, and those with a unit
-that has no connection with the mechanism. A purview with such a unit is never better than
-the same purview without it, but it can be the second best. To compare with it, compute its
-$\varphi$ with {meth}`System.find_mip <pyphi.system.System.find_mip>`.
+that has no connection with the mechanism ({ref}`skipped-purviews`). Such a unit never
+increases $\varphi$, but a purview with it can be the second best. To compare with it, compute
+its $\varphi$ with {meth}`System.find_mip <pyphi.system.System.find_mip>`.
 PyPhi finds the connections in the probabilities, so it makes no difference whether you gave
 them with `cm=`.
 

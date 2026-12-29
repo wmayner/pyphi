@@ -163,6 +163,7 @@ every pair of a mechanism and a purview, though, and the numbers of partitions a
 All partitions of small pairs, such as four and five units, are evaluated at once. The search
 finds the minimum for larger pairs, with up to 16 units in the mechanism and in the purview.
 
+(skipped-purviews)=
 ## Purviews that can be skipped
 
 Every mechanism has up to $2^n - 1$ purviews in each direction. PyPhi skips a purview if one
@@ -180,13 +181,16 @@ of these arguments applies:
 - **Units that add nothing.** Adding a unit to the purview that isn't connected with the
   mechanism, or doesn't depend on it, can't increase $\varphi$.
 
-The last argument shows that such a purview can't win, but its $\varphi$ can be positive and
-even equal to the best one. PyPhi leaves out purviews with unconnected units before it
-compares the others, so they don't count as ties, and `purview_margin` doesn't take them into
-account ({ref}`missing-margins`). In a system that isn't strongly connected, one of these
-purviews could give a larger $\Phi$, although `ces.reading_status` is `"unique"`. PyPhi finds
-the connections in the probabilities, so {ref}`whether you declare them
-<substrate-connections>` makes no difference.
+PyPhi leaves out purviews with unconnected units before it compares the others, so
+`purview_margin` doesn't take them into account ({ref}`missing-margins`). PyPhi finds the
+connections in the probabilities, so {ref}`whether you declare them <substrate-connections>`
+makes no difference.
+
+There is one case in which such a purview ties with the best one: the unconnected unit is
+always in the same state. PyPhi then uses the purview without the unit, and
+`ces.reading_status` can be `"unique"`, although the larger purview may have more relations
+and give a larger $\Phi$. $\varphi_s$ is zero in this case, because nothing affects this unit, so
+the system isn't a complex.
 
 (tie-early-stop)=
 ## When a partition counts as zero
@@ -269,8 +273,8 @@ two options each, there are a million combinations. PyPhi compares up to 4,096
 directly and otherwise uses a branch-and-bound search. It divides the combinations into
 groups, for example by whether a certain unit is in the cause or effect of every mechanism
 that can have it there. It drops a group as soon as an upper bound on its $\Phi$ is below
-the best one found. The search has a limit, which takes about half a minute to reach. PyPhi
-then raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
+the best one found. The search has a limit. When it is reached, which can take a few minutes,
+PyPhi raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
 ({doc}`/reference/errors`). This happens in large systems with a lot of symmetry, such as a
 ring of ten identical units.
 
