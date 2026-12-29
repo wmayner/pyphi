@@ -40,7 +40,6 @@ from pyphi.cache import cache
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._queries import evaluate_partition
-from pyphi.formalism._ranking import Rule
 from pyphi.formalism._ranking import mechanism_criterion
 from pyphi.formalism._ranking import tie_width
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -334,7 +333,7 @@ def _searched(
     values: PartitionPhi,
     direction: Direction,
     n_targets: int,
-    rules: tuple[Rule, ...],
+    rules: tuple[str, ...],
     phi_cutoff: float,
 ) -> NDArray[np.intp]:
     """List the partitions up to the runner-up, or those that settle the result."""

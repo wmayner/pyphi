@@ -104,7 +104,7 @@ class IITConfig:
     ces_measure: str = "SUM_SMALL_PHI"
     """How IIT 3.0 compares the cause-effect structure of a system with that of the
     partitioned system, which gives the system's Φ. ``"SUM_SMALL_PHI"``
-    (default) is the difference between their summed φ (Gomez et al. 2020).
+    (default) is the absolute difference between their summed φ (Gomez et al. 2021).
     ``"EMD"`` is the earth mover's distance of Oizumi et al. (2014), set by the
     ``iit3`` preset. IIT 4.0 does not use this option and accepts only the
     default."""
@@ -253,8 +253,9 @@ class IITConfig:
     probabilities can explain, whatever ``precision`` is, and a φ of exactly 0
     never equals a positive one. The ``iit3`` preset uses
     ``("PHI", "PARTITION_LEX")``. The names are those of
-    ``state_tie_resolution``, without the two for the size of a purview. Under
-    IIT 4.0, the first has to be one of those for ``mip_tie_resolution``. See
+    ``state_tie_resolution``, without the two for the size of a purview, and
+    the first has to be one of those for ``mip_tie_resolution``. IIT 3.0 accepts
+    only ``"PHI"`` and ``"PARTITION_LEX"`` of them. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
 
     __repr__ = yaml_repr

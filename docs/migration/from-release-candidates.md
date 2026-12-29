@@ -70,9 +70,10 @@ Compute a result again if one of these applies to it.
 - **`mechanism_phi_measure="PSQ2"` together with `ces_measure="EMD"`.** The distance between
   two concepts didn't compare their repertoires over all units, so Φ was wrong. For the
   `basic` example, it is 10.27, where it was 12.14.
-- **`ces_measure="SUM_SMALL_PHI"`.** PyPhi chose the partition with the lowest signed
-  difference, even if it was far below 0. Now it chooses the one whose difference is closest to
-  0 (Gómez et al. 2020), and Φ can be different.
+- **`ces_measure="SUM_SMALL_PHI"`, if Φ was negative or you looked for complexes.** The
+  difference between the summed φ of the whole and the partitioned system had a sign. A partition
+  can add φ, so Φ could be negative, and then the system couldn't be a complex. Now Φ is the
+  smallest absolute difference (Gomez et al. 2021, Section 5.2), and such a system can be one.
 - **`pyphi.formalism.iit3.concept` while another version of IIT was selected.** The result
   mixed the two versions. This is an error now.
 
@@ -185,9 +186,7 @@ Compute a result again if one of these applies to it.
 - **A `mip_tie_resolution` or `sia_tie_resolution` that starts with another rule than
   `NORMALIZED_PHI`, `SIGNED_NORMALIZED_PHI` or `PHI`.** PyPhi chose the minimum partition by
   this rule, for example the one with the largest φ for `["NEGATIVE_PHI"]`. So φ,
-  $\varphi_s$ or the Φ of IIT 3.0 was usually too large. Such a setting is an error now. Only
-  `sia_tie_resolution` under IIT 3.0 can start with any rule, because it decides only between
-  partitions that tie.
+  $\varphi_s$ or the Φ of IIT 3.0 was usually too large. Such a setting is an error now.
 - **A `precision` of your own together with a version of IIT 4.0.** `formalism=` and the presets
   `pyphi.iit4_2023` and `pyphi.iit4_2026` left your setting as it was. Now they set it to 13. The
   precision decides which values tie, so the result can be different.

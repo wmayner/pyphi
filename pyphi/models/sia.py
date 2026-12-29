@@ -1101,14 +1101,7 @@ class IIT3SystemIrreducibilityAnalysis(
         )
 
     def __bool__(self):
-        """Return whether Φ is positive at the precision of this analysis.
-
-        A Φ that is zero within tolerance or negative is false. A negative Φ
-        arises only from a system-level measure that is a signed difference
-        (``ces_measure="SUM_SMALL_PHI"``), where it means that the minimum
-        information partition does not lower the summed φ, so the system is
-        reducible.
-        """
+        """Return whether Φ is positive at the precision of this analysis."""
         return numerics.is_positive(self.phi, precision=_recorded_precision(self))
 
     def __getattr__(self, name: str) -> Any:
