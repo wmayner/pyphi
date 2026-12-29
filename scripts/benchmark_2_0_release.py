@@ -364,6 +364,16 @@ def dense_random_system(n: int, seed: int) -> Any:
     return pyphi.System(substrate, (0,) * n)
 
 
+def _units(subject: Any) -> tuple[tuple[int, ...], dict[str, Any]]:
+    """Return the units of a system or a substrate, and their labels as an argument.
+
+    The baseline has older names for both.
+    """
+    if hasattr(subject, "unit_indices"):
+        return subject.unit_indices, {"unit_labels": subject.unit_labels}
+    return subject.node_indices, {"node_labels": subject.node_labels}
+
+
 def _build_system_partition(
     system: Any, blocks: tuple[tuple[int, ...], ...], directions: tuple[str, ...]
 ) -> Any:
@@ -376,7 +386,8 @@ def _build_system_partition(
     from pyphi.direction import Direction
     from pyphi.models.partitions import DirectedSetPartition
 
-    n = len(system.unit_indices)
+    indices, labels = _units(system)
+    n = len(indices)
     units = set(range(n))
     cut_matrix = np.zeros([n, n], dtype=int)
     for part, name in zip(blocks, directions, strict=True):
@@ -390,9 +401,9 @@ def _build_system_partition(
         if direction == Direction.BIDIRECTIONAL:
             cut_matrix[np.ix_(target, source)] = 1
     return DirectedSetPartition(
-        system.unit_indices,
+        indices,
         cut_matrix,
-        unit_labels=system.unit_labels,
+        **labels,
         set_partition=[list(part) for part in blocks],
     )
 
@@ -424,11 +435,10 @@ def work_sia_ring(params: dict[str, Any]) -> dict[str, Any]:
     if n <= 6:
         from pyphi.partition import system_partitions
 
+        indices, labels = _units(system)
         own = {
             p.cut_matrix(n).astype(np.uint8).tobytes()
-            for p in system_partitions(
-                system.unit_indices, unit_labels=system.unit_labels
-            )
+            for p in system_partitions(indices, **labels)
         }
         mine = {
             _build_system_partition(system, blocks, directions)
@@ -474,7 +484,7 @@ def work_sia_example(params: dict[str, Any]) -> dict[str, Any]:
 
     make = getattr(examples, params["example"] + "_system")
     timings, sia = _cold_then_warm(make, lambda s: s.sia(), params["repeats"])
-    units = len(make().unit_indices)
+    units = len(_units(make())[0])
     return {
         "timings": timings,
         "info": {
@@ -495,7 +505,7 @@ def work_ces_example(params: dict[str, Any]) -> dict[str, Any]:
     return {
         "timings": timings,
         "info": {
-            "units": len(make().unit_indices),
+            "units": len(_units(make())[0]),
             "distinctions": len(distinctions),
             "sum_phi_distinctions": float(sum(float(d.phi) for d in distinctions)),
         },
@@ -536,7 +546,7 @@ def work_mechanism_mip(params: dict[str, Any]) -> dict[str, Any]:
     enumerate_seconds, sample = _timed(
         lambda: list(
             itertools.islice(
-                all_joint_partitions(units, units, unit_labels=system.unit_labels),
+                all_joint_partitions(units, units, **_units(system)[1]),
                 0,
                 size * stride,
                 stride,
@@ -665,7 +675,7 @@ def _matching_structures(substrate: Any, sensory: Any, system: Any) -> tuple[Any
         substrate, system_indices=system, sensory_indices=sensory
     )
     triggered = perceptual.triggered_tpm(tau=3, tau_clamp=3)
-    n = len(substrate.unit_indices)
+    n = len(_units(substrate)[0])
     structures = {}
     with pyphi.config.override(relation_computation="ANALYTICAL"):
         for stimulus in itertools.product((0, 1), repeat=len(sensory)):
@@ -1012,6 +1022,52 @@ def work_provenance(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def work_large_system(params: dict[str, Any]) -> dict[str, Any]:
+    """φₛ of a large ring or square grid, or the part of its structure up to an order.
+
+    Each unit usually keeps its state, and is more likely to change it if its neighbors
+    disagree, as in ``docs/howto/large-systems.md``. All units are on.
+    """
+    import numpy as np
+
+    import pyphi
+
+    n = params["units"]
+    side = math.isqrt(n)
+    factors, parents = [], []
+    for unit in range(n):
+        if params["shape"] == "ring":
+            neighbors = [(unit - 1) % n, (unit + 1) % n]
+        else:
+            row, column = divmod(unit, side)
+            around = [(row - 1, column), (row + 1, column)]
+            around += [(row, column - 1), (row, column + 1)]
+            neighbors = [
+                r * side + c for r, c in around if 0 <= r < side and 0 <= c < side
+            ]
+        own, *others = np.indices((2,) * (1 + len(neighbors)))
+        disagreeing = sum((other != own).astype(int) for other in others)
+        p_flip = 0.002 * (1 + 2 * disagreeing)
+        p_on = np.where(own == 1, 1 - p_flip, p_flip)
+        factors.append(np.stack([1 - p_on, p_on], axis=-1))
+        parents.append((unit, *neighbors))
+    substrate = pyphi.Substrate.from_factors(factors, parents=parents)
+    order = params["max_order"]
+    what: dict[str, Any] = (
+        {"scope": pyphi.CESScope.up_to_order(order)} if order else {"compute": "sia"}
+    )
+    with pyphi.config.override(mip_search="UPPER_BOUND"):
+        seconds, result = _timed(lambda: pyphi.analyze(substrate, (1,) * n, **what))
+    info = {"units": n, "phi": float(result.phi)}
+    if order:
+        info.update(
+            distinctions=len(result.distinctions),
+            big_phi=float(result.big_phi),
+            big_phi_is_lower_bound=result.ces.big_phi_is_lower_bound,
+        )
+    return {"timings": {"cold": seconds, "warm": []}, "info": info}
+
+
 def work_inventory(params: dict[str, Any]) -> dict[str, Any]:
     """Resolve public names and examples, and list the registered formalisms."""
     import importlib
@@ -1058,6 +1114,7 @@ WORKERS = {
     "factored_row": work_factored_row,
     "factored_build": work_factored_build,
     "provenance": work_provenance,
+    "large_system": work_large_system,
     "inventory": work_inventory,
 }
 
@@ -1467,13 +1524,22 @@ WORKLOADS: list[dict[str, Any]] = [
     },
 ]
 
-SIA_RING_SIZES = range(3, 11)
-SIA_RING_CANDIDATE_REPEATS = {3: 3, 4: 3, 5: 3, 6: 3, 7: 3, 8: 3, 9: 1, 10: 0}
+SIA_RING_SIZES = (*range(3, 11), 12, 14, 16)  # the baseline ends at ten units
+SIA_RING_CANDIDATE_REPEATS = {3: 3, 4: 3, 5: 3, 6: 3, 7: 3, 8: 3, 9: 1}
 SIA_RING_BASELINE_LIVE = {3: 2, 4: 2, 5: 1, 6: 0}  # units -> warm repeats
 SIA_RING_BASELINE_LONG = {7: 0}  # only with --long-baselines
 SIA_RING_SAMPLED = range(5, 11)
 SAMPLE_SIZE = 20
 SAMPLE_BATCHES = 4
+
+# Analyses that the baseline doesn't have: φₛ over the best partition that the faster
+# search finds, and the part of a structure with mechanisms of one or two units.
+LARGE_SYSTEMS = [
+    {"id": "ub_sia_ring_100", "shape": "ring", "units": 100, "max_order": None},
+    {"id": "ub_sia_grid_64", "shape": "grid", "units": 64, "max_order": None},
+    {"id": "ub_sia_ring_200", "shape": "ring", "units": 200, "max_order": None},
+    {"id": "scoped_ces_ring_200", "shape": "ring", "units": 200, "max_order": 2},
+]
 
 
 def planned_runs(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -1489,7 +1555,7 @@ def planned_runs(args: argparse.Namespace) -> list[dict[str, Any]]:
                 "params": {
                     "n": n,
                     "mode": "live",
-                    "repeats": SIA_RING_CANDIDATE_REPEATS[n],
+                    "repeats": SIA_RING_CANDIDATE_REPEATS.get(n, 0),
                 },
                 "cap": args.candidate_cap,
             }
@@ -1555,6 +1621,16 @@ def planned_runs(args: argparse.Namespace) -> list[dict[str, Any]]:
                 run["cap"] = args.long_cap
                 run["long"] = True
             runs.append(run)
+    runs.extend(
+        {
+            "workload": spec["id"],
+            "role": "candidate",
+            "worker": "large_system",
+            "params": {key: value for key, value in spec.items() if key != "id"},
+            "cap": args.candidate_cap,
+        }
+        for spec in LARGE_SYSTEMS
+    )
     if args.only:
         wanted = set(args.only.split(","))
         unknown = wanted - {run["workload"] for run in runs}
@@ -3007,7 +3083,7 @@ def _extrapolate(count: int, info: dict[str, Any], sample: str) -> dict[str, Any
 def assemble_sia_scaling(
     records: dict[tuple[str, str], dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Build the series of system analyses of the ring, 3 to 10 units."""
+    """Build the series of system analyses of the ring."""
     series = []
     for n in SIA_RING_SIZES:
         workload = f"sia_ring_n{n:02d}"
@@ -3063,8 +3139,10 @@ def assemble_sia_scaling(
                 entry["baseline_seconds"] = entry["baseline_extrapolated"]["seconds"]
                 entry["provenance"] = "measured_extrapolated_baseline"
                 entry["baseline_method"] = entry["baseline_extrapolated"]["method"]
+            else:
+                entry["provenance"] = "measured_live_candidate_only"
+            entry["candidate_seconds"] = entry["candidate"]["cold"]
             if "baseline_seconds" in entry:
-                entry["candidate_seconds"] = entry["candidate"]["cold"]
                 entry["speedup"] = entry["baseline_seconds"] / entry["candidate_seconds"]
                 # Repeat against repeat, only where both versions repeated.
                 steady = entry["candidate"].get("steady")
@@ -3077,6 +3155,27 @@ def assemble_sia_scaling(
                 )
         series.append(entry)
     return series
+
+
+def assemble_large_systems(
+    records: dict[tuple[str, str], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """List the analyses of large systems, which only the candidate has."""
+    rows = []
+    for spec in LARGE_SYSTEMS:
+        record = records.get((spec["id"], "candidate"))
+        if record and record["status"] == "ok":
+            timings = record["result"]["timings"]
+            rows.append(
+                {
+                    "id": spec["id"],
+                    "seconds": timings["cold"],
+                    "replicates": timings.get("replicates", [timings["cold"]]),
+                    "info": record["result"]["info"],
+                    "provenance": "measured_live",
+                }
+            )
+    return rows
 
 
 def assemble_workloads(
@@ -3427,6 +3526,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         "sia_scaling": assemble_sia_scaling(records),
         "workloads": assemble_workloads(records),
+        "large_system_frontier": assemble_large_systems(records),
         "repository": repository,
         "papers": papers,
         "raw_runs": [gathered[key] for key in sorted(gathered)],

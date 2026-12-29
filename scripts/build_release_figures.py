@@ -6,7 +6,7 @@ Reads ``docs/_static/pyphi-2.0-metrics.json`` (produced by
 1. ``docs/_static/whats-new-performance.svg`` and ``.png``:
    A three-panel scientific figure matching ``docs/matplotlib.rc`` (exact
    system SIA scaling through 16 units, measured workload speedups over
-   the recorded baseline, and opt-in large-system scaling through 225 units). The SVG is
+   the recorded baseline, and approximations for large systems). The SVG is
    transparent with mid-grey text for both light and dark documentation
    themes; the PNG is rendered on an opaque white ground (``#ffffff``) with
    print-contrast ink for standalone sharing.
@@ -73,6 +73,10 @@ WORKLOAD_ORDER = [
 ]
 
 
+# Commits that are better known by the name of a release.
+RELEASES = {"4ebee8686d703e68e602f74236b8a600b55247f8": "2.0.0rc4"}
+
+
 def _baseline_label(metrics: dict[str, Any]) -> str:
     """Use the measured revisions when a report reuses older baseline runs."""
     commits = {
@@ -82,7 +86,8 @@ def _baseline_label(metrics: dict[str, Any]) -> str:
     }
     if len(commits) > 1:
         return "mixed baselines"
-    return next(iter(commits), metrics["trees"]["baseline"]["commit"])[:8]
+    commit = next(iter(commits), metrics["trees"]["baseline"]["commit"])
+    return RELEASES.get(commit, commit[:8])
 
 
 def _generated_at(metrics: dict[str, Any]) -> str:
@@ -122,6 +127,8 @@ def _fmt_time(seconds: float) -> str:
 
 
 def _fmt_speedup(x: float) -> str:
+    if x >= 1e6:
+        return f"{x / 1e6:.1f} million×"
     if x >= 1000:
         return f"{round(x, -2):,.0f}×" if x >= 10000 else f"{round(x, -1):,.0f}×"
     if x >= 100:
@@ -148,23 +155,19 @@ def _fmt_count(n: int) -> str:
 
 
 FRONTIER_LABELS = {
-    "ub_sia_ring_100": "UPPER_BOUND φₛ, 100u ring",
-    "ub_sia_grid_64": "UPPER_BOUND φₛ, 8×8 (64u) grid",
-    "ub_sia_ring_200": "UPPER_BOUND φₛ, 200u ring",
-    "scoped_ces_ring_200": "CESScope |M|≤2 full Φ, 200u ring",
-    "scoped_dists_grid_225": "CESScope |M|≤2 partial Φ, 15×15 grid",
+    "ub_sia_ring_100": "φₛ, ring of 100 units",
+    "ub_sia_grid_64": "φₛ, grid of 8 × 8 units",
+    "ub_sia_ring_200": "φₛ, ring of 200 units",
+    "scoped_ces_ring_200": "Φ up to pairs of units, ring of 200",
+    "scoped_dists_grid_225": "Φ up to pairs of units, 15 × 15 grid",
 }
 
 
 def _frontier_note(item: dict[str, Any]) -> str:
     info = item.get("info", {})
     sec = _fmt_time(float(item["seconds"]))
-    if item["id"] == "scoped_ces_ring_200":
-        return f"{sec}  ({info['distinctions']:,} dist., certified LB)"
-    if item["id"] == "scoped_dists_grid_225":
-        return f"{sec}  ({info['distinctions']:,} dist., {info['num_relations']:,} rel.)"
-    if info.get("certified"):
-        return f"{sec}  (certified s*)"
+    if "distinctions" in info:
+        return f"{sec}  ({info['distinctions']:,} distinctions)"
     return sec
 
 
@@ -181,7 +184,7 @@ def _draw_workloads_panel(
     """Draw Panel B: time ratios for workloads with completed measurements."""
     y_pos = np.arange(len(w_rows))[::-1]
     ax2.set_xscale("log")
-    ax2.set_xlim(1.0, 9.0e4)
+    ax2.set_xlim(1.0, 2.0e5)
     ax2.set_ylim(-0.65, len(w_rows) - 0.35)
     for spine in ("top", "right", "left"):
         ax2.spines[spine].set_visible(False)
@@ -193,9 +196,10 @@ def _draw_workloads_panel(
         ax2.hlines(y, 1.0, sp, color=BLUE, alpha=0.45, linewidth=1.7, zorder=2)
         ax2.scatter([sp], [y], color=BLUE, s=36, zorder=3)
         ax2.text(
-            1.35e5,
+            1.035,
             y,
             _fmt_speedup(sp),
+            transform=ax2.get_yaxis_transform(),
             fontsize=8.9,
             fontweight="semibold",
             color=title_col,
@@ -204,9 +208,10 @@ def _draw_workloads_panel(
             clip_on=False,
         )
         ax2.text(
-            1.65e6,
+            1.31,
             y,
             f"{_fmt_time(before_s)} to {_fmt_time(after_s)}",
+            transform=ax2.get_yaxis_transform(),
             fontsize=8.5,
             color=label_col,
             va="center",
@@ -232,7 +237,7 @@ def _draw_frontier_panel(
     curve_col: str,
     grid_alpha: float,
 ) -> None:
-    """Draw Panel C: opt-in large-system frontier milestones."""
+    """Draw Panel C: approximations for large systems."""
     fy_pos = np.arange(len(frontier_sorted))[::-1]
     ax3.set_xscale("log")
     ax3.set_xlim(0.5, 600.0)
@@ -260,7 +265,7 @@ def _draw_frontier_panel(
 
     ax3.set_yticks(fy_pos)
     ax3.set_yticklabels(
-        [FRONTIER_LABELS.get(item["id"], item["label"]) for item in frontier_sorted],
+        [FRONTIER_LABELS[item["id"]] for item in frontier_sorted],
         fontsize=8.9,
         color=label_col,
     )
@@ -268,9 +273,7 @@ def _draw_frontier_panel(
     ax3.set_xticks([1, 10, 60, 300])
     ax3.set_xticklabels(["1 s", "10 s", "1 min", "5 min"], fontsize=8.6)
     ax3.minorticks_off()
-    ax3.set_xlabel(
-        "Wall time (1 core; opt-in UPPER_BOUND / CESScope)", fontsize=9.1, labelpad=5
-    )
+    ax3.set_xlabel("Wall time (1 core)", fontsize=9.1, labelpad=5)
 
 
 def _measured_workloads(
@@ -497,9 +500,9 @@ def _draw_performance_figure(
     )
     label_x = 4.5 if short_series else 13.5
     ax.text(
-        label_x,
-        2e5 if short_series else 0.26,
-        "PyPhi 2.0 development build",
+        4.5 if short_series else 12.2,
+        2e5 if short_series else 1.1,
+        "PyPhi 2.0",
         color=BLUE,
         fontsize=9.0,
         fontweight="semibold",
@@ -529,7 +532,7 @@ def _draw_performance_figure(
     )
     ax.set_ylabel("Wall time per System.sia()", fontsize=9.1, labelpad=6)
     ax.set_title(
-        f"Exact system analysis scaling ({units[0]:g}\u2013{units[-1]:g} units)",
+        f"Exact analysis of a system ({units[0]:g}\u2013{units[-1]:g} units)",
         fontsize=10.6,
         fontweight="semibold",
         color=title_col,
@@ -546,7 +549,7 @@ def _draw_performance_figure(
     for spine in ax_top.spines.values():
         spine.set_visible(False)
     ax_top.set_xlabel(
-        "Exact directed set partitions covered",
+        "Number of partitions",
         fontsize=8.3,
         color=label_col,
         labelpad=7,
@@ -564,7 +567,7 @@ def _draw_performance_figure(
         grid_alpha=grid_alpha,
     )
 
-    # --- Panel C: Opt-in large-system frontier (64-225 units, 1 core) --------
+    # --- Panel C: Large systems (1 core) ---------------------------------
     ax3 = None
     if has_frontier:
         ax3 = fig.add_subplot(gs[2, 0])
@@ -602,7 +605,7 @@ def _draw_performance_figure(
         fig.text(
             0.10,
             pos_c.y1 + 0.014,
-            "Opt-in scaling beyond exact ceilings (64\u2013225 units)",
+            "Large systems, with an upper bound on φₛ (64\u2013200 units)",
             fontsize=10.6,
             fontweight="semibold",
             color=title_col,
