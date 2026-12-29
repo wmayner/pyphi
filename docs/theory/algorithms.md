@@ -318,7 +318,9 @@ states of the system that weren't chosen.
 
 If you use {doc}`your own functions </howto/extend>` for the measure, the partitions or the
 ties, PyPhi computes everything, because such a function may treat units differently. It also
-doesn't use symmetries that exchange the states of a unit, such as ON and OFF.
+doesn't use symmetries that exchange the states of a unit, such as ON and OFF. To see all
+symmetries of a network, whatever its state is, use
+{func}`~pyphi.automorphism.substrate_automorphisms`.
 
 (faster-search)=
 ## Very large systems
