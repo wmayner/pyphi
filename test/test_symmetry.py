@@ -117,6 +117,12 @@ def parity_or_next(states):
     return (0.1, 0.9) if on else (0.9, 0.1)
 
 
+def mostly_off(states):
+    """At most one unit ON turns a unit ON. Otherwise it depends on which one is OFF."""
+    on = 0.8 if sum(states) < 2 else 0.25 if states[-1] else 0.1
+    return 1 - on, on
+
+
 def hub(n):
     """The first unit takes the majority of the others, which copy it."""
     tpm = [
@@ -140,6 +146,7 @@ NETWORKS = {
         (1, 1, 1),
     ),
     "tied states that rotations exchange": (follow(parity_or_next, 3), (1, 1, 1)),
+    "tied causes": (follow(mostly_off, 3), (1, 1, 1)),
     "two pairs": (two_pairs(), (0, 0, 0, 0)),
     "two units that turn each other OFF": (
         counting(2, [[0.5, 0], [0, 0]]),
@@ -149,7 +156,7 @@ NETWORKS = {
     "no symmetry": (random_substrate(12, 3), (1, 1, 1)),
 }
 COUNTS = dict(
-    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 8, 2, 6, 1), strict=True)
+    zip(NETWORKS, (8, 2, 4, 6, 24, 4, 24, 6, 6, 3, 3, 8, 2, 6, 1), strict=True)
 )  # of symmetries, with the identity
 
 
@@ -379,6 +386,7 @@ def assert_same_structure(make):
         expected = system.ces()
         assert_same_analysis(system, found.sia, expected.sia)
     assert_same_distinctions(found.distinctions, expected.distinctions)
+    assert found.distinctions.composition == expected.distinctions.composition
     assert found.big_phi == pytest.approx(expected.big_phi, rel=1e-12)
 
 
