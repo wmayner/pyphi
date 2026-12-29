@@ -73,6 +73,44 @@ def test_unit_functions_take_one_state_or_an_array_of_states(name):
     assert together.ravel().tolist() == pytest.approx(one_by_one, abs=1e-15)
 
 
+# Rules for one or two inputs, or with a parameter that depends on their order.
+SPECIAL = {
+    "boolean",
+    "copy",
+    "gabor",
+    "mismatch_corrector",
+    "mismatch_pattern_detector",
+    "sor",
+    "xor",
+}
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("name", sorted(UNIT_FUNCTIONS.keys() - SPECIAL))
+def test_the_order_of_the_inputs_makes_no_difference(name, sign):
+    """Units with the same rule and the same weights have the same probabilities.
+
+    In floating-point numbers, (0.1 + 0.2) + 0.7 is 1, but 0.1 + (0.2 + 0.7) is less. So
+    an OR unit with these weights could be ON or OFF when all its inputs are ON.
+    """
+    parameters = dict(PARAMETERS.get(name, {}))
+    if "modulation" in parameters:
+        parameters["modulation"] = {**parameters["modulation"], "modulator": (0,)}
+    states = np.array(list(itertools.product((0, 1), repeat=4)))
+    results = set()
+    for order in itertools.permutations((1, 2, 3)):
+        weights = np.zeros((4, 4))
+        weights[order, 0] = 0.1 * sign, 0.2 * sign, 0.7 * sign
+        renumbered = states.copy()
+        renumbered[:, order] = states[:, 1:]
+        if "input_weights" in parameters:
+            parameters["inputs"] = 1, 2, 3, 0
+            bias = (2.0,) if name == "biased_sigmoid" else ()
+            parameters["input_weights"] = (*weights[1:, 0], *bias)
+        results.add(tuple(UNIT_FUNCTIONS[name](0, weights, renumbered, **parameters)))
+    assert len(results) == 1
+
+
 @pytest.mark.parametrize("name", MECHANISMS)
 def test_the_probabilities_of_off_and_on_add_up_to_exactly_one(name):
     """So no rounding error enters where they are added."""
@@ -287,6 +325,15 @@ def test_normalize_inputs_and_outputs():
     W = np.array([[1.0, 3.0], [1.0, 1.0]])
     assert np.allclose(weights.normalize_inputs(W), [[0.5, 0.75], [0.5, 0.25]])
     assert np.allclose(weights.normalize_outputs(W), [[0.25, 0.75], [0.5, 0.5]])
+
+
+def test_normalized_weights_do_not_depend_on_their_order():
+    """In floating-point numbers, (0.1 + 0.2) + 0.7 and 0.1 + (0.2 + 0.7) differ."""
+    from pyphi.substrate_generator import weights
+
+    orders = itertools.permutations((0.1, 0.2, 0.7))
+    columns = weights.normalize_inputs(np.transpose(list(orders))).T
+    assert len({tuple(sorted(column)) for column in columns}) == 1
 
 
 def test_normalize_keeps_an_all_zero_line_at_zero_without_warning():

@@ -374,6 +374,10 @@ The same, for symmetries that turn one candidate system into another.
 pyphi/_symmetry.py: roles = [(«value → 0», unit in members) for unit, value in enumerate(state)]
 test/integration/test_iit4_reference.py::test_more_networks[majority]
 
+Units count as alike if their probabilities differ by more than rounding.
+pyphi/_symmetry.py: TOLERANCE = «1e-15 → 1e-14»
+test/test_symmetry.py::test_probabilities_that_differ_by_rounding_are_equal
+
 Causes don't count when symmetries are looked for.
 pyphi/_symmetry.py: tpms = system.proper_effect_marginal, «system.proper_cause_marginal → system.proper_effect_marginal»
 test/integration/test_iit4_reference.py::test_structures[AND, OR and XOR-2023]
@@ -575,8 +579,12 @@ test/matching/test_closed_forms.py::test_exact_matching_matches_enumeration_of_a
 # Networks from weights
 
 The inputs of a unit are weighted by the weights of its outputs.
-pyphi/substrate_generator/utils.py: return np.dot(state, «weights[:, element] → weights[element]»)
+pyphi/substrate_generator/utils.py: return _weighted_sum(«weights[:, element] → weights[element]», np.asarray(state))
 test/test_substrate_generator.py::test_threshold_gates_compare_the_weighted_input
+
+A sum of weighted inputs is rounded at each step, so that it depends on their order.
+pyphi/substrate_generator/utils.py: return «_weighted_sum(weights[:, element], np.asarray(state)) → np.dot(state, weights[:, element])»
+test/test_substrate_generator.py::test_ising_constant_log_odds_survives_input_cancellation
 
 A very small probability of being OFF is lost.
 pyphi/substrate_generator/utils.py: return np.where(off < on, «(off, 1 - off) → (1 - on, on)», (1 - on, on))

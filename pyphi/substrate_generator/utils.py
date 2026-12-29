@@ -6,6 +6,8 @@ import functools
 import numpy as np
 from scipy.special import expit
 
+from pyphi.core.tpm import _dyadic
+
 
 def _number_for_one_state(function):
     """Let a function of arrays return a Python number when its result has no axes."""
@@ -105,6 +107,23 @@ def inputs(element, weights, state):
     return weights[present], state[..., present]
 
 
+def _weighted_sum(weights, states):
+    """Return ``Σᵢ weights[i] · states[..., i]``, where the states are integers.
+
+    The sum is exact and rounded once. Otherwise it would depend on the order of the
+    inputs, and units with the same rule and the same weights could differ.
+    """
+    weights = np.asarray(weights, dtype=float)
+    if not np.isfinite(weights).all():
+        raise ValueError("weights must be finite numbers")
+    # The weights are integers divided by a common power of two.
+    integers, divisor = _dyadic.integers(weights)
+    if sum(map(abs, integers)) >= 1 << 63:
+        return np.asarray(states @ integers / divisor, dtype=float)
+    total = states @ integers.astype(np.int64)
+    return np.ldexp(total.astype(float), 1 - divisor.bit_length())
+
+
 def total_weighted_input(element, weights, state):
     """Return the unit's weighted input, ``Σᵢ weights[i, element] · state[i]``.
 
@@ -119,7 +138,7 @@ def total_weighted_input(element, weights, state):
         Current state of every unit in the substrate, 0 or 1 (or −1 and +1), or an array
         of states with the units on its last axis.
     """
-    return np.dot(state, weights[:, element])
+    return _weighted_sum(weights[:, element], np.asarray(state))
 
 
 def input_weights(element, weights):

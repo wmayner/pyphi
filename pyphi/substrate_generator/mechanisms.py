@@ -30,11 +30,14 @@ The mechanisms follow those of Bjørn Juel's ``substrate_modeler`` library, whic
 was used to build the substrates in Mayner, Juel & Tononi (2024).
 """
 
+import math
+
 import numpy as np
 
 from .utils import _logistic
 from .utils import _number_for_one_state
 from .utils import _probability_of_on
+from .utils import _weighted_sum
 from .utils import map_to_floor_and_ceil
 
 # Default state-dependent coupling for ``resonator``, keyed by
@@ -185,7 +188,7 @@ def _modulated_input(
         mechanism, len(others), input_weights, "inputs that are not modulators"
     )
     return (
-        state[..., others] @ np.asarray(input_weights, dtype=float),
+        _weighted_sum(input_weights, state[..., others]),
         state[..., modulators].sum(axis=-1),
         2 * state[..., element] - 1,
     )
@@ -250,7 +253,8 @@ def sigmoid(
     indices, s = _inputs(element, weights, state, inputs)
     w = _input_weights("sigmoid", element, weights, indices, input_weights)
     x = 2 * s - 1 if ising else s
-    return _logistic(determinism * (x @ w - threshold), floor, ceiling)
+    logits = determinism * (_weighted_sum(w, x) - threshold)
+    return _logistic(logits, floor, ceiling)
 
 
 @_probability_of_on
@@ -325,9 +329,11 @@ def resonator(
     indices, s = _inputs(element, weights, state, inputs)
     w = _input_weights("resonator", element, weights, indices, input_weights)
     own = _own_state(element, state)
-    factors = np.array([g[unit, i] for unit in (0, 1) for i in (0, 1)], dtype=float)
-    support = (2 * own - 1) * (factors[2 * own[..., np.newaxis] + s] @ w)
-    return _logistic(determinism * (support - threshold), floor, ceiling)
+    # The factor of an input depends only on the two states.
+    if_off, if_on = (np.array([g[0, i], g[1, i]], dtype=float)[own] for i in (0, 1))
+    support = if_off * _weighted_sum(w, 1 - s) + if_on * _weighted_sum(w, s)
+    logits = determinism * ((2 * own - 1) * support - threshold)
+    return _logistic(logits, floor, ceiling)
 
 
 @_number_for_one_state
@@ -877,10 +883,10 @@ def weighted_mean(
     """
     indices, s = _inputs(element, weights, state, inputs)
     w = _input_weights("weighted_mean", element, weights, indices, input_weights)
-    total = w.sum()
+    total = math.fsum(w)
     if total == 0:
         return np.full(s.shape[:-1], floor)
-    mean = 0.5 + (2 * s - 1) @ (w / total) / (2 * len(indices))
+    mean = 0.5 + _weighted_sum(w, 2 * s - 1) / total / (2 * len(indices))
     return map_to_floor_and_ceil(mean, floor, ceiling)
 
 
@@ -1167,7 +1173,7 @@ def biased_sigmoid(
             f"biased_sigmoid requires bias_factor >= 1 so probabilities stay in [0, 1]; "
             f"got {bias_factor}"
         )
-    logits = determinism * (s[..., :-1] @ np.array(w) - threshold)
+    logits = determinism * (_weighted_sum(w, s[..., :-1]) - threshold)
     off, on = _logistic(logits, ceiling * floor, ceiling)
     # What the bias unit adds to the probability of its own state.
     added = 1 - 1 / bias_factor

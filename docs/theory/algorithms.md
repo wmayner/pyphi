@@ -300,9 +300,11 @@ for state in [(0, 0, 0, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0, 0, 0)]:
 
 A *symmetry* assigns each unit to one that is in the same state, so that all connections and
 transition probabilities stay the same. Probabilities count as the same if they differ by at
-most $10^{-14}$ of their size, which allows for rounding. If all of $n$ units are alike, there
-are $n!$ symmetries. PyPhi finds at most $n - 1$ of them, from which the others follow by
-applying one after the other.
+most $10^{-15}$ of their size, which allows for rounding. If yours were computed with larger
+errors, round them first, for example with `numpy.round(tpm, 12)`: otherwise PyPhi computes
+each unit separately, and the errors can decide whether a $\varphi$ is above 0. If all of $n$
+units are alike, there are $n!$ symmetries. PyPhi finds at most $n - 1$ of them, from which the
+others follow by applying one after the other.
 
 To find them, PyPhi sorts the units into classes. At first, units are in the same class if
 their states are the same, and so are the probabilities of their next states. Then it compares
@@ -314,14 +316,15 @@ order of the units that doesn't depend on how they are numbered, as in programs 
 graphs ([McKay & Piperno, 2014](https://doi.org/10.1016/j.jsc.2013.09.003)). PyPhi uses this order
 to choose among partitions or states that tie.
 
-The results are the same as without this shortcut. Only if several partitions tie that a
-symmetry turns into each other, another one of them can be shown under IIT 3.0, and for tied
-states of the system that weren't chosen.
+All values of $\varphi$ and $\Phi$ are the same as without this shortcut. If several partitions
+have the same $\varphi$, another one of them can be shown.
 
 If you use {doc}`your own functions </howto/extend>` for the measure, the partitions or the
-ties, PyPhi computes everything, because such a function may treat units differently. It also
-doesn't use symmetries that exchange the states of a unit, such as ON and OFF. To see all
-symmetries of a network, whatever its state is, use
+ties, PyPhi computes everything, because such a function may treat units differently. It does
+the same with two settings that depend on how the units are numbered: the partitions of
+`"DIRECTED_BIPARTITION_SEQUENTIAL"`, and `"PARTITION_LEX"` as a rule for tied states or purviews
+of a mechanism. Symmetries that exchange the states of a unit, such as ON and OFF, are not used
+either. To see all symmetries of a network, whatever its state is, use
 {func}`~pyphi.automorphism.substrate_automorphisms`.
 
 (faster-search)=
