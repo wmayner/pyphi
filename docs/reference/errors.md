@@ -69,6 +69,10 @@ states, catch `StateUnreachableError`. All of them are of that kind.
 : A cause was created from the analysis of an effect, or the reverse. This can
   only happen if you create these objects yourself.
 
+`AttributeError: 'System' object has no attribute 'phi'`
+: A system has to be analyzed first. `system.sia().phi` is φₛ, and
+  `system.ces().big_phi` is Φ. `pyphi.analyze(substrate, state)` computes both.
+
 `AttributeError: IIT 3.0 has no structure integrated information`
 : Results computed under IIT 3.0 have a single Φ, in `.phi`. See
   {doc}`../howto/earlier-versions`.
@@ -137,6 +141,10 @@ states, catch `StateUnreachableError`. All of them are of that kind.
 `AttributeError: module 'pyphi' has no attribute 'Substrate'`
 : You have PyPhi 1.x, which is still what `pip install pyphi` gives. See
   {ref}`install-pyphi` for PyPhi 2.0, or {doc}`../migration/index`.
+
+`AttributeError: module 'pyphi' has no attribute 'Network'`
+: The code was written for PyPhi 1.x. {doc}`../migration/migration-2.0` has the new
+  names.
 
 ## Warnings
 
