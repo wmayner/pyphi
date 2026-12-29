@@ -413,8 +413,8 @@ is available.
 
 | Old | New |
 | --- | --- |
-| `examples.basic_network()` | `examples.basic_substrate()` |
-| `examples.basic_subsystem()` | `examples.basic_system()` |
+| `examples.basic_network()`; `pqr_network()` (development branch) | `examples.basic_substrate()` |
+| `examples.basic_subsystem()`; `pqr_subsystem()` (development branch) | `examples.basic_system()` |
 | `examples.basic_noisy_selfloop_network()` / `_subsystem()` | `examples.basic_noisy_selfloop_substrate()` / `_system()` |
 | `examples.grid3_network()` / `_subsystem()` | `examples.grid3_substrate()` / `_system()` |
 | `examples.residue_network()` / `_subsystem()` | `examples.residue_substrate()` / `_system()` |

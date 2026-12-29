@@ -120,8 +120,6 @@ __all__ = [
     "marshall_2023_fig3_substrate",
     "marshall_2026_fig4_substrate",
     "mayner_2026_monad_substrate",
-    "pqr_substrate",
-    "pqr_system",
     "prevention_transition",
     "propagation_delay_substrate",
     "register_example",
@@ -395,12 +393,6 @@ def basic_system():
     net = basic_substrate()
     state = basic_state()
     return System(net, state)
-
-
-# The basic example under a second name. Each alias is the function it
-# names, so it has that function's docstring and returns the same object.
-pqr_substrate = basic_substrate
-pqr_system = basic_system
 
 
 @register_example

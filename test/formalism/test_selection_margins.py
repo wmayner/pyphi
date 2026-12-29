@@ -333,7 +333,7 @@ def test_purview_margin_survives_congruence_resolution():
     # not itself carry the margin; the margin is a property of the purview
     # choice and must propagate to the selected peer.
     with pyphi.config.override(progress_bars=False):
-        system = examples.pqr_system()
+        system = examples.basic_system()
         direct = system.find_mice(Direction.CAUSE, (2,))
         ces = system.ces()
     resolved = {tuple(d.mechanism): d for d in ces.distinctions}[(2,)].cause

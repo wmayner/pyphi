@@ -693,7 +693,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `ExactFormalism`, `ApproximateFormalism` and `ErrorInfo` in `pyphi.formalism` | removed. No version of IIT used them |
 | `AC2019Formalism`, `ActualCausationFormalism` and `ACTUAL_CAUSATION_FORMALISM_REGISTRY` in `pyphi.formalism` | the functions of `pyphi.actual` and the methods of a `Transition`. PyPhi has one version of actual causation. Register a measure of your own in `pyphi.measures.distribution.actual_causation_measures` |
 | `examples.fig1a_substrate()`, `fig4_substrate()`, `fig4_system()`, and the rest of the unprefixed 2014 examples | `examples.iit3_2014_fig1a_substrate()`, `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, and so on (since rc4) |
-| `cm=` in `examples.basic_substrate` and `pqr_substrate` | removed; the connections follow from the probabilities |
+| `examples.pqr_substrate()`, `pqr_system()` | `examples.basic_substrate()`, `basic_system()`. This network had two names |
+| `cm=` in `examples.basic_substrate` | removed; the connections follow from the probabilities |
 | `pyphi.provenance.save_json`, `save_npz` and `save_dataframe` | `pyphi.provenance.save_data`, which writes JSON unless you give `format="npz"` for arrays or `format="parquet"` for a table. `read_metadata` can still read the old files |
 | `pyphi.parallel.map_reduce(..., ordered=, shortcircuit_callback=)`; `pyphi.parallel.get`, `shortcircuit`, `false` | removed. The results always have the order of the items, and the last one shows whether the computation stopped early |
 | `chunksize`, the number of items that a worker gets at a time | the largest number; PyPhi usually sends fewer, so that the workers finish together |

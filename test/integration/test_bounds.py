@@ -793,12 +793,9 @@ class TestMeasuredBounds:
         assert measured.certified
         assert measured.citation == "Eqs 9, 14"
 
-    def test_pqr_bound_dominates_concrete(self):
-        """pqr's resolved CES carries one relation under the S1 cascade's
-        largest-congruent-purview selection (it had none under the earlier
-        selection, where the measured bound collapsed to 0 exactly); the
-        bound must still dominate the concrete value."""
-        system = examples.pqr_system()
+    def test_one_relation(self):
+        """The basic example has one relation, and the bound is larger than its φ."""
+        system = examples.basic_system()
         with config.override(**DOMAIN_CONFIGS["iit4_2023"]):
             distinctions, sum_phi_r = self._concrete(system)
             measured = bounds.sum_phi_relations_measured_bound(distinctions)
