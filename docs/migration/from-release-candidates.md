@@ -37,8 +37,11 @@ Compute a result again if one of these applies to it.
   error. φ of a cause or an effect was too low, and Φ too low or too high. In random networks
   of three units with probabilities of 10⁻⁵ to 10⁻⁸, Φ was wrong in 70 of 160, by up to 46%.
   $\varphi_s$ was right in all of them.
-- **Φ of a system with $\varphi_s = 0$ whose specified states tie.** PyPhi can choose another
-  of these states than before. The distinctions and Φ belong to the state that it chooses.
+- **Φ of a system with $\varphi_s = 0$ whose specified states tie.** The structure is now that
+  of the state with the largest Φ, as it was already if $\varphi_s > 0$. The release candidates
+  took one of the states without comparing them, so Φ could be too small. It could also
+  change if ON and OFF were exchanged for a unit. This concerns many small networks, and
+  deterministic ones in particular.
 - **Purviews that you chose yourself** with `purviews=`. If one of the units of a purview has
   no connection with the mechanism, `find_mice` gave φ = 0. Now such a purview has its own φ.
 - **Partitions that you chose yourself**, as in `system.sia(partitions=...)`, for a network with

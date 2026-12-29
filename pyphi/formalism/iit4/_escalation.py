@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from pyphi.formalism import _distinctions
+from pyphi.models.distinctions import Distinctions
 
 _guard: ContextVar[Callable[[], None] | None] = ContextVar(
     "composition_guard", default=None
@@ -52,7 +53,7 @@ def capture(system: Any) -> Iterator[list]:
         _capture.reset(token)
 
 
-def distinctions(system: Any) -> Any:
+def distinctions(system: Any) -> Distinctions:
     """Compute the distinctions of every mechanism, to resolve a state tie."""
     check = _guard.get()
     if check is not None:

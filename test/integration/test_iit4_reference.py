@@ -557,6 +557,9 @@ def compare_system(found, expected, version):
             assert found.intrinsic_differentiation[key] == approx(differentiation), where
 
     minimum = expected.solutions(version)[states]
+    if NullResultReason.NO_STRONG_CONNECTIVITY in (found.reasons or ()):
+        assert minimum.phi == 0, where
+        return
     if found.reasons:  # no cause or no effect
         assert minimum == iit4.Minimum(0), where
         return
@@ -599,16 +602,20 @@ def test_structures(name, version):
 
 
 def compare_structure(found, expected, version, tpm):
-    if found.sia.system_state is None:  # not strongly connected
-        return
-    distinctions = found.distinctions
-    states = states_of(found.sia)
-    tied = {
-        units: [
-            d for d in ds if is_candidate(tpm, EFFECT, units, iit4.units_of(d.effect))
-        ]
-        for units, ds in expected.distinctions(*states).items()
+    # The states with the largest φₛ, also if it is 0. That with the largest Φ counts.
+    structures = {
+        states: {
+            units: [
+                d
+                for d in tied
+                if is_candidate(tpm, EFFECT, units, iit4.units_of(d.effect))
+            ]
+            for units, tied in expected.distinctions(*states).items()
+        }
+        for states in expected.solutions(version)
     }
+    distinctions = found.distinctions
+    tied = structures[states_of(found.sia)]
     assert {d.mechanism for d in distinctions} == set(tied)
     chosen = [
         d
@@ -622,10 +629,7 @@ def compare_structure(found, expected, version, tpm):
     assert found.big_phi == approx(iit4.big_phi(chosen))
     if len(chosen) < 10:  # every further distinction doubles the number of sets
         compare_relations(distinctions, chosen)
-    assert found.big_phi == approx(iit4.largest_big_phi(tied))
-    if expected.phi_s(version) > iit4.EQUAL:
-        assert states in expected.structures(version)
-        assert found.big_phi == approx(expected.big_phi(version))
+    assert found.big_phi == approx(max(map(iit4.largest_big_phi, structures.values())))
 
 
 def compare_relations(found, expected):

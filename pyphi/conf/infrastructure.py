@@ -288,8 +288,9 @@ class InfrastructureConfig:
     :class:`~pyphi.exceptions.UnresolvedCompositionError` is raised, and its
     ``distinctions`` attribute holds the approximate choice. With ``True``, that
     choice is used, with a warning, and a different one may have a larger Φ.
-    Comparisons between candidate systems or between tied states of a system
-    need an exact answer, so they raise the error in either case. See
+    Comparisons between candidate systems, or between tied states of a system with
+    a positive φₛ, need an exact answer, so they raise the error in either case. If
+    φₛ is 0, tied states are then not compared. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
 
     validate_phi_bounds: bool = False

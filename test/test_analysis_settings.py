@@ -404,20 +404,10 @@ def test_compatible_mechanisms_can_be_reused_between_iit4_versions(system):
 
 
 def test_iit4_versions_can_select_different_tied_states():
-    substrate = Substrate(
-        [
-            [0, 0, 0],
-            [0.75, 0, 1],
-            [0.25, 0.5, 0.5],
-            [0.75, 0.75, 0.5],
-            [0.75, 0, 1],
-            [0.25, 0.5, 1],
-            [0, 0, 0],
-            [0.75, 0, 0.75],
-        ]
-    )
+    """The limit on φₛ in the 2026 version makes two of these states tie."""
+    substrate = Substrate([[1 / 8, 1 / 8], [1, 9 / 16], [9 / 16, 1], [1 / 8, 1 / 8]])
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
-        system = System(substrate, (0, 0, 0))
+        system = System(substrate, (0, 0))
         raw = system.all_distinctions()
         current = system.ces()
     with IIT_4_CONFIG:
@@ -425,7 +415,7 @@ def test_iit4_versions_can_select_different_tied_states():
         assert (
             earlier.sia.system_state.cause.state != current.sia.system_state.cause.state
         )
-        assert earlier.distinctions.mechanisms != current.distinctions.mechanisms
+        assert earlier.distinctions != current.distinctions
         assert system.ces(distinctions=raw) == earlier
         with pytest.raises(ValueError, match="different specified system state"):
             system.ces(distinctions=current.distinctions)
