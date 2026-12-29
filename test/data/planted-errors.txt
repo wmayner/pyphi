@@ -204,7 +204,15 @@ test/integration/test_iit4_reference.py::test_systems[False-copies of each other
 
 A rounding error in the probabilities counts as a difference.
 pyphi/formalism/iit4/_phi_terms.py: if «abs(bits) <= self._negligible → not bits»:
-test/formalism/test_ranking.py::test_exact_value_decides_zero
+test/integration/test_iit4_reference.py::test_systems[False-reducible system, rounded-2023]
+
+The same, for one partition at a time.
+pyphi/formalism/iit4/_phi_terms.py: if «change <= MAX_NEGLIGIBLE and change <= negligible_change(factors.smallest()) → False»:
+test/formalism/test_phi_terms.py::test_a_difference_too_small_for_a_float[0]
+
+If a state is very improbable, a difference counts as a rounding error.
+pyphi/formalism/iit4/_phi_terms.py: return «min(storage_error(1.0, smallest), MAX_NEGLIGIBLE) → storage_error(1.0, smallest)»
+test/formalism/test_phi_terms.py::test_probabilities_near_the_smallest_float[300]
 
 # Lists of partitions
 
@@ -340,6 +348,56 @@ Among specified states that tie, only the first pair is considered.
 pyphi/formalism/iit4/__init__.py: candidates = «positive or list(analyses) → (positive or list(analyses))[:1]»
 test/integration/test_iit4_reference.py::test_systems[False-tied causes-2023]
 
+Among specified states with equal φₛ, the one with the smallest Φ is selected.
+pyphi/formalism/iit4/__init__.py: best = «max → min»(big_phis)
+test/integration/test_iit4_reference.py::test_structures[ring of 2 and 3 states-2026]
+
+If φₛ is 0, only the first of these states is considered.
+pyphi/formalism/iit4/__init__.py: system, «first → dict([*first.items()][:1])», distinctions
+test/formalism/test_state_tie_escalation.py::test_the_structure_is_that_of_the_state_with_the_largest_big_phi[flips1]
+
+Structures count as the same if each of their units looks alike.
+pyphi/automorphism.py: if «count == len(colors) → True»:
+test/test_automorphism.py::test_structures_that_look_alike_from_each_unit_are_told_apart
+
+The current state doesn't count when structures are compared.
+pyphi/automorphism.py: (None, 0.0, «_unit_states(units, current_state) → ()», ()),
+test/test_automorphism.py::test_structures_that_differ_in_one_respect_are_not_isomorphic[current]
+
+# Symmetric networks
+
+The states of the units don't count when the symmetries of a system are looked for.
+pyphi/_symmetry.py: return _generators(tpms, system.proper_cm, «system.proper_state → (0,) * len(system)», system.unit_indices)
+test/integration/test_iit4_reference.py::test_structures[ring-2023]
+
+The same, for symmetries that turn one candidate system into another.
+pyphi/_symmetry.py: roles = [(«value → 0», unit in members) for unit, value in enumerate(state)]
+test/integration/test_iit4_reference.py::test_more_networks[majority]
+
+Causes don't count when symmetries are looked for.
+pyphi/_symmetry.py: tpms = system.proper_effect_marginal, «system.proper_cause_marginal → system.proper_effect_marginal»
+test/integration/test_iit4_reference.py::test_structures[AND, OR and XOR-2023]
+
+The inputs of a unit don't count when symmetries are looked for.
+pyphi/_symmetry.py: bool((table != table.take([0], axis=axis)).«any → all»())
+test/integration/test_iit4_reference.py::test_complexes[AND, OR and XOR-2023]
+
+Symmetries are used with a measure of the user, which may not treat all units alike.
+pyphi/_symmetry.py: return _ALLOWED.get() and «all(is_part_of_pyphi(entry.entry) for entry in entries) → True»
+test/test_symmetry.py::test_everything_is_computed_with_a_function_of_the_user
+
+If units look alike but no symmetry exchanges them, a choice depends on their order.
+pyphi/_symmetry.py: return «min(orders, key=self._graph.key) → orders[0]»
+test/test_automorphism.py::test_units_that_look_alike_have_a_canonical_order[two triangles and a hexagon]
+
+When units are renumbered, the state of a purview stays in the old order.
+pyphi/relabel.py: state=«_reorder(spec.state, order) → spec.state»,
+test/test_relabel.py::test_ties_are_renumbered_and_listed_as_in_a_new_analysis[rule110_system-3-0-1]
+
+When units are renumbered, the purviews in a partition stay as they are.
+pyphi/relabel.py: Part(self.units(part.mechanism), «self.units(part.purview) → part.purview», self.unit_labels)
+test/test_relabel.py::test_ties_are_renumbered_and_listed_as_in_a_new_analysis[xor_system-0-4-9]
+
 # Congruence
 
 Distinctions that contradict the system's specified state are kept.
@@ -424,6 +482,10 @@ The distance between two concepts leaves out their effects.
 pyphi/measures/ces.py: for direction in «Direction.both() → [Direction.CAUSE]»:
 test/formalism/test_big_phi.py::test_conceptual_info
 
+Φ as a difference of summed φ is negative if the partition adds φ.
+pyphi/measures/ces.py: return «abs → »(math.fsum(_phis(C1)) - math.fsum(_phis(C2)))
+test/measures/test_measures_ces.py::test_sum_small_phi_is_the_absolute_difference_in_summed_phi
+
 # Actual causation
 
 α is weighted by the probability.
@@ -490,6 +552,10 @@ After the stimulus, all units receive the same noise.
 pyphi/matching/triggered_tpm.py: noisy = «_joint_transitions([response.mean(axis=0) for response in responses]) → _joint_transitions(responses).mean(axis=0)»
 test/matching/test_triggered_tpm.py::test_kary_triggered_tpm_matches_enumeration_of_paths[3-0]
 
+For causes, the past state of the sensory units is inferred instead of held at the stimulus.
+pyphi/matching/system.py: background_conditioning=«"CONDITION_CURRENT_STATE" → None»,
+test/matching/test_matching_system.py::test_the_structure_is_that_of_the_system_alone_given_the_stimulus[IIT 4.0 (2023)]
+
 The triggering of a relation is the least of its distinctions instead of their mean.
 pyphi/matching/perception.py: mean_t = «math.fsum(tc[rel.mechanism].value for rel in relation) / len(relation) → min(tc[rel.mechanism].value for rel in relation)»
 test/matching/test_closed_forms.py::test_richness_matches_enumeration_of_relations[fixed background]
@@ -501,6 +567,16 @@ test/matching/test_differentiation.py::test_differentiation_hand_computed
 The largest richness that is expected by chance has one sample too few.
 pyphi/matching/matching.py: gained = np.power(reached[..., None], «lengths → lengths - 1») * -np.expm1(
 test/matching/test_closed_forms.py::test_exact_matching_matches_enumeration_of_all_sequences[fixed background-closed form]
+
+# Networks from weights
+
+The inputs of a unit are weighted by the weights of its outputs.
+pyphi/substrate_generator/utils.py: return np.dot(state, «weights[:, element] → weights[element]»)
+test/test_substrate_generator.py::test_threshold_gates_compare_the_weighted_input
+
+A very small probability of being OFF is lost.
+pyphi/substrate_generator/utils.py: return np.where(off < on, «(off, 1 - off) → (1 - on, on)», (1 - on, on))
+test/substrate_generator/test_mechanisms.py::test_small_probabilities_of_on_and_off_are_exact
 
 # Estimates and bounds
 
