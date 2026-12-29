@@ -33,9 +33,10 @@ import pandas as pd
 RESULTS = Path("../../benchmarks/complexity/results")
 # A later run replaces the values of an earlier one for the same networks.
 RUNS = [
+    "scaling_beta4_trials3_2.0_symmetric_sia",
     *(
         f"scaling_{family}_trials3_2.0_{stage}"
-        for family in ("beta4", "sparse", "random")
+        for family in ("sparse", "random")
         for stage in ("sia", "ces", "complexes")
     ),
     "scaling_sparse_trials12_2.0_structures",
@@ -69,7 +70,7 @@ medians = trials.groupby([quantity, "family", "n"]).seconds.median()
 
 
 def limits(name):
-    """The fastest and the slowest kind, for the sizes that were measured for all kinds."""
+    """The faster and the slower kind, for the sizes that were measured for both."""
     kinds = medians[name].unstack("family")
     return kinds[KINDS.get(name, kinds.columns)].dropna().agg(["min", "max"], axis=1)
 
@@ -112,7 +113,7 @@ mystnb:
     alt: >-
       Line chart of the time on one core, on a logarithmic scale, for 2 to 19 units. All
       lines rise steadily. The structure of one system takes about 40 seconds for 8 units,
-      and all complexes of a network about 16 seconds for 12 units. For 17 units, φₛ of one
+      and all complexes of a network about 20 seconds for 12 units. For 17 units, φₛ of one
       system takes about 20 seconds if it is above 0, and about 1 second if it is 0.
 tags: [remove-input]
 ---
@@ -149,16 +150,15 @@ ax.set_xlim(2, 21.5)
 plt.show()
 ```
 
-Each range goes from the fastest to the slowest of three kinds of networks: a ring in which
-each unit has three inputs, random networks with three inputs per unit, and random networks
-in which every unit is an input to every other. The values are medians of up to twelve
-networks of each kind, and single networks can take longer. A dash means that not all kinds
-were measured, because a smaller size already took more than two minutes for one of them.
+Each range goes from the faster to the slower of two kinds of random networks: those with three
+inputs per unit, and those in which every unit is an input to every other. The values are medians
+of up to twelve networks of each kind, and single networks can take longer. A dash means that one
+of the kinds wasn't measured, because a smaller size already took more than two minutes.
 
 The time for $\varphi_s$ depends on the result. If some partition makes no difference,
-$\varphi_s$ is 0, and the search ends when it has found one. In the ring, $\varphi_s$ was above
-0 for every size. In the large networks with three inputs per unit it was always 0. So each
-column for $\varphi_s$ compares two of the three kinds.
+$\varphi_s$ is 0, and the search ends when it has found one. In the large networks with three
+random inputs per unit, $\varphi_s$ was always 0. The column for $\varphi_s$ above 0 therefore has
+a ring instead, in which each unit has three inputs and follows the same rule.
 
 The processor was an Intel Xeon Gold 6138 with 2 GHz, in a server that was also doing other
 work. The [benchmark script](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/scaling.py)
@@ -227,7 +227,7 @@ explains how. The results are the same as those of a complete search.
 `compute="sia"` if you don't need distinctions and relations.
 
 **The size of the system.** The size of the network around it hardly matters if each unit has
-few inputs. Eight neighboring units in a ring of 100 take no longer than a ring of eight. With
+few inputs. Eight neighboring units in a ring of 100 take no longer than in a ring of ten. With
 many inputs per unit, the average over the previous states of the other units can take longer
 than the rest of the analysis ({ref}`many-inputs`).
 
@@ -247,11 +247,12 @@ above 0, and about 1 second if it was 0.
 
 **Symmetry.** If units are alike and in the same state, PyPhi computes only one of the
 mechanisms and systems that differ only in which of these units they have
-({ref}`symmetric-networks`). It finds all complexes of 12 equal units that are all connected in
-about three seconds, for example. But many causes and effects of such units are tied, and PyPhi
-has to compare the combinations of them, which can take longer than everything else. The
-structure of the ring in the table can't be completed for ten units for this reason: PyPhi raises
-an {ref}`UnresolvedCompositionError <unresolved-composition>`. Networks with irregular
+({ref}`symmetric-networks`). In the ring, where all units are alike, the structure of 8 units
+took 4 seconds and all complexes of 12 units less than 1 second, much less than for the random
+networks in the table. But many causes and effects of such units are tied, and PyPhi has to
+compare the combinations of them, which can take longer than everything else. The structure of
+the ring can't be completed for ten units for this reason: PyPhi raises an
+{ref}`UnresolvedCompositionError <unresolved-composition>`. Networks with irregular
 probabilities don't have this problem.
 
 **Processor cores.** The mechanisms of a structure, the systems of a network and the states
@@ -275,7 +276,7 @@ the candidates before you start.
 
 ## IIT 3.0 and actual causation
 
-These are much slower than IIT 4.0. For the same ring of units:
+These are much slower than IIT 4.0. For the ring of units that are alike:
 
 ```{code-cell} python
 :tags: [remove-input]
@@ -305,7 +306,7 @@ exponentially with the size of the purview. There are three ways to make it fast
 - Use several cores ({doc}`/howto/parallel`). With five cores, the ring of five units takes
   about a quarter of the time.
 - If you don't need $\Phi$, `compute="distinctions"` gives only the concepts. For the ring of
-  five units, that takes about 10 seconds instead of 2 minutes.
+  five units, that takes about 3 seconds instead of 2 minutes.
 - `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"` considers only the $2n$ partitions
   that cut off a single unit. The result is an upper bound on $\Phi$.
 
