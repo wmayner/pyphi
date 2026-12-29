@@ -21,7 +21,7 @@ IIT exactly, on one core. These are the settings that people change most:
 | compute an earlier version of IIT | the `formalism` argument ({ref}`below <configure-version>`) |
 | print shorter or longer results | `repr_verbosity`, from 0 to 4; `repr_max_table_rows` |
 | keep results on disk and reuse them | `disk_cache_results = True` ({doc}`cache`) |
-| limit the memory for caches | `memory_ceiling_percentage` ({doc}`cache`) |
+| limit the memory for caches | `maximum_cache_memory_percentage` ({doc}`cache`) |
 | search large systems faster, without a guarantee | `mip_search = "UPPER_BOUND"` ({doc}`large-systems`) |
 
 {doc}`/reference/configuration` describes every setting.
@@ -97,7 +97,7 @@ print(earlier.formalism, round(earlier.phi, 4))
 For several calculations, use a preset, which contains all the settings of a version:
 
 ```{code-cell} python
-with pyphi.config.override(**pyphi.iit4_2023):
+with pyphi.config.override(pyphi.iit4_2023):
     complexes = substrate.complexes(state)
 ```
 
@@ -118,7 +118,7 @@ A preset has every setting that affects results, and replaces what comes before 
 change after it:
 
 ```{code-cell} python
-with pyphi.config.override(**pyphi.iit4_2023, mip_tie_resolution="PHI"):
+with pyphi.config.override(pyphi.iit4_2023, mechanism_partition_tie_resolution="PHI"):
     changed = pyphi.analyze(substrate, state)
 ```
 

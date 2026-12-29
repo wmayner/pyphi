@@ -65,7 +65,7 @@ def workflow_results():
     """One computed instance of every workflow driver result type."""
     sub = examples.iit4_2023_fig1a_substrate()
     axis = _axis_1d()
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         analysis = analyze(sub, STATE)
         sw = sweep(sub, states=[STATE, (0, 1, 1)])
         traj = analyze_trajectory(sub, [STATE, (0, 1, 1), STATE])
@@ -145,7 +145,7 @@ def test_all_workflow_results_stamp_provenance_and_render_at_level_4(workflow_re
 def test_with_provenance_updates_note_without_affecting_equality():
     sub = examples.iit4_2023_fig1a_substrate()
     axis = _axis_1d()
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         a_sw = sweep(sub, states=[STATE])
         b_sw = sweep(sub, states=[STATE])
         a_tr = analyze_trajectory(sub, [STATE])
@@ -221,7 +221,7 @@ def test_single_config_workflow_results_record_config_snapshot(workflow_results)
     ):
         obj = workflow_results[key]
         assert isinstance(obj.config, ConfigSnapshot), key
-        assert obj.config.formalism.iit.version == "IIT_4_0_2026"
+        assert obj.config.iit_version == "IIT_4_0_2026"
     assert workflow_results["optimization"].provenance.seed == 7
 
 
@@ -244,7 +244,7 @@ def test_workflow_results_round_trip_provenance_and_config(workflow_results, key
 
 def test_perturbation_switch_distances_use_recorded_precision():
     """switch_distances uses the recorded computation precision, not the ambient one."""
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         pert = perturb(_axis_1d(), STATE, 0.7)
     ref_distances = pert.switch_distances
     # Under ambient precision=2, the margin 0.003492 would look "zero" (<= 1e-2)
@@ -261,7 +261,7 @@ def test_perturbation_switch_distances_use_recorded_precision():
 def test_all_skipped_sweep_and_trajectory_preserve_quantity_columns(compute):
     sub = examples.basic_substrate()
     unreachable = (0, 1, 0)
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         sw = sweep(sub, states=[unreachable], compute=compute, on_unreachable="skip")
         tr = analyze_trajectory(
             sub, [unreachable, unreachable], compute=compute, on_unreachable="skip"
@@ -291,12 +291,12 @@ def test_all_skipped_sweep_and_trajectory_preserve_quantity_columns(compute):
 
 
 def _probe_progress_flag(system):
-    return config.infrastructure.progress_bars
+    return config.progress_bars
 
 
 def test_sweep_parallel_progress_false_silences_workers():
     sub = examples.iit4_2023_fig1a_substrate()
-    with config.override(**presets.iit4_2026, progress_bars=True):
+    with config.override(presets.iit4_2026, progress_bars=True):
         res = sweep(
             sub,
             states=[(1, 0, 0), (0, 1, 1)],
@@ -312,7 +312,7 @@ def test_sweep_parallel_progress_false_silences_workers():
 
 def test_optimize_on_unreachable_raise_vs_skip():
     sub = examples.basic_substrate()
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         skipped = optimize(
             lambda _t: sub,
             (0, 1, 1),
@@ -385,7 +385,7 @@ def test_optimize_handles_nan_callable_objective_cleanly():
         counter["n"] += 1
         return math.nan if counter["n"] % 2 == 1 else float(sia.phi)
 
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         res = optimize(
             axis,
             STATE,
@@ -475,7 +475,7 @@ def test_phi_posterior_reuses_complex_sia_and_matches_direct(monkeypatch):
     traj = sub.simulate(STATE, timesteps=400, seed=9)
     post = estimate_substrate(traj, regime="observational")
 
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         # Count direct System.sia calls during phi_posterior vs maximal_complex
         # alone.
         from pyphi.system import System
@@ -568,7 +568,7 @@ def test_mean_dynamics_edge_cases_and_parallel_parity():
 
 def test_to_pandas_returns_defensive_copies():
     sub = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         sw = pyphi.sweep(sub, states=[(1, 0, 0)], compute="sia")
         df = sw.to_pandas()
         df["phi"] = -999.0
@@ -600,7 +600,7 @@ def test_batch_results_are_sequences_of_their_items():
     sub = examples.basic_substrate()
     s0 = (1, 0, 0)
     s1 = sub.simulate(s0, 2, seed=0)[1]
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         traj = pyphi.analyze_trajectory(sub, [s0, s1], parallel=False)
         assert len(traj) == 2
         assert list(traj) == list(traj.results)
@@ -628,7 +628,7 @@ def test_scope_forwarding_in_sweep_and_analyze_trajectory():
     sub = examples.basic_substrate()
     s0 = (1, 0, 0)
     scope = pyphi.CESScope.up_to_order(1)
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         ref = pyphi.analyze(sub, s0, compute="ces", scope=scope)
         traj = pyphi.analyze_trajectory(
             sub, [s0], compute="ces", scope=scope, parallel=False
@@ -649,7 +649,7 @@ def test_iit3_sweep_with_a_scope():
     sub = examples.basic_substrate()
     s0 = (1, 0, 0)
     scope = pyphi.CESScope.up_to_order(1)
-    with config.override(**pyphi.iit3, progress_bars=False):
+    with config.override(pyphi.iit3, progress_bars=False):
         ref = pyphi.analyze(sub, s0, compute="ces", scope=scope)
         sw = pyphi.sweep([sub], states=[s0], compute="ces", scope=scope, parallel=False)
         assert sw[0] == ref

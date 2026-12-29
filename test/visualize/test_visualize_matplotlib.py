@@ -300,7 +300,7 @@ def test_a_single_label_means_one_unit_with_all_the_states():
 
 def test_the_repertoires_of_a_unit_with_four_states():
     substrate = random_substrate((4,), seed=2026)
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         system = pyphi.System(substrate, (1,))
         _, (cause, effect) = visualize.plot_repertoires(system, system.sia())
     for axes in (cause, effect):
@@ -360,7 +360,7 @@ def named_sia():
     """A system of two of three units, with labels of several letters, and its SIA."""
     substrate = random_substrate((2, 3, 2), seed=4, unit_labels=("Ret", "V1", "MT"))
     system = pyphi.System(substrate, (0, 2, 1), subset=(1, 2))
-    with pyphi.config.override(**pyphi.iit4_2023, parallel=False):
+    with pyphi.config.override(pyphi.iit4_2023, parallel=False):
         return system, system.sia()
 
 
@@ -394,7 +394,7 @@ def test_repertoires_use_the_settings_of_the_analysis(named_sia):
         for panel in visualize.plot_repertoires(system, sia)[1]
         for bars in panel.containers
     ]
-    with pyphi.config.override(**pyphi.iit3, parallel=False):
+    with pyphi.config.override(pyphi.iit3, parallel=False):
         before = pyphi.config.snapshot()
         for axes in (
             visualize.plot_repertoires(system, sia)[1],
@@ -410,10 +410,10 @@ def test_repertoires_use_the_settings_of_the_analysis(named_sia):
 
 def test_repertoires_of_iit_3_are_refused():
     older = examples.xor_system()
-    with pyphi.config.override(**pyphi.iit3, parallel=False):
+    with pyphi.config.override(pyphi.iit3, parallel=False):
         analysis = older.sia()
     with (
-        pyphi.config.override(**pyphi.iit4_2023),
+        pyphi.config.override(pyphi.iit4_2023),
         pytest.raises(NotImplementedError, match=r"forward repertoires of IIT 4\.0"),
     ):
         visualize.plot_repertoires(older, analysis)
@@ -442,7 +442,7 @@ def test_repertoires_have_the_colors_of_a_theme(named_sia):
 
 
 def test_repertoires_of_an_analysis():
-    with pyphi.config.override(**pyphi.iit4_2023, parallel=False):
+    with pyphi.config.override(pyphi.iit4_2023, parallel=False):
         analysis = pyphi.analyze(examples.xor_substrate(), (0, 0, 0))
     _, (cause, effect) = visualize.plot_repertoires(analysis.system, analysis)
     # The probabilities of the current state do not form a distribution over causes.

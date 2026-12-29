@@ -322,7 +322,7 @@ def __dir__() -> list[str]:
 # Written to stderr, not stdout: stdout is the MCP server's JSON-RPC channel,
 # and a banner emitted there lands in the protocol stream ahead of the first
 # message.
-if not (config.infrastructure.welcome_off or "PYPHI_WELCOME_OFF" in os.environ):
+if not (config.welcome_off or "PYPHI_WELCOME_OFF" in os.environ):
     print(
         """\
 PyPhi: if you use it in your research, please cite Mayner et al. (2018),
@@ -348,7 +348,7 @@ def _running_under_agent() -> bool:
 # and anything written there corrupts the protocol stream.
 if (
     _running_under_agent()
-    and not config.infrastructure.agent_note_off
+    and not config.agent_note_off
     and "PYPHI_AGENT_NOTE_OFF" not in os.environ
 ):
     print(

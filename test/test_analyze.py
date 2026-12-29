@@ -24,7 +24,7 @@ from test.hypothesis_utils import random_substrate
 def test_analyze_bundle_parity_with_substrate_sia():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state)
         direct = substrate.sia(state).phi
     assert isinstance(result, Analysis)
@@ -34,7 +34,7 @@ def test_analyze_bundle_parity_with_substrate_sia():
 def test_analyze_bundle_embeds_sia_under_iit4():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state)
     # Under 4.0 the CES embeds the SIA; the bundle reuses it (phi-equal).
     assert result.ces.sia is result.sia
@@ -44,7 +44,7 @@ def test_analyze_bundle_embeds_sia_under_iit4():
 def test_analyze_compute_sia_returns_raw_object():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state, compute="sia")
         direct = System(substrate, state).sia()
     assert not isinstance(result, Analysis)
@@ -54,7 +54,7 @@ def test_analyze_compute_sia_returns_raw_object():
 def test_analyze_compute_ces_returns_raw_object():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state, compute="ces")
         direct = System(substrate, state).ces()
     assert not isinstance(result, Analysis)
@@ -64,7 +64,7 @@ def test_analyze_compute_ces_returns_raw_object():
 def test_analyze_compute_callable():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state, compute=lambda system: len(system))
     assert result == len(substrate)
 
@@ -72,9 +72,9 @@ def test_analyze_compute_callable():
 def test_analyze_inline_formalism_restores_global_config():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    before = config.formalism.iit.version
+    before = config.iit_version
     analyze(substrate, state, formalism="IIT_4_0_2023")
-    assert config.formalism.iit.version == before
+    assert config.iit_version == before
 
 
 def test_analyze_iit3_bundle_pairs_distinctions_and_sia():
@@ -90,7 +90,7 @@ def test_analyze_iit3_bundle_pairs_distinctions_and_sia():
 def test_analyze_subset_analyzes_subsystem():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state, subset=(0, 1))
     assert len(result.system) == 2
 
@@ -105,7 +105,7 @@ def test_analyze_unknown_formalism_raises_valueerror():
 def test_analyze_repr_renders_full_card():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state)
     text = repr(result)
     assert "Analysis" in text
@@ -115,7 +115,7 @@ def test_analyze_repr_renders_full_card():
 def test_analyze_repr_compact_at_low_verbosity():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state)
         with config.override(repr_verbosity=LOW):
             compact = repr(result)
@@ -126,7 +126,7 @@ def test_analyze_repr_compact_at_low_verbosity():
 def test_analyze_repr_html_renders():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state)
     html = result._repr_html_()
     assert "Analysis" in html
@@ -135,7 +135,7 @@ def test_analyze_repr_html_renders():
 def test_analyze_to_pandas_one_row_columns():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, state)
     df = result.to_pandas()
     assert len(df) == 1
@@ -194,7 +194,7 @@ def test_analyze_grains_matches_macro_complexes():
     from test.macro.test_macro_criteria import min_substrate
 
     substrate = min_substrate()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         via_analyze = analyze(substrate, (0, 0), grains=True)
         direct = complexes(substrate, (0, 0), bounds=SearchBounds())
     assert isinstance(via_analyze, ComplexesResult)
@@ -211,7 +211,7 @@ def test_analyze_grains_accepts_bounds_instance():
     from test.macro.test_macro_criteria import min_substrate
 
     substrate = min_substrate()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = analyze(substrate, (0, 0), grains=SearchBounds(max_depth=0))
     assert len(result.complexes) == 1
     assert all(isinstance(c, Complex) for c in result.complexes)
@@ -248,7 +248,7 @@ def test_analyze_card_distinguishes_phi_s_from_big_phi():
     under the 2026 formalism while Φ = 1.125.
     """
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         result = analyze(substrate, (1, 0, 0))
     rows = {r.label: r.value for sec in result._describe(2).sections for r in sec.rows}
     assert rows["φ_s"] == result.phi == 0.0
@@ -259,7 +259,7 @@ def test_analyze_card_distinguishes_phi_s_from_big_phi():
 def test_analyze_big_phi_undefined_under_iit3():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         result = analyze(substrate, state)
         with pytest.raises(AttributeError, match="no structure integrated"):
             _ = result.big_phi
@@ -275,7 +275,7 @@ def test_analyze_compute_distinctions_matches_the_ces_when_untied():
     the distinctions can be filtered without any system partition — and the
     result must be identical."""
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         result = analyze(substrate, (1, 0, 0), compute="distinctions")
         ces = analyze(substrate, (1, 0, 0), compute="ces")
     assert isinstance(result, ResolvedDistinctions)
@@ -287,7 +287,7 @@ def test_analyze_compute_distinctions_leaves_a_tied_state_unresolved():
     tied cause/effect pairs, which needs the partition search; the cheap path
     must return the unfiltered distinctions rather than guess."""
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         result = analyze(substrate, (1, 1, 0), compute="distinctions")
     assert isinstance(result, UnresolvedDistinctions)
 
@@ -297,7 +297,7 @@ def test_analyze_compute_distinctions_is_resolved_under_iit3():
     distinctions are the cause-effect structure's as computed."""
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         result = analyze(substrate, state, compute="distinctions")
         ces = analyze(substrate, state, compute="ces")
     assert isinstance(result, ResolvedDistinctions)
@@ -320,7 +320,7 @@ def test_analyze_compute_distinctions_enumerates_no_system_partition(monkeypatch
     monkeypatch.setattr(iit4, "system_partitions", spy)
     substrate = examples.basic_substrate()
     # Without the tables, every partition is listed.
-    with config.override(**presets.iit4_2026), _tables.disabled():
+    with config.override(presets.iit4_2026), _tables.disabled():
         analyze(substrate, (1, 0, 0), compute="distinctions")
         assert not calls
         analyze(substrate, (1, 0, 0), compute="ces")
@@ -332,7 +332,7 @@ def test_analysis_reports_its_formalism():
     version only when it is not the default."""
     substrate = examples.iit4_2023_fig1a_substrate()
     for name in ("IIT_4_0_2026", "IIT_4_0_2023", "IIT_3_0"):
-        with config.override(**presets.by_name[name], progress_bars=False):
+        with config.override(presets.by_name[name], progress_bars=False):
             analysis = analyze(substrate, (0, 1, 1), subset=(0, 1))
         assert analysis.formalism == name
         card = repr(analysis)
@@ -346,7 +346,7 @@ def test_analysis_reports_its_formalism():
 
 def test_analyze_to_pandas_identifies_the_analysis():
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         result = analyze(substrate, (1, 0, 0), subset=(1, 0))
     row = result.to_pandas().iloc[0]
     sia_row = result.sia.to_pandas().iloc[0]
@@ -373,11 +373,11 @@ FORMALISM_ALIASES = {
 def test_every_formalism_spelling_selects_the_same_analysis(name):
     """formalism= as a version name, in lower case, as the preset's exported
     name or as the preset itself gives the analysis that
-    config.override(**preset) gives, whichever formalism is active, and
+    config.override(preset) gives, whichever formalism is active, and
     leaves the active configuration in place."""
     substrate, state = random_substrate(52, 2), (1, 1)
     preset = presets.by_name[name]
-    with config.override(**preset):
+    with config.override(preset):
         expected = analyze(substrate, state, parallel=False)
         expected_distinctions = analyze(
             substrate, state, compute="distinctions", parallel=False
@@ -390,7 +390,7 @@ def test_every_formalism_spelling_selects_the_same_analysis(name):
         assert analyze(substrate, state, formalism=other) != expected
     alias = FORMALISM_ALIASES[name]
     active = others[0]
-    with config.override(**presets.by_name[active]):
+    with config.override(presets.by_name[active]):
         for spelled in (name, name.lower(), alias, alias.upper(), preset, dict(preset)):
             got = analyze(substrate, state, formalism=spelled, parallel=False)
             assert got.formalism == name
@@ -409,7 +409,7 @@ def test_every_formalism_spelling_selects_the_same_analysis(name):
             == expected_distinctions
         )
         assert substrate.complexes(state, formalism=alias) == expected_complexes
-        assert config.formalism.iit.version == active
+        assert config.iit_version == active
 
 
 COMPUTE_CASES = [
@@ -438,7 +438,7 @@ def test_compute_modes_agree_with_the_full_analysis(name, kwargs, state, subset)
     """compute="sia", "ces" and "distinctions" return the parts of the full
     analysis they share."""
     substrate = random_substrate(**kwargs)
-    with config.override(**presets.by_name[name]):
+    with config.override(presets.by_name[name]):
         full = analyze(substrate, state, subset=subset, parallel=False)
         sia = analyze(substrate, state, subset=subset, compute="sia", parallel=False)
         ces = analyze(substrate, state, subset=subset, compute="ces", parallel=False)

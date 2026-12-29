@@ -37,7 +37,7 @@ II = "INTRINSIC_INFORMATION"
 def system():
     # Here the 2026 requirement binds, so changing the system measure
     # changes the answer as well as its description.
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         yield System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1))
 
 
@@ -54,8 +54,8 @@ def test_measure_override_round_trip(system, preset, measure, effective, format)
     assert result.phi != pytest.approx(default.phi)
     assert result == system.sia(formalism=effective)
     changes = default.diff(result).config_diff
-    assert changes["formalism.iit.system_phi_measure"][1] == measure
-    assert changes["formalism.iit.version"][1] == effective
+    assert changes["system_phi_measure"][1] == measure
+    assert changes["iit_version"][1] == effective
     assert all(tie.config == result.config for tie in result.ties)
     loaded = serialize.loads(serialize.dumps(result, format=format), format=format)
     assert loaded.config == result.config
@@ -67,7 +67,7 @@ def test_measure_override_round_trip(system, preset, measure, effective, format)
 
 
 def test_overrides_keep_unrelated_scientific_settings(system):
-    with config.override(precision=11, shortcircuit_sia=False):
+    with config.override(precision=11, shortcircuit_partitions=False):
         before = config.snapshot()
         result = system.substrate.sia(
             system.state,
@@ -97,21 +97,19 @@ def test_raw_and_registered_calls_record_effective_settings(system):
     }
     for call in (formalism.evaluate_system, iit4.sia):
         result = call(system, **measures)
-        assert result.config.formalism.iit.version == "IIT_4_0_2023"
-        assert result.config.formalism.iit.specification_measure == II
+        assert result.config.iit_version == "IIT_4_0_2023"
+        assert result.config.specification_measure == II
     for call in (formalism.build_ces, iit4.ces):
         ces = call(system, **measures)
         assert ces.config == ces.sia.config
-        assert ces.config.formalism.iit.version == "IIT_4_0_2023"
+        assert ces.config.iit_version == "IIT_4_0_2023"
         with config.override(ces.config):
             assert system.ces() == ces
 
 
 def test_specification_alias_is_preserved_and_interchangeable(system):
     analysis = system.sia(specification_measure="INTRINSIC_SPECIFICATION")
-    assert (
-        analysis.config.formalism.iit.specification_measure == "INTRINSIC_SPECIFICATION"
-    )
+    assert analysis.config.specification_measure == "INTRINSIC_SPECIFICATION"
     assert system.ces(sia=analysis) == system.ces()
     with config.override(analysis.config):
         assert system.sia().config == analysis.config
@@ -136,7 +134,7 @@ def test_pinned_background_is_recorded_and_replayable(system):
     pin = "CONDITION_CURRENT_STATE"
     pinned = replace(system, background_conditioning=pin)
     ces = pinned.ces()
-    assert ces.config.formalism.iit.background_conditioning == pin
+    assert ces.config.background_conditioning == pin
     assert ces.sia.config == ces.config
     assert pinned.sia().config == ces.sia.config
     with config.override(ces.config):
@@ -193,7 +191,7 @@ def test_one_direction_sia_cannot_resolve_congruence(system, direction):
         (
             [(1, 0), (0, 1), (0, 1), (1, 0)],
             Direction.CAUSE,
-            config.override(**iit4_2026, parallel=False, progress_bars=False),
+            config.override(iit4_2026, parallel=False, progress_bars=False),
         ),
     ],
 )
@@ -219,18 +217,18 @@ OTHER_VALUES = {
     "system_phi_measure": GID,
     "specification_measure": II,
     "ces_measure": "EMD",
-    "iit.mechanism_partition_scheme": "JOINT_BIPARTITION",
+    "mechanism_partition_scheme": "JOINT_BIPARTITION",
     "system_partition_scheme": "DIRECTED_BIPARTITION",
     "system_partition_include_total": True,
     "distinction_phi_normalization": "NONE",
     "background_conditioning": "CONDITION_CURRENT_STATE",
     "assume_partitions_cannot_create_new_concepts": True,
-    "shortcircuit_sia": False,
+    "shortcircuit_partitions": False,
     "single_micro_units_with_selfloops_have_phi": False,
-    "state_tie_resolution": "NORMALIZED_PHI",
-    "mip_tie_resolution": ("NORMALIZED_PHI", "PHI"),
+    "purview_state_tie_resolution": "NORMALIZED_PHI",
+    "mechanism_partition_tie_resolution": ("NORMALIZED_PHI", "PHI"),
     "purview_tie_resolution": ("PHI", "PURVIEW_SIZE"),
-    "sia_tie_resolution": ("NORMALIZED_PHI", "PHI"),
+    "system_partition_tie_resolution": ("NORMALIZED_PHI", "PHI"),
 }
 # These don't change the distinctions, so only an analysis of the system has to share them.
 ONLY_FOR_THE_SYSTEM = {
@@ -240,7 +238,7 @@ ONLY_FOR_THE_SYSTEM = {
     "system_partition_include_total",
     "assume_partitions_cannot_create_new_concepts",
     "single_micro_units_with_selfloops_have_phi",
-    "sia_tie_resolution",
+    "system_partition_tie_resolution",
 }
 
 
@@ -271,8 +269,8 @@ def test_can_change_execution_options_and_search_when_reusing(system):
     with config.override(precision=10, relation_computation="CONCRETE"):
         ces = system.ces(sia=sia, progress=False, parallel=False)
     assert ces.sia is sia
-    assert ces.config.formalism.iit.mip_search == "EXACT"
-    assert ces.sia.config.formalism.iit.mip_search == "UPPER_BOUND"
+    assert ces.config.mip_search == "EXACT"
+    assert ces.sia.config.mip_search == "UPPER_BOUND"
 
 
 @skip_if_no_emd_backend
@@ -307,7 +305,7 @@ def test_saved_result_interpretation_uses_recorded_precision(system):
         assert bool(sia)
         assert sia.integrated_fraction == pytest.approx(1)
         assert sia.explain().findings == findings
-        assert config.numerics.precision == 1
+        assert config.precision == 1
 
 
 def test_analysis_exposes_its_snapshot_and_both_deltas(system):
@@ -330,11 +328,11 @@ def test_comparison_of_saved_structures_uses_recorded_precision(system, precisio
     with config.override(precision=0):
         assert first.diff(second).changes == expected
         assert second.diff(first).changes == reverse
-        assert config.numerics.precision == 0
+        assert config.precision == 0
 
 
 def test_direct_congruence_uses_the_precision_of_the_saved_mechanisms():
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         system = System(Substrate([[0, 0], [1, 0], [1, 1], [0, 0]]), (0, 0))
         raw = system.all_distinctions()
         states = [tie.system_state for tie in system.sia().ties]
@@ -344,7 +342,7 @@ def test_direct_congruence_uses_the_precision_of_the_saved_mechanisms():
         with config.override(precision=0):
             loaded = serialize.loads(data)
             actual = [loaded.resolve_congruence(state) for state in states]
-            assert config.numerics.precision == 0
+            assert config.precision == 0
         assert actual == expected
 
 
@@ -364,7 +362,7 @@ def test_resolved_distinctions_cannot_recover_dropped_mechanisms(fmt):
             [0, 0.25, 0.75],
         ]
     )
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         system = System(substrate, (0, 0, 0))
         raw = system.all_distinctions()
         first, *peers = (system.ces(sia=tie) for tie in system.sia().ties)
@@ -406,7 +404,7 @@ def test_compatible_mechanisms_can_be_reused_between_iit4_versions(system):
 def test_iit4_versions_can_select_different_tied_states():
     """The limit on φₛ in the 2026 version makes two of these states tie."""
     substrate = Substrate([[1 / 8, 1 / 8], [1, 9 / 16], [9 / 16, 1], [1 / 8, 1 / 8]])
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         system = System(substrate, (0, 0))
         raw = system.all_distinctions()
         current = system.ces()
@@ -470,7 +468,7 @@ def test_candidate_filter_uses_selected_formalism_precision(system):
         results = system.substrate.irreducible_sias(
             system.state, candidates=[system], formalism="iit3", parallel=False
         )
-    assert len(results) == 1 and results[0].config.numerics.precision == 6
+    assert len(results) == 1 and results[0].config.precision == 6
 
 
 def test_candidate_and_direct_iit3_calls_check_the_pin(system):
@@ -553,7 +551,7 @@ def test_complex_ties_use_the_original_systems_and_their_sias(
         assert len(calls) == len(candidates)
         for (system, sia), supplied in zip(calls, candidates, strict=True):
             assert system is supplied
-            assert sia.config.formalism.iit.background_conditioning == pin
+            assert sia.config.background_conditioning == pin
 
 
 def test_a_structure_needs_an_analysis_of_both_directions(system):
@@ -594,7 +592,7 @@ def test_analysis_context_restores_on_early_failure_and_callback_mutation(system
 
     def compute(_system):
         config.precision = 3
-        return config.numerics.precision
+        return config.precision
 
     assert analyze(system.substrate, system.state, compute=compute) == 3
     assert config.snapshot() == before

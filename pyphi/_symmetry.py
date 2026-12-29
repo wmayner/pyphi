@@ -83,9 +83,9 @@ def disabled() -> Iterator[None]:
 
 
 _DEPEND_ON_NUMBERING = {
-    "iit.system_partition_scheme": "DIRECTED_BIPARTITION_SEQUENTIAL",
-    "iit.state_tie_resolution": "PARTITION_LEX",
-    "iit.purview_tie_resolution": "PARTITION_LEX",
+    "system_partition_scheme": "DIRECTED_BIPARTITION_SEQUENTIAL",
+    "purview_state_tie_resolution": "PARTITION_LEX",
+    "purview_tie_resolution": "PARTITION_LEX",
 }
 """For some options, the value with which results depend on how units are numbered.
 

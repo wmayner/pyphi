@@ -212,14 +212,14 @@ class TestFig2Verdicts:
     committed values, asserted at 1e-13)."""
 
     def test_sfn_not_integrated(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(dancing_couples(0.0), AC, SF_STATE)
         assert not verdict.valid
         assert verdict.reason is Reason.NOT_INTEGRATED
         assert verdict.phi == pytest.approx(0.0, abs=1e-13)
 
     def test_sfn_singleton_anchor(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             system = MacroSystem.from_micro(
                 dancing_couples(0.0), [micro_unit(0)], SF_STATE
             )
@@ -227,7 +227,7 @@ class TestFig2Verdicts:
         assert phi == pytest.approx(0.02363345634846179, abs=1e-13)
 
     def test_sfnn_not_maximal(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(dancing_couples(0.01), AC, SF_STATE)
         assert not verdict.valid
         assert verdict.reason is Reason.NOT_MAXIMAL
@@ -238,7 +238,7 @@ class TestFig2Verdicts:
         assert verdict.num_competitors == 2
 
     def test_sfs_valid(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(dancing_couples(0.25), AC, SF_STATE)
         assert verdict.valid
         assert verdict.reason is Reason.VALID
@@ -247,7 +247,7 @@ class TestFig2Verdicts:
         assert verdict.num_competitors == 2
 
     def test_sfs_horizontal_pair_valid(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(dancing_couples(0.25), AB, SF_STATE)
         assert verdict.valid
         assert verdict.phi == pytest.approx(0.6728123807299448, abs=1e-13)
@@ -255,7 +255,7 @@ class TestFig2Verdicts:
 
 class TestMicroExemption:
     def test_micro_unit_trivially_valid(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(min_substrate(), micro_unit(0), (0, 0))
         assert verdict.valid
         assert verdict.reason is Reason.VALID
@@ -264,7 +264,7 @@ class TestMicroExemption:
         assert verdict.num_competitors == 0
 
     def test_reducible_micro_unit_still_valid(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(bu_substrate(), micro_unit(2), (0, 0, 0))
         assert verdict.valid
         assert verdict.phi == 0.0
@@ -277,7 +277,7 @@ class TestGrainRaisedSingleton:
         unit = MacroUnit((0,), 2, blackbox(1, 2, (0,)))
         bounds = SearchBounds(max_update_grain=2)
         history = ((1, 0, 1, 0), (1, 0, 1, 0))
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(
                 _asymmetric_substrate(), unit, history, bounds=bounds
             )
@@ -295,7 +295,7 @@ def test_a_numpy_history_is_a_history(as_numpy):
     unit = MacroUnit((0,), 2, blackbox(1, 2, (0,)))
     bounds = SearchBounds(max_update_grain=2)
     history = ((1, 0, 1, 0), (1, 0, 1, 0))
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         expected = is_intrinsic_unit(
             _asymmetric_substrate(), unit, history, bounds=bounds
         )
@@ -311,7 +311,7 @@ def test_a_numpy_history_is_a_history(as_numpy):
 
 class TestCompetingSystems:
     def test_sfs_competitors_are_the_singletons(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = competing_systems(dancing_couples(0.25), AC, SF_STATE)
         assert len(systems) == 2
         footprints = {
@@ -320,18 +320,18 @@ class TestCompetingSystems:
         assert footprints == {((0,),), ((2,),)}
 
     def test_own_constituent_system_excluded(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = competing_systems(dancing_couples(0.25), AC, SF_STATE)
         own = (micro_unit(0), micro_unit(2))
         assert all(s.macro_units != own for s in systems)
 
     def test_micro_unit_has_no_competitors(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             assert competing_systems(min_substrate(), micro_unit(0), (0, 0)) == ()
 
     def test_all_member_footprints_proper_subsets(self):
         unit = MacroUnit((0, 1, 2), 1, coarse_grain(3, on_counts={3}))
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = competing_systems(bu_substrate(), unit, (0, 0, 0))
         footprint = set(unit.micro_constituents)
         for system in systems:
@@ -361,7 +361,7 @@ class TestWrappingExcludedFromF:
     """
 
     def test_wrapping_never_in_competitors_depth_one(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = competing_systems(min_substrate(), MIN_BOTH_ON, (0, 0))
         assert all(not _spans_footprint(s, (0, 1)) for s in systems)
 
@@ -369,7 +369,7 @@ class TestWrappingExcludedFromF:
         # Constituent-system phi_s is tiny (0.005); the one-unit wrapping
         # is large (0.788). The unit is still VALID because the wrapping
         # is excluded from f.
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             verdict = is_intrinsic_unit(min_substrate(), MIN_BOTH_ON, (0, 0))
             wrapping_phi = float(
                 MacroSystem.from_micro(min_substrate(), (MIN_BOTH_ON,), ((0, 0),))
@@ -386,7 +386,7 @@ class TestWrappingExcludedFromF:
         # The control: were the wrapping admitted (the naive-literal
         # reading), min's macro unit would fail Eq 17. This is why the
         # exclusion is load-bearing, not a free choice.
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             shipped = competing_systems(min_substrate(), MIN_BOTH_ON, (0, 0))
             phi_vJ = is_intrinsic_unit(min_substrate(), MIN_BOTH_ON, (0, 0)).phi
             wrapping = MacroSystem.from_micro(min_substrate(), (MIN_BOTH_ON,), ((0, 0),))
@@ -404,7 +404,7 @@ class TestWrappingExcludedFromF:
         # excludes any single unit spanning U^J.
         unit = MacroUnit((0, 1, 2), 1, coarse_grain(3, on_counts={3}))
         bounds = SearchBounds(max_depth=2, max_micro_units=3)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = competing_systems(
                 dancing_couples(0.25), unit, SF_STATE, bounds=bounds
             )
@@ -427,7 +427,7 @@ class TestVerdictMappingIndependence:
     def test_variants_share_verdict(self):
         variant_a = MacroUnit((0, 2), 1, coarse_grain(2, on_counts={1, 2}))
         variant_b = MacroUnit((0, 2), 1, blackbox(2, 1, (0,)))
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             substrate = dancing_couples(0.25)
             verdicts = [
                 is_intrinsic_unit(substrate, unit, SF_STATE)
@@ -442,7 +442,7 @@ class TestVerdictMappingIndependence:
 
 class TestIntrinsicUnits:
     def test_min_pool_and_verdicts(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = intrinsic_units(min_substrate(), (0, 0), bounds=SearchBounds())
         # 2 micro units + 5 canonical FAMILIES variants of (0, 1).
         assert len(result.units) == 7
@@ -461,7 +461,7 @@ class TestIntrinsicUnits:
         assert pair[0].verdict.num_competitors == 2
 
     def test_micro_units_axiomatically_valid(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = intrinsic_units(min_substrate(), (0, 0), bounds=SearchBounds())
         micro = [v for v in result.verdicts if len(v.constituents) == 1]
         assert len(micro) == 2
@@ -471,7 +471,7 @@ class TestIntrinsicUnits:
 
     def test_tie_substrate_excludes_unintegrated_footprint(self):
         bounds = SearchBounds(max_micro_units=2)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = intrinsic_units(tie_substrate(), (0, 0, 0), bounds=bounds)
         grouped = result.units_by_footprint()
         # (0, 2) is causally disconnected: NOT_INTEGRATED, no variants.
@@ -483,7 +483,7 @@ class TestIntrinsicUnits:
         assert rejected[0].verdict.reason is Reason.NOT_INTEGRATED
 
     def test_bu_micro_only_pool(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = intrinsic_units(bu_substrate(), (0, 0, 0), bounds=SearchBounds())
         # Pairs are unintegrated; ABC is beaten by the singleton {A}
         # system at phi 1.0; pool stays micro.
@@ -507,7 +507,7 @@ class TestIntrinsicUnits:
             )
 
     def test_result_is_frozen(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = intrinsic_units(min_substrate(), (0, 0), bounds=SearchBounds())
         with pytest.raises(AttributeError):
             result.units = ()
@@ -524,7 +524,7 @@ def assert_eq18(system):
 
 class TestValidSystems:
     def test_min_count_and_eq18(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = valid_systems(min_substrate(), (0, 0), bounds=SearchBounds())
         # {A}, {B}, {A,B} plus the 5 one-unit mapped variants.
         assert len(systems) == 8
@@ -535,7 +535,7 @@ class TestValidSystems:
         # {C} = 0 has no predecessor with (A, B) held at (0, 0), but the
         # universe state (0, 1, 0) produces it, so its cause TPM reaches it
         # and the system is constructed like the other 6 micro combinations.
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = valid_systems(bu_substrate(), (0, 0, 0), bounds=SearchBounds())
         assert len(systems) == 7
         assert any(
@@ -545,7 +545,7 @@ class TestValidSystems:
 
     def test_tie_substrate_count(self):
         bounds = SearchBounds(max_micro_units=2)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             systems = valid_systems(tie_substrate(), (0, 0, 0), bounds=bounds)
         # 7 micro combos + 5 [alpha_AB] + 5 [alpha_AB, C] + 5 [alpha_BC]
         # + 5 [alpha_BC, A].
@@ -598,7 +598,7 @@ def test_systems_with_one_different_tpm_are_both_found(history, same, different)
         apportionment="ENUMERATE",
         max_background=1,
     )
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         found = valid_systems(substrate, history, bounds=bounds)
     units = {system.macro_units for system in found}
     assert {alone.macro_units, with_background.macro_units} <= units
@@ -615,7 +615,7 @@ def test_max_background_is_a_limit_for_the_whole_system():
         apportionment="ENUMERATE",
         max_background=1,
     )
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         found = valid_systems(substrate, [(0, 0, 0, 0), (0, 1, 0, 0)], bounds=bounds)
     apportioned = [
         [u.micro_constituents for u in system.macro_units if u.background_apportionment]
@@ -654,7 +654,7 @@ def test_systems_are_counted_before_they_are_listed(data):
 @pytest.mark.parametrize("search", [complexes, valid_systems])
 def test_a_search_with_too_many_systems_is_an_error(search):
     message = r"8 candidate systems \(limit 7\).*max_micro_units.*max_systems"
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         with pytest.raises(exceptions.WorkLimitExceeded, match=message):
             search(min_substrate(), (0, 0), bounds=SearchBounds(max_systems=7))
         search(min_substrate(), (0, 0), bounds=SearchBounds(max_systems=8))
@@ -666,7 +666,7 @@ class TestMinDriver:
 
     def test_macro_complex_found(self):
         bounds = SearchBounds(mappings="EXHAUSTIVE")
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(min_substrate(), (0, 0), bounds=bounds)
         assert len(result.complexes) == 1
         winner = result.complexes[0]
@@ -680,7 +680,7 @@ class TestMinDriver:
 
     def test_records_contain_micro_pair_anchor(self):
         bounds = SearchBounds(mappings="EXHAUSTIVE")
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(min_substrate(), (0, 0), bounds=bounds)
         by_units = {r.system.macro_units: r.phi for r in result.records}
         assert by_units[(micro_unit(0), micro_unit(1))] == pytest.approx(
@@ -690,7 +690,7 @@ class TestMinDriver:
     def test_records_match_independent_recomputation(self):
         # Battery 4: memoized phi equals a fresh evaluation.
         bounds = SearchBounds(mappings="EXHAUSTIVE")
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(min_substrate(), (0, 0), bounds=bounds)
             for record in result.records[:3]:
                 fresh = MacroSystem.from_micro(
@@ -702,14 +702,14 @@ class TestMinDriver:
 
     def test_every_record_satisfies_eq18(self):
         bounds = SearchBounds(mappings="EXHAUSTIVE")
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(min_substrate(), (0, 0), bounds=bounds)
         for record in result.records:
             assert_eq18(record.system)
 
     def test_excluded_records_and_margin_cover_same_footprint_rivals(self):
         bounds = SearchBounds(mappings="EXHAUSTIVE")
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(min_substrate(), (0, 0), bounds=bounds)
         winner = result.complexes[0]
         # The seven losing candidates on the winner's own footprint
@@ -737,14 +737,14 @@ class TestBuDriver:
     implementation time."""
 
     def test_micro_system_admissible_and_anchored(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(bu_substrate(), (0, 0, 0), bounds=SearchBounds())
         by_units = {r.system.macro_units: r.phi for r in result.records}
         full = tuple(micro_unit(i) for i in range(3))
         assert by_units[full] == pytest.approx(0.8300749985576875, abs=1e-13)
 
     def test_complexes_are_the_strong_singletons(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(bu_substrate(), (0, 0, 0), bounds=SearchBounds())
         footprints = {
             tuple(u.micro_constituents for u in s.macro_units) for s in result.complexes
@@ -760,7 +760,7 @@ class TestBuDriver:
         # are reducible (phi 0), so the micro pair (phi 0.0051) is the
         # only complex at depth 0.
         bounds = SearchBounds(max_depth=0)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(min_substrate(), (0, 0), bounds=bounds)
         assert isinstance(result, ComplexesResult)
         assert len(result.complexes) == 1
@@ -778,7 +778,7 @@ class TestTiePath:
 
     def test_tied_twins_fail_and_symmetric_complex_is_accepted(self):
         bounds = SearchBounds(max_micro_units=2)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(tie_substrate(), (0, 0, 0), bounds=bounds)
         # The top clique is the (0,1,1,1)-mapped mirror pair.
         top = result.ties[0]
@@ -808,7 +808,7 @@ class TestCostGuard:
     terminates and its record reproduces the reference micro panel."""
 
     def test_default_driver_on_cg(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             result = complexes(substrate, (0, 0, 0, 0))
         by_units = {r.system.macro_units: r.phi for r in result.records}
@@ -856,7 +856,7 @@ class TestMacroParallelConfig:
 
         from pyphi import config
 
-        option = config.infrastructure.parallel_macro_system_evaluation
+        option = config.parallel_macro_system_evaluation
         assert isinstance(option, Mapping)
         assert option["parallel"] is True
         assert option["sequential_threshold"] == 2**4
@@ -896,7 +896,7 @@ class TestParallelEquivalenceSweep:
     def test_min_exhaustive_driver(self):
         bounds = SearchBounds(mappings="EXHAUSTIVE")
         enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             sequential = complexes(min_substrate(), (0, 0), bounds=bounds)
             with config.override(
                 parallel=True, parallel_macro_system_evaluation=enabled
@@ -907,7 +907,7 @@ class TestParallelEquivalenceSweep:
     def test_tie_path_driver(self):
         bounds = SearchBounds(max_micro_units=2)
         enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             sequential = complexes(tie_substrate(), (0, 0, 0), bounds=bounds)
             with config.override(
                 parallel=True, parallel_macro_system_evaluation=enabled
@@ -925,7 +925,7 @@ class TestParallelEquivalenceRecursion:
 
     def test_dancing_couples_driver(self):
         enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             sequential = complexes(dancing_couples(0.25), SF_STATE)
             with config.override(
                 parallel=True, parallel_macro_system_evaluation=enabled
@@ -935,7 +935,7 @@ class TestParallelEquivalenceRecursion:
 
     def test_intrinsic_units_pool_identical(self):
         enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             seq = intrinsic_units(dancing_couples(0.25), SF_STATE, bounds=SearchBounds())
             with config.override(
                 parallel=True, parallel_macro_system_evaluation=enabled
@@ -963,7 +963,7 @@ class TestParallelGating:
             raise AssertionError("no workers should be used under parallel=False")
 
         monkeypatch.setattr(_workers, "connect", _boom)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(
                 min_substrate(), (0, 0), bounds=SearchBounds(mappings="EXHAUSTIVE")
             )
@@ -976,7 +976,7 @@ class TestParallelCostGuard:
 
     def test_cg_driver_parallel_matches_golden(self):
         enabled = {"parallel": True, "sequential_threshold": 1}
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             sequential = complexes(substrate, (0, 0, 0, 0))
             with config.override(
@@ -1018,14 +1018,14 @@ def decaying_chain_substrate():
 class TestRecursiveCondensation:
     def test_chain_yields_both_disjoint_complexes(self):
         substrate = decaying_chain_substrate()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
         footprints = {c.unit_indices for c in result.complexes}
         assert footprints == {(0, 1), (2, 3)}
 
     def test_winners_are_complex_objects_with_units_and_records(self):
         substrate = decaying_chain_substrate()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
         from pyphi.models.complex import Complex
 
@@ -1039,7 +1039,7 @@ class TestRecursiveCondensation:
 
     def test_matches_micro_door_on_the_chain(self):
         substrate = decaying_chain_substrate()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             macro = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
             micro = substrate.complexes((0, 0, 0, 0))
         assert {c.unit_indices for c in macro.complexes} == {
@@ -1049,7 +1049,7 @@ class TestRecursiveCondensation:
     def test_iit3_rejected_eagerly(self):
         substrate = decaying_chain_substrate()
         state = (0, 0, 0, 0)
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             with pytest.raises(ValueError, match="IIT_3_0"):
                 complexes(substrate, state, bounds=SearchBounds(max_depth=0))
             with pytest.raises(ValueError, match="IIT_3_0"):
@@ -1093,7 +1093,7 @@ class TestRecursiveCondensation:
 
     def test_chain_margins_count_beaten_rivals_only(self):
         substrate = decaying_chain_substrate()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             found = substrate.complexes((0, 0, 0, 0))
         by_idx = {c.unit_indices: c for c in found}
         ab, cd = by_idx[(0, 1)], by_idx[(2, 3)]
@@ -1121,7 +1121,7 @@ class TestCrossDoorEquivalence:
         tpm = rng.uniform(0.05, 0.95, size=(2**n, n))
         substrate = Substrate(tpm)
         state = tuple(int(v) for v in rng.integers(0, 2, size=n))
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             micro = substrate.complexes(state)
             macro = complexes(substrate, state, bounds=SearchBounds(max_depth=0))
         assert {c.unit_indices for c in macro.complexes} == {
@@ -1140,13 +1140,13 @@ class TestCrossDoorEquivalence:
         substrate = tie_substrate()
         state = (0, 0, 0)
         bounds = SearchBounds(max_micro_units=2)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             with_skip = complexes(substrate, state, bounds=bounds)
 
         from pyphi import condensation
 
         monkeypatch.setattr(condensation, "_fingerprint_key", lambda _system: object())
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             without_skip = complexes(substrate, state, bounds=bounds)
 
         assert {c.unit_indices for c in with_skip.complexes} == {
@@ -1160,7 +1160,7 @@ class TestCrossDoorEquivalence:
         substrate = decaying_chain_substrate()
         state = (0, 0, 0, 0)
         enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             sequential = complexes(substrate, state, bounds=SearchBounds(max_depth=0))
             with config.override(
                 parallel=True, parallel_macro_system_evaluation=enabled
@@ -1181,7 +1181,7 @@ class TestCrossDoorEquivalence:
         """Accepted complexes are disjoint; every exclusion record names an
         overlapping, non-accepted candidate."""
         substrate = decaying_chain_substrate()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
 
         footprints = [set(c.unit_indices) for c in result.complexes]
@@ -1226,7 +1226,7 @@ def test_reducible_candidates_are_not_listed_as_excluded():
             [0.9, 0.5, 0.5],
         ]
     )
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         result = complexes(Substrate(tpm), (0, 0, 0))
     found = result.complexes[0]
     overlapping = [
@@ -1242,7 +1242,7 @@ def test_reducible_candidates_are_not_listed_as_excluded():
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
 def test_parallel_search_with_default_bounds_equals_sequential(preset):
     substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
-    with config.override(**preset):
+    with config.override(preset):
         sequential, parallel = (
             complexes(substrate, (0, 0, 0, 0), parallel=flag) for flag in (False, True)
         )
@@ -1257,7 +1257,7 @@ def test_grain_search_complexes_print_in_the_substrates_labels():
 
     substrate = examples.iit4_2023_fig1a_substrate()
     state = (0, 1, 1)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         found = complexes(substrate, state, bounds=SearchBounds(max_depth=0))
         direct = System(substrate, state, subset=(0, 1)).sia()
     by_units = {c.unit_indices: c for c in found.complexes}
@@ -1271,7 +1271,7 @@ def test_macro_units_are_labelled_by_their_joined_micro_labels():
 
     substrate = examples.iit4_2023_fig1a_substrate()
     unit = MacroUnit((0, 1), 1, (0, 1, 1, 0))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = MacroSystem.from_micro(substrate, (unit,), (0, 1, 1))
     assert tuple(system.substrate.unit_labels) == ("AB",)
 
@@ -1287,7 +1287,7 @@ def test_depth_two_discovery_has_complete_competitor_sets():
     substrate = Substrate(marginals=marginals)
     state = tuple(int(v) for v in rng.integers(0, 2, size=4))
     bounds = SearchBounds(max_micro_units=4, max_depth=2)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         result = intrinsic_units(substrate, state, bounds=bounds, parallel=False)
         for entry in result.verdicts:
             unit = MacroUnit(
@@ -1321,7 +1321,7 @@ def test_supplied_parent_must_have_intrinsic_children(preset):
     parent = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
     bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=2)
     options = {"bounds": bounds, "parallel": False}
-    with config.override(**preset):
+    with config.override(preset):
         pool = intrinsic_units(substrate, history, **options).units
         rejected = is_intrinsic_unit(substrate, child, history, **options)
         verdict = is_intrinsic_unit(substrate, parent, history, **options)
@@ -1354,7 +1354,7 @@ def test_supplied_grandchild_is_checked_using_one_pool(monkeypatch):
         return units(self, within, **kwargs)
 
     monkeypatch.setattr(_Search, "units", counted)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         verdict = is_intrinsic_unit(substrate, root, history, bounds=bounds)
     assert calls == [(0, 1)]
     for expected in (parent, child):
@@ -1372,7 +1372,7 @@ def test_supplied_complement_can_pass_without_pool_membership(preset):
     substrate = min_substrate()
     bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=2)
     history = ((0, 0),) * 4
-    with config.override(**preset):
+    with config.override(preset):
         pool = intrinsic_units(substrate, history, bounds=bounds).units
         for table, generated in (((0, 1, 1, 1), True), ((1, 0, 0, 0), False)):
             child = MacroUnit((0, 1), 1, table)
@@ -1423,7 +1423,7 @@ def test_supplied_meso_unit_cannot_compete_against_its_own_relabeling():
         (MacroUnit((0, 1), 1, (1, 0, 0, 0)), (1, 0, 1, 1)),
         (MacroUnit((micro_unit(0), micro_unit(1)), 1, gate), gate),
     )
-    with config.override(**presets.iit4_2026, parallel=False):
+    with config.override(presets.iit4_2026, parallel=False):
         for pair, mapping in representations:
             triple = MacroUnit((pair, 2), 1, mapping)
             verdict = is_intrinsic_unit(sub, triple, history, bounds=bounds)
@@ -1481,7 +1481,7 @@ def test_a_supplied_unit_is_recognized_however_its_constituents_are_described():
             s.macro_units for s in competing_systems(sub, unit, history, bounds=bounds)
         }
 
-    with config.override(**presets.iit4_2026, parallel=False):
+    with config.override(presets.iit4_2026, parallel=False):
         reference = rivals(a)
         assert (a, b) not in reference
         assert rivals(recoded) == rivals(nested) == reference
@@ -1602,7 +1602,7 @@ def test_searches_take_states_by_name(tmp_path):
         state_space=("off", "on"),
         unit_labels=("A", "B"),
     )
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         # bounds defaults cleanly on intrinsic_units and valid_systems
         iu = intrinsic_units(sub, ("off", "on"))
         assert len(iu.units) >= 2

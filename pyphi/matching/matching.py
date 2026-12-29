@@ -204,7 +204,7 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         if self.window_length is not None:
             rows.append(Row("Winning window length", self.window_length))
         if self.config is not None:
-            rows.append(Row("Formalism", self.config.formalism.iit.version))
+            rows.append(Row("Formalism", self.config.iit_version))
         sections = [Section(rows=tuple(rows))]
         if self.gap_by_length:
             table = capped_table(

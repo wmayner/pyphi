@@ -32,11 +32,11 @@ class ConfigOverrides:
             pass
 
     def time_override_preset_iit3(self) -> None:
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             pass
 
     def time_override_preset_iit4_2023(self) -> None:
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             pass
 
     def time_check_config_constraints(self) -> None:
@@ -53,7 +53,7 @@ class ConfigSnapshotsAndHelpers:
         self.snap = config.snapshot()
         with config.override(precision=6, progress_bars=False):
             self.other_snap = config.snapshot()
-        self.opt = config.infrastructure.parallel_partition_evaluation
+        self.opt = config.parallel_system_partition_evaluation
         self.valid_kwargs = {"parallel": False, "progress": False, "chunksize": 4}
 
     def time_snapshot_diff_equal(self) -> None:

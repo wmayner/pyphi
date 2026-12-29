@@ -113,7 +113,7 @@ def test_workers_know_the_properties_of_a_measure(monkeypatch):
     )
     with (
         config.override(validate_config=False),
-        config.override({"iit.mechanism_phi_measure": "TOTAL_DIFFERENCE"}),
+        config.override(mechanism_phi_measure="TOTAL_DIFFERENCE"),
     ):
         assert _in_workers(_is_asymmetric, "local") == [True, True]
 
@@ -130,11 +130,11 @@ def test_distinctions_with_a_registered_partition_scheme(monkeypatch):
     level = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     with (
         config.override(
-            **presets.iit4_2023,
+            presets.iit4_2023,
             parallel_workers=2,
             parallel_distinction_evaluation=level,
         ),
-        config.override({"iit.mechanism_partition_scheme": "COMPLETE_ONLY"}),
+        config.override(mechanism_partition_scheme="COMPLETE_ONLY"),
     ):
         expected = examples.basic_system().all_distinctions(parallel=False)
         assert examples.basic_system().all_distinctions(parallel=True) == expected

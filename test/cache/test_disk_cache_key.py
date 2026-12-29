@@ -30,7 +30,7 @@ def _clean_tree(monkeypatch):
 
 
 def test_key_is_hex_str_and_deterministic():
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         s = examples.basic_system()
         k1 = disk.result_cache_key(s, "sia", config.snapshot())
         k2 = disk.result_cache_key(s, "sia", config.snapshot())
@@ -39,7 +39,7 @@ def test_key_is_hex_str_and_deterministic():
 
 
 def test_kind_separates_sia_from_ces():
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         s = examples.basic_system()
         k_sia = disk.result_cache_key(s, "sia", config.snapshot())
         k_ces = disk.result_cache_key(s, "ces", config.snapshot())
@@ -57,9 +57,9 @@ def test_format_change_invalidates_entries_with_incomplete_ties(monkeypatch):
 
 def test_config_separates_formalism_versions():
     s = examples.basic_system()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         snap_2023 = config.snapshot()
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         snap_2026 = config.snapshot()
     k_2023 = disk.result_cache_key(s, "sia", snap_2023)
     k_2026 = disk.result_cache_key(s, "sia", snap_2026)
@@ -69,7 +69,7 @@ def test_config_separates_formalism_versions():
 def test_relabeled_equivalent_system_shares_key():
     from pyphi import System
 
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         s = examples.basic_system()
         relabeled = Substrate(
             s.substrate.tpm,
@@ -84,7 +84,7 @@ def test_relabeled_equivalent_system_shares_key():
 
 def test_dirty_tree_returns_none(monkeypatch):
     monkeypatch.setattr(disk, "_git_info", lambda: ("abc123", True))
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         s = examples.basic_system()
         assert disk.result_cache_key(s, "sia", config.snapshot()) is None
 
@@ -121,14 +121,14 @@ def test_config_digest_covers_every_formalism_and_numerics_field():
         ("system_partition_include_total", True),
         ("relation_computation", "CONCRETE"),
         ("assume_partitions_cannot_create_new_concepts", True),
-        ("shortcircuit_sia", False),
+        ("shortcircuit_partitions", False),
         ("shortcircuit_distinctions", False),
         ("single_micro_units_with_selfloops_have_phi", False),
         ("precision", 6),
     ],
 )
 def test_config_separates_result_affecting_fields(field, alternate):
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         s = examples.basic_system()
         base = disk.result_cache_key(s, "ces", config.snapshot())
     with config.override(presets.iit4_2023, **{field: alternate}):
@@ -158,9 +158,7 @@ def test_a_users_function_needs_an_id_that_is_part_of_the_key(option, make, monk
     function = make()
     monkeypatch.setitem(registry.store, "MINE", function)
     system = examples.basic_system()
-    with config.override(
-        {f"iit.{option}": "MINE", "infrastructure.validate_config": False}
-    ):
+    with config.override({f"iit.{option}": "MINE", "validate_config": False}):
         assert disk.result_cache_key(system, "sia", config.snapshot()) is None
         keys = set()
         for version in ("v1", "v2"):

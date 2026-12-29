@@ -42,7 +42,7 @@ applies to functions and methods that have no `formalism=`, such as `system.dist
 doesn't remember the version of the analysis that it comes from.
 
 ```{code-cell} python
-with pyphi.config.override(**pyphi.iit3):
+with pyphi.config.override(pyphi.iit3):
     complexes = substrate.complexes(state)
 ```
 
@@ -54,7 +54,7 @@ for name, value in pyphi.iit3.items():
 ```
 
 An analysis records its version in `analysis.formalism`. For a complex, it is in
-`complexes[0].sia.config.formalism.iit.version`.
+`complexes[0].sia.config.iit_version`.
 
 :::{dropdown} Use one version for a whole project
 Put these lines in a file called `pyphi_config.yml`, in the folder where you start Python:

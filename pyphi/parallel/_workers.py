@@ -312,11 +312,11 @@ def _dask_workers() -> DaskWorkers | None:
 def connect(backend: str | None) -> Workers | None:
     """Return the workers of a backend, or ``None`` if the caller should do the work.
 
-    ``backend`` is as for ``config.infrastructure.parallel_backend``, which applies if it
+    ``backend`` is as for ``config.parallel_backend``, which applies if it
     is ``None``.
     """
     if backend is None:
-        backend = config.infrastructure.parallel_backend
+        backend = config.parallel_backend
     if backend == "dask":
         return _dask_workers()
     if backend == "auto":

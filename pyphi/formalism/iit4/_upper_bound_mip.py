@@ -2,7 +2,7 @@
 """A faster search for a system partition with low φ, which can miss the minimum.
 
 The exact search (:mod:`pyphi.formalism.iit4._system_mip`) ends at about 20 units. If
-``config.formalism.iit.mip_search`` is ``"UPPER_BOUND"``, large systems are searched in
+``config.mip_search`` is ``"UPPER_BOUND"``, large systems are searched in
 this way instead. Only some of the partitions are evaluated, and nothing is proved about
 the others. Over the partition that is found, normalized φ is at least as large as over
 the minimum partition for the same specified states, before the intrinsic-information
@@ -87,7 +87,7 @@ def applies(n_units: int, scheme: str | None = None, measure: Any = None) -> boo
         The measure of φₛ. By default, the configured one.
     """
     if (
-        config.formalism.iit.mip_search != "UPPER_BOUND"
+        config.mip_search != "UPPER_BOUND"
         or n_units == 1
         or not _tables.cover_system_partitions(scheme, measure)
     ):
@@ -113,10 +113,9 @@ def find_system_mip(
     -------
     DirectedSetPartition or TotalCut
         The best partition that was found. It need not be the minimum partition. If
-        ``shortcircuit_sia`` is on, the search ends with a partition over which φ is
-        zero.
+        ``shortcircuit_partitions`` is on, the search ends with a partition over which φ
+        is zero.
     """
-    iit = config.formalism.iit
     directions = [
         _DirectionPhi(system, direction, state) for direction, state in states.items()
     ]
@@ -124,7 +123,7 @@ def find_system_mip(
     for row, phi, phi_of in _local_minima(directions):
         found.append(row)
         # numerics: exact — only a φ that may be zero ends the search.
-        if iit.shortcircuit_sia and phi <= phi_of.rounding:
+        if config.shortcircuit_partitions and phi <= phi_of.rounding:
             partition = _partition(system, row)
             # numerics: exact — rounding can hide that φ is positive.
             if phi < -phi_of.rounding or phi_of.exact(partition.removed_edges()) <= 0:
@@ -132,7 +131,7 @@ def find_system_mip(
     rows = np.array(found)
     values = np.min([phi_of(rows) for phi_of in directions], axis=0)
     best = _least(*values)
-    if iit.system_partition_include_total:
+    if config.system_partition_include_total:
         total = min(phi_of.total() for phi_of in directions)
         if total <= values[1, best]:
             return TotalCut(tuple(system.unit_indices), unit_labels=system.unit_labels)

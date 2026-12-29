@@ -33,7 +33,7 @@ def _system():
 
 
 def test_long_tasks_have_whole_mechanisms():
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         specs = _plan_ces(_system(), CESScope(), seconds_per_job=3600)
     assert all(s.kind == "mechanisms" for s in specs)
     covered = sorted(m for s in specs for m in s.mechanisms)
@@ -67,7 +67,7 @@ def _assert_covered(ranges, count):
     "settings",
     [
         presets.iit3,
-        {**presets.iit4_2026, "iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION"},
+        {**presets.iit4_2026, "mechanism_partition_scheme": "WEDGE_TRIPARTITION"},
     ],
     ids=["IIT 3.0", "another partition scheme"],
 )
@@ -101,7 +101,7 @@ def test_short_tasks_have_a_part_of_the_partitions_of_a_purview(settings):
 
 def test_faster_searches_are_not_divided():
     """Every task would do the whole search. A warning says that one is too long."""
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         with pytest.warns(PyPhiWarning, match="seconds_per_job=0.0001 is too") as seen:
             specs = _plan_ces(_system(), CESScope(), seconds_per_job=0.0001)
         assert len(seen) == 1
@@ -110,7 +110,7 @@ def test_faster_searches_are_not_divided():
 
 
 def test_plan_is_deterministic():
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         a = _plan_ces(_system(), CESScope(), seconds_per_job=0.0002)
         b = _plan_ces(_system(), CESScope(), seconds_per_job=0.0002)
     assert a == b
@@ -118,7 +118,7 @@ def test_plan_is_deterministic():
 
 def test_scope_restricts_the_plan():
     scope = CESScope(mechanisms=AxisScope(explicit=((0,),)))
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         specs = _plan_ces(_system(), scope, seconds_per_job=3600)
     covered = [m for s in specs for m in s.mechanisms]
     assert covered == [(0,)]
@@ -126,7 +126,7 @@ def test_scope_restricts_the_plan():
 
 def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
     with config.override(
-        **presets.by_name["IIT_4_0_2026"],
+        presets.by_name["IIT_4_0_2026"],
         system_partition_scheme="DIRECTED_BIPARTITION",
         **PIN,
     ):
@@ -145,14 +145,14 @@ def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
         w[i, (i - 1) % n] = 1.0
         w[i, (i + 1) % n] = 1.0
     ring10 = build_substrate([ising.probability] * n, w, temperature=0.5)
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         specs = _plan_sia(System(ring10, (0,) * n), seconds_per_job=0.0044)
     assert [spec.partitions for spec in specs] == [None]
 
 
 def test_order_cap_restricts_planned_purviews():
     capped = CESScope(max_purview_order_by_mechanism_order=((1, 1),))
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         base = _plan_ces(_system(), CESScope(), seconds_per_job=3600)
         capped_specs = _plan_ces(_system(), capped, seconds_per_job=3600)
     total = sum(s.seconds for s in base)
@@ -162,7 +162,7 @@ def test_order_cap_restricts_planned_purviews():
 
 def test_shards_carry_memory_and_respect_floor():
     floor = 4 * 1024**3
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         specs = _plan_ces(
             _system(), CESScope(), seconds_per_job=3600, memory_floor_bytes=floor
         )
@@ -201,7 +201,7 @@ def test_packing_never_mixes_memory_classes():
 def test_memory_classes_stratify_purview_ranges():
     """Purview-range shards carry the memory of their own purviews, not the
     global maximum. There are only as many as the work in each group needs."""
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         # Longer than any single purview takes, but shorter than any whole
         # mechanism, so that the purviews are divided (rung 2).
         specs = _plan_ces(
@@ -237,7 +237,7 @@ def test_plan_bounds_the_purview_enumeration(monkeypatch):
         cause_purviews=AxisScope(max_order=2),
         effect_purviews=AxisScope(max_order=2),
     )
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         _plan_ces(_system(), scope, seconds_per_job=0.0001)
     assert {len(purview) for purview in listed} == {1, 2}
 
@@ -247,7 +247,7 @@ def test_searches_that_do_not_list_the_partitions_are_not_divided():
     from pyphi import Substrate
     from test.golden.perf_fixtures import noisy_ring
 
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         r8 = noisy_ring(8, seed=0)
         sia_specs = _plan_sia(System(r8, (0,) * 8), seconds_per_job=0.044)
         assert [spec.partitions for spec in sia_specs] == [None]
@@ -266,7 +266,7 @@ def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep(
     sub = _noisy_xor_substrate()
     state = (0, 0, 0)
     cells = [("xor", "IIT_4_0_2026", sub.unit_indices, state)]
-    with config.override(**presets.iit4_2026, **PIN):
+    with config.override(presets.iit4_2026, **PIN):
         base = estimate_analysis(sub, compute="sia")
         full = estimate_analysis(sub, compute="ces")
         # The second pair of states, and the structures that are compared.

@@ -74,7 +74,7 @@ def named_states() -> Iterator[Any]:
     )
     yield substrate
     for preset in PRESETS.values():
-        with config.override(**preset):
+        with config.override(preset):
             yield pyphi.analyze(substrate, ("on", "high", 1), subset=("Na", "Ca"))
 
 
@@ -82,7 +82,7 @@ def reducible_systems() -> Iterator[Any]:
     copies = pyphi.Substrate(np.array([[0.0, 0], [1, 0], [0, 1], [1, 1]]))
     noise = pyphi.Substrate(np.full((4, 2), 0.5))
     for preset in PRESETS.values():
-        with config.override(**preset):
+        with config.override(preset):
             for substrate in (copies, noise):
                 yield pyphi.analyze(substrate, (1, 0))
                 system = pyphi.System(substrate, (1, 0))
@@ -92,22 +92,22 @@ def reducible_systems() -> Iterator[Any]:
 
 def partition_schemes() -> Iterator[Any]:
     system = pyphi.System(random_substrate(11, (2, 3, 2)), (1, 2, 0))
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         for scheme in system_partition_types:
             with config.override(system_partition_scheme=scheme):
                 yield system.sia()
         for scheme in partition_types:
-            with config.override({"iit.mechanism_partition_scheme": scheme}):
+            with config.override(mechanism_partition_scheme=scheme):
                 yield system.mic((0, 1, 2))
 
 
 def ties_and_relations() -> Iterator[Any]:
     system = pyphi.System(examples.xor_substrate(), (0, 0, 0))
     for preset in PRESETS.values():
-        with config.override(**preset):
+        with config.override(preset):
             yield system.sia()
     for relations in ("CONCRETE", "ANALYTICAL"):
-        with config.override(**pyphi.iit4_2023, relation_computation=relations):
+        with config.override(pyphi.iit4_2023, relation_computation=relations):
             structure = system.ces()
             yield structure
             yield structure.distinctions[0].cause
@@ -128,7 +128,7 @@ def actual_causation() -> Iterator[Any]:
 
 
 def complexes_and_macro_units() -> Iterator[Any]:
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         yield random_substrate(7, (2, 2, 2), unit_labels="ABC").complexes((1, 0, 1))
         substrate = random_substrate(8, (2, 2), unit_labels="AB")
         yield pyphi.analyze(substrate, (1, 0), grains=True)
@@ -141,7 +141,7 @@ def complexes_and_macro_units() -> Iterator[Any]:
 def sweeps() -> Iterator[Any]:
     pair = {str(seed): random_substrate(seed, (2, 2)) for seed in (9, 10)}
     yield pyphi.sweep(pair, states="all", formalisms=["IIT_3_0", "IIT_4_0_2026"])
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         yield pyphi.sweep(pair["9"], states="all", subsets="all", compute="ces")
         yield pyphi.sweep(
             pair["9"], states="all", compute=lambda s: {"A": s.sia().phi, "B": None}
@@ -153,7 +153,7 @@ def inferred_substrates() -> Iterator[Any]:
     data = np.random.default_rng(12).integers(0, 2, (60, 3))
     posterior = estimate_substrate(data, regime="observational", unit_labels="ABC")
     yield posterior
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         yield phi_posterior(posterior, (1, 0, 0), n_samples=3, seed=3)
 
 
@@ -162,7 +162,7 @@ def landscapes() -> Iterator[Any]:
     units = [ising.probability] * 3
     axis = weight_axes(units, weights, [(0, 1)], temperature=0.25)
     axes = weight_axes(units, weights, [(0, 1), (1, 0)], temperature=0.25)
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         yield landscape_section(axis, (1, 0, 0), [0.55, 0.6, 0.65])
         yield perturb(axis, (1, 0, 0), 0.6)
         yield optimize(axes, (1, 0, 0), [(0.2, 1.2)] * 2, seed=5, popsize=2, maxiter=1)
@@ -172,7 +172,7 @@ def perceptions() -> Iterator[Any]:
     table = np.random.default_rng(23).uniform(0.05, 0.95, (2,) * 4 + (4,))
     table[..., :2] = 0.5
     substrate = pyphi.Substrate(table, unit_labels=("S1", "S2", "A", "B"))
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         system = PerceptualSystem(
             substrate, system_indices=(2, 3), sensory_indices=(0, 1)
         )
@@ -228,7 +228,7 @@ def one_of_each() -> dict[str, Any]:
     Each attribute has a value that fits its declared type, and not None. The values
     have no meaning. For an enumeration, all its members are returned.
     """
-    with config.override(**pyphi.iit4_2023, relation_computation="CONCRETE"):
+    with config.override(pyphi.iit4_2023, relation_computation="CONCRETE"):
         system = examples.basic_system()
         relations = system.ces().relations
     table = pd.DataFrame(

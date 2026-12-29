@@ -25,7 +25,7 @@ _PARALLEL_BACKENDS = frozenset({"auto", "local", "thread", "dask"})
 
 _PARALLEL_LEVEL_FIELDS = (
     "parallel_complex_evaluation",
-    "parallel_partition_evaluation",
+    "parallel_system_partition_evaluation",
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
@@ -53,8 +53,8 @@ _BOOL_FIELDS = (
 )
 _INT_FIELDS = (
     "parallel_workers",
-    "memory_ceiling_percentage",
-    "memory_ceiling_bytes",
+    "maximum_cache_memory_percentage",
+    "maximum_cache_memory_bytes",
     "repr_verbosity",
     "repr_max_table_rows",
 )
@@ -81,7 +81,7 @@ _PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
     "parallel_complex_evaluation": _default_parallel_map(
         2**5, 2**6, parallel=True, progress=True
     ),
-    "parallel_partition_evaluation": _default_parallel_map(
+    "parallel_system_partition_evaluation": _default_parallel_map(
         2**6, 2**12, parallel=True, progress=False
     ),
     "parallel_distinction_evaluation": _default_parallel_map(
@@ -160,8 +160,8 @@ class InfrastructureConfig:
     ``progress_bars`` is also on. Keys that are left out keep their default
     values. The level runs in parallel only if the ``parallel`` option is also
     ``True``. See :doc:`the guide to parallel computation </howto/parallel>`."""
-    parallel_partition_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
-        "parallel_partition_evaluation"
+    parallel_system_partition_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
+        "parallel_system_partition_evaluation"
     ]
     """Parallel evaluation of the partitions of a system, when φₛ is computed. The
     keys are those of ``parallel_complex_evaluation``. Under IIT 3.0 a partition
@@ -202,7 +202,7 @@ class InfrastructureConfig:
     free-threaded and processes otherwise, and ``"dask"`` uses a Dask cluster,
     which needs the ``cluster`` extra. See :mod:`pyphi.parallel`."""
 
-    memory_ceiling_percentage: int = 50
+    maximum_cache_memory_percentage: int = 50
     """How much memory the process may use before its in-memory caches stop
     growing, as a percentage from ``0`` to ``100`` of the memory that is
     available to it (default ``50``). The memory available is the limit set by a
@@ -211,8 +211,8 @@ class InfrastructureConfig:
     macro units; with ``0``, none are kept. The other caches are small. Worker
     processes on the same computer share what the main process leaves. An
     analysis itself can use more than the limit."""
-    memory_ceiling_bytes: int | None = None
-    """The limit of ``memory_ceiling_percentage`` as a number of bytes for each
+    maximum_cache_memory_bytes: int | None = None
+    """The limit of ``maximum_cache_memory_percentage`` as a number of bytes for each
     process, which takes the place of the percentage if it is set (default
     ``None``). Use it when a job has a memory limit that the system does not
     report. It is compared with all the memory that the process uses, not only
@@ -348,7 +348,7 @@ class InfrastructureConfig:
             object.__setattr__(self, name, _as_bool(name, getattr(self, name)))
         for name in _INT_FIELDS:
             value = getattr(self, name)
-            if value is not None or name != "memory_ceiling_bytes":
+            if value is not None or name != "maximum_cache_memory_bytes":
                 object.__setattr__(self, name, _as_int(name, value))
 
         if self.parallel_workers == 0:
@@ -364,15 +364,18 @@ class InfrastructureConfig:
                 f"infrastructure.parallel_backend={self.parallel_backend!r} is "
                 f"not one of {sorted(_PARALLEL_BACKENDS)}."
             )
-        if not 0 <= self.memory_ceiling_percentage <= 100:
+        if not 0 <= self.maximum_cache_memory_percentage <= 100:
             raise ValueError(
-                "memory_ceiling_percentage must be between 0 and 100; got "
-                f"{self.memory_ceiling_percentage}"
+                "maximum_cache_memory_percentage must be between 0 and 100; got "
+                f"{self.maximum_cache_memory_percentage}"
             )
-        if self.memory_ceiling_bytes is not None and self.memory_ceiling_bytes < 0:
+        if (
+            self.maximum_cache_memory_bytes is not None
+            and self.maximum_cache_memory_bytes < 0
+        ):
             raise ValueError(
-                "memory_ceiling_bytes must be a number of bytes (0 or more) or None; "
-                f"got {self.memory_ceiling_bytes}"
+                "maximum_cache_memory_bytes must be a number of bytes (0 or more) or None; "
+                f"got {self.maximum_cache_memory_bytes}"
             )
         if self.repr_verbosity not in _VALID_REPR_VERBOSITY:
             raise ValueError(

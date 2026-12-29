@@ -60,7 +60,7 @@ def _none_and_any(probs):
 def selective(probs, **kwargs):
     """Return the probability that is farthest from 0.5.
 
-    When several are equally far, up to ``config.numerics.precision``, the first
+    When several are equally far, up to ``config.precision``, the first
     listed is returned. The order of the mechanisms therefore matters when two of
     them are equally decisive in opposite directions, such as 1 and 0.
 

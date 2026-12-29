@@ -519,7 +519,7 @@ def test_iit3_does_not_change_if_the_background_is_removed_first():
     substrate = pyphi.Substrate(rng.random((2**5, 5)))
     state = (1, 0, 1, 1, 0)
     smaller = pyphi.Substrate(substrate.tpm.subtpm((1, 4), (state[1], state[4])))
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         system = pyphi.System(substrate, state, subset=(0, 2, 3))
         alone = pyphi.System(smaller, (1, 1, 1))
         for mechanism, same in (((0,), (0,)), ((0, 2), (0, 1)), ((0, 2, 3), (0, 1, 2))):

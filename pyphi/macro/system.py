@@ -36,17 +36,16 @@ def _require_macro_formalism() -> None:
     (Marshall et al. 2026, Eq. 34), which corresponds to ``CAUSAL_MARGINALIZATION``.
     There is no counterpart that fixes the background at its current state.
     """
-    iit = _config.formalism.iit
-    if iit.version == "IIT_3_0":
+    if _config.iit_version == "IIT_3_0":
         raise ValueError(
             "φ of macro units and the search across grains are defined only for IIT 4.0 "
             "(Marshall et al. 2026), but the active version is IIT_3_0"
         )
-    if iit.background_conditioning != "CAUSAL_MARGINALIZATION":
+    if _config.background_conditioning != "CAUSAL_MARGINALIZATION":
         raise ValueError(
             "φ of macro units and the search across grains need "
             "background_conditioning='CAUSAL_MARGINALIZATION' (Marshall et al. 2026, "
-            f"Eq. 34); got {iit.background_conditioning!r}"
+            f"Eq. 34); got {_config.background_conditioning!r}"
         )
 
 

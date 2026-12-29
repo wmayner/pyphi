@@ -126,10 +126,8 @@ def test_registered_version_gives_the_analysis_of_its_module():
     s = examples.basic_system()
     direct = iit4.sia(
         s,
-        system_measure=resolve_system_measure(config.formalism.iit.system_phi_measure),
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
+        system_measure=resolve_system_measure(config.system_phi_measure),
+        specification_measure=resolve_mechanism_measure(config.specification_measure),
     )
     via_formalism = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
     assert direct == via_formalism
@@ -147,8 +145,8 @@ def bipartitions_only():
             return super().evaluate_system(system, **kwargs)
 
     FORMALISM_REGISTRY.register("BIPARTITIONS", BipartitionFormalism())
-    with config.override(**presets.iit4_2023):
-        with config.override({"iit.version": "BIPARTITIONS"}):
+    with config.override(presets.iit4_2023):
+        with config.override(iit_version="BIPARTITIONS"):
             yield
         del FORMALISM_REGISTRY.store["BIPARTITIONS"]
 
@@ -190,9 +188,9 @@ def test_own_measure_for_mechanisms_and_systems(version, has_requirement):
     preset = presets.iit4_2026 if has_requirement else presets.iit4_2023
     selected = {
         **preset,
-        "iit.version": "OWN_MEASURE",
-        "iit.mechanism_phi_measure": "LOG_RATIO",
-        "iit.system_phi_measure": "LOG_RATIO",
+        "iit_version": "OWN_MEASURE",
+        "mechanism_phi_measure": "LOG_RATIO",
+        "system_phi_measure": "LOG_RATIO",
     }
     try:
         with config.override(selected):

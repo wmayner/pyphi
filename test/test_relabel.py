@@ -34,13 +34,13 @@ PERM = (2, 0, 1)  # new index i holds old node PERM[i]
 
 @pytest.fixture(scope="module")
 def grid3_ces():
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         return examples.grid3_system().ces()
 
 
 @pytest.fixture(scope="module")
 def permuted_ces():
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         return es.permuted_system(examples.grid3_system(), PERM).ces()
 
 
@@ -168,7 +168,7 @@ def test_a_renumbered_partition_gives_the_same_phi_in_the_renumbered_network(
     relabeled, direction
 ):
     system = es.permuted_system(examples.grid3_system(), PERM)
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         for distinction in relabeled.distinctions:
             found = distinction[direction]
             again = system.evaluate_partition(
@@ -295,7 +295,7 @@ def test_relabel_reorders_runner_up_state():
         return tuple(out)
 
     saw_asymmetric = False
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         original = examples.xor_system().ces()
         relabeled = original.relabel(mapping)
 
@@ -319,7 +319,7 @@ def test_relabel_rewrites_the_runner_up_partition(perm):
     # severs the image of the connections it severed before.
     system = examples.basic_system()
     with pyphi.config.override(
-        **pyphi.iit4_2026, progress_bars=False, shortcircuit_sia=False
+        pyphi.iit4_2026, progress_bars=False, shortcircuit_partitions=False
     ):
         ces = system.ces()
         permuted = es.permuted_system(system, perm).ces()
@@ -528,7 +528,7 @@ def test_relabel_a_scope_that_names_a_unit_outside_the_system(field, limit):
     ring = noisy_ring(4, seed=1)
     table = np.transpose(ring.tpm.to_joint(), (*old_index, 4, 5))[..., old_index, :]
     renumbered = pyphi.Substrate(table, cm=ring.cm[np.ix_(old_index, old_index)])
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         ces = analyze(ring, (0, 1, 0, 0), limit)
         expected = analyze(
             renumbered, (1, 0, 0, 0), {k: renumber(v) for k, v in limit.items()}

@@ -88,7 +88,7 @@ class TestOtherBackgrounds:
     )
     def test_causes_are_undefined(self, substrate, preset, background):
         system = _system(substrate, **background)
-        with config.override(**preset, parallel=False):
+        with config.override(preset, parallel=False):
             for compute in (
                 System.sia,
                 System.ces,
@@ -102,7 +102,7 @@ class TestOtherBackgrounds:
 
     def test_the_usual_background_can_be_given(self, substrate, preset):
         given = _system(substrate, external_indices=(2,), background_state=STATE)
-        with config.override(**preset, parallel=False):
+        with config.override(preset, parallel=False):
             assert given.ces().big_phi == _system(substrate).ces().big_phi
 
     def test_a_unit_in_neither_is_averaged_over(self, preset):

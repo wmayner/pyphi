@@ -58,15 +58,15 @@ job or a Dask worker, the available memory is what the container, job or worker 
 more for others, lower the percentage, or give a number of bytes for each process:
 
 ```{code-cell} python
-pyphi.config.memory_ceiling_percentage = 25
-pyphi.config.memory_ceiling_bytes = 8 * 1024**3
+pyphi.config.maximum_cache_memory_percentage = 25
+pyphi.config.maximum_cache_memory_bytes = 8 * 1024**3
 ```
 
 ```{code-cell} python
 :tags: [remove-cell]
 
-pyphi.config.memory_ceiling_percentage = 50
-pyphi.config.memory_ceiling_bytes = None
+pyphi.config.maximum_cache_memory_percentage = 50
+pyphi.config.maximum_cache_memory_bytes = None
 ```
 
 This limits the caches and not the calculation itself, so PyPhi can still use more. If it runs

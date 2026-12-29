@@ -170,12 +170,12 @@ network isn't integrated with respect to that state, so $\varphi_s$ drops to zer
 `partition_margin` is `None` if there was only one partition, or if PyPhi stopped before it
 knew the second-best one. By default it stops at the first partition that makes no
 difference, because $\varphi$ is then zero whatever the others do ({ref}`tie-early-stop`). To
-get the margin anyway, set `shortcircuit_sia=False`. PyPhi then finds the partition with the
+get the margin anyway, set `shortcircuit_partitions=False`. PyPhi then finds the partition with the
 lowest value, and may report another one of those that make no difference:
 
 ```{code-cell} python
 stopped = pyphi.analyze(fig1a, (1, 1, 0), compute="sia")
-with pyphi.config.override(shortcircuit_sia=False):
+with pyphi.config.override(shortcircuit_partitions=False):
     complete = pyphi.analyze(fig1a, (1, 1, 0), compute="sia")
 
 for sia in (stopped, complete):
@@ -184,7 +184,7 @@ for sia in (stopped, complete):
 
 Don't combine this with the `formalism=` argument, which resets the option to its default.
 To use another version of IIT as well, pass its preset to `override`, as in
-`override(**pyphi.iit4_2023, shortcircuit_sia=False)`.
+`override(pyphi.iit4_2023, shortcircuit_partitions=False)`.
 
 Even with this option there is no margin if $\varphi_s$ is zero whatever the partitions do:
 when the system isn't {ref}`connected as a whole, or has no cause or no effect
@@ -228,7 +228,7 @@ effects to choose from. Both give the same $\Phi$, but different structures:
 
 ```{code-cell} python
 off = np.array([[12, 12], [2, 2], [1, 6], [11, 6]]) / 16
-with pyphi.config.override(**pyphi.iit4_2023):
+with pyphi.config.override(pyphi.iit4_2023):
     ces = pyphi.Substrate(1 - off).ces((0, 0))
 
 choices = ces.distinctions.composition
@@ -263,10 +263,10 @@ or a list of names that are applied in order:
 
 | Option | For ties between | Chooses the | Default in IIT 4.0 |
 | --- | --- | --- | --- |
-| `state_tie_resolution` | States of a purview | largest | `"PHI"` |
+| `purview_state_tie_resolution` | States of a purview | largest | `"PHI"` |
 | `purview_tie_resolution` | Purviews of a mechanism | largest | `"PHI"` |
-| `mip_tie_resolution` | Partitions of a mechanism | smallest | `("NORMALIZED_PHI", "NEGATIVE_PHI")` |
-| `sia_tie_resolution` | Partitions of a system | smallest | `("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")` |
+| `mechanism_partition_tie_resolution` | Partitions of a mechanism | smallest | `("NORMALIZED_PHI", "NEGATIVE_PHI")` |
+| `system_partition_tie_resolution` | Partitions of a system | smallest | `("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")` |
 
 The $\varphi$ of a mechanism or a system is that over the partition with the smallest value.
 So the first rule for partitions has to be `NORMALIZED_PHI`, `SIGNED_NORMALIZED_PHI` or
@@ -297,7 +297,7 @@ images of each other. To see every partition that is still tied, leave this rule
 
 ```{code-cell} python
 criteria = ["NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI"]
-with pyphi.config.override(sia_tie_resolution=criteria):
+with pyphi.config.override(system_partition_tie_resolution=criteria):
     sia = pyphi.analyze(grid, (0, 0, 0), compute="sia")
 
 for tied in sia.ties:

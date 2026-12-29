@@ -50,16 +50,16 @@ WITHOUT_SIGNED_LEVEL = ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")
 
 class TestSiaTieResolutionDefault:
     def test_field_default(self) -> None:
-        assert IITConfig().sia_tie_resolution == NEW_DEFAULT
+        assert IITConfig().system_partition_tie_resolution == NEW_DEFAULT
 
     @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
     def test_iit4_presets_pin_the_default(self, preset: str) -> None:
-        with config.override(**getattr(presets, preset)):
-            assert tuple(config.formalism.iit.sia_tie_resolution) == NEW_DEFAULT
+        with config.override(getattr(presets, preset)):
+            assert tuple(config.system_partition_tie_resolution) == NEW_DEFAULT
 
     def test_iit3_preset_does_not_use_the_signed_level(self) -> None:
-        with config.override(**presets.iit3):
-            strategy = tuple(config.formalism.iit.sia_tie_resolution)
+        with config.override(presets.iit3):
+            strategy = tuple(config.system_partition_tie_resolution)
         assert "SIGNED_NORMALIZED_PHI" not in strategy
 
     def test_strategy_is_registered(self) -> None:
@@ -136,10 +136,10 @@ def _random_system(seed: int, n: int = 3) -> System:
 def _mip_values_over_relabelings(seed: int, strategy: tuple[str, ...]) -> list[tuple]:
     values = []
     with config.override(
-        **presets.iit4_2023,
+        presets.iit4_2023,
         progress_bars=False,
-        shortcircuit_sia=False,
-        sia_tie_resolution=strategy,
+        shortcircuit_partitions=False,
+        system_partition_tie_resolution=strategy,
     ):
         system = _random_system(seed)
         for perm in itertools.permutations(range(3)):
@@ -202,9 +202,9 @@ def test_equal_signed_normalized_scores_pick_same_cut_across_unit_orders(preset:
     )
     signed_per_link = (3 / 4) ** 3 * np.log2(16 / 17)
     with config.override(
-        **getattr(presets, preset),
-        shortcircuit_sia=False,
-        sia_tie_resolution=NEW_DEFAULT,
+        getattr(presets, preset),
+        shortcircuit_partitions=False,
+        system_partition_tie_resolution=NEW_DEFAULT,
     ):
         system = System(Substrate(numerators / 512), (0, 0, 0))
         ref_sia = system.sia()
@@ -248,9 +248,9 @@ def test_canonical_partition_lex_is_unit_order_invariant_for_tied_positive_cuts(
     # under ("NORMALIZED_PHI", "PARTITION_LEX") (omitting NEGATIVE_PHI).
     copy_tpm = np.array([[0.3, 0.3], [0.3, 0.7], [0.7, 0.3], [0.7, 0.7]])
     with config.override(
-        **presets.iit4_2026,
+        presets.iit4_2026,
         progress_bars=False,
-        sia_tie_resolution=("NORMALIZED_PHI", "PARTITION_LEX"),
+        system_partition_tie_resolution=("NORMALIZED_PHI", "PARTITION_LEX"),
     ):
         sys0 = System(Substrate(copy_tpm), (1, 0))
         sia0 = sys0.sia()
@@ -291,9 +291,13 @@ def test_canonical_partition_lex_is_unit_order_invariant_for_tied_positive_cuts(
     )
     soft0 = System(Substrate(soft_tpm), (1, 1, 0))
     with config.override(
-        **presets.iit4_2026,
+        presets.iit4_2026,
         progress_bars=False,
-        mip_tie_resolution=("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"),
+        mechanism_partition_tie_resolution=(
+            "NORMALIZED_PHI",
+            "NEGATIVE_PHI",
+            "PARTITION_LEX",
+        ),
     ):
         mip0 = soft0.find_mip(Direction.EFFECT, (0, 1), (2,))
         assert float(mip0.phi) > 0
@@ -351,10 +355,10 @@ def test_signed_level_changes_nothing_when_phi_is_positive(
     results = []
     for strategy in (NEW_DEFAULT, WITHOUT_SIGNED_LEVEL):
         with config.override(
-            **getattr(presets, preset),
+            getattr(presets, preset),
             progress_bars=False,
-            shortcircuit_sia=shortcircuit,
-            sia_tie_resolution=strategy,
+            shortcircuit_partitions=shortcircuit,
+            system_partition_tie_resolution=strategy,
         ):
             results.append(build().sia())
     new, old = results
@@ -469,7 +473,7 @@ def test_iit3_system_is_a_complex_if_every_partition_changes_summed_phi() -> Non
 
 
 def test_positive_analyses_are_truthy() -> None:
-    with config.override(**presets.iit4_2023, progress_bars=False):
+    with config.override(presets.iit4_2023, progress_bars=False):
         assert examples.basic_system().sia()
-    with config.override(**presets.iit3, progress_bars=False):
+    with config.override(presets.iit3, progress_bars=False):
         assert examples.basic_system().sia()

@@ -20,7 +20,7 @@ def test_no_input_still_requires_a_common_predecessor():
     sub = Substrate.from_factors(
         [np.array([0.5, 0.5]), np.eye(2), np.eye(2)], parents=[(), (1,), (1,)]
     )
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         with pytest.raises(exceptions.StateUnreachableBackwardsError):
             macro_tpms(sub, (micro_unit(0),), ((0, 0, 1),))
         cause, effect = macro_tpms(sub, (micro_unit(0),), ((0, 1, 1),))
@@ -37,7 +37,7 @@ def test_one_receiver_needs_the_shared_posterior(first):
         parents=[(), (2,), (2,)],
     )
     units = (micro_unit(first), micro_unit(1 - first))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         cause, effect = macro_tpms(sub, units, ((1, 1, 0),))
         for tpm in (cause, effect):
             np.testing.assert_array_equal(tpm.factors[first], 0.5)
@@ -60,7 +60,7 @@ def test_correlated_background_with_distinct_receivers():
     gate = MacroUnit((0, 1), 1, (0, 0, 0, 1))
     copy = micro_unit(2)
     history = ((0,) * (n - 1) + (1,),)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for j in (0, 1):
             units = (gate, copy) if j == 0 else (copy, gate)
             cause, effect = macro_tpms(sub, units, history)
@@ -81,7 +81,7 @@ def test_disconnected_observations_still_need_support():
         parents=[(4,), (3,), (3,), *([()] * (n - 3))],
     )
     with (
-        config.override(**presets.iit4_2026),
+        config.override(presets.iit4_2026),
         pytest.raises(exceptions.StateUnreachableBackwardsError),
     ):
         macro_tpms(sub, (micro_unit(0),), ((0, 0, 1) + (0,) * (n - 3),))
@@ -102,7 +102,7 @@ def test_wide_background_midpoint(gain, ulps):
         + [np.array([0.5, 0.5])] * (n - 2),
         parents=[(2,), tuple(range(n)), *([()] * (n - 2))],
     )
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         cause, effect = macro_tpms(sub, (micro_unit(0),), ((0,) * n,))
     np.testing.assert_array_equal(cause.factor(0)[..., 1], ulps * d)
     np.testing.assert_array_equal(effect.factor(0)[..., 1], d)
@@ -116,7 +116,7 @@ def test_a_background_too_improbable_for_floats_needs_integers(monkeypatch):
         parents=[(1,), (1,)],
     )
     with (
-        config.override(**presets.iit4_2026),
+        config.override(presets.iit4_2026),
         pytest.raises(exceptions.IntractableCauseInversionError, match="integers"),
     ):
         MacroSystem.from_micro(sub, (micro_unit(0),), (1, 0))
@@ -138,7 +138,7 @@ def test_ten_constituents_that_all_depend_on_each_other():
         parents=[tuple(range(n))] * n,
     )
     gate = MacroUnit(tuple(range(n)), 1, (0,) * (2**n - 1) + (1,))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for tpm in macro_tpms(sub, (gate,), ((0, 0) + (1,) * (n - 2),)):
             np.testing.assert_array_equal(tpm.factor(0)[..., 1], [0.0, d])
 
@@ -153,7 +153,7 @@ def test_background_that_only_receives_from_the_unit():
         parents=[(1,), (0,), *((i - 1,) for i in range(2, n))],
     )
     gate = MacroUnit((0, 1), 1, (0, 0, 0, 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         cause, effect = macro_tpms(sub, (gate,), ((0,) * n,))
     # The AND gate is off in three equally likely states. After them, it is on with
     # probability 1/32, 7/32 and 3/32. It is on in the state 11 alone.
@@ -174,7 +174,7 @@ def test_distant_inputs_that_observed_xors_make_equal():
         parents=[(n - 1,), (2,), *((i + 1, i) for i in range(2, n - 1)), ()],
     )
     gate = MacroUnit((0, 1), 1, (0, 0, 0, 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         cause, effect = macro_tpms(sub, (gate,), ((0,) * n,))
     # The past in which all are off is 21 times as likely as the one in which all are
     # on. The AND gate turns on after them with probability 1/32 and 21/32.

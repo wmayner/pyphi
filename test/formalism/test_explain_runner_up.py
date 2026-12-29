@@ -23,7 +23,7 @@ def _findings(sia):
 def fig1a_ab_sia():
     # Fig 1A, units (A, B): the requirement binds (ii(s) < φ_e), so the
     # reported φ_s is ii(s) while the MIP was chosen on min(φ_c, φ_e).
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         return pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(),
             (0, 1, 1),
@@ -126,7 +126,7 @@ def test_explain_names_the_mip_when_phi_s_is_zero():
     states = pyphi.utils.all_states(3)
     tpm = np.array([[b, c ^ a, a & b] for a, b, c in states], dtype=float)
     substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         sia = pyphi.analyze(substrate, (1, 0, 1), compute="sia")
     f = _findings(sia)
     assert sia.phi == 0
@@ -137,7 +137,7 @@ def test_explain_names_the_mip_when_phi_s_is_zero():
 def test_explain_names_the_mip_whenever_a_selection_margin_is_reported():
     """A margin or tie flag describes the MIP's selection, so the MIP is named
     even when φₛ is 0 and there is no runner-up."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         sia = pyphi.System(examples.basic_substrate(), (1, 0, 0), subset=(1, 2)).sia()
     f = _findings(sia)
     assert sia.phi == 0

@@ -45,13 +45,15 @@ REGISTRIES: dict[str, dict[str, _Registries]] = {
             ("pyphi.models.state_specification", "distinction_phi_normalizations"),
         ),
         "relation_computation": (("pyphi.relations", "relation_computations"),),
-        "state_tie_resolution": _TIE_RULES,
-        "mip_tie_resolution": _TIE_RULES,
+        "purview_state_tie_resolution": _TIE_RULES,
+        "mechanism_partition_tie_resolution": _TIE_RULES,
         "purview_tie_resolution": _TIE_RULES,
-        "sia_tie_resolution": _TIE_RULES,
+        "system_partition_tie_resolution": _TIE_RULES,
     },
     "actual_causation": {
-        "alpha_measure": (("pyphi.measures.distribution", "actual_causation_measures"),),
+        "actual_causation_measure": (
+            ("pyphi.measures.distribution", "actual_causation_measures"),
+        ),
         "mechanism_partition_scheme": _MECHANISM_PARTITIONS,
         "partitioned_repertoire_scheme": (
             (

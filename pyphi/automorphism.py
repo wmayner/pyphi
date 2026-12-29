@@ -18,7 +18,7 @@ unit ``perm[i]`` in the old one.
 Notes
 -----
 A substrate's transition probabilities are sorted, and neighbors that differ by at
-most 10⁻ᵖ count as equal, where p is ``config.numerics.precision``. Otherwise the
+most 10⁻ᵖ count as equal, where p is ``config.precision``. Otherwise the
 comparison is exact. The units are divided into classes by color refinement (the
 one-dimensional Weisfeiler-Leman algorithm for directed graphs), starting from each
 unit's connections and transition probabilities. Then one unit after another gets a
@@ -109,7 +109,7 @@ def substrate_automorphisms(
     >>> substrate_automorphisms(copies)
     ((0, 1), (1, 0))
     """
-    graph = UnitGraph([_ranked(substrate.tpm, config.numerics.precision)], substrate.cm)
+    graph = UnitGraph([_ranked(substrate.tpm, config.precision)], substrate.cm)
     found = _symmetry.generators(graph, substrate.tpm.alphabet_sizes)
     return tuple(sorted(orbit(substrate.unit_indices, found, _reordered)))
 
@@ -163,7 +163,7 @@ def substrate_canonical_form(
     perm : tuple of int
         The order. Unit ``i`` of ``canonical`` is unit ``perm[i]`` of ``substrate``.
     """
-    order = _canonical(substrate, config.numerics.precision).order
+    order = _canonical(substrate, config.precision).order
     return Substrate(substrate.tpm.permute_units(order)), order
 
 
@@ -193,7 +193,7 @@ def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
     """
     if sorted(s1.tpm.alphabet_sizes) != sorted(s2.tpm.alphabet_sizes):
         return False
-    precision = config.numerics.precision
+    precision = config.precision
     first, second = (_canonical(substrate, precision) for substrate in (s1, s2))
     return first.key == second.key and _all_close(
         first.probabilities, second.probabilities
@@ -227,7 +227,7 @@ def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, 
     >>> canonical_state(copies, (1, 0)) == canonical_state(copies, (0, 1))
     True
     """
-    form = _canonical(substrate, config.numerics.precision)
+    form = _canonical(substrate, config.precision)
     equivalent = orbit(tuple(state), form.automorphisms, _reordered)
     return min(_reordered(each, form.order) for each in equivalent)
 
@@ -248,7 +248,7 @@ def _roles(system: System, *states: Sequence[int]) -> list[tuple[int, ...]]:
 def _in_current_state(system: System) -> tuple[UnitGraph, CanonicalOrder]:
     """Return a system's transition probabilities and connections, for comparison, and a
     canonical order of its units."""
-    precision = config.numerics.precision
+    precision = config.precision
 
     def compute() -> tuple[UnitGraph, CanonicalOrder]:
         # The order of keys is that of the TPMs. If both are the same, once is enough.
@@ -459,7 +459,7 @@ class _StructureForm:
     Two are equal if renaming the units, and the states of each unit, turns one into the
     other. A unit keeps one name for each of its states in its current state, in
     mechanisms, in causes and in effects. The φ values have to be equal to within
-    ``config.numerics.precision``.
+    ``config.precision``.
 
     Parameters
     ----------
@@ -586,7 +586,7 @@ class StructureSignature:
 
     :func:`structure_signature` returns one. Two are equal when they have the same
     distinctions and relations, with φ values that are equal to within
-    ``config.numerics.precision``.
+    ``config.precision``.
 
     Attributes
     ----------
@@ -680,7 +680,7 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
         True if some renumbering of the units of ``ces1``, together with some renaming
         of each unit's states, gives the same distinctions as ``ces2``, and both have as
         many relations and the same Σφ_r. The φ values have to be equal to within
-        ``config.numerics.precision``.
+        ``config.precision``.
 
     Notes
     -----

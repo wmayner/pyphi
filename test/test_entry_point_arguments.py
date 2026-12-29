@@ -22,7 +22,7 @@ from pyphi.substrate_generator import create_substrate
 
 
 def test_substrate_sia_takes_subset_like_analyze():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         s = examples.iit4_2023_fig1a_substrate()
         expected = pyphi.analyze(s, (0, 1, 1), subset=(0, 1)).phi
         sia = s.sia((0, 1, 1), subset=(0, 1))
@@ -150,7 +150,7 @@ def test_an_error_says_what_type_an_argument_needs(call, message):
 
 
 def test_iit4_sia_rejects_unknown_keywords():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
         with pytest.raises(TypeError, match="bogus"):
             iit4.sia(
@@ -170,7 +170,7 @@ def test_iit3_sia_rejects_options_it_does_not_use():
 
 
 def test_iit3_concept_rejects_unknown_keywords():
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
         with pytest.raises(TypeError, match="purview"):
             iit3.concept(system, (0,), purview=[(1,)])
@@ -188,7 +188,7 @@ def test_versions_of_iit_reject_unknown_options_for_a_partition(version):
 
 
 def test_iit4_rejects_options_for_a_partition_that_only_iit3_has():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
         query = pyphi.Direction.CAUSE, (0,), (2,)
         mip = system.find_mip(*query)
@@ -202,7 +202,7 @@ def test_iit4_rejects_options_for_a_partition_that_only_iit3_has():
 
 
 def test_functions_for_relations_reject_unknown_options():
-    with pyphi.config.override(**pyphi.iit4_2023):
+    with pyphi.config.override(pyphi.iit4_2023):
         distinctions = examples.rule110_system().ces().distinctions
     pairs = relations(distinctions, "CONCRETE", max_degree=2)
     assert (pairs.num_relations(), relations(distinctions).num_relations()) == (6, 11)
@@ -212,7 +212,7 @@ def test_functions_for_relations_reject_unknown_options():
 
 def test_complexes_honors_formalism():
     s = examples.basic_noisy_selfloop_substrate()
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         expected = [(c.unit_indices, round(c.phi, 6)) for c in s.complexes((1, 0, 0))]
     got = [
         (c.unit_indices, round(c.phi, 6))
@@ -311,7 +311,7 @@ def test_system_mechanism_queries_reject_unknown_keywords(call):
 
 
 def test_system_mechanism_queries_keep_their_options():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (1, 0, 0))
         mice = system.find_mice(pyphi.Direction.CAUSE, (0,), purviews=[(0,)])
         mip = system.find_mip(pyphi.Direction.CAUSE, (0,), (0,), parallel=False)
@@ -340,9 +340,9 @@ def test_actual_causation_entry_points_reject_unknown_keywords(call):
 def test_system_sia_takes_measure_names():
     from pyphi.measures.distribution import resolve_system_measure
 
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (1, 0, 0))
-        name = pyphi.config.formalism.iit.system_phi_measure
+        name = pyphi.config.system_phi_measure
         by_name = system.sia(system_measure=name).phi
         by_object = system.sia(system_measure=resolve_system_measure(name)).phi
         assert by_name == pytest.approx(by_object) == pytest.approx(system.sia().phi)

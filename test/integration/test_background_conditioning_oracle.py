@@ -43,7 +43,7 @@ def system():
 
 class TestRepertoireLevel:
     def test_conditioned_cause_repertoire_matches_1x(self, oracle, system):
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             rep = system.cause_repertoire((0,), (1,)).squeeze()
         assert rep == pytest.approx(oracle["cause_repertoire"]["observed"])
 
@@ -51,7 +51,7 @@ class TestRepertoireLevel:
         # Deliberate off-preset variant (IIT 3.0 constrains the background
         # convention), so it opts out of config validation.
         with (
-            config.override(**presets.iit3),
+            config.override(presets.iit3),
             config.override(
                 background_conditioning="CAUSAL_MARGINALIZATION",
                 validate_config=False,
@@ -72,14 +72,14 @@ class TestRepertoireLevel:
 
 class TestEndToEnd:
     def test_conditioned_phi_matches_1x(self, oracle, system):
-        with config.override(**presets.iit3, progress_bars=False):
+        with config.override(presets.iit3, progress_bars=False):
             phi = float(iit3.sia(system).phi)
         assert phi == pytest.approx(oracle["sia"]["phi"], abs=1e-6)
 
     def test_marginalized_phi_differs_and_is_pinned(self, system):
         # Deliberate off-preset variant; opts out of config validation.
         with (
-            config.override(**presets.iit3, progress_bars=False),
+            config.override(presets.iit3, progress_bars=False),
             config.override(
                 background_conditioning="CAUSAL_MARGINALIZATION",
                 validate_config=False,
@@ -90,7 +90,7 @@ class TestEndToEnd:
 
     def test_basic_subset_phis_match_1x(self, oracle):
         basic = pyphi.examples.basic_substrate()
-        with config.override(**presets.iit3, progress_bars=False):
+        with config.override(presets.iit3, progress_bars=False):
             for key, expected in oracle["basic_network_subsets"].items():
                 nodes = tuple(int(x) for x in key.strip("()").split(",") if x.strip())
                 system = System(basic, (1, 0, 0), subset=nodes)

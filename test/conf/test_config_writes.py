@@ -174,7 +174,7 @@ class TestFormerNames:
             config.IIT_VERSION = 3.0
 
     def test_renamed_option_read_names_its_replacement(self):
-        with pytest.raises(AttributeError, match="parallel_partition_evaluation"):
+        with pytest.raises(AttributeError, match="parallel_system_partition_evaluation"):
             _ = config.PARALLEL_CUT_EVALUATION
 
     @pytest.mark.parametrize("name", ["precision", "mechanism_partition_scheme"])
@@ -212,7 +212,7 @@ class TestFormerNames:
             config.load_yaml(path)
         message = str(exc.value)
         assert "numerics.precision" in message
-        assert "infrastructure.parallel_partition_evaluation" in message
+        assert "infrastructure.parallel_system_partition_evaluation" in message
         assert "SYSTEM_CUTS" in message
 
 
@@ -222,17 +222,22 @@ class TestAWriteOfTheWrongTypeIsUndone:
 
     def test_wrong_type_raises_configuration_error_and_rolls_back(self):
         before = config.snapshot()
-        with pytest.raises(ConfigurationError, match="sia_tie_resolution"):
-            config.sia_tie_resolution = 5
+        with pytest.raises(ConfigurationError, match="system_partition_tie_resolution"):
+            config.system_partition_tie_resolution = 5
         assert config.snapshot() == before
         config.precision = 6
         assert config.precision == 6
 
     def test_wrong_type_under_iit3_raises_configuration_error(self):
         with config.override(**pyphi.iit3):
-            with pytest.raises(ConfigurationError, match="sia_tie_resolution"):
-                config.sia_tie_resolution = 5
-            assert config.formalism.iit.sia_tie_resolution == ("PHI", "PARTITION_LEX")
+            with pytest.raises(
+                ConfigurationError, match="system_partition_tie_resolution"
+            ):
+                config.system_partition_tie_resolution = 5
+            assert config.formalism.iit.system_partition_tie_resolution == (
+                "PHI",
+                "PARTITION_LEX",
+            )
 
     def test_any_failure_of_the_check_rolls_back(self, monkeypatch):
         from pyphi.conf import _global
@@ -243,7 +248,7 @@ class TestAWriteOfTheWrongTypeIsUndone:
         before = config.snapshot()
         monkeypatch.setattr(_global, "check_config_constraints", explode)
         with pytest.raises(RuntimeError, match="check failed"):
-            config.shortcircuit_sia = False
+            config.shortcircuit_partitions = False
         assert config.snapshot() == before
 
 
@@ -254,26 +259,34 @@ class TestValuesThatWouldFailLaterAreRejected:
     @pytest.mark.parametrize(
         ("path", "value", "match"),
         [
-            ("actual_causation.alpha_measure", "NOPE", "not a registered name"),
-            ("actual_causation.alpha_measure", "KLD", "not a registered name"),
+            (
+                "actual_causation.actual_causation_measure",
+                "NOPE",
+                "not a registered name",
+            ),
+            (
+                "actual_causation.actual_causation_measure",
+                "KLD",
+                "not a registered name",
+            ),
             ("infrastructure.parallel_workers", 0, "must not be 0"),
             ("infrastructure.parallel_backend", "nope", "parallel_backend"),
-            ("infrastructure.memory_ceiling_percentage", 200, "between 0 and 100"),
-            ("infrastructure.memory_ceiling_percentage", -1, "between 0 and 100"),
+            ("infrastructure.maximum_cache_memory_percentage", 200, "between 0 and 100"),
+            ("infrastructure.maximum_cache_memory_percentage", -1, "between 0 and 100"),
             (
-                "infrastructure.parallel_partition_evaluation",
+                "infrastructure.parallel_system_partition_evaluation",
                 {"parallel": "no"},
                 r"\['parallel'\] must be bool",
             ),
             (
-                "infrastructure.parallel_partition_evaluation",
+                "infrastructure.parallel_system_partition_evaluation",
                 {"chunksize": 0},
                 "at least 1",
             ),
-            ("iit.mip_tie_resolution", [], "not a registered name"),
+            ("iit.mechanism_partition_tie_resolution", [], "not a registered name"),
             ("infrastructure.repr_max_table_rows", "x", "must be int"),
             ("infrastructure.repr_max_table_rows", -1, "at least 0"),
-            ("infrastructure.memory_ceiling_bytes", -5, "number of bytes"),
+            ("infrastructure.maximum_cache_memory_bytes", -5, "number of bytes"),
             ("infrastructure.repr_verbosity", True, "must be int"),
         ],
     )
@@ -297,9 +310,9 @@ class TestValuesThatWouldFailLaterAreRejected:
     def test_numpy_values_are_accepted_in_level_settings(self):
         import numpy as np
 
-        path = "infrastructure.parallel_partition_evaluation"
+        path = "infrastructure.parallel_system_partition_evaluation"
         config[path] = {"parallel": np.True_, "chunksize": np.int64(4)}
-        level = config.infrastructure.parallel_partition_evaluation
+        level = config.infrastructure.parallel_system_partition_evaluation
         assert level["parallel"] is True
         assert level["chunksize"] == 4
         assert type(level["chunksize"]) is int
@@ -320,8 +333,8 @@ class TestValuesThatWouldFailLaterAreRejected:
 
     def test_a_zero_memory_ceiling_keeps_the_caches_empty(self):
         """Campaign shards allowed less than the reserve derive a ceiling of 0."""
-        with config.override(memory_ceiling_bytes=0):
-            assert config.infrastructure.memory_ceiling_bytes == 0
+        with config.override(maximum_cache_memory_bytes=0):
+            assert config.infrastructure.maximum_cache_memory_bytes == 0
 
 
 class TestEveryWritePathReportsATypoAlike:
@@ -377,9 +390,9 @@ class TestCoalescedOverrideOrderingAndHelpers:
             assert config.formalism.iit.ces_measure == "SUM_SMALL_PHI"
 
         with config.override(
-            {"iit.shortcircuit_sia": False, "iit": pyphi.iit4_2026["iit"]}
+            {"iit.shortcircuit_partitions": False, "iit": pyphi.iit4_2026["iit"]}
         ):
-            assert config.formalism.iit.shortcircuit_sia is True
+            assert config.formalism.iit.shortcircuit_partitions is True
 
     def test_override_invalid_first_duplicate_still_raises(self):
         with (

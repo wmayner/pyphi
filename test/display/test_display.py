@@ -240,7 +240,7 @@ def test_iit3_sia_describe_structure():
     from pyphi.formalism import iit3
 
     pyphi.config.progress_bars = False
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         s = pyphi.examples.basic_system()
         sia = iit3.sia(s)
 
@@ -262,7 +262,7 @@ def test_iit3_sia_low_verbosity_compact():
     from pyphi.formalism import iit3
 
     pyphi.config.progress_bars = False
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         s = pyphi.examples.basic_system()
         sia = iit3.sia(s)
 
@@ -277,7 +277,7 @@ def test_ces_describe_structure():
     from pyphi.formalism import iit3
 
     pyphi.config.progress_bars = False
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         s = pyphi.examples.basic_system()
         ces = iit3.ces(s)
 
@@ -304,7 +304,7 @@ def test_ces_distinctions_table_has_headers():
     from pyphi.formalism import iit3
 
     pyphi.config.progress_bars = False
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         s = pyphi.examples.basic_system()
         ces = iit3.ces(s)
 
@@ -516,7 +516,7 @@ def test_a_card_says_why_nothing_was_compared():
         "the other direction is reducible, so this one was not evaluated"
     )
     for preset, symbol in ((pyphi.iit4_2026, "φ_s"), (pyphi.iit3, "Φ")):
-        with pyphi.config.override(**preset):
+        with pyphi.config.override(preset):
             card = _card(pyphi.System(_two_copies(), (1, 0)).sia())
         assert card[None][f"Why {symbol} = 0"] == "not strongly connected"
         assert card["MIP"] == {"Partition": "none"}
@@ -780,7 +780,7 @@ def _ac_account_and_sia():
     from pyphi.conf import presets
 
     t = _ac_transition()
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         acc = actual.account(t)
         acsia = actual.sia(t)
     return acc, acsia
@@ -1451,7 +1451,7 @@ def test_system_card_embeds_conditioned_tpms():
 )
 def test_system_card_says_how_the_background_is_treated(preset, cause_treatment):
     substrate = pyphi.examples.basic_substrate()
-    with pyphi.config.override(**preset):
+    with pyphi.config.override(preset):
         card = repr(pyphi.System(substrate, (1, 0, 0), subset=(1, 2)))
         without_background = repr(pyphi.System(substrate, (1, 0, 0)))
     cause, effect = card.split("├─ Cause TPM")[1].split("├─ Effect TPM")
@@ -1534,7 +1534,7 @@ def test_repertoire_table_distribution_rows():
 
 def test_repr_verbosity_3_is_valid_and_maximal():
     with pyphi.config.override(repr_verbosity=3):
-        assert pyphi.config.infrastructure.repr_verbosity == 3
+        assert pyphi.config.repr_verbosity == 3
 
 
 def test_ces_embeds_sia_card_at_full_verbosity():
@@ -1560,7 +1560,7 @@ def test_specification_row_label_is_the_same_under_every_version():
     from pyphi.conf import presets
 
     for preset in (presets.iit4_2026, presets.iit4_2023):
-        with pyphi.config.override(**preset, progress_bars=False):
+        with pyphi.config.override(preset, progress_bars=False):
             card = repr(pyphi.examples.basic_system().sia())
         assert "Intrinsic specification" in card
         assert "Intrinsic information" not in card

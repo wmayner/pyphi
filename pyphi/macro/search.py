@@ -689,7 +689,7 @@ class _Search:
         if not items:
             return []
         options = parallel_kwargs(
-            config.infrastructure.parallel_macro_system_evaluation, **self.options
+            config.parallel_macro_system_evaluation, **self.options
         )
         return map_reduce(function, items, desc=description, **options)
 
@@ -1411,7 +1411,7 @@ def complexes(
         those made of up to four micro units, over a single update.
     parallel : bool, optional
         Whether to evaluate the candidate systems in parallel. By default,
-        ``config.infrastructure.parallel_macro_system_evaluation`` decides.
+        ``config.parallel_macro_system_evaluation`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default, the configuration decides.
 

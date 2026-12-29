@@ -35,7 +35,7 @@ from pyphi.conf import presets
 def test_true_matrix_does_not_change_the_tied_state(formalism, update, cm, state):
     states = itertools.product((0, 1), repeat=3)
     tpm = np.array([update(a, b, c) for c, b, a in states])
-    with config.override(**presets.by_name[formalism]):
+    with config.override(presets.by_name[formalism]):
         declared, omitted = (
             pyphi.analyze(pyphi.Substrate(tpm, cm=matrix), state)
             for matrix in (cm, None)

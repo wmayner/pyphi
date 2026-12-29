@@ -17,15 +17,15 @@ from test.conftest import skip_if_no_emd_backend
 @skip_if_no_emd_backend
 def test_ces_distances(s):
     """Canonical IIT 3.0 CES distance for the basic substrate (1,0,0)."""
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         ces = iit3.ces(s)
 
-    with config.override(**presets.iit3, ces_measure="EMD"):
+    with config.override(presets.iit3, ces_measure="EMD"):
         assert ces_distance(
             ces.distinctions, ces.sia.partitioned_distinctions, system=s
         ) == pytest.approx(2.3125, rel=1e-6)
 
-    with config.override(**presets.iit3, ces_measure="SUM_SMALL_PHI"):
+    with config.override(presets.iit3, ces_measure="SUM_SMALL_PHI"):
         assert ces_distance(
             ces.distinctions, ces.sia.partitioned_distinctions
         ) == pytest.approx(1.083333, rel=1e-6)
@@ -35,11 +35,11 @@ def test_ces_distances(s):
 @skip_if_no_emd_backend
 def test_sia_uses_ces_distances(s):
     """Canonical sia.phi under the IIT 3.0 preset (EMD / EMD)."""
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = iit3.sia(s)
         assert sia.phi == pytest.approx(2.3125, rel=1e-6)
 
-    with config.override(**presets.iit3, ces_measure="SUM_SMALL_PHI"):
+    with config.override(presets.iit3, ces_measure="SUM_SMALL_PHI"):
         sia = iit3.sia(s)
         assert sia.phi == pytest.approx(1.083333, rel=1e-6)
 
@@ -78,7 +78,7 @@ def least_cost(before, after, system, measure):
 @skip_if_no_emd_backend
 @pytest.mark.parametrize("name", ["EMD", "L1", "ENTROPY_DIFFERENCE", "PSQ2"])
 def test_emd_places_concepts_in_the_space_of_the_whole_system(name, s):
-    with config.override(**presets.iit3, mechanism_phi_measure=name):
+    with config.override(presets.iit3, mechanism_phi_measure=name):
         ces = iit3.ces(s)
         before, after = ces.distinctions, ces.sia.partitioned_distinctions
         expected = least_cost(before, after, s, distribution_measures[name])
@@ -91,7 +91,7 @@ def test_an_asymmetric_measure_is_refused_before_any_concept_is_computed(
     name, s, monkeypatch
 ):
     """It works for concepts, but not as a distance between them."""
-    with config.override(**presets.iit3, mechanism_phi_measure=name):
+    with config.override(presets.iit3, mechanism_phi_measure=name):
         assert iit3.concept(s, (0, 1, 2)).phi > 0
         monkeypatch.setattr(iit3, "_compute_distinctions", None)
         with pytest.raises(ConfigurationError, match="SUM_SMALL_PHI"):
@@ -163,7 +163,7 @@ def test_ces_distance_default_measure_under_iit4_accepts_structures(
 
     a, b = iit4_structures
     with IIT_4_CONFIG:
-        assert config.formalism.iit.ces_measure == "SUM_SMALL_PHI"
+        assert config.ces_measure == "SUM_SMALL_PHI"
         assert ces_distance(a, b) == ces_distance(a, b, measure="SUM_SMALL_PHI")
 
 
@@ -172,7 +172,7 @@ def test_ces_distance_default_measure_under_iit4_accepts_structures(
 def test_emd_is_symmetric_and_accepts_structures(s):
     """Under IIT 3.0 the EMD between a structure and its partitioned
     distinctions is a distance: the same in both orders, and non-negative."""
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         ces = iit3.ces(s)
         partitioned = ces.sia.partitioned_distinctions
         forward = ces_distance(ces, partitioned, system=s)

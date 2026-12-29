@@ -36,17 +36,17 @@ def fmt_number(p: Any) -> str:
     Returns
     -------
     str
-        The decimal with ``config.numerics.precision`` places. If
-        ``config.infrastructure.print_fractions`` is on and the number equals a
+        The decimal with ``config.precision`` places. If
+        ``config.print_fractions`` is on and the number equals a
         fraction with a denominator up to 16, or 32, 64 or 128, that fraction.
         Anything that is not a number is returned as ``str(p)``.
     """
     try:
-        formatted = format(p, f".{config.numerics.precision}f")
+        formatted = format(p, f".{config.precision}f")
     except (ValueError, TypeError):
         return str(p)
 
-    if not config.infrastructure.print_fractions or not math.isfinite(p):
+    if not config.print_fractions or not math.isfinite(p):
         return formatted
 
     fraction = Fraction(p)

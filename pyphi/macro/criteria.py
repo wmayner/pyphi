@@ -106,7 +106,7 @@ def judge_candidate(
     -------
     UnitVerdict
         Valid if ``phi`` is positive and higher than that of every competitor. A value
-        that is equal at ``config.numerics.precision`` is a tie, which is not valid.
+        that is equal at ``config.precision`` is a tie, which is not valid.
     """
     competitors = tuple(competitors)
     reason, witness, witness_phi = Reason.VALID, None, None

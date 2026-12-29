@@ -139,10 +139,10 @@ def mean_dynamics(
         a different sample.
     parallel : bool, optional
         Whether to use parallel processes. By default,
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default,
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
 
     Returns
     -------

@@ -185,7 +185,9 @@ def test_mip_and_sia_lex_tiebreak_preserve_all_phi_values(
     not a value-bearing decision."""
     base = _baseline(fixture)
     perturbed = _override_iit(
-        fixture, mip_tie_resolution=["PHI"], sia_tie_resolution=["PHI"]
+        fixture,
+        mechanism_partition_tie_resolution=["PHI"],
+        system_partition_tie_resolution=["PHI"],
     )
     value_diffs = _value_diffs(_diff(base[0], base[1], perturbed[0], perturbed[1]))
     assert not value_diffs, (

@@ -76,7 +76,7 @@ MAX_TABULATED_UNITS = 8
 
 def partition_rules() -> tuple[str, ...]:
     """Return the configured rules for ties between partitions."""
-    return resolve_ties.rules(config.formalism.iit.sia_tie_resolution)
+    return resolve_ties.rules(config.system_partition_tie_resolution)
 
 
 def solver(n_units: int, scheme: str | None = None, measure: Any = None) -> str:
@@ -252,18 +252,17 @@ def minimum_partition(
     )
     of = SpecifiedSystem(system, states)
     criterion = system_criterion(system, states, values.storage_error)
-    iit = config.formalism.iit
     # The only partition of a single unit is the total one.
-    include_total = len(units) == 1 or iit.system_partition_include_total
+    include_total = len(units) == 1 or config.system_partition_include_total
     if _solver(len(units)) == "tabulated":
         table = partition_table(len(units))[0 if include_total else 1 :]
         return MinimumPartition.of_table(
-            of, values, table, criterion, stop=iit.shortcircuit_sia
+            of, values, table, criterion, stop=config.shortcircuit_partitions
         )
     rows, _ = minimum_partitions(
         SystemPartitions(len(units), include_total=include_total),
         values,
-        floor=0.0 if iit.shortcircuit_sia else None,
+        floor=0.0 if config.shortcircuit_partitions else None,
         lowest="SIGNED_NORMALIZED_PHI" in criterion.rules,
         smallest=deciding_rule(criterion.rules) == "PHI",
     )

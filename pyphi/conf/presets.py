@@ -17,7 +17,7 @@ A preset sets every option that affects results: those of
 A preset cannot be changed. To compute with one option of a version changed,
 write the option after the preset::
 
-    pyphi.config.override(**pyphi.iit4_2023, shortcircuit_sia=False)
+    pyphi.config.override(**pyphi.iit4_2023, shortcircuit_partitions=False)
 
 ``precision`` is a key of the preset itself. To replace it, leave out the
 asterisks::
@@ -67,17 +67,18 @@ class _ReadOnlyMapping(Mapping[str, Any]):
 
 # IIT 3.0 (Oizumi, Albantakis & Tononi 2014).
 #
-# Ties: ``mip_tie_resolution`` decides between the partitions of a mechanism and a
-# purview, ``purview_tie_resolution`` between purviews, and ``sia_tie_resolution``
-# between the partitions of a system. No option decides between overlapping
-# systems with the same Φ, and then none of them is a complex.
+# Ties: ``mechanism_partition_tie_resolution`` decides between the partitions of a
+# mechanism and a purview, ``purview_tie_resolution`` between purviews, and
+# ``system_partition_tie_resolution`` between the partitions of a system. No option
+# decides between overlapping systems with the same Φ, and then none of them is a
+# complex.
 #
 # These options have no effect on the results: ``system_phi_measure``,
 # ``specification_measure``, ``system_partition_include_total``,
-# ``relation_computation`` and ``state_tie_resolution``.
+# ``relation_computation`` and ``purview_state_tie_resolution``.
 # ``distinction_phi_normalization`` only determines ``normalized_phi``, which IIT 3.0
-# does not use, so ``"NONE"`` saves its computation. ``shortcircuit_sia`` applies to
-# the partitions of mechanisms. The search over the partitions of a system always
+# does not use, so ``"NONE"`` saves its computation. ``shortcircuit_partitions`` applies
+# to the partitions of mechanisms. The search over the partitions of a system always
 # stops at Φ = 0.
 iit3: Mapping[str, Any] = _ReadOnlyMapping(
     {
@@ -101,8 +102,8 @@ iit3: Mapping[str, Any] = _ReadOnlyMapping(
             # remaining ties by larger purview. Matches PyPhi 1.x's
             # ``pyphi_config_3.0.yml`` default.
             purview_tie_resolution=["PHI", "PURVIEW_SIZE"],
-            mip_tie_resolution=["PHI", "PARTITION_LEX"],
-            sia_tie_resolution=["PHI", "PARTITION_LEX"],
+            mechanism_partition_tie_resolution=["PHI", "PARTITION_LEX"],
+            system_partition_tie_resolution=["PHI", "PARTITION_LEX"],
             # Paper-faithful: a cut can introduce a new concept; PyPhi does
             # not optimize this away.
             assume_partitions_cannot_create_new_concepts=False,
@@ -118,7 +119,7 @@ iit3: Mapping[str, Any] = _ReadOnlyMapping(
         "actual_causation": ActualCausationConfig(
             # PMI is the paper-canonical alpha measure for IIT 3.0 actual
             # causation (Albantakis et al. 2019).
-            alpha_measure="PMI",
+            actual_causation_measure="PMI",
         ),
         # IIT 3.0 uses precision 6, the tolerance at which its published values
         # were computed.
@@ -148,7 +149,7 @@ iit4_2023: Mapping[str, Any] = _ReadOnlyMapping(
             # System MIP: smallest normalized φ; among partitions whose
             # clamped normalized φ is zero, the most negative unclamped
             # value; then largest raw φ; then lexicographic order.
-            sia_tie_resolution=(
+            system_partition_tie_resolution=(
                 "NORMALIZED_PHI",
                 "SIGNED_NORMALIZED_PHI",
                 "NEGATIVE_PHI",
@@ -176,7 +177,7 @@ iit4_2026: Mapping[str, Any] = _ReadOnlyMapping(
             # System MIP: smallest normalized φ; among partitions whose
             # clamped normalized φ is zero, the most negative unclamped
             # value; then largest raw φ; then lexicographic order.
-            sia_tie_resolution=(
+            system_partition_tie_resolution=(
                 "NORMALIZED_PHI",
                 "SIGNED_NORMALIZED_PHI",
                 "NEGATIVE_PHI",

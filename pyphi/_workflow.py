@@ -80,13 +80,14 @@ def run_batch[T, R](
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
     extra_overrides : Mapping[str, Any], optional
-        Other configuration options to set, such as ``{"shortcircuit_sia": False}``.
+        Other configuration options to set, such as
+        ``{"shortcircuit_partitions": False}``.
     parallel : bool, optional
         Whether to use parallel processes. By default,
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default,
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
     desc : str, optional
         The label of the progress bar.
     chunksize : int, optional
@@ -99,10 +100,8 @@ def run_batch[T, R](
         "parallel": False,
         "progress_bars": False,
     }
-    parallel = fallback(check_parallel_flag(parallel), config.infrastructure.parallel)
-    progress = fallback(
-        check_progress_flag(progress), config.infrastructure.progress_bars
-    )
+    parallel = fallback(check_parallel_flag(parallel), config.parallel)
+    progress = fallback(check_progress_flag(progress), config.progress_bars)
     with config.override(**overrides):
         return map_reduce(
             worker,

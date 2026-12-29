@@ -42,8 +42,8 @@ ACCEPTED = {
             "DIRECTED_BIPARTITION",
             "DIRECTED_BIPARTITION_CUT_ONE",
         },
-        "mip_tie_resolution": _FIRST_RULES,
-        "sia_tie_resolution": {"PHI"},
+        "mechanism_partition_tie_resolution": _FIRST_RULES,
+        "system_partition_tie_resolution": {"PHI"},
         "background_conditioning": {"CONDITION_CURRENT_STATE"},
         "mip_search": {"EXACT"},
     },
@@ -54,8 +54,8 @@ ACCEPTED = {
             *(_GID, "INTRINSIC_INFORMATION", "INTRINSIC_SPECIFICATION"),
         },
         "ces_measure": {"SUM_SMALL_PHI"},
-        "mip_tie_resolution": _FIRST_RULES,
-        "sia_tie_resolution": _FIRST_RULES,
+        "mechanism_partition_tie_resolution": _FIRST_RULES,
+        "system_partition_tie_resolution": _FIRST_RULES,
     },
     "iit4_2026": {
         "mechanism_phi_measure": {_GID},
@@ -64,8 +64,8 @@ ACCEPTED = {
             *(_GID, "INTRINSIC_INFORMATION", "INTRINSIC_SPECIFICATION"),
         },
         "ces_measure": {"SUM_SMALL_PHI"},
-        "mip_tie_resolution": _FIRST_RULES,
-        "sia_tie_resolution": _FIRST_RULES,
+        "mechanism_partition_tie_resolution": _FIRST_RULES,
+        "system_partition_tie_resolution": _FIRST_RULES,
     },
 }
 
@@ -111,7 +111,9 @@ def own_rule():
 
 
 @pytest.mark.parametrize("preset", sorted(ACCEPTED))
-@pytest.mark.parametrize("option", ["mip_tie_resolution", "sia_tie_resolution"])
+@pytest.mark.parametrize(
+    "option", ["mechanism_partition_tie_resolution", "system_partition_tie_resolution"]
+)
 def test_a_rule_of_a_user_decides_between_partitions_that_tie(preset, option, own_rule):
     """It can't choose the minimum partition, whose φ is the smallest."""
     with config.override(**getattr(presets, preset)):
@@ -134,7 +136,7 @@ def test_a_rule_that_cannot_decide_between_partitions_of_a_system(preset, rule):
         config.override(**getattr(presets, preset)),
         pytest.raises(ConfigurationError, match=f"{rule}.* is not compatible"),
     ):
-        config["iit.sia_tie_resolution"] = ["PHI", rule]
+        config["iit.system_partition_tie_resolution"] = ["PHI", rule]
 
 
 def test_the_message_says_what_a_version_accepts():

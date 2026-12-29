@@ -68,7 +68,7 @@ def test_the_list_of_settings_is_a_file_with_the_defaults(tmp_path):
     defaults = ConfigSnapshot(
         FormalismConfig(), InfrastructureConfig(), NumericsConfig()
     )
-    with pyphi.config.override(**pyphi.iit3, repr_verbosity=1):
+    with pyphi.config.override(pyphi.iit3, repr_verbosity=1):
         pyphi.config.load_yaml(path)
         assert pyphi.config.snapshot() == defaults
 
@@ -94,7 +94,7 @@ def test_an_iit3_analysis_of_a_three_state_unit_runs():
     assert max(substrate.tpm.alphabet_sizes) == 3
     with pyphi.config.override(progress_bars=False):
         analysis = pyphi.analyze(substrate, (0, 0, 1), formalism="IIT_3_0")
-    assert analysis.sia.config.formalism.iit.mechanism_phi_measure == "EMD"
+    assert analysis.sia.config.mechanism_phi_measure == "EMD"
     assert float(analysis.phi) == pytest.approx(0.333333, abs=1e-6)
     assert len(analysis.ces.distinctions) == 3
 
@@ -117,10 +117,10 @@ def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
     tpm = base.tpm
     cm = np.array(base.cm)
     assert cm.sum() < cm.size
-    assert pyphi.config.infrastructure.validate_connectivity is True
+    assert pyphi.config.validate_connectivity is True
     full = pyphi.Substrate(tpm, cm=np.ones_like(cm), unit_labels=base.unit_labels)
     state = (1, 0, 0)
-    with pyphi.config.override(progress_bars=False, **pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         exact = pyphi.analyze(base, state, compute="sia")
         padded = pyphi.analyze(full, state, compute="sia")
     assert float(padded.phi) == pytest.approx(float(exact.phi), abs=1e-12)
@@ -148,7 +148,7 @@ def test_gotchas_say_what_to_read_when_the_relation_sum_overflows():
 
 
 def test_a_structure_is_indexed_by_mechanism_labels_as_documented():
-    with pyphi.config.override(progress_bars=False, **pyphi.iit4_2023):
+    with pyphi.config.override(pyphi.iit4_2023, progress_bars=False):
         ces = pyphi.analyze(examples.basic_substrate(), (1, 1, 0)).ces
     assert tuple(ces["A", "B"].mechanism) == (0, 1)
     with pytest.raises(KeyError, match="specifies no distinction"):

@@ -232,7 +232,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
     scope = CESScope.up_to_order(2)
 
     with config.override(
-        **presets.by_name["IIT_4_0_2026"], mip_search="UPPER_BOUND", **PIN
+        presets.by_name["IIT_4_0_2026"], mip_search="UPPER_BOUND", **PIN
     ):
         # connected-mechanism pruning eliminates disconnected C(70, 2) pairs.
         wl = mechanism_workloads(ring, scope=scope)
@@ -263,7 +263,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
 
     # The analysis of a ring of 10 units is one task, not hundreds of ranges.
     ring10 = _ring_substrate(10, radius=1)
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         plan10 = Campaign.ces(
             ring10,
             states=(0,) * 10,
@@ -324,7 +324,7 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
     assert camp.status().pending == tuple(sia_ids)
 
     with config.override(
-        **presets.by_name["IIT_4_0_2026"], mip_search="UPPER_BOUND", **PIN
+        presets.by_name["IIT_4_0_2026"], mip_search="UPPER_BOUND", **PIN
     ):
         monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
         ub_sia = System(sub, state).sia()
@@ -401,7 +401,7 @@ def test_ces_campaign_unfiltered_distinctions_skips_sia(tmp_path):
     assert isinstance(res, SweepResult)
     got = camp.collect_one()
 
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         ref = System(sub, state).all_distinctions(scope=scope)
     assert sorted(
         (d.mechanism, d.cause.purview, d.effect.purview, float(d.phi)) for d in got

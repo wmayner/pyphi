@@ -23,7 +23,7 @@ def reason_for_zero_phi(
 
     It is 0 if the system has no units or is not strongly connected, or if it is a
     single unit without a connection to itself. For a single unit that has one,
-    ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` decides.
+    ``config.single_micro_units_with_selfloops_have_phi`` decides.
 
     Parameters
     ----------
@@ -40,6 +40,6 @@ def reason_for_zero_phi(
         (unit,) = units
         if not cm[unit, unit]:
             return NullResultReason.MONAD_WITH_NO_SELFLOOP
-        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
+        if not config.single_micro_units_with_selfloops_have_phi:
             return NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
     return None

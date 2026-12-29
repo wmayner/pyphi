@@ -31,7 +31,7 @@ def _example(path: Path, marker: str) -> str:
 def test_first_example_and_figure_show_the_computed_values(page):
     source = _example(page, "pyphi.analyze(")
     env = {}
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         exec(source, env)
         complexes = env["substrate"].complexes((0, 1, 1))
     # Both pages say that the network forms two wholes: C, and A with B.
@@ -62,10 +62,10 @@ def test_1x_port_preserves_calculation(guide):
         "nodes": (0, 1),
     }
     # A port has to select IIT 3.0 even when the surrounding project uses 4.0.
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         exec(_example(guide, "pyphi.Substrate(tpm, cm=cm)"), inputs)
     analysis = inputs["analysis"]
-    assert analysis.config.formalism.iit.version == "IIT_3_0"
+    assert analysis.config.iit_version == "IIT_3_0"
     assert analysis.system.unit_indices == (0, 1)
     assert analysis.system.proper_state == (0, 1)
     assert inputs["phi"] == pytest.approx(0.464772, abs=1e-6)
@@ -76,14 +76,14 @@ def test_1x_port_preserves_calculation(guide):
 def test_substrate_modeler_port_preserves_the_tpm_and_formalism():
     guide = DOCS / "migration/from-substrate-modeler.md"
     env = {}
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         exec(_example(guide, "substrate = create_substrate("), env)
     expected = pyphi.examples.basic_substrate()
     np.testing.assert_array_equal(
         np.asarray(env["substrate"].tpm), np.asarray(expected.tpm)
     )
     analysis = env["analysis"]
-    assert analysis.config.formalism.iit.version == "IIT_3_0"
+    assert analysis.config.iit_version == "IIT_3_0"
     assert analysis.phi == pytest.approx(2.3125, abs=1e-5)
     assert len(analysis.ces.distinctions) == 4
 
@@ -100,14 +100,14 @@ def test_substrate_modeler_port_preserves_the_tpm_and_formalism():
     ],
 )
 def test_release_examples_run_independently(source):
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         exec(source, {})
 
 
 def test_campaign_quick_start(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     env = {}
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         for marker in (
             'states="all",\n    jobs=3',
             "camp.run(task_ids=",
@@ -121,7 +121,7 @@ def test_campaign_quick_start(tmp_path, monkeypatch):
 def test_campaign_staging(tmp_path, monkeypatch, backend):
     monkeypatch.chdir(tmp_path)
     env = {}
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         exec(_example(CAMPAIGNS, 'camp = plan.write("my-campaign")'), env)
         exec(_example(CAMPAIGNS, f"camp.stage({backend}("), env)
     assert (tmp_path / "my-campaign/remaining.txt").exists()

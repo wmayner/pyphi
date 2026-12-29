@@ -19,7 +19,7 @@ class ParallelSia:
     """Parallel vs sequential enumerated system-partition sweep.
 
     Uses ``EDGE_CUT_BIDIRECTIONAL`` (1,024 partitions on 5 units) so the
-    benchmark actually dispatches ``parallel_partition_evaluation`` through
+    benchmark actually dispatches ``parallel_system_partition_evaluation`` through
     :func:`pyphi.parallel.map_reduce` rather than running the single-threaded
     tabulated kernel.
     """
@@ -38,7 +38,7 @@ class ParallelSia:
             config.override(
                 parallel=parallel,
                 progress_bars=False,
-                shortcircuit_sia=False,
+                shortcircuit_partitions=False,
                 system_partition_scheme="EDGE_CUT_BIDIRECTIONAL",
             ),
         ):

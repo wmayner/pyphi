@@ -22,7 +22,7 @@ from pyphi.utils import all_states
 
 @pytest.fixture(autouse=True)
 def _pin_formalism():
-    with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2026, progress_bars=False):
         yield
 
 
@@ -128,7 +128,7 @@ def test_uniform_system_ties_every_state():
     system = pyphi.System(substrate, (0,) * n)
     from pyphi.measures.distribution import resolve_mechanism_measure
 
-    measure = resolve_mechanism_measure(pyphi.config.formalism.iit.specification_measure)
+    measure = resolve_mechanism_measure(pyphi.config.specification_measure)
     spec = ra.intrinsic_specification(
         system, Direction.EFFECT, (0,), (0, 1), specification_measure=measure
     )
@@ -196,6 +196,6 @@ def test_a_system_with_too_many_states_is_refused_before_any_is_evaluated(monkey
         system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(
-                pyphi.config.formalism.iit.specification_measure
+                pyphi.config.specification_measure
             ),
         )

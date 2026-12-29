@@ -27,7 +27,7 @@ from pyphi.substrate import Substrate
 @pytest.fixture
 def _iit3():
     with config.override(
-        **presets.iit3, validate_system_states=False, progress_bars=False
+        presets.iit3, validate_system_states=False, progress_bars=False
     ):
         yield
 

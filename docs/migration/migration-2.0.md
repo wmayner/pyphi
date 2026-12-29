@@ -31,7 +31,7 @@ candidates on {doc}`their own page <from-release-candidates>`.
   an occurrence whole and only cut off a part of its purview. Albantakis et al. (2019) exclude
   these (Figure 3B), and so does 2.0. α is therefore often higher than it was in 1.x. To get
   the old values, use two-part partitions:
-  `pyphi.config["actual_causation.mechanism_partition_scheme"] = "JOINT_BIPARTITION"`.
+  `pyphi.config.actual_causation_partition_scheme = "JOINT_BIPARTITION"`.
 - **Actual causes and effects can be smaller.** If a purview has the same α as a part of it,
   2.0 reports the part, as the paper does. 1.x reported the larger one.
 - **Φ can differ under IIT 3.0 too, if purviews tie.** When several purviews of a mechanism
@@ -281,7 +281,7 @@ infrastructure:
 In a script, read an option from its section and set it at the top level:
 
 ```python
-pyphi.config.numerics.precision
+pyphi.config.precision
 pyphi.config.precision = 6
 ```
 
@@ -295,32 +295,32 @@ old name says what to use.
 
 | PyPhi 1.2.x option | 2.0 option |
 | --- | --- |
-| `MEASURE` | `formalism.iit.mechanism_phi_measure` and `formalism.iit.system_phi_measure`. Start with the `iit3` preset. |
+| `MEASURE` | `mechanism_phi_measure` and `system_phi_measure`. Start with the `iit3` preset. |
 | `USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` | Under IIT 3.0, `True` selects `ces_measure="SUM_SMALL_PHI"`. The default is `"EMD"`. {ref}`Φ can differ <changed-without-error>`. |
 | `CUT_ONE_APPROXIMATION` | Under IIT 3.0, `True` selects `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"`. Considering only cuts that isolate one unit can change the winning partition and Φ. |
-| `PARTITION_TYPE` | `formalism.iit.mechanism_partition_scheme` for IIT and `formalism.actual_causation.mechanism_partition_scheme` for actual causation. Set it with `pyphi.config["iit.mechanism_partition_scheme"] = ...`, because the short name could mean either. Its values were renamed (see below) |
+| `PARTITION_TYPE` | `mechanism_partition_scheme` for IIT and `actual_causation_partition_scheme` for actual causation. Set it with `pyphi.config.mechanism_partition_scheme = ...`, because the short name could mean either. Its values were renamed (see below) |
 | `SYSTEM_CUTS` | removed. The `iit3` preset uses `system_partition_scheme="DIRECTED_BIPARTITION"`, and concept-style cuts no longer exist |
-| `PICK_SMALLEST_PURVIEW` | `formalism.iit.purview_tie_resolution`; the values are given below |
-| `ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS` | `formalism.iit.assume_partitions_cannot_create_new_concepts` |
-| `SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI` | `formalism.iit.single_micro_units_with_selfloops_have_phi` |
-| `NUMBER_OF_CORES` | `infrastructure.parallel_workers`. Set `parallel=True` to enable parallelism. Use `-1` for all available cores or a positive worker limit. |
-| `CACHE_SIAS` | `infrastructure.disk_cache_results` persists both system analyses and cause-effect structures. |
+| `PICK_SMALLEST_PURVIEW` | `purview_tie_resolution`; the values are given below |
+| `ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS` | `assume_partitions_cannot_create_new_concepts` |
+| `SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI` | `single_micro_units_with_selfloops_have_phi` |
+| `NUMBER_OF_CORES` | `parallel_workers`. Set `parallel=True` to enable parallelism. Use `-1` for all available cores or a positive worker limit. |
+| `CACHE_SIAS` | `disk_cache_results` persists both system analyses and cause-effect structures. |
 | `CACHING_BACKEND`, `MONGODB_CONFIG`, `FS_CACHE_DIRECTORY`, `FS_CACHE_VERBOSITY` | removed. The disk result cache uses `__pyphi_cache__` in the working directory. Recompute old cache entries. |
-| `PRECISION` | `numerics.precision` |
-| `PARALLEL_COMPLEX_EVALUATION` | `infrastructure.parallel_complex_evaluation`. Replace the boolean with a mapping as shown below. |
-| `PARALLEL_CUT_EVALUATION` | `infrastructure.parallel_partition_evaluation` |
-| `PARALLEL_CONCEPT_EVALUATION` | `infrastructure.parallel_distinction_evaluation`; see {doc}`/howto/parallel` |
-| `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `infrastructure.memory_ceiling_percentage` (and `memory_ceiling_bytes`) |
-| `CACHE_REPERTOIRES` | removed. `infrastructure.memory_ceiling_percentage=0` keeps no repertoires; see {doc}`/howto/cache` |
+| `PRECISION` | `precision` |
+| `PARALLEL_COMPLEX_EVALUATION` | `parallel_complex_evaluation`. Replace the boolean with a mapping as shown below. |
+| `PARALLEL_CUT_EVALUATION` | `parallel_system_partition_evaluation` |
+| `PARALLEL_CONCEPT_EVALUATION` | `parallel_distinction_evaluation`; see {doc}`/howto/parallel` |
+| `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `maximum_cache_memory_percentage` (and `maximum_cache_memory_bytes`) |
+| `CACHE_REPERTOIRES` | removed. `maximum_cache_memory_percentage=0` keeps no repertoires; see {doc}`/howto/cache` |
 | `CACHE_POTENTIAL_PURVIEWS` | removed, because finding the purviews takes less time than looking them up |
 | `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` | removed. Call `system.clear_caches()` |
-| `REDIS_CACHE`, `REDIS_CONFIG` | removed. `infrastructure.disk_cache_results` stores results on disk |
+| `REDIS_CACHE`, `REDIS_CONFIG` | removed. `disk_cache_results` stores results on disk |
 | `LOG_FILE`, `LOG_FILE_LEVEL`, `LOG_STDOUT_LEVEL` | `pyphi.enable_logging(level, file)` |
-| `PROGRESS_BARS` | `infrastructure.progress_bars` |
-| `WELCOME_OFF` | `infrastructure.welcome_off` |
+| `PROGRESS_BARS` | `progress_bars` |
+| `WELCOME_OFF` | `welcome_off` |
 | `REPR_VERBOSITY`, `PRINT_FRACTIONS` | the same names under `infrastructure` |
-| `VALIDATE_SUBSYSTEM_STATES` | `infrastructure.validate_system_states` |
-| `VALIDATE_CONDITIONAL_INDEPENDENCE` | `infrastructure.validate_conditional_independence` |
+| `VALIDATE_SUBSYSTEM_STATES` | `validate_system_states` |
+| `VALIDATE_CONDITIONAL_INDEPENDENCE` | `validate_conditional_independence` |
 
 These values changed as well:
 
@@ -358,7 +358,7 @@ substrate = pyphi.Substrate(
 
 PyPhi 1.x rounded φ to `config.PRECISION` decimal places, so `==` also worked for values that
 differed only by a rounding error. PyPhi 2.0 doesn't round them, and `==` is exact. Use
-{mod}`pyphi.numerics` to compare within `config.numerics.precision`:
+{mod}`pyphi.numerics` to compare within `config.precision`:
 
 ```python
 from pyphi import numerics
@@ -416,7 +416,7 @@ repository. Everything above applies to it too, and these names changed in addit
 | --- | --- |
 | `subsystem.cause_tpm`, `proper_cause_tpm` | `system.cause_marginal`, `proper_cause_marginal` |
 | `subsystem.effect_tpm`, `proper_effect_tpm` | `system.effect_marginal`, `proper_effect_marginal` |
-| `pyphi.config.IIT_VERSION` | `pyphi.config.formalism.iit.version` |
+| `pyphi.config.IIT_VERSION` | `pyphi.config.iit_version` |
 | `PhiStructure` | `pyphi.models.CauseEffectStructure` |
 | `pyphi.new_big_phi` (`phi_structure`, `sia`) | `pyphi.formalism.iit4` (`ces`, `sia`) |
 | `pyphi.network_generator` | `pyphi.substrate_generator`. The gates `"or"`, `"and"`, `"parity"` and their negations ignore the size of the weights now. The old `"or"` and `"and"` are `"logical_or"` and `"logical_and"` |
@@ -433,21 +433,21 @@ get the same values.
 
 | Development option | 2.0 option |
 | --- | --- |
-| `IIT_VERSION` | Select a preset with `formalism=` or `config.override`. The selected version is recorded in `formalism.iit.version`. |
-| `REPERTOIRE_DISTANCE` | `formalism.iit.mechanism_phi_measure` (mechanism level) and `formalism.iit.system_phi_measure` (system level) |
-| `REPERTOIRE_DISTANCE_SPECIFICATION` | `formalism.iit.specification_measure` |
+| `IIT_VERSION` | Select a preset with `formalism=` or `config.override`. The selected version is recorded in `iit_version`. |
+| `REPERTOIRE_DISTANCE` | `mechanism_phi_measure` (mechanism level) and `system_phi_measure` (system level) |
+| `REPERTOIRE_DISTANCE_SPECIFICATION` | `specification_measure` |
 | `REPERTOIRE_DISTANCE_DIFFERENTIATION` | removed: intrinsic differentiation is the surprisal of the specified state and has no measure option |
-| `CES_DISTANCE` | `formalism.iit.ces_measure` |
-| `ACTUAL_CAUSATION_MEASURE` | `formalism.actual_causation.alpha_measure` |
-| `SYSTEM_PARTITION_TYPE` | `formalism.iit.system_partition_scheme` |
-| `SYSTEM_PARTITION_INCLUDE_COMPLETE` | `formalism.iit.system_partition_include_total` |
-| `DISTINCTION_PHI_NORMALIZATION` | `formalism.iit.distinction_phi_normalization` |
-| `RELATION_COMPUTATION` | `formalism.iit.relation_computation` |
-| `STATE_TIE_RESOLUTION`, `MIP_TIE_RESOLUTION`, `PURVIEW_TIE_RESOLUTION` | `formalism.iit.state_tie_resolution`, `mip_tie_resolution`, `purview_tie_resolution` (plus the new `sia_tie_resolution`); see {doc}`/howto/tie-breaking` |
-| `SHORTCIRCUIT_SIA` | `formalism.iit.shortcircuit_sia` |
-| `PARALLEL`, `PARALLEL_WORKERS`, `PARALLEL_BACKEND` | `infrastructure.parallel`, `parallel_workers`, `parallel_backend` |
+| `CES_DISTANCE` | `ces_measure` |
+| `ACTUAL_CAUSATION_MEASURE` | `actual_causation_measure` |
+| `SYSTEM_PARTITION_TYPE` | `system_partition_scheme` |
+| `SYSTEM_PARTITION_INCLUDE_COMPLETE` | `system_partition_include_total` |
+| `DISTINCTION_PHI_NORMALIZATION` | `distinction_phi_normalization` |
+| `RELATION_COMPUTATION` | `relation_computation` |
+| `STATE_TIE_RESOLUTION`, `MIP_TIE_RESOLUTION`, `PURVIEW_TIE_RESOLUTION` | `purview_state_tie_resolution`, `mechanism_partition_tie_resolution`, `purview_tie_resolution` (plus the new `system_partition_tie_resolution`); see {doc}`/howto/tie-breaking` |
+| `SHORTCIRCUIT_SIA` | `shortcircuit_partitions` |
+| `PARALLEL`, `PARALLEL_WORKERS`, `PARALLEL_BACKEND` | `parallel`, `parallel_workers`, `parallel_backend` |
 | `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION` | Use the lowercase names under `infrastructure`. Each takes a mapping. |
 | `PARALLEL_RELATION_EVALUATION` | removed: listing relations in parallel took longer |
 | `RAY_CONFIG` | removed |
-| `LABEL_SEPARATOR` | `infrastructure.label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |
+| `LABEL_SEPARATOR` | `label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |
 | `VALIDATE_JSON_VERSION` | removed |

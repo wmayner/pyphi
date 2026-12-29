@@ -85,7 +85,7 @@ options(
     "parallel_workers",
     "parallel_backend",
     "parallel_complex_evaluation",
-    "parallel_partition_evaluation",
+    "parallel_system_partition_evaluation",
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
@@ -103,8 +103,8 @@ tags: [remove-input, options]
 ---
 options(
     InfrastructureConfig,
-    "memory_ceiling_percentage",
-    "memory_ceiling_bytes",
+    "maximum_cache_memory_percentage",
+    "maximum_cache_memory_bytes",
     "disk_cache_results",
 )
 ```

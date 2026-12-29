@@ -189,9 +189,7 @@ def _enumerated_count(partitions: Any, counter: _Counter) -> int:
 
 def _system_scheme_is_closed_form() -> bool:
     """Whether the active system partition scheme has an O(n²) closed form."""
-    scheme = partition.system_partition_types[
-        config.formalism.iit.system_partition_scheme
-    ]
+    scheme = partition.system_partition_types[config.system_partition_scheme]
     return scheme in (
         partition.directed_set_partitions,
         partition.directed_bipartitions,
@@ -220,11 +218,10 @@ def _system_partition_count(
     n: int, counter: _Counter, indices: tuple[int, ...] | None = None
 ) -> int:
     """Count the active generator, including its singleton and total cuts."""
-    iit = config.formalism.iit
-    scheme = partition.system_partition_types[iit.system_partition_scheme]
+    scheme = partition.system_partition_types[config.system_partition_scheme]
     if scheme is partition.directed_set_partitions:
         return directed_set_partition_count(
-            n, include_total=bool(iit.system_partition_include_total)
+            n, include_total=bool(config.system_partition_include_total)
         )
     if scheme is partition.directed_bipartitions:
         return max(0, 2**n - 2)
@@ -244,7 +241,7 @@ def _system_partition_count(
 
 
 def _mechanism_scheme():
-    return partition.partition_types[config.formalism.iit.mechanism_partition_scheme]
+    return partition.partition_types[config.mechanism_partition_scheme]
 
 
 def _mechanism_formula(scheme):
@@ -728,7 +725,7 @@ def _system_solver(n_units: int) -> str:
     from pyphi.formalism.iit4 import _system_mip
     from pyphi.formalism.iit4 import _upper_bound_mip
 
-    if config.formalism.iit.version == "IIT_3_0":
+    if config.iit_version == "IIT_3_0":
         return "iit3"
     if _upper_bound_mip.applies(n_units):
         return "upper_bound"
@@ -934,7 +931,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     alphabet = substrate.tpm.alphabet_sizes
     compute = request.compute
     assert not callable(compute)
-    iit4 = config.formalism.iit.version.startswith("IIT_4_0")
+    iit4 = config.iit_version.startswith("IIT_4_0")
 
     # For some systems, φₛ is zero because of their connections, without a search.
     compares_partitions = request.needs_system_search and (
@@ -950,7 +947,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             states, states_seconds = _specified_state_work(substrate, indices)
 
     background_seconds: float | None = None
-    if config.formalism.iit.background_conditioning != "CONDITION_CURRENT_STATE":
+    if config.background_conditioning != "CONDITION_CURRENT_STATE":
         background_seconds = 0.0
         if compares_partitions or counts_distinctions:
             entries = averaging_entries(substrate.tpm, indices)
@@ -1021,9 +1018,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         # An analysis of the distinctions alone stops before relations.
         unfolds_relations = compute in (None, "ces")
         if unfolds_relations:
-            relations_closed_form = (
-                config.formalism.iit.relation_computation == "ANALYTICAL"
-            )
+            relations_closed_form = config.relation_computation == "ANALYTICAL"
         if indices and all(int(alphabet[i]) == 2 for i in indices):
             possible_distinctions = bounds.number_of_possible_distinctions(m)
             # Writing the exact integer takes one bit per distinction. For 40 units, the

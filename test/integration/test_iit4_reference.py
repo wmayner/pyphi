@@ -329,7 +329,7 @@ def systems(name, version=2023):
     The preset of the version is in effect until the last one is done.
     """
     tpm, state = NETWORKS[name]
-    with pyphi.config.override(**PRESETS[version]):
+    with pyphi.config.override(PRESETS[version]):
         for units in iit4.subsets(range(len(state))):
             yield (
                 pyphi.System(substrate(tpm), state, subset=units),
@@ -528,7 +528,7 @@ def severed(partition, direction):
 def test_systems(name, version, stop):
     """The result is the same whether or not the search stops at the first φ of 0."""
     for system, expected in systems(name, version):
-        with pyphi.config.override(shortcircuit_sia=stop):
+        with pyphi.config.override(shortcircuit_partitions=stop):
             compare_system(system.sia(), expected, version)
 
 
@@ -536,9 +536,9 @@ def test_systems(name, version, stop):
 def test_tied_partitions_of_a_system(version):
     """PyPhi lists all of them if the last criterion, their order, is left out."""
     tpm, state = NETWORKS["ring"]
-    with pyphi.config.override(**PRESETS[version]):
-        *criteria, _ = pyphi.config.formalism.iit.sia_tie_resolution
-        with pyphi.config.override(sia_tie_resolution=criteria):
+    with pyphi.config.override(PRESETS[version]):
+        *criteria, _ = pyphi.config.system_partition_tie_resolution
+        with pyphi.config.override(system_partition_tie_resolution=criteria):
             ties = pyphi.System(substrate(tpm), state).sia().ties
     (minimum,) = reference("ring", (0, 1, 2)).solutions(version).values()
     assert len(minimum.partitions) == 3
@@ -671,7 +671,7 @@ def compare_relations(found, expected):
 @EACH_NETWORK
 def test_complexes(name, version):
     tpm, state = NETWORKS[name]
-    with pyphi.config.override(**PRESETS[version]):
+    with pyphi.config.override(PRESETS[version]):
         found = substrate(tpm).complexes(state)
         sias = substrate(tpm).all_sias(state)
     rejected = {x.unit_indices for x in sias if is_rejected(x)}
@@ -709,7 +709,7 @@ def larger_reference(name):
 @VERSIONS
 @pytest.mark.parametrize("name", LARGER_SYSTEMS)
 def test_larger_systems(name, version):
-    with pyphi.config.override(**PRESETS[version]):
+    with pyphi.config.override(PRESETS[version]):
         found = LARGER_SYSTEMS[name]().sia()
     compare_system(found, larger_reference(name), version)
 
@@ -726,7 +726,7 @@ def test_larger_systems(name, version):
 def test_larger_structures(name):
     """For five units, the reference takes two or three minutes."""
     for version, preset in PRESETS.items():
-        with pyphi.config.override(**preset):
+        with pyphi.config.override(preset):
             system = LARGER_SYSTEMS[name]()
             found = system.ces()
         tpm = network_of(system.substrate)
@@ -741,7 +741,7 @@ def test_random_networks(transition):
     tpm = network_of(substrate)
     expected = iit4.System(tpm, state)
     for version, preset in PRESETS.items():
-        with pyphi.config.override(**preset):
+        with pyphi.config.override(preset):
             found = pyphi.System(substrate, state).ces()
         compare_system(found.sia, expected, version)
         compare_structure(found, expected, version, tpm)

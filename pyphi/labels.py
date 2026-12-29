@@ -303,11 +303,11 @@ class UnitLabels(Sequence[str]):
     def separator(self) -> str:
         """The text between the labels of a set of units.
 
-        This is ``config.infrastructure.label_separator``. If that is ``None``, as
+        This is ``config.label_separator``. If that is ``None``, as
         by default, it is empty if every label is a single letter, as in ``AB``,
         and otherwise a comma, as in ``V1,MT``.
         """
-        configured = config.infrastructure.label_separator
+        configured = config.label_separator
         if configured is not None:
             return configured
         return "" if self._are_single_letters else ","

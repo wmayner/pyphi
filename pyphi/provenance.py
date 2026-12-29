@@ -598,7 +598,7 @@ def stamp_wall_time(result: Any, elapsed: float) -> Any:
 def _recorded_precision(result: Any) -> int | None:
     """Return the ``precision`` with which a result was computed, or ``None``."""
     snapshot = getattr(result, "config", None)
-    return snapshot.numerics.precision if snapshot is not None else None
+    return snapshot.precision if snapshot is not None else None
 
 
 def _use_recorded_precision(
@@ -616,7 +616,7 @@ def _use_recorded_precision(
         if precision is None or second is None:
             return nullcontext()
         precision = max(precision, second)
-    if precision is None or precision == config.numerics.precision:
+    if precision is None or precision == config.precision:
         return nullcontext()
     return config.override(precision=precision)
 
@@ -630,7 +630,7 @@ def _recorded_formalism(sia: Any, fallback: ConfigSnapshot | None = None) -> str
     snapshot = sia.config or fallback
     if snapshot is None:
         return sia._formalism_family
-    return snapshot.formalism.iit.version
+    return snapshot.iit_version
 
 
 def _result_metadata(

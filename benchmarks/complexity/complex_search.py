@@ -52,7 +52,7 @@ def run(beta: float, trials: int, n_min: int, n_max: int, max_seconds: float) ->
         times: list[float] = []
         for t in range(trials):
             start = time.perf_counter()
-            with pyphi.config.override(**pyphi.iit3, progress_bars=False):
+            with pyphi.config.override(pyphi.iit3, progress_bars=False):
                 substrate.maximal_complex(state)
             dt = time.perf_counter() - start
             times.append(dt)

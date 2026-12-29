@@ -380,7 +380,7 @@ def test_parallel_turns_on_the_levels_for_which_it_helps():
 
 
 def test_arguments_of_a_call_take_precedence_unless_they_are_none():
-    level = config.infrastructure.parallel_distinction_evaluation
+    level = config.parallel_distinction_evaluation
     with config.override(parallel=True, progress_bars=False):
         options = parallel_kwargs(level, **dict.fromkeys(level))
         assert options == {**level, "parallel": True, "progress": False}
@@ -403,7 +403,7 @@ def test_the_faster_search_is_used_below_the_threshold(monkeypatch):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(_purview_search, "find_mice", recording)
-    with config.override(**presets.iit4_2026, parallel=True):
+    with config.override(presets.iit4_2026, parallel=True):
         examples.basic_system().find_mice(Direction.CAUSE, (0,))
     assert calls == [1]
 

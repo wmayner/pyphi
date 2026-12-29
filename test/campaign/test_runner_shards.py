@@ -82,7 +82,7 @@ def test_results_are_the_same_if_memory_is_too_short_for_caches(tmp_path):
         formalisms="IIT_4_0_2026",
         seconds_per_job=SPLIT_SECONDS,
     ).write(bounded_dir)
-    with config.override(memory_ceiling_bytes=1):
+    with config.override(maximum_cache_memory_bytes=1):
         _run_all(bounded_dir)
 
     for task_id, expected in unbounded.items():

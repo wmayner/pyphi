@@ -86,7 +86,7 @@ def test_the_default_finds_the_largest_phi_that_was_tried():
     less than half of the largest."""
     kwargs = {"bounds": [(0.1, 1.3)] * 2, "seed": 0, "popsize": 5, "maxiter": 3}
     axis = _fig1a_axis([(0, 1), (1, 0)])
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         by_phi = optimize(axis, STATE, **kwargs)
         by_ratio = optimize(axis, STATE, quantity="signed_normalized_phi", **kwargs)
     assert by_phi.best_sia.phi == by_phi.trajectory["phi"].max()
@@ -179,7 +179,7 @@ def _reachable_only_above(threshold):
 
 def test_the_search_goes_on_until_a_candidate_is_reachable():
     """Candidates that are all unreachable are not a converged population."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = optimize(
             _reachable_only_above(0.97),
             STATE,
@@ -290,7 +290,7 @@ def completed_optimization():
     axis = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
     )
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         return optimize(
             axis, STATE, [(0.2, 1.2)], seed=5, popsize=4, maxiter=3, parallel=False
         )
@@ -358,7 +358,7 @@ def test_every_trajectory_row_matches_a_direct_analysis(formalism):
     # The two weights have different roles, so exchanging them would change φ_s.
     axis = _fig1a_axis([(0, 1), (1, 1)], n=2)
     state = STATE[:2]
-    with pyphi.config.override(**pyphi.conf.presets.by_name[formalism]):
+    with pyphi.config.override(pyphi.conf.presets.by_name[formalism]):
         result = optimize(
             axis,
             state,
@@ -397,18 +397,22 @@ def _evaluate_on_plateau(quantity, formalism=None):
 
 
 @pytest.mark.parametrize("formalism", [None, "IIT_4_0_2026", "IIT_4_0_2023"])
-@pytest.mark.parametrize("shortcircuit_sia", [True, False])
-def test_a_signed_objective_ignores_the_ambient_early_stop(formalism, shortcircuit_sia):
-    with pyphi.config.override(**pyphi.iit4_2026, shortcircuit_sia=shortcircuit_sia):
+@pytest.mark.parametrize("shortcircuit_partitions", [True, False])
+def test_a_signed_objective_ignores_the_ambient_early_stop(
+    formalism, shortcircuit_partitions
+):
+    with pyphi.config.override(
+        pyphi.iit4_2026, shortcircuit_partitions=shortcircuit_partitions
+    ):
         row, sia = _evaluate_on_plateau("signed_normalized_phi", formalism)
     assert row["objective"] == pytest.approx(PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9)
     assert row["partition_margin"] == 0.0
-    assert not sia.config.formalism.iit.shortcircuit_sia
+    assert not sia.config.shortcircuit_partitions
 
 
 def test_a_callable_objective_is_evaluated_over_every_partition():
     """A callable may read the signed values, so it gets the same analysis."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         row, _ = _evaluate_on_plateau(lambda sia: float(sia.signed_normalized_phi))
     assert row["objective"] == pytest.approx(PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9)
 
@@ -417,9 +421,9 @@ def test_a_callable_objective_is_evaluated_over_every_partition():
 def test_a_clamped_objective_keeps_the_active_early_stop(quantity):
     """The clamped values are 0 at whichever partition the sweep stops at,
     so the early stop is kept; the logged partition then has no margin."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         stopped, _ = _evaluate_on_plateau(quantity)
-        with pyphi.config.override(shortcircuit_sia=False):
+        with pyphi.config.override(shortcircuit_partitions=False):
             full, _ = _evaluate_on_plateau(quantity)
     assert stopped["objective"] == full["objective"] == 0.0
     assert np.isnan(stopped["partition_margin"])
@@ -431,22 +435,24 @@ def test_minimizing_the_default_quantity_ignores_the_ambient_early_stop():
     another path to another optimum; the run is the same either way."""
     kwargs = {"seed": 3, "goal": "minimize", "popsize": 4, "maxiter": 3}
     results = []
-    for shortcircuit_sia in (True, False):
-        with pyphi.config.override(**pyphi.iit4_2026, shortcircuit_sia=shortcircuit_sia):
+    for shortcircuit_partitions in (True, False):
+        with pyphi.config.override(
+            pyphi.iit4_2026, shortcircuit_partitions=shortcircuit_partitions
+        ):
             results.append(
                 optimize(_fig1a_axis(), STATE, [(0.3, 1.3)], parallel=False, **kwargs)
             )
     stopped, full = results
     pd.testing.assert_frame_equal(stopped.trajectory, full.trajectory)
     assert stopped.best_objective == full.best_objective < 0
-    assert not stopped.config.formalism.iit.shortcircuit_sia
+    assert not stopped.config.shortcircuit_partitions
 
 
 def test_parallel_workers_evaluate_every_partition_too():
     """The setting is applied around each analysis, so a worker process
     reports the same plateau values as the calling process."""
     kwargs = {"seed": 3, "goal": "minimize", "popsize": 4, "maxiter": 2}
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         sequential = optimize(
             _fig1a_axis(), STATE, [(0.75, 1.3)], parallel=False, **kwargs
         )
@@ -501,7 +507,7 @@ def test_a_budget_that_is_not_an_integer_is_rejected_before_the_search(argument)
 @pytest.fixture(scope="module")
 def typed_and_plain_results():
     """A loop over ``np.arange`` budgets passes NumPy scalars."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         plain = optimize(
             _fig1a_axis(),
             STATE,
@@ -599,7 +605,7 @@ def _unreachable_run(**kwargs):
 
 def test_config_is_that_of_the_analyses():
     """Also when ``formalism=`` applied a preset and when no state was reachable."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         default = _unreachable_run()
         clamped = _unreachable_run(quantity="phi")
         iit3 = _unreachable_run(quantity="phi", formalism="IIT_3_0")
@@ -613,14 +619,14 @@ def test_config_is_that_of_the_analyses():
             formalism="IIT_4_0_2023",
             parallel=False,
         )
-        assert pyphi.config.numerics.precision == 13
+        assert pyphi.config.precision == 13
     assert default.best_sia is None
-    assert default.config.formalism.iit.version == "IIT_4_0_2026"
-    assert not default.config.formalism.iit.shortcircuit_sia
-    assert clamped.config.formalism.iit.shortcircuit_sia
-    assert iit3.config.formalism.iit.version == "IIT_3_0"
-    assert iit3.config.numerics.precision == 6
-    assert reached.config.formalism.iit.version == "IIT_4_0_2023"
+    assert default.config.iit_version == "IIT_4_0_2026"
+    assert not default.config.shortcircuit_partitions
+    assert clamped.config.shortcircuit_partitions
+    assert iit3.config.iit_version == "IIT_3_0"
+    assert iit3.config.precision == 6
+    assert reached.config.iit_version == "IIT_4_0_2023"
     assert reached.config.formalism == reached.best_sia.config.formalism
 
 
@@ -668,7 +674,7 @@ def test_progress_is_one_bar_over_generations(monkeypatch, parallel, progress):
     monkeypatch.setattr("pyphi.optimization.tqdm", _RecordingBar)
     monkeypatch.setattr("pyphi.parallel.tqdm", _RecordingBar)
     maxiter = 2
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = optimize(
             _fig1a_axis(),
             STATE,

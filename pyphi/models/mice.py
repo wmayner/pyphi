@@ -149,7 +149,7 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
         """This cause or effect, and one for each other purview that ties with its own.
 
         These are the purviews that remain tied after every rule in
-        ``config.formalism.iit.purview_tie_resolution``. A purview with the same
+        ``config.purview_tie_resolution``. A purview with the same
         φ that one of the rules excluded is not listed, although it makes
         ``purview_margin`` 0.
         """

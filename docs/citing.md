@@ -73,7 +73,7 @@ analysis = pyphi.analyze(
 )
 
 print("PyPhi version:", pyphi.__version__)
-print("IIT version:  ", analysis.config.formalism.iit.version)
+print("IIT version:  ", analysis.config.iit_version)
 print("Tied choices: ", analysis.sia.tied_selections)
 ```
 

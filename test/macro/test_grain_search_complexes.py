@@ -12,7 +12,7 @@ from pyphi.macro.units import micro_unit
 
 
 def test_grain_search_returns_no_complex_when_every_candidate_is_reducible():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         for substrate, state in [
             (examples.basic_substrate(), (1, 0, 0)),
             (examples.xor_substrate(), (0, 0, 0)),
@@ -25,7 +25,7 @@ def test_grain_search_returns_no_complex_when_every_candidate_is_reducible():
 
 
 def test_an_empty_complexes_result_keeps_its_columns():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         empty = pyphi.analyze(examples.basic_substrate(), (1, 0, 0), grains=True)
         full = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), grains=True
@@ -36,7 +36,7 @@ def test_an_empty_complexes_result_keeps_its_columns():
 
 
 def test_grain_search_complexes_all_have_positive_phi():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), grains=True
         )
@@ -45,7 +45,7 @@ def test_grain_search_complexes_all_have_positive_phi():
 
 
 def test_complexes_result_prints_compactly():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), grains=True
         )
@@ -54,7 +54,7 @@ def test_complexes_result_prints_compactly():
 
 
 def test_complexes_result_exports_one_row_per_complex():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), grains=True
         )
@@ -111,7 +111,7 @@ def test_depth_zero_grain_search_matches_substrate_complexes(
     preset, tpm, state, expected
 ):
     substrate = pyphi.Substrate(tpm)
-    with pyphi.config.override(**preset):
+    with pyphi.config.override(preset):
         micro = _summary(substrate.complexes(state))
         searched = _summary(
             pyphi.analyze(substrate, state, grains=SearchBounds(max_depth=0)).complexes
@@ -125,7 +125,7 @@ def test_depth_zero_grain_search_matches_substrate_complexes(
 def test_macro_system_accepts_a_state_reachable_through_the_background():
     substrate = pyphi.Substrate(_CAUSE_REACHABLE_TPM)
     state = (0, 1, 0)
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         system = MacroSystem.from_micro(
             substrate, (micro_unit(0), micro_unit(1)), (state,)
         )

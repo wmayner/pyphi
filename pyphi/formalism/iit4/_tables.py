@@ -41,7 +41,7 @@ def enabled() -> bool:
     """Whether the version of IIT and :func:`disabled` allow the use of tables."""
     from .formalism import _IIT4Formalism
 
-    version = type(FORMALISM_REGISTRY[config.formalism.iit.version])
+    version = type(FORMALISM_REGISTRY[config.iit_version])
     evaluate = getattr(version, "evaluate_mechanism_partition", None)
     standard = _IIT4Formalism.evaluate_mechanism_partition
     return _ALLOWED.get() and evaluate is standard
@@ -66,13 +66,12 @@ def cover_system_partitions(scheme: str | None = None, measure: Any = None) -> b
     measure : callable, optional
         The measure of φₛ. By default, the configured one.
     """
-    iit = config.formalism.iit
     if not enabled():
         return False
     if measure is None:
-        measure = resolve_system_measure(iit.system_phi_measure)
+        measure = resolve_system_measure(config.system_phi_measure)
     return (
-        (scheme or iit.system_partition_scheme) == "DIRECTED_SET_PARTITION"
+        (scheme or config.system_partition_scheme) == "DIRECTED_SET_PARTITION"
         and system_partition_types["DIRECTED_SET_PARTITION"] is directed_set_partitions
         and compares_by_gid(measure)
     )

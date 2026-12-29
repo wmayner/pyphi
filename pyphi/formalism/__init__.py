@@ -23,7 +23,7 @@ from .iit4.formalism import IIT4_2023Formalism
 from .iit4.formalism import IIT4_2026Formalism
 
 # Register the concrete formalisms. The string keys match the values
-# ``config.formalism.iit.version`` holds at runtime.
+# ``config.iit_version`` holds at runtime.
 FORMALISM_REGISTRY.register("IIT_3_0", IIT3Formalism())
 FORMALISM_REGISTRY.register("IIT_4_0_2023", IIT4_2023Formalism())
 FORMALISM_REGISTRY.register("IIT_4_0_2026", IIT4_2026Formalism())

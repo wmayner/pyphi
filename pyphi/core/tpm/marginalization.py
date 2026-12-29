@@ -600,7 +600,7 @@ def cause_conditioned(
     """Return each unit's transition probabilities with the background held fixed.
 
     This replaces :func:`cause_marginal` when
-    ``config.formalism.iit.background_conditioning`` is
+    ``config.background_conditioning`` is
     ``"CONDITION_CURRENT_STATE"``, the convention of PyPhi 1.x and IIT 3.0. The
     previous states of the background units are taken to be the given ones instead
     of being averaged over.

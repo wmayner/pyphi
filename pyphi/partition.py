@@ -5,9 +5,9 @@ Integrated information is the difference that the minimum partition makes. To
 find it, PyPhi evaluates every partition in a set, which depends on the version
 of IIT and can be changed in the configuration:
 
-- ``config.formalism.iit.mechanism_partition_scheme`` names the set for a
+- ``config.mechanism_partition_scheme`` names the set for a
   mechanism and its purview. :class:`PartitionRegistry` lists the names.
-- ``config.formalism.iit.system_partition_scheme`` names the set for a system.
+- ``config.system_partition_scheme`` names the set for a system.
   :class:`SystemPartitionRegistry` lists the names.
 
 Both classes also show how to add your own. The remaining functions divide plain
@@ -208,7 +208,7 @@ class PartitionRegistry(Registry):
     """The available sets of partitions of a mechanism and its purview, by name.
 
     :data:`partition_types` holds the names that
-    ``config.formalism.iit.mechanism_partition_scheme`` accepts:
+    ``config.mechanism_partition_scheme`` accepts:
 
     - ``"JOINT_PARTITION_ALL"`` (default): any number of parts, as in IIT 4.0
       (:func:`all_joint_partitions`).
@@ -217,7 +217,7 @@ class PartitionRegistry(Registry):
     - ``"WEDGE_TRIPARTITION"``: two parts and, optionally, a third with purview
       units only (:func:`wedge_tripartitions`).
 
-    ``config.formalism.actual_causation.mechanism_partition_scheme`` accepts the
+    ``config.actual_causation_partition_scheme`` accepts the
     same names.
 
     To add a set, register a function that takes a mechanism, a purview and unit
@@ -240,7 +240,7 @@ class PartitionRegistry(Registry):
     >>> system = examples.basic_system()
     >>> system.distinctions().mechanisms
     ((1,), (2,))
-    >>> with config.override({"iit.mechanism_partition_scheme": "COMPLETE_ONLY"}):
+    >>> with config.override(mechanism_partition_scheme="COMPLETE_ONLY"):
     ...     system.distinctions().mechanisms
     ((1,), (2,), (0, 1), (0, 1, 2))
 
@@ -286,7 +286,7 @@ partition_types = PartitionRegistry()
 def mechanism_partitions(mechanism, purview, unit_labels=None):
     """Return the partitions of a mechanism and its purview.
 
-    ``config.formalism.iit.mechanism_partition_scheme`` determines which; see
+    ``config.mechanism_partition_scheme`` determines which; see
     :class:`PartitionRegistry`.
 
     Parameters
@@ -304,7 +304,7 @@ def mechanism_partitions(mechanism, purview, unit_labels=None):
     Iterable[JointPartition]
         The partitions.
     """
-    func = partition_types[config.formalism.iit.mechanism_partition_scheme]
+    func = partition_types[config.mechanism_partition_scheme]
     return func(mechanism, purview, unit_labels)
 
 
@@ -555,7 +555,7 @@ class SystemPartitionRegistry(Registry):
     """The available sets of partitions of a system, by name.
 
     :data:`system_partition_types` holds the names that
-    ``config.formalism.iit.system_partition_scheme`` accepts:
+    ``config.system_partition_scheme`` accepts:
 
     - ``"DIRECTED_SET_PARTITION"`` (default): any number of parts, each with a
       direction, as in IIT 4.0 (:func:`directed_set_partitions`).
@@ -604,7 +604,7 @@ class SystemPartitionRegistry(Registry):
     ...         yield DirectedBipartition(
     ...             Direction.EFFECT, (unit,), others, unit_labels=unit_labels
     ...         )
-    >>> with config.override({"iit.system_partition_scheme": "OUTPUTS_OF_ONE"}):
+    >>> with config.override(system_partition_scheme="OUTPUTS_OF_ONE"):
     ...     partition = examples.grid3_system().sia().partition
     >>> partition.from_units, partition.to_units
     ((2,), (0, 1))
@@ -950,10 +950,10 @@ def directed_set_partitions(
         A partition. For a single unit, the only one is the
         :class:`~pyphi.models.partitions.TotalCut`, which severs the unit's
         connection to itself. For larger systems, the total cut is included only
-        if ``config.formalism.iit.system_partition_include_total`` is True.
+        if ``config.system_partition_include_total`` is True.
     """
     n = len(unit_indices)
-    if n == 1 or config.formalism.iit.system_partition_include_total:
+    if n == 1 or config.system_partition_include_total:
         yield TotalCut(unit_indices, unit_labels=unit_labels)
     if n < 2:
         return
@@ -992,7 +992,7 @@ def system_partitions(
         are shown.
     partition_scheme : str, optional
         Which partitions to return; :class:`SystemPartitionRegistry` lists the
-        names. Defaults to ``config.formalism.iit.system_partition_scheme``.
+        names. Defaults to ``config.system_partition_scheme``.
 
     Returns
     -------
@@ -1000,5 +1000,5 @@ def system_partitions(
         The partitions.
     """
     if partition_scheme is None:
-        partition_scheme = config.formalism.iit.system_partition_scheme
+        partition_scheme = config.system_partition_scheme
     return system_partition_types[partition_scheme](units, unit_labels=unit_labels)

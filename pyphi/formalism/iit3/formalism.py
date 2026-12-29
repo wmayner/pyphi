@@ -26,7 +26,7 @@ from pyphi.utils import state_of
 class IIT3Formalism:
     """IIT 3.0, the version of the theory of Oizumi et al. (2014).
 
-    To select it, use ``pyphi.config.override(**pyphi.iit3)`` or the ``formalism``
+    To select it, use ``pyphi.config.override(pyphi.iit3)`` or the ``formalism``
     argument of :func:`pyphi.analyze`. The methods below also require this, because
     parts of the computation follow the version in the configuration.
 
@@ -136,7 +136,7 @@ class IIT3Formalism:
             The partition of the mechanism and the purview.
         mechanism_measure : callable, optional
             The measure, as a function. Defaults to the one that
-            ``config.formalism.iit.mechanism_phi_measure`` names.
+            ``config.mechanism_phi_measure`` names.
         repertoire : numpy.ndarray, optional
             The repertoire of the mechanism over the purview, if already computed.
         partitioned_repertoire : numpy.ndarray, optional
@@ -157,12 +157,10 @@ class IIT3Formalism:
 
         # A search checks the system once for all its partitions, and gives the
         # repertoire.
-        if repertoire is None or config.formalism.iit.version != self.name:
+        if repertoire is None or config.iit_version != self.name:
             iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
         if mechanism_measure is None:
-            mechanism_measure = resolve_mechanism_measure(
-                config.formalism.iit.mechanism_phi_measure
-            )
+            mechanism_measure = resolve_mechanism_measure(config.mechanism_phi_measure)
         if repertoire is None:
             # Not the method of System: these units are already sorted indices.
             repertoire = ra.repertoire(system, direction, mechanism, purview)
@@ -202,7 +200,7 @@ class IIT3Formalism:
             The system.
         **kwargs
             ``parallel``, ``progress`` and the other keys of
-            ``config.infrastructure.parallel_partition_evaluation`` override that
+            ``config.parallel_system_partition_evaluation`` override that
             option. Any other name raises a TypeError.
 
         Returns

@@ -228,7 +228,7 @@ def result_summary(result: Any, formalism: str | None = None) -> dict[str, Any]:
     sia = getattr(result, "sia", result)
     config = getattr(sia, "config", None)
     if config is not None:
-        summary["formalism"] = config.formalism.iit.version
+        summary["formalism"] = config.iit_version
     summary.update(
         {key: value for key, value in system_quality(sia).items() if value is not None}
     )

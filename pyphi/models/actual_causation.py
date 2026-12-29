@@ -82,7 +82,7 @@ class AcRepertoireIrreducibilityAnalysis(
     alpha : float
         α, in bits. By default it is the logarithm (base 2) of the ratio of
         ``probability`` to ``partitioned_probability``; see
-        ``config.formalism.actual_causation.alpha_measure``.
+        ``config.actual_causation_measure``.
     state : tuple[int, ...]
         The state of the substrate at the time of the mechanism: after the
         transition for a cause, and before it for an effect.

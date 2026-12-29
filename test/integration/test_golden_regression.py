@@ -64,9 +64,9 @@ def test_canonical_iit3_preset_is_exercised() -> None:
         f
         for f in ALL_FIXTURES
         if isinstance(f.config_overrides.get("iit"), type(canonical))
-        and f.config_overrides["iit"].version == canonical.version
-        and f.config_overrides["iit"].ces_measure == canonical.ces_measure
-        and f.config_overrides["iit"].mechanism_phi_measure
+        and f.config_overrides["iit_version"] == canonical.version
+        and f.config_overrides["ces_measure"] == canonical.ces_measure
+        and f.config_overrides["mechanism_phi_measure"]
         == canonical.mechanism_phi_measure
     ]
     assert matching, (

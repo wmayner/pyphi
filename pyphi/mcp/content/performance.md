@@ -80,9 +80,9 @@ result.
 
 PyPhi's caches stop growing when the process uses half of the available memory. In a container
 or a cluster job, that is the memory of the job. If memory runs out anyway, use fewer worker
-processes, lower `memory_ceiling_percentage` or set `memory_ceiling_bytes`. If your code keeps
-many `System` objects, call `system.clear_caches()` on each when it is done. `analyze` and `sweep`
-do this themselves. `pyphi.cache.info()` shows what the caches contain, and
+processes, lower `maximum_cache_memory_percentage` or set `maximum_cache_memory_bytes`. If your code
+keeps many `System` objects, call `system.clear_caches()` on each when it is done. `analyze` and
+`sweep` do this themselves. `pyphi.cache.info()` shows what the caches contain, and
 `pyphi.cache.clear_all()` empties them.
 
 ## Keep what is finished

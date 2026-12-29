@@ -161,7 +161,7 @@ def _cell_times(
     times, uncounted = [], []
     for label, formalism, subset, state in cells:
         key = (networks[label], formalism, subset)
-        with config.override(**formalism_preset(formalism), progress_bars=False):
+        with config.override(formalism_preset(formalism), progress_bars=False):
             if key not in memo:
                 memo[key] = estimate_analysis(
                     substrate_map[label],
@@ -213,7 +213,7 @@ def _split_computable_cells(
     skipped: list[Any] = []
     for cell in cells:
         label, formalism_, subset, state = cell
-        with config.override(**formalism_preset(formalism_), progress_bars=False):
+        with config.override(formalism_preset(formalism_), progress_bars=False):
             try:
                 System(substrate_map[label], tuple(state), subset=subset)
             except _UNREACHABLE:
@@ -270,7 +270,7 @@ def given_states(
     if resolution_state is None:
         return None
     for cell in cells:
-        if (cell[1] or config.formalism.iit.version) == "IIT_3_0":
+        if (cell[1] or config.iit_version) == "IIT_3_0":
             raise ValueError(
                 "resolution_state has no meaning under IIT 3.0, whose "
                 f"cause-effect structures have no congruence to resolve; cell {cell!r} "
@@ -622,7 +622,7 @@ def plan_sweep(
     manifest = CampaignManifest(
         kind="sweep",
         pyphi_version=_pyphi_version(),
-        active_version=config.formalism.iit.version,
+        active_version=config.iit_version,
         config_overrides=overrides,
         config_digests=config_digests(overrides, (cell[1] for cell in cells)),
         tasks=tuple(records),
@@ -691,7 +691,7 @@ def _cell_sia_specs(
     if estimate is None or not estimate.conditional_composition:
         return specs
     label, formalism, subset, state = cell
-    with config.override(**formalism_preset(formalism), progress_bars=False):
+    with config.override(formalism_preset(formalism), progress_bars=False):
         system = System(substrates[label], tuple(state), subset=subset)
         reserve = _state_reserve(system, estimate)
     if reserve.capped:
@@ -880,7 +880,7 @@ def plan_ces(
         key = (label, formalism, subset)
         if key in systems:
             continue
-        with config.override(**formalism_preset(formalism), progress_bars=False):
+        with config.override(formalism_preset(formalism), progress_bars=False):
             system = System(substrate_map[label], tuple(state), subset=subset)
             system._check_precomputed(sia=sia)
             systems[key] = divided = _divide_system(
@@ -928,7 +928,7 @@ def plan_ces(
     manifest = CampaignManifest(
         kind="ces",
         pyphi_version=_pyphi_version(),
-        active_version=config.formalism.iit.version,
+        active_version=config.iit_version,
         config_overrides=overrides,
         config_digests=config_digests(overrides, (cell[1] for cell in cells)),
         tasks=tuple(records),
@@ -1082,7 +1082,7 @@ def plan_map(
     manifest = CampaignManifest(
         kind="map",
         pyphi_version=_pyphi_version(),
-        active_version=config.formalism.iit.version,
+        active_version=config.iit_version,
         config_overrides=overrides,
         config_digests=config_digests(overrides, (None,)),
         tasks=tuple(records),

@@ -12,7 +12,7 @@ from pyphi.models import DirectedBipartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import concise_partition
 
-EPSILON = 10 ** (-config.numerics.precision)
+EPSILON = 10 ** (-config.precision)
 
 
 # Helper functions for constructing PyPhi objects
@@ -520,7 +520,7 @@ def test_iit3_sia_orderable_across_substrates(s, s_noised):
     from pyphi.conf import presets
     from pyphi.formalism import iit3
 
-    with config.override(**presets.iit3, progress_bars=False):
+    with config.override(presets.iit3, progress_bars=False):
         sia_a = iit3.sia(s)
         sia_b = iit3.sia(s_noised)
 
@@ -1227,7 +1227,7 @@ def test_distinctions_sum_phi_uses_compensated_summation():
 
 def test_mice_is_true_if_phi_is_positive():
     sub = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         sys = pyphi.System(sub, (1, 0, 0))
         zero_mie = sys.mie((0,))
         pos_mic = sys.mic((1,))
@@ -1238,7 +1238,7 @@ def test_mice_is_true_if_phi_is_positive():
 
 def test_direction_indexing_on_distinction_and_sia():
     sub = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         analysis = pyphi.analyze(sub, (1, 0, 0))
         d = analysis.ces["B"]
         assert d[Direction.CAUSE] is d.cause

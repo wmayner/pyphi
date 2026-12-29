@@ -85,8 +85,8 @@ class TestIIT3MatchesYamlReference:
 
     def test_actual_causation_alpha_measure(self, yml):
         assert (
-            iit3["actual_causation"].alpha_measure
-            == yml["formalism"]["actual_causation"]["alpha_measure"]
+            iit3["actual_causation"].actual_causation_measure
+            == yml["formalism"]["actual_causation"]["actual_causation_measure"]
         )
 
     def test_precision(self, yml):
@@ -122,7 +122,7 @@ class TestIIT3Settings:
         assert iit3["iit"].assume_partitions_cannot_create_new_concepts is False
 
     def test_actual_causation_alpha_measure_is_pmi(self):
-        assert iit3["actual_causation"].alpha_measure == "PMI"
+        assert iit3["actual_causation"].actual_causation_measure == "PMI"
 
 
 class TestIIT4_2023Settings:

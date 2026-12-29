@@ -60,7 +60,7 @@ def enumerate_background(**bounds):
 @BOTH_VERSIONS
 def test_background_over_one_update_does_not_hide_the_complex(preset):
     substrate = with_coin(PAPER_PAIR)
-    with config.override(**preset):
+    with config.override(preset):
         expected = complexes(substrate, (0, 0, 0))
         result = complexes(substrate, (0, 0, 0), bounds=enumerate_background())
     assert found(result) == found(expected)
@@ -78,7 +78,7 @@ def test_idle_background_over_two_updates_does_not_hide_a_complex():
     substrate = with_coin([[(row >> unit) & 1 for unit in range(3)] for row in after])
     history = [(0, 0, 1, 0), (0, 0, 0, 0)]
     grains = {"max_micro_units": 2, "max_update_grain": 2}
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         without = complexes(substrate, history, bounds=SearchBounds(**grains))
         result = complexes(substrate, history, bounds=enumerate_background(**grains))
     assert [c.unit_indices for c in result] == [(0,), (1, 2)]
@@ -95,7 +95,7 @@ def test_background_over_one_update_does_not_invalidate_a_unit():
     substrate = with_coin(CG_TPM)
     ands = {(0, 1), (2, 3)}
     bounds = enumerate_background(max_micro_units=4, max_depth=2)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         verdicts = intrinsic_units(substrate, (0,) * 5, bounds=bounds).verdicts
     judged = [
         entry.verdict
@@ -113,7 +113,7 @@ def test_idle_background_over_two_updates_changes_no_verdict():
     from theirs only in background without effect are no competitors."""
     substrate = with_coin(pair((0.9, 0.98, 0.98, 0.5)))
     bounds = enumerate_background(max_micro_units=2, max_update_grain=2, max_depth=2)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         verdicts = intrinsic_units(substrate, [(1, 1, 0)] * 4, bounds=bounds).verdicts
 
     def what(entry):
@@ -168,7 +168,7 @@ def test_a_unit_over_one_update_can_need_its_background():
     bounds = enumerate_background(max_micro_units=2, max_update_grain=2)
     both_on = coarse_grain(2, {2})
     slow = MacroUnit((2,), 2, blackbox(1, 2, (0,)))
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         phi = {
             system.macro_units[0].background_apportionment: float(system.sia().phi)
             for system in valid_systems(substrate, [(0, 0, 0, 0)] * 2, bounds=bounds)
@@ -193,7 +193,7 @@ def test_a_unit_that_can_be_built_in_two_ways_is_one_unit(preset, on, state, phi
     that reads A at each update. With two levels, the search meets it twice."""
     substrate = Substrate(np.array(pair(on)))
     history = [state] * 4
-    with config.override(**preset):
+    with config.override(preset):
         for depth in (1, 2):
             bounds = SearchBounds(max_micro_units=2, max_update_grain=2, max_depth=depth)
             result = complexes(
@@ -210,7 +210,7 @@ def test_systems_over_one_update_are_listed_without_background():
     substrate = with_coin(PAPER_PAIR)
     bounds = enumerate_background()
     unit = MacroUnit((0, 1), 1, coarse_grain(2, {2}), (2,))
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         systems = valid_systems(substrate, (0, 0, 0), bounds=bounds)
         assert systems == valid_systems(substrate, (0, 0, 0))
         rivals = competing_systems(substrate, unit, (0, 0, 0), bounds=bounds)
@@ -227,7 +227,7 @@ def test_an_unconnected_unit_makes_no_difference(seed):
     tpm = rng.choice([0.02, 0.1, 0.5, 0.9, 0.98], size=(4, 2))
     history = [tuple(int(v) for v in rng.integers(0, 2, size=3)) for _ in range(2)]
     bounds = enumerate_background(max_micro_units=2, max_update_grain=2)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         expected = complexes(Substrate(tpm), [s[:2] for s in history], bounds=bounds)
         result = complexes(with_coin(tpm), history, bounds=bounds)
     assert [c.unit_indices for c in result] == [c.unit_indices for c in expected]

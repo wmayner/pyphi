@@ -158,7 +158,7 @@ def main() -> None:
             cwd=Path(pyphi.__file__).parent,
         ).stdout.strip(),
         "python": platform.python_version(),
-        "formalism": str(pyphi.config.formalism.iit.version),
+        "formalism": str(pyphi.config.iit_version),
     }
     positive = [row for row in rows if max(row["phi"], row["phi_faster"]) > 0]
     write_records(path, {"metadata": metadata, "summary": summary}, "rows", positive)

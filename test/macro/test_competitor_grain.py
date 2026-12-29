@@ -23,7 +23,7 @@ BOUNDS = SearchBounds(max_update_grain=2, max_micro_units=3)
 
 def test_competitors_have_update_grain_at_most_the_units():
     gamma = MacroUnit((0, 1, 2), 1, coarse_grain(3, {2, 3}))
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         competitors = competing_systems(
             examples.grid3_substrate(),
             gamma,
@@ -37,7 +37,7 @@ def test_competitors_have_update_grain_at_most_the_units():
 
 
 def test_each_decomposition_is_judged_once_per_update_grain():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = intrinsic_units(
             examples.grid3_substrate(),
             ((0, 0, 0), (0, 0, 0)),
@@ -75,7 +75,7 @@ def test_unit_valid_at_its_own_grain_is_not_rejected_by_slower_competitors():
         )
         / 100
     )
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = complexes(
             Substrate(tpm),
             ((0, 0, 0), (0, 0, 0)),
@@ -105,7 +105,7 @@ def test_competitors_use_only_background_that_the_unit_has(grain, background):
     history = ((0, 0, 0), (0, 0, 0))
     ever_on = tuple(int(any(s)) for s in itertools.product((0, 1), repeat=2 * grain))
     candidate = MacroUnit((0, 1), grain, ever_on, background)
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         units = intrinsic_units(substrate, history, bounds=bounds).units
         competitors = competing_systems(substrate, candidate, history, bounds=bounds)
 

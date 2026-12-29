@@ -27,15 +27,15 @@ _VALID_BACKGROUND_CONDITIONING = frozenset(
 _VALID_MIP_SEARCH = frozenset({"EXACT", "UPPER_BOUND"})
 
 _IIT_SEQ_FIELDS = (
-    "state_tie_resolution",
-    "mip_tie_resolution",
+    "purview_state_tie_resolution",
+    "mechanism_partition_tie_resolution",
     "purview_tie_resolution",
-    "sia_tie_resolution",
+    "system_partition_tie_resolution",
 )
 _IIT_BOOL_FIELDS = (
     "assume_partitions_cannot_create_new_concepts",
     "system_partition_include_total",
-    "shortcircuit_sia",
+    "shortcircuit_partitions",
     "shortcircuit_distinctions",
     "single_micro_units_with_selfloops_have_phi",
 )
@@ -178,7 +178,7 @@ class IITConfig:
     the mechanisms that specify one in the intact system (default ``False``).
     ``True`` is faster, but misses the concepts that a partition creates, which
     can change Φ."""
-    shortcircuit_sia: bool = True
+    shortcircuit_partitions: bool = True
     """Whether the search for the minimum partition of a system or a mechanism can
     stop as soon as φ is known to be 0 (default ``True``). For a given specified
     state φ is the same either way. When it is 0, a search that stopped early
@@ -186,10 +186,10 @@ class IITConfig:
     ``partition_margin``. With ``False``, the search always goes on until the
     margin is known, and for a system it reports the partition with the lowest
     value. For a mechanism, it can report any partition over which φ isn't
-    positive, unless ``mip_tie_resolution`` contains ``"SIGNED_NORMALIZED_PHI"``.
-    In actual causation, this is about the partitions of a transition, and about
-    𝒜. The search for a system's Φ under IIT 3.0 has its own rules for stopping
-    early, which this option does not change. See :doc:`the guide to ties
+    positive, unless ``mechanism_partition_tie_resolution`` contains
+    ``"SIGNED_NORMALIZED_PHI"``. In actual causation, this is about the partitions of a
+    transition, and about 𝒜. The search for a system's Φ under IIT 3.0 has its own rules
+    for stopping early, which this option does not change. See :doc:`the guide to ties
     </howto/tie-breaking>`."""
     shortcircuit_distinctions: bool = True
     """Whether to skip the rest of the search for a mechanism's cause and effect
@@ -203,7 +203,7 @@ class IITConfig:
     positive φₛ (default ``True``). ``False`` defines its φₛ as 0, which is the
     convention of PyPhi 1.x and is set by the ``iit3`` preset. A single unit
     without such a connection has φₛ = 0 in any case."""
-    state_tie_resolution: str | Sequence[str] = "PHI"
+    purview_state_tie_resolution: str | Sequence[str] = "PHI"
     """How to choose when several states of a purview tie as the one that a
     mechanism specifies, under IIT 4.0. The value is the name of a rule, or a
     list of names that are applied in order, each keeping the states with the
@@ -213,7 +213,7 @@ class IITConfig:
     ``"PARTITION_LEX"``, and ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"``
     and ``"NEGATIVE_PURVIEW_SIZE"``, which reverse the order. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
-    mip_tie_resolution: Sequence[str] = field(
+    mechanism_partition_tie_resolution: Sequence[str] = field(
         default_factory=lambda: ("NORMALIZED_PHI", "NEGATIVE_PHI")
     )
     """How the minimum partition of a mechanism is chosen. The value is a list of
@@ -221,7 +221,7 @@ class IITConfig:
     smallest value. The default, ``("NORMALIZED_PHI", "NEGATIVE_PHI")``, keeps
     those with the smallest normalized φ, and among them those with the largest
     φ. The ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``. The names are
-    those of ``state_tie_resolution``, but φ is that over the partition with the
+    those of ``purview_state_tie_resolution``, but φ is that over the partition with the
     smallest value, so the first has to be ``"NORMALIZED_PHI"``,
     ``"SIGNED_NORMALIZED_PHI"`` or ``"PHI"``. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
@@ -231,9 +231,9 @@ class IITConfig:
     purviews with the largest value. The default, ``"PHI"``, keeps those with
     the largest φ, and the result records every purview that ties. The ``iit3``
     preset uses ``("PHI", "PURVIEW_SIZE")``, which then keeps the largest
-    purview, as in PyPhi 1.x. The names are those of ``state_tie_resolution``.
+    purview, as in PyPhi 1.x. The names are those of ``purview_state_tie_resolution``.
     See :doc:`the guide to ties </howto/tie-breaking>`."""
-    sia_tie_resolution: Sequence[str] = field(
+    system_partition_tie_resolution: Sequence[str] = field(
         default_factory=lambda: (
             "NORMALIZED_PHI",
             "SIGNED_NORMALIZED_PHI",
@@ -253,9 +253,9 @@ class IITConfig:
     probabilities can explain, whatever ``precision`` is, and a φ of exactly 0
     never equals a positive one. The ``iit3`` preset uses
     ``("PHI", "PARTITION_LEX")``. The names are those of
-    ``state_tie_resolution``, without the two for the size of a purview, and
-    the first has to be one of those for ``mip_tie_resolution``. IIT 3.0 accepts
-    only ``"PHI"`` and ``"PARTITION_LEX"`` of them. See
+    ``purview_state_tie_resolution``, without the two for the size of a purview, and
+    the first has to be one of those for ``mechanism_partition_tie_resolution``. IIT 3.0
+    accepts only ``"PHI"`` and ``"PARTITION_LEX"`` of them. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
 
     __repr__ = yaml_repr
@@ -298,7 +298,7 @@ class ActualCausationConfig:
     ``pyphi.config.formalism.actual_causation``, and set them on
     ``pyphi.config``::
 
-        with pyphi.config.override(alpha_measure="WPMI"):
+        with pyphi.config.override(actual_causation_measure="WPMI"):
             account = pyphi.actual.account(transition)
 
     ``mechanism_partition_scheme`` is also the name of an option of IIT, so it is
@@ -308,7 +308,7 @@ class ActualCausationConfig:
     See :doc:`/reference/configuration` for what each option does.
     """
 
-    alpha_measure: str = "PMI"
+    actual_causation_measure: str = "PMI"
     """The measure that gives the strength α of a causal link. ``"PMI"`` (default,
     the published definition) is log₂(p / q), where p is the probability that an
     occurrence gives to its cause or effect, and q is the same probability under

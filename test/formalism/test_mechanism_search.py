@@ -114,7 +114,9 @@ def test_matches_with_a_background_in_its_current_state(name, monkeypatch):
     ids=str,
 )
 def test_matches_under_other_rules_for_ties(strategy, shortcircuit, monkeypatch):
-    options = settings("iit4_2023", shortcircuit, mip_tie_resolution=strategy)
+    options = settings(
+        "iit4_2023", shortcircuit, mechanism_partition_tie_resolution=strategy
+    )
     with config.override(**options):
         for name in ("basic", "near_tied_rivals"):
             system = build(name)
@@ -127,7 +129,9 @@ def test_lowest_value_where_phi_is_zero(evaluate, monkeypatch):
     evaluate(monkeypatch)
     rules = ["NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI"]
     lowest = []
-    with config.override(**settings("iit4_2023", False, mip_tie_resolution=rules)):
+    with config.override(
+        **settings("iit4_2023", False, mechanism_partition_tie_resolution=rules)
+    ):
         system = System(examples.iit4_2023_fig1a_substrate(), (0, 0, 0))
         for direction, mechanism, purview in pairs(system):
             found = system.find_mip(direction, mechanism, purview)
@@ -227,7 +231,9 @@ def test_choice_of_method():
         # Without a direction, the harder one counts.
         assert solver(17, 4) == solver(4, 17) == "enumerated"
         # The search is for normalized φ.
-        with config.override(mip_tie_resolution=["PHI", "PARTITION_LEX"]):
+        with config.override(
+            mechanism_partition_tie_resolution=["PHI", "PARTITION_LEX"]
+        ):
             assert solver(5, 5, EFFECT) == "tabulated"
             assert solver(5, 6, EFFECT) == "enumerated"
 
@@ -245,7 +251,7 @@ def test_general_search_runs_for_other_measures_and_schemes():
         assert solver(_another_measure) == "enumerated"
         with _tables.disabled():
             assert solver() == "enumerated"
-        with config.override({"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"}):
+        with config.override(mechanism_partition_scheme="JOINT_BIPARTITION"):
             assert solver() == "enumerated"
             assert build("binary").find_mip(EFFECT, (0, 1), (1, 2)).partition is not None
 
@@ -325,7 +331,9 @@ def test_every_partition_ties(direction, keep_ties, monkeypatch):
     units = tuple(range(3))
     on = np.ones((8, 3))
     on[0] = 0.25
-    options = {"mip_tie_resolution": ["NORMALIZED_PHI"]} if keep_ties else {}
+    options = (
+        {"mechanism_partition_tie_resolution": ["NORMALIZED_PHI"]} if keep_ties else {}
+    )
     with IIT_4_CONFIG, config.override(**QUIET, **options):
         system = System(Substrate(on), (0, 0, 0))
         _assert_matches(monkeypatch, system, [(direction, units, units)])
@@ -483,7 +491,7 @@ def test_connections_with_equal_and_nearly_equal_strength(nearly, direction, sto
     on[:, :n_targets] = 1.0 - off.T
     few, many = tuple(range(n_targets)), tuple(range(n_sources))
     pair = (few, many) if direction == CAUSE else (many, few)
-    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=stop):
+    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_partitions=stop):
         system = System(Substrate(on), (0,) * n_sources)
         found = system.find_mip(direction, *pair)
         with _tables.disabled():
@@ -606,7 +614,7 @@ def test_all_ties_on_a_ring_of_twelve_units(direction, stop):
             for part in partition
         )
 
-    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=stop):
+    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_partitions=stop):
         system = System(_parity_ring(n), (0,) * n)
         found = system.find_mip(direction, units, units)
         # Four of the units have no effect on the first six.
@@ -661,7 +669,7 @@ def test_one_partition_shows_that_a_large_pair_is_reducible(
     mechanism, purview = (few, many) if direction == CAUSE else (many, few)
     state = (0,) * n_sources
     specified = _specify(direction, purview, state[: len(purview)])
-    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=stop):
+    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_partitions=stop):
         system = System(Substrate(on), state)
         found = system.find_mip(direction, mechanism, purview, state=specified)
         assert found.phi == found.signed_phi == 0
@@ -685,7 +693,7 @@ def test_specified_states_that_tie_each_have_a_partition(stop):
     gate = np.repeat([0.0, 1.0], len(table))
     substrate = Substrate(np.column_stack([np.concatenate([table, gated]), gate]))
     mechanism, purview = tuple(range(4)), tuple(range(11))
-    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=stop):
+    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_partitions=stop):
         system = System(substrate, (0,) * n, subset=purview)
         found = system.find_mip(CAUSE, mechanism, purview)
         assert len(found.state_ties) == 128
@@ -712,7 +720,7 @@ def test_a_zero_over_the_last_partition_leaves_no_margin(direction):
     on[[8, 4, 2, 1], np.arange(4)] += 8
     units, state = tuple(range(4)), (1,) * 4
     specified = _specify(direction, units, state)
-    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=True):
+    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_partitions=True):
         system = System(Substrate(on / 64), state)
         found = system.find_mip(direction, units, units, state=specified)
         with _tables.disabled():
@@ -732,7 +740,7 @@ def test_a_zero_over_the_last_partition_leaves_no_margin(direction):
         (False, {}, EFFECT, (1, 2), (0, 1, 2, 3)),
         (
             False,
-            {"mip_tie_resolution": ["PHI", "PARTITION_LEX"]},
+            {"mechanism_partition_tie_resolution": ["PHI", "PARTITION_LEX"]},
             CAUSE,
             (0, 1, 2),
             (1,),
@@ -801,7 +809,7 @@ def test_nearly_tied_partitions(direction, probabilities, rates, alphabet, monke
     cm[:, : len(probabilities)] = 1
     substrate = Substrate(FactoredTPM(factors=factors), cm=cm)
     pair = direction, tuple(range(len(probabilities))), (0, 1, 2)
-    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=True):
+    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_partitions=True):
         _assert_matches(monkeypatch, System(substrate, (0, 0, 0)), [pair])
 
 
@@ -826,7 +834,7 @@ def test_partitioned_probability_below_the_smallest_normal_float(
     if search:
         search_everything(monkeypatch)
     pair = CAUSE, (0, 1, 2), (0,)
-    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_sia=True):
+    with IIT_4_CONFIG, config.override(**QUIET, shortcircuit_partitions=True):
         system = System(substrate, (1, 1, 1))
         found = system.find_mip(*pair)
     factors = exact_factors(system, *pair, found.specified_state.state)

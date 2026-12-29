@@ -52,7 +52,7 @@ class TestIITConfig:
         assert cfg.system_phi_measure == "INTRINSIC_INFORMATION"
         assert cfg.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         assert cfg.system_partition_scheme == "DIRECTED_SET_PARTITION"
-        assert cfg.shortcircuit_sia is True
+        assert cfg.shortcircuit_partitions is True
 
     def test_is_frozen(self):
         cfg = IITConfig()
@@ -67,8 +67,11 @@ class TestIITConfig:
 
     def test_mip_tie_resolution_default_is_immutable_tuple(self):
         cfg = IITConfig()
-        assert cfg.mip_tie_resolution == ("NORMALIZED_PHI", "NEGATIVE_PHI")
-        assert isinstance(cfg.mip_tie_resolution, tuple)
+        assert cfg.mechanism_partition_tie_resolution == (
+            "NORMALIZED_PHI",
+            "NEGATIVE_PHI",
+        )
+        assert isinstance(cfg.mechanism_partition_tie_resolution, tuple)
 
     @pytest.mark.parametrize("option", ["state", "mip", "purview", "sia"])
     def test_a_list_is_copied(self, option):
@@ -83,7 +86,7 @@ class TestIITConfig:
 class TestActualCausationConfig:
     def test_defaults_match_paper(self):
         cfg = ActualCausationConfig()
-        assert cfg.alpha_measure == "PMI"
+        assert cfg.actual_causation_measure == "PMI"
         assert cfg.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         assert cfg.partitioned_repertoire_scheme == "PRODUCT"
 
@@ -93,7 +96,7 @@ class TestActualCausationConfig:
         from dataclasses import fields
 
         assert [f.name for f in fields(ActualCausationConfig)] == [
-            "alpha_measure",
+            "actual_causation_measure",
             "mechanism_partition_scheme",
             "partitioned_repertoire_scheme",
         ]
@@ -101,7 +104,7 @@ class TestActualCausationConfig:
     def test_is_frozen(self):
         cfg = ActualCausationConfig()
         with pytest.raises(ConfigurationError, match="read-only"):
-            cfg.alpha_measure = "KLD"  # type: ignore[misc]
+            cfg.actual_causation_measure = "KLD"  # type: ignore[misc]
 
     def test_invalid_partitioned_repertoire_scheme_raises(self):
         import pyphi
@@ -156,7 +159,7 @@ class TestFormalismConfig:
 
     def test_ac_defaults_visible_through_formalism(self):
         cfg = FormalismConfig()
-        assert cfg.actual_causation.alpha_measure == "PMI"
+        assert cfg.actual_causation.actual_causation_measure == "PMI"
 
     def test_is_frozen(self):
         cfg = FormalismConfig()
@@ -180,7 +183,7 @@ class TestInfrastructureConfig:
         assert cfg.parallel is False
         assert cfg.parallel_workers == -1
         assert cfg.parallel_backend == "local"
-        assert cfg.memory_ceiling_percentage == 50
+        assert cfg.maximum_cache_memory_percentage == 50
         assert cfg.progress_bars is True
         assert cfg.repr_verbosity == 2
         assert cfg.print_fractions is True
@@ -201,7 +204,7 @@ class TestInfrastructureConfig:
         # fine-grained levels remain False by default.
         for name in (
             "parallel_complex_evaluation",
-            "parallel_partition_evaluation",
+            "parallel_system_partition_evaluation",
             "parallel_distinction_evaluation",
             "parallel_purview_evaluation",
             "parallel_macro_system_evaluation",
@@ -337,7 +340,10 @@ class TestFieldRouting:
 
     def test_unique_ac_fields_route_to_actual_causation_subnamespace(self):
         # ``measure`` is unique to AC.
-        assert FIELD_TO_LAYER["alpha_measure"] == ("formalism", "actual_causation")
+        assert FIELD_TO_LAYER["actual_causation_measure"] == (
+            "formalism",
+            "actual_causation",
+        )
 
     def test_colliding_fields_excluded_from_routing(self):
         # ``mechanism_partition_scheme`` exists in both IIT and AC.
@@ -363,7 +369,7 @@ class TestGlobalConfigFacade:
     def test_layered_reads_work(self):
         assert config.numerics.precision == 13
         assert config.formalism.iit.version == "IIT_4_0_2026"
-        assert config.formalism.actual_causation.alpha_measure == "PMI"
+        assert config.formalism.actual_causation.actual_causation_measure == "PMI"
         assert config.infrastructure.parallel is False
 
     def test_unknown_lowercase_field_raises(self):
@@ -388,15 +394,17 @@ class TestGlobalConfigFacade:
         try:
             config.iit = IITConfig(specification_measure="INTRINSIC_INFORMATION")
             assert config.formalism.iit.specification_measure == "INTRINSIC_INFORMATION"
-            assert config.formalism.actual_causation.alpha_measure == "PMI"
+            assert config.formalism.actual_causation.actual_causation_measure == "PMI"
         finally:
             config.iit = original
 
     def test_replacing_actual_causation_subnamespace_works(self):
         original = config.formalism.actual_causation
         try:
-            config.actual_causation = ActualCausationConfig(alpha_measure="WPMI")
-            assert config.formalism.actual_causation.alpha_measure == "WPMI"
+            config.actual_causation = ActualCausationConfig(
+                actual_causation_measure="WPMI"
+            )
+            assert config.formalism.actual_causation.actual_causation_measure == "WPMI"
         finally:
             config.actual_causation = original
 
@@ -437,8 +445,8 @@ class TestDottedPathAccessor:
 
     def test_read_actual_causation_field(self):
         assert (
-            config["formalism.actual_causation.alpha_measure"]
-            == config.formalism.actual_causation.alpha_measure
+            config["formalism.actual_causation.actual_causation_measure"]
+            == config.formalism.actual_causation.actual_causation_measure
         )
 
     def test_read_infrastructure_field(self):
@@ -462,12 +470,12 @@ class TestDottedPathAccessor:
             config["formalism.iit.specification_measure"] = original
 
     def test_write_actual_causation_field(self):
-        original = config.formalism.actual_causation.alpha_measure
+        original = config.formalism.actual_causation.actual_causation_measure
         try:
-            config["formalism.actual_causation.alpha_measure"] = "WPMI"
-            assert config.formalism.actual_causation.alpha_measure == "WPMI"
+            config["formalism.actual_causation.actual_causation_measure"] = "WPMI"
+            assert config.formalism.actual_causation.actual_causation_measure == "WPMI"
         finally:
-            config["formalism.actual_causation.alpha_measure"] = original
+            config["formalism.actual_causation.actual_causation_measure"] = original
 
     def test_read_unknown_path_raises_keyerror(self):
         with pytest.raises(KeyError, match="Unknown config path"):
@@ -508,7 +516,7 @@ class TestConfigMappingProtocol:
         assert "numerics.precision" in keys
         assert "formalism.iit.version" in keys
         assert "formalism.iit.mechanism_phi_measure" in keys
-        assert "formalism.actual_causation.alpha_measure" in keys
+        assert "formalism.actual_causation.actual_causation_measure" in keys
         assert "infrastructure.parallel" in keys
         assert "numerics" not in keys
         assert "formalism" not in keys
@@ -592,8 +600,8 @@ class TestConfigMappingProtocol:
 def test_dotted_subscript_subnamespace_shorthand_read():
     assert config["iit.version"] == config["formalism.iit.version"]
     assert (
-        config["actual_causation.alpha_measure"]
-        == config["formalism.actual_causation.alpha_measure"]
+        config["actual_causation.actual_causation_measure"]
+        == config["formalism.actual_causation.actual_causation_measure"]
     )
 
 
@@ -729,9 +737,9 @@ class TestConfigImmutability:
     def test_preset_tie_resolution_cannot_be_corrupted(self):
         from pyphi.conf import presets
 
-        preset_value = presets.iit4_2026["iit"].sia_tie_resolution
+        preset_value = presets.iit4_2026["iit"].system_partition_tie_resolution
         with config.override(iit=presets.iit4_2026["iit"]):
-            live = config.formalism.iit.sia_tie_resolution
+            live = config.formalism.iit.system_partition_tie_resolution
             with pytest.raises((TypeError, AttributeError)):
                 live.append("CORRUPTED")  # type: ignore[union-attr]
         assert tuple(preset_value) == (
@@ -746,8 +754,8 @@ class TestConfigImmutability:
 
     def test_snapshot_does_not_alias_live_mappings(self):
         snap = config.snapshot()
-        live = config.infrastructure.parallel_partition_evaluation
-        snap_map = snap.infrastructure.parallel_partition_evaluation
+        live = config.infrastructure.parallel_system_partition_evaluation
+        snap_map = snap.infrastructure.parallel_system_partition_evaluation
         with pytest.raises(TypeError):
             live["parallel"] = "corrupted"  # type: ignore[index]
         assert dict(snap_map) == dict(live)

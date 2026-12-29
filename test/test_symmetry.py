@@ -222,7 +222,7 @@ def test_a_background_or_a_partition_can_leave_fewer_symmetries(
     subset, partition, count
 ):
     ring = majority_ring_substrate(5, beta=0.7)
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         system = System(ring, (1,) * 5, subset=subset, partition=partition)
         expected = all_symmetries(system)
         assert len(expected) == count
@@ -401,7 +401,7 @@ def assert_symmetries_change_nothing(substrate, state):
 @pytest.mark.parametrize("preset", IIT4)
 @pytest.mark.parametrize("name", NETWORKS)
 def test_results_are_the_same_as_without_symmetries(name, preset):
-    with config.override(**getattr(presets, preset), **QUIET):
+    with config.override(getattr(presets, preset), **QUIET):
         assert_symmetries_change_nothing(*NETWORKS[name])
 
 
@@ -418,7 +418,7 @@ def test_the_structure_of_a_system_with_a_background_is_the_same(background, cou
     def make():
         return System(ring, (0, 1, 1, 0, *background), subset=(0, 1, 2, 3))
 
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         assert len(all_symmetries(make())) == count
         assert_same_structure(make)
 
@@ -428,7 +428,7 @@ def test_the_structure_of_equal_macro_units_is_the_same():
     pairs = [(0, 1), (2, 3), (4, 5)]
     averaged = [MacroUnit(units, 1, coarse_grain(2, {1, 2})) for units in pairs]
     boxed = [MacroUnit(units, 2, blackbox(2, 2, (0,))) for units in pairs]
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         for units, history, count in [
             (averaged, ((1,) * 6,), 6),
             (boxed, ((1,) * 6, (1,) * 6), 3),
@@ -479,7 +479,7 @@ def symmetric_network(draw):
 @given(symmetric_network())
 def test_results_of_random_symmetric_networks_are_the_same(network):
     substrate, state = network
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         try:
             System(substrate, state)
         except StateUnreachableError:
@@ -495,7 +495,7 @@ def test_units_that_are_almost_equal_are_computed_separately():
     on = np.array([[[0.25, 0.1], [0.1, 0.25]]] * 2)
     on += np.array([[[-20, -7], [3, -18]], [[8, 9], [0, -1]]]) * 1e-16
     substrate = Substrate(marginals=[np.stack([1 - p, p], axis=-1) for p in on])
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         assert_same_structure(lambda: System(substrate, (0, 0)))
 
 
@@ -505,7 +505,7 @@ def test_units_that_are_almost_equal_are_computed_separately():
 def test_concepts_are_the_same_as_without_symmetries(name):
     """The partitions can differ if several are equivalent."""
     substrate, state = NETWORKS[name]
-    with config.override(**presets.iit3, **QUIET):
+    with config.override(presets.iit3, **QUIET):
         found = System(substrate, state).distinctions()
         with _symmetry.disabled():
             expected = System(substrate, state).distinctions()
@@ -543,12 +543,12 @@ def found(substrate, state):
 @pytest.mark.parametrize(
     ("option", "value"),
     [
-        *(("iit.system_partition_scheme", scheme) for scheme in system_partition_types),
-        *(("iit.mechanism_partition_scheme", scheme) for scheme in partition_types),
-        ("iit.state_tie_resolution", ("PHI", "PARTITION_LEX")),
-        ("iit.purview_tie_resolution", ("PHI", "PARTITION_LEX")),
-        ("iit.mip_tie_resolution", ("NORMALIZED_PHI", "PARTITION_LEX")),
-        ("iit.sia_tie_resolution", ("NORMALIZED_PHI", "PARTITION_LEX")),
+        *(("system_partition_scheme", scheme) for scheme in system_partition_types),
+        *(("mechanism_partition_scheme", scheme) for scheme in partition_types),
+        ("purview_state_tie_resolution", ("PHI", "PARTITION_LEX")),
+        ("purview_tie_resolution", ("PHI", "PARTITION_LEX")),
+        ("mechanism_partition_tie_resolution", ("NORMALIZED_PHI", "PARTITION_LEX")),
+        ("system_partition_tie_resolution", ("NORMALIZED_PHI", "PARTITION_LEX")),
     ],
 )
 def test_values_with_other_settings_are_the_same_as_without_symmetries(
@@ -556,7 +556,7 @@ def test_values_with_other_settings_are_the_same_as_without_symmetries(
 ):
     """The partitions can differ if several are equivalent."""
     with (
-        config.override(**presets.iit4_2026, **QUIET),
+        config.override(presets.iit4_2026, **QUIET),
         config.override({option: value}),
     ):
         results, values = found(*NETWORKS[name])
@@ -575,8 +575,8 @@ def test_every_candidate_is_analyzed_with_partitions_in_the_order_of_the_units()
         return 1 - p, p
 
     ring, state = follow(rule, 4), (1, 1, 1, 1)
-    scheme = {"iit.system_partition_scheme": "DIRECTED_BIPARTITION_SEQUENTIAL"}
-    with config.override(**presets.iit4_2026, **QUIET), config.override(scheme):
+    scheme = {"system_partition_scheme": "DIRECTED_BIPARTITION_SEQUENTIAL"}
+    with config.override(presets.iit4_2026, **QUIET), config.override(scheme):
         phis = {
             units: System(ring, state, subset=units).sia().phi
             for units in itertools.combinations(range(4), 3)
@@ -590,9 +590,9 @@ def test_every_candidate_is_analyzed_with_partitions_in_the_order_of_the_units()
 def depends_on_numbering(option, name):
     """Whether one of PyPhi's functions changes when three units are renumbered."""
     units = 0, 1, 2
-    if option == "iit.system_partition_scheme":
+    if option == "system_partition_scheme":
         given = set(system_partition_types[name](units))
-    elif option == "iit.mechanism_partition_scheme":
+    elif option == "mechanism_partition_scheme":
         given = set(partition_types[name](units, units))
     else:
         cause = System(*NETWORKS["no symmetry"]).mic(units)
@@ -609,16 +609,16 @@ def depends_on_numbering(option, name):
 @pytest.mark.parametrize(
     ("option", "registry"),
     [
-        ("iit.system_partition_scheme", system_partition_types),
-        ("iit.mechanism_partition_scheme", partition_types),
-        ("iit.state_tie_resolution", RULES),
-        ("iit.purview_tie_resolution", RULES),
+        ("system_partition_scheme", system_partition_types),
+        ("mechanism_partition_scheme", partition_types),
+        ("purview_state_tie_resolution", RULES),
+        ("purview_tie_resolution", RULES),
     ],
 )
 def test_symmetries_are_only_used_with_functions_that_treat_all_units_alike(
     option, registry
 ):
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         for name in registry:
             value = ("PHI", name) if registry is RULES else name
             with config.override({option: value}):
@@ -644,7 +644,7 @@ def searched(monkeypatch):
 
     monkeypatch.setattr(_distinctions, "_find_distinction", record_mechanism)
     monkeypatch.setattr(iit4, "_find_mip", record_state)
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         yield calls
 
 
@@ -749,7 +749,7 @@ def test_an_estimate_counts_the_mechanisms_that_are_searched(searched, name):
 
 def test_an_estimate_is_for_the_time_of_the_mechanisms_that_are_searched():
     substrate, state = NETWORKS["equal units"]
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         estimate = estimate_analysis(substrate, state)
         sizes = [tuple(range(size)) for size in (1, 2, 3, 4)]
         one_of_each = CESScope(mechanisms=AxisScope(explicit=sizes))
@@ -766,7 +766,7 @@ def test_an_estimate_is_for_the_time_of_the_mechanisms_that_are_searched():
         few_steps = estimate_analysis(substrate, state, limit=30)
         assert not few_steps.walk_capped
         assert few_steps == estimate_analysis(substrate)
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         # Most partitions leave no symmetries.
         assert (
             estimate_analysis(substrate, state).system_partition_seconds
@@ -779,7 +779,7 @@ def test_everything_is_computed_with_a_function_of_the_user(searched):
     substrate, state = NETWORKS["equal units"]
     RULES.register("OWN")(lambda analysis: analysis.purview)
     try:
-        with config.override({"iit.purview_tie_resolution": ("PHI", "OWN")}):
+        with config.override({"purview_tie_resolution": ("PHI", "OWN")}):
             System(substrate, state).all_distinctions()
     finally:
         del RULES.store["OWN"]
@@ -811,14 +811,14 @@ def test_processes_get_one_mechanism_of_each_kind():
     substrate, state = NETWORKS["ring"]
     options = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     with config.override(
-        **presets.iit4_2026,
+        presets.iit4_2026,
         progress_bars=False,
         parallel=True,
         parallel_workers=2,
         parallel_distinction_evaluation=options,
     ):
         found = System(substrate, state).all_distinctions()
-    with config.override(**presets.iit4_2026, **QUIET), _symmetry.disabled():
+    with config.override(presets.iit4_2026, **QUIET), _symmetry.disabled():
         assert_same_distinctions(found, System(substrate, state).all_distinctions())
 
 
@@ -826,7 +826,7 @@ def test_processes_get_one_mechanism_of_each_kind():
 def test_complexes_of_large_symmetric_networks(network):
     """Without the symmetries, these would take minutes."""
     n = len(network)
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         found = network.complexes((1,) * n)
         assert found
         # Another order of the units gives the same complexes, up to a symmetry.

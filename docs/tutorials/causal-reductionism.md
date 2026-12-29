@@ -91,7 +91,7 @@ measure, multiplied by the probability that the neurons give to this cause or ef
 {ref}`A later section <frogs-default-measure>` repeats the analysis with the default:
 
 ```{code-cell} python
-with pyphi.config.override({"actual_causation.alpha_measure": "WPMI"}):
+with pyphi.config.override(actual_causation_measure="WPMI"):
     accounts = {frog: actual.account(transitions[frog]) for frog in frogs}
 ```
 
@@ -348,4 +348,4 @@ Grasso M, Albantakis L, Lang JP, Tononi G (2021). Causal reductionism and causal
 *Nature Neuroscience*, 24, 1348–1355. <https://doi.org/10.1038/s41593-021-00911-8>. The frogs
 are in Figure 2, and the divided mechanisms in Figure 3. The paper's code also divides sets of
 neurons in another way, the setting `WEDGE_TRIPARTITION` of
-`actual_causation.mechanism_partition_scheme`. With it, all values on this page stay the same.
+`actual_causation_partition_scheme`. With it, all values on this page stay the same.

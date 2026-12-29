@@ -57,7 +57,7 @@ def _systems():
 
 @pytest.fixture(params=["basic", "binary", "mixed", "with_background"])
 def system(request):
-    with config.override(**presets.iit4_2023, progress_bars=False):
+    with config.override(presets.iit4_2023, progress_bars=False):
         yield _systems()[request.param]
 
 
@@ -94,7 +94,7 @@ def test_forward_arrays_respect_state_overrides_and_unit_order(letter):
     a = np.array([[0.75, 0.25], [0.125, 0.875]])
     c = np.array([[0.5, 0.5], [0.625, 0.375]])
     substrate = Substrate.from_factors([a, a, c], parents=[(0,), (1,), (2,)])
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(substrate, (0, 0, 0))
         units = (2, 0)
         state = (letter(0), letter(1))
@@ -230,7 +230,7 @@ def test_unconstrained_forward_effect_repertoire_matches_the_average_over_states
 def test_forward_repertoires_refuse_an_array_too_large_to_build(monkeypatch):
     """The bound is on the size of the arrays built, not on the number of
     mechanism states, so a sparse substrate of any size stays in reach."""
-    with config.override(**presets.iit4_2023, progress_bars=False):
+    with config.override(presets.iit4_2023, progress_bars=False):
         system = _systems()["binary"]
         units = system.unit_indices
         monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
@@ -256,7 +256,7 @@ def test_unconstrained_forward_effect_repertoire_reaches_seventeen_units():
         state_space=tuple((0, 1) for _ in range(n)),
         cm=cm,
     )
-    with config.override(**presets.iit4_2023, progress_bars=False):
+    with config.override(presets.iit4_2023, progress_bars=False):
         system = System(substrate, (0,) * n)
         units = system.unit_indices
         purview = (0, 1, 2)
@@ -336,7 +336,7 @@ def test_scalar_probabilities_do_not_build_joint_repertoires(monkeypatch, n):
     def reject(*args, **kwargs):
         pytest.fail("A scalar probability requested a joint repertoire.")
 
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         current = (0,) * n
         pyphi.estimate_analysis(sub, current, compute="sia")
         system = System(sub, current)
@@ -385,7 +385,7 @@ def _parity_case(state):
 
 def test_effect_repertoires_of_parity_units():
     """With all units off, the parity is even. On average, half of the states are odd."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         even_on, system, units, purviews = _parity_case(state=0)
         repertoires = _effect_purviews.by_purview(system, units, purviews)
         for purview in purviews:
@@ -402,7 +402,7 @@ def test_effect_repertoires_of_parity_units():
 
 def test_cause_repertoires_of_parity_units():
     """If one input is unknown, every unit is on with probability 1/2."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         even_on, system, units, purviews = _parity_case(state=1)
         forward = _cause_purviews.by_purview(system, units, purviews)
         assert forward is not None
@@ -419,7 +419,7 @@ def test_scalar_boolean_letters_are_indices(n):
     sub = Substrate.from_factors([table] * n, parents=[(i,) for i in range(n)])
     state = (0,) * n
     unit = (0,)
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         if n > 4:
             pyphi.estimate_analysis(sub, state, compute="sia")
         system = System(sub, state)

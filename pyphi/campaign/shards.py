@@ -235,9 +235,7 @@ def _state_reserve(
         return _StateReserve(capped=True)
     spec = system_intrinsic_specification(
         system,
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
+        specification_measure=resolve_mechanism_measure(config.specification_measure),
     )
     if _has_no_cause_or_effect(system, spec):
         return _StateReserve()

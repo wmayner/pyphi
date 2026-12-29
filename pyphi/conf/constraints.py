@@ -53,7 +53,7 @@ _ACCEPTED_IN = {
     "mechanism_partition_scheme": "compatible_mechanism_partition_schemes",
     "system_partition_scheme": "compatible_system_partition_schemes",
     "mip_search": "compatible_mip_searches",
-    "sia_tie_resolution": "compatible_sia_tie_strategies",
+    "system_partition_tie_resolution": "compatible_sia_tie_strategies",
     "background_conditioning": "compatible_background_conditioning",
 }
 """The attribute in which a version of IIT lists the values that it accepts."""
@@ -195,7 +195,10 @@ def check_config_constraints(config: Any) -> None:
         message = incompatibility(version, option, getattr(iit, option))
         if message is not None:
             raise ConfigurationError(message)
-    for option in ("mip_tie_resolution", "sia_tie_resolution"):
+    for option in (
+        "mechanism_partition_tie_resolution",
+        "system_partition_tie_resolution",
+    ):
         _check_first_rule(version, option, getattr(iit, option))
     if version.uses_system_phi_measure:
         _check_requirement(version, iit.system_phi_measure)

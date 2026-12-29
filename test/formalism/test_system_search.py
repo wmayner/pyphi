@@ -59,8 +59,10 @@ def _unexpected(*_args, **_kwargs):
 def _assert_agree(actual, expected, *, same_zero):
     """Compare two analyses, and the lowest signed value if that was asked for."""
     assert_same_sia(actual, expected, same_zero=same_zero)
-    iit = config.formalism.iit
-    if not iit.shortcircuit_sia and "SIGNED_NORMALIZED_PHI" in iit.sia_tie_resolution:
+    if (
+        not config.shortcircuit_partitions
+        and "SIGNED_NORMALIZED_PHI" in config.system_partition_tie_resolution
+    ):
         assert_same_value(actual.signed_normalized_phi, expected.signed_normalized_phi)
 
 
@@ -107,7 +109,9 @@ def test_matches_with_a_background_in_its_current_state(name, preset, method):
     ids=str,
 )
 def test_matches_under_other_rules_for_ties(strategy, shortcircuit, method):
-    options = settings("iit4_2023", shortcircuit, sia_tie_resolution=strategy)
+    options = settings(
+        "iit4_2023", shortcircuit, system_partition_tie_resolution=strategy
+    )
     with config.override(**options):
         for name in ("basic", "binary", "near_tied_rivals"):
             _assert_matches(method, lambda name=name: build(name))
@@ -130,7 +134,9 @@ def test_matches_on_a_system_of_macro_units(grain, shortcircuit, method):
 @pytest.mark.parametrize("first", ["NORMALIZED_PHI", "PHI"])
 def test_matches_if_many_partitions_nearly_tie(first, method):
     substrate, state = noisy_copy_ring(4, 1e-13)
-    options = settings("iit4_2023", False, sia_tie_resolution=[first, "PARTITION_LEX"])
+    options = settings(
+        "iit4_2023", False, system_partition_tie_resolution=[first, "PARTITION_LEX"]
+    )
     with config.override(**options):
         _assert_matches(method, lambda: System(substrate, state))
 
@@ -397,7 +403,9 @@ def test_phi_is_known_even_if_too_many_partitions_have_it(monkeypatch):
         [tuple(range(n_units))] * n_units,
     )
     rules = ["NORMALIZED_PHI", "NEGATIVE_PHI"]
-    with config.override(**settings("iit4_2023", False, sia_tie_resolution=rules)):
+    with config.override(
+        **settings("iit4_2023", False, system_partition_tie_resolution=rules)
+    ):
         actual, expected = _with_a_short_list(substrate, (1,) * n_units, 5, monkeypatch)
     assert len(expected.ties) == 15
     assert len(actual.ties) > 5
@@ -418,7 +426,9 @@ def test_phi_is_known_even_if_too_many_partitions_have_it(monkeypatch):
 )
 def test_other_rules_if_too_many_partitions_tie(rules, monkeypatch):
     """φ is that of all partitions that tie if the rules compare it."""
-    with config.override(**settings("iit4_2023", False, sia_tie_resolution=rules)):
+    with config.override(
+        **settings("iit4_2023", False, system_partition_tie_resolution=rules)
+    ):
         actual, expected = _with_a_short_list(
             _noisy_complement(4), (0,) * 4, 5, monkeypatch
         )
@@ -503,7 +513,9 @@ def test_table_is_pyphis_enumeration(n_units):
 
 @pytest.mark.parametrize("first", ["NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"])
 def test_choice_of_method(first):
-    with config.override(**settings("iit4_2026", True, sia_tie_resolution=first)):
+    with config.override(
+        **settings("iit4_2026", True, system_partition_tie_resolution=first)
+    ):
         methods = {n: _system_mip.solver(n) for n in (1, 7, 8, 20, 21)}
     assert methods == {
         1: "tabulated",
@@ -515,7 +527,9 @@ def test_choice_of_method(first):
 
 
 def test_choice_of_method_without_normalization():
-    with config.override(**settings("iit4_2026", True, sia_tie_resolution="PHI")):
+    with config.override(
+        **settings("iit4_2026", True, system_partition_tie_resolution="PHI")
+    ):
         assert _system_mip.solver(8) == "tabulated"
         assert _system_mip.solver(9) == "enumerated"
 

@@ -145,7 +145,7 @@ def test_overlapping_iit3_systems_with_the_same_phi_are_not_complexes():
 
     substrate = examples.basic_substrate()
     state = (0, 0, 1)
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         result = substrate.complexes(state)
     assert len(result) == 1
     assert tuple(result[0].unit_indices) == (0, 1, 2)
@@ -192,7 +192,7 @@ def test_potential_purviews_max_order_matches_filtered_unbounded():
 
 def test_conditional_independence_gate_uses_configured_precision():
     """The state-by-state conditional-independence check runs at
-    config.numerics.precision (absolute), not numpy's loose defaults: a
+    config.precision (absolute), not numpy's loose defaults: a
     1e-6 dependence is rejected at the default precision."""
     import numpy as np
     import pytest
@@ -220,7 +220,7 @@ class TestInactivate:
         on = np.random.default_rng(seed).uniform(0.1, 0.9, (2, 2, 2, 3))
         alone = Substrate(on[:, :, state, :2])
         inactivated = Substrate(on, unit_labels="ABC").inactivate({"C": state})
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             for now in np.ndindex(2, 2):
                 for units in [(0,), (1,), (0, 1)]:
                     expected = System(alone, now, subset=units)
@@ -241,7 +241,7 @@ class TestInactivate:
         assert not cm[4].any() and not cm[:, 4].any()
         assert inactivated.tpm.factor(4).squeeze().tolist() == [1, 0]
         with (
-            config.override(**presets.iit4_2023),
+            config.override(presets.iit4_2023),
             pytest.raises(exceptions.StateUnreachableError),
         ):
             System(inactivated, (0, 0, 0, 0, 1))
@@ -264,7 +264,7 @@ class TestInactivate:
 def test_candidates_may_be_subsets_by_index_or_label():
     substrate = examples.iit4_2023_fig1a_substrate()
     state = (1, 0, 0)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         by_index = substrate.all_sias(state, candidates=[(0, 1), (0, 1, 2)])
         by_label = substrate.all_sias(state, candidates=[("A", "B"), ("A", "B", "C")])
         direct = [substrate.sia(state, subset=s) for s in [(0, 1), (0, 1, 2)]]
@@ -275,7 +275,7 @@ def test_candidates_may_be_subsets_by_index_or_label():
 @pytest.mark.parametrize("flat", [(0, 1), ("A", "B")])
 def test_a_flat_subset_is_one_candidate(flat):
     substrate = examples.iit4_2023_fig1a_substrate()
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         sias = substrate.all_sias((1, 0, 0), candidates=flat)
     assert [s.unit_indices for s in sias] == [(0, 1)]
 
@@ -313,7 +313,7 @@ def test_candidates_naming_one_system_twice_are_evaluated_once(candidates):
 
     substrate = examples.basic_substrate()
     state = (1, 0, 0)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         found = substrate.complexes(state, candidates=candidates)
         maximal = substrate.maximal_complex(state, candidates=candidates)
         sias = substrate.all_sias(state, candidates=candidates)
@@ -331,7 +331,7 @@ def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
     state = (0, 0, 0, 1)
     with pytest.raises(exceptions.StateUnreachableForwardsError):
         substrate.all_sias(state, candidates=[(0, 2)], formalism="IIT_3_0")
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(substrate, state, subset=(0, 2))
     with pytest.raises(exceptions.StateUnreachableForwardsError):
         substrate.all_sias(state, candidates=[system], formalism="IIT_3_0")
@@ -428,7 +428,7 @@ def test_every_construction_route_gives_the_same_substrate_and_analysis(kwargs, 
     )
     for name, built in routes.items():
         assert built == routes["marginals"], name
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         expected = pyphi.analyze(routes["marginals"], state, parallel=False)
         for built in [*routes.values(), Substrate(by_state, cm=substrate.cm)]:
             got = pyphi.analyze(built, state, parallel=False)
@@ -456,7 +456,7 @@ def test_a_kary_explicit_alphabet_tpm_builds_the_marginals_substrate():
         Substrate(explicit, cm=substrate.cm, state_space=space),
         Substrate(marginals=factors, alphabet=list(alphabet), cm=substrate.cm),
     ]
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         expected = pyphi.analyze(substrate, (1, 1, 1), parallel=False)
         for built in routes:
             assert built == substrate
@@ -491,7 +491,7 @@ def test_inputs_without_an_effect_leave_every_digit_as_it_is(sizes):
     )
     assert over_all.parents(0) == tuple(range(n))
     units = tuple(range(n - 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         few, many = (
             pyphi.System(Substrate(tpm), (0,) * n, subset=units)
             for tpm in (over_inputs, over_all)

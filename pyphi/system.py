@@ -186,7 +186,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         held in one state too, so it has no influence on the others.
     background_conditioning : str, optional
         How the previous states of the background units are treated when computing
-        causes. By default, the option ``config.formalism.iit.background_conditioning``
+        causes. By default, the option ``config.background_conditioning``
         decides when a result is computed.
     background_state : Sequence, optional
         The state of every unit of the substrate that the background is held in, if it
@@ -205,7 +205,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     ------
     ~pyphi.exceptions.StateUnreachableError
         If no previous state of the substrate can lead to ``state``. The option
-        ``config.infrastructure.validate_system_states`` turns this check off.
+        ``config.validate_system_states`` turns this check off.
 
     Notes
     -----
@@ -236,7 +236,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     The same under IIT 3.0:
 
-    >>> with pyphi.config.override(**pyphi.iit3):
+    >>> with pyphi.config.override(pyphi.iit3):
     ...     distinction = system.distinction(("A",))
     >>> round(distinction.phi, 4)
     0.2059
@@ -291,7 +291,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             )
             object.__setattr__(self, "background_state", coerced_bg)
 
-        if config.infrastructure.validate_system_states:
+        if config.validate_system_states:
             self._validate_state_reachable()
 
     def plot(self, sia: Any = None, **kwargs: Any) -> Any:
@@ -357,7 +357,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         checked = getattr(self, "_checked_conditioning", None)
         if (
             checked is not None
-            and config.infrastructure.validate_system_states
+            and config.validate_system_states
             and checked != self._resolved_background_conditioning()
         ):
             self._validate_state_reachable()
@@ -607,7 +607,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         if self.background_conditioning is not None:
             return self.background_conditioning
 
-        return config.formalism.iit.background_conditioning
+        return config.background_conditioning
 
     @cached_property
     def _cause_marginals(self) -> dict[str, CauseMarginals]:
@@ -1171,20 +1171,19 @@ class System(Displayable, ToPandasMixin, Serializable):
         ra.require_axes(self)
         mechanism, purview = self._coerce_pair(mechanism, purview)
         if repertoire_distance is None:
-            iit = config.formalism.iit
-            if iit.version != "IIT_3_0":
+            if config.iit_version != "IIT_3_0":
                 raise TypeError(
                     f"System.{query.__name__}() with the configured measure is an "
                     "IIT 3.0 quantity (the distance between a mechanism's repertoire "
                     "and the unconstrained repertoire) and is not defined under "
-                    f"{iit.version}; pass repertoire_distance= to choose a distance, "
+                    f"{config.iit_version}; pass repertoire_distance= to choose a distance, "
                     "such as 'KLD'. Under IIT 4.0, a mechanism's intrinsic "
                     "specification of its purview is on System.mic() and "
                     "System.mie() (mice.specified_state.intrinsic_specification) "
                     "or System.intrinsic_specification(), and the system's is "
                     "System.sia().intrinsic_specification."
                 )
-            repertoire_distance = iit.mechanism_phi_measure
+            repertoire_distance = config.mechanism_phi_measure
         measure = _resolve_measure(
             "repertoire_distance", repertoire_distance, resolve_mechanism_measure
         )
@@ -1206,7 +1205,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the purview.
         repertoire_distance : str or measure, optional
             The distance. Under IIT 3.0, it is by default
-            ``config.formalism.iit.mechanism_phi_measure``. Other versions require it.
+            ``config.mechanism_phi_measure``. Other versions require it.
 
         Returns
         -------
@@ -1285,7 +1284,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             The units of the purview.
         specification_measure : str or measure, optional
             The quantity to maximize over the purview's states. By default, it is
-            ``config.formalism.iit.specification_measure``. IIT 3.0 has no such quantity,
+            ``config.specification_measure``. IIT 3.0 has no such quantity,
             so under that version a measure is required.
         **kwargs : Any
             ``states``: the states of the purview to consider, in the order of
@@ -1295,18 +1294,17 @@ class System(Displayable, ToPandasMixin, Serializable):
         -------
         StateSpecification
             The state and its value. If other states have the same value, to within
-            ``config.numerics.precision``, this is the first of them in little-endian
+            ``config.precision``, this is the first of them in little-endian
             order, and its ``ties`` list them all.
         """
         if specification_measure is None:
-            iit = config.formalism.iit
-            if iit.version == "IIT_3_0":
+            if config.iit_version == "IIT_3_0":
                 raise TypeError(
                     "a mechanism specifies a state of its purview only under IIT 4.0; "
                     "under IIT 3.0, pass specification_measure= to choose a measure, "
-                    f"such as {iit.specification_measure!r}"
+                    f"such as {config.specification_measure!r}"
                 )
-            specification_measure = iit.specification_measure
+            specification_measure = config.specification_measure
         specification_measure = _resolve_measure(
             "specification_measure", specification_measure, resolve_mechanism_measure
         )
@@ -1364,16 +1362,16 @@ class System(Displayable, ToPandasMixin, Serializable):
             specifies no cause or no effect, φₛ is 0 and none is evaluated.
         partition_scheme : str, optional
             Which partitions to consider, in place of
-            ``config.formalism.iit.system_partition_scheme``.
+            ``config.system_partition_scheme``.
         directions : Iterable of Direction, optional
             ``[Direction.CAUSE]`` or ``[Direction.EFFECT]`` to consider only causes or
             effects. By default, both.
         system_measure : str or measure, optional
-            The measure of φₛ, in place of ``config.formalism.iit.system_phi_measure``.
+            The measure of φₛ, in place of ``config.system_phi_measure``.
             The measure of the other version of IIT 4.0 also selects that version.
         specification_measure : str or measure, optional
             The measure that determines the specified state, in place of
-            ``config.formalism.iit.specification_measure``.
+            ``config.specification_measure``.
         parallel : bool, optional
             Whether to evaluate partitions in several processes. By default, the
             configuration decides.
@@ -1434,7 +1432,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             partition_scheme=partition_scheme,
         ):
             # A warm cache must reject the same unused options as a cold call.
-            if config.formalism.iit.version == "IIT_3_0":
+            if config.iit_version == "IIT_3_0":
                 reject_unknown_kwargs("sia", options)
             return maybe_disk_cached(self, "sia", options, lambda: sia(self, **options))
 
@@ -1515,7 +1513,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                     "a restricted search domain. Recompute it or pass "
                     "allow_unverified=True to use this input intentionally."
                 )
-            version = config.formalism.iit.version
+            version = config.iit_version
             if version == "IIT_3_0":
                 from pyphi.formalism.iit3 import ces
 
@@ -1569,7 +1567,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         scope = self._normalize_scope(scope)
         with self._analysis_context(formalism, parallel=parallel, progress=progress):
-            if config.formalism.iit.version == "IIT_3_0":
+            if config.iit_version == "IIT_3_0":
                 # Under IIT 3.0, every distinction is part of the structure.
                 return ResolvedDistinctions(self.all_distinctions(scope=scope))
             from pyphi.formalism.iit4 import congruent_distinctions
@@ -1577,7 +1575,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             return congruent_distinctions(
                 self,
                 specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
+                    config.specification_measure
                 ),
                 scope=scope,
             )
@@ -1966,7 +1964,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         mechanism_measure = _resolve_measure(
             "mechanism_measure", mechanism_measure, resolve_mechanism_measure
         )
-        if config.formalism.iit.version == "IIT_3_0":
+        if config.iit_version == "IIT_3_0":
             # Any measure of two repertoires can be used here.
             _queries.reject_specified_states(state=state)
         else:
@@ -2009,7 +2007,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         -------
         tuple[tuple[int, ...], ...]
             The purviews, as unit indices, ordered by size and then by indices. Of
-            purviews that ``config.formalism.iit.purview_tie_resolution`` leaves tied,
+            purviews that ``config.purview_tie_resolution`` leaves tied,
             the first in this order is used.
         """
         mechanism = self._coerce_units(mechanism)

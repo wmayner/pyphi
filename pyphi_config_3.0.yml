@@ -34,18 +34,18 @@ formalism:
     # the cost of strict accuracy.
     assume_partitions_cannot_create_new_concepts: false
     # Short-circuit optimizations.
-    shortcircuit_sia: true
+    shortcircuit_partitions: true
     shortcircuit_distinctions: true
     # Whether single micro-units with self-loops have nonzero phi.
     single_micro_units_with_selfloops_have_phi: false
     # Tie-resolution strategies.
-    state_tie_resolution: PHI
-    mip_tie_resolution: [PHI, PARTITION_LEX]
+    purview_state_tie_resolution: PHI
+    mechanism_partition_tie_resolution: [PHI, PARTITION_LEX]
     purview_tie_resolution: [PHI, PURVIEW_SIZE]
-    sia_tie_resolution: [PHI, PARTITION_LEX]
+    system_partition_tie_resolution: [PHI, PARTITION_LEX]
   actual_causation:
     # The information measure used for actual-causation alpha values.
-    alpha_measure: PMI
+    actual_causation_measure: PMI
 
 infrastructure: {}
 

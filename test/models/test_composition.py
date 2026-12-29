@@ -214,7 +214,7 @@ def test_a_search_that_stops_reports_what_is_still_possible():
 def test_ring_of_seven_units():
     # Choosing for one distinction after another gives relations with a sum of 7.17e13.
     with config.override(
-        **presets.iit4_2026,
+        presets.iit4_2026,
         parallel=False,
         progress_bars=False,
         relation_computation="ANALYTICAL",
@@ -233,7 +233,7 @@ def test_ring_of_seven_units_with_inputs_from_one_side():
     # Each unit has inputs from the three units before it. Choosing for one distinction
     # after another gives a Φ of 3.69e23.
     with config.override(
-        **presets.iit4_2026,
+        presets.iit4_2026,
         parallel=False,
         progress_bars=False,
         relation_computation="ANALYTICAL",
@@ -307,7 +307,7 @@ def test_equal_relation_strengths_can_have_different_faces():
 
 
 def test_same_choice_below_and_above_the_enumeration_limit(monkeypatch):
-    with config.override(**presets.iit4_2026, progress_bars=False, parallel=False):
+    with config.override(presets.iit4_2026, progress_bars=False, parallel=False):
         system = pyphi.System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
         state = system.sia().system_state
         raw = system.all_distinctions()
@@ -342,7 +342,7 @@ def test_relabeling_recovers_the_joint_maximum(noise, expected):
     # The deterministic circuit has 65,536 combinations. Choosing for one distinction
     # after another gives 6124.816666666667 in one order of the units. The noisy circuit
     # has 32,768 combinations.
-    preset = IIT_4_CONFIG if noise == 0 else config.override(**presets.iit4_2026)
+    preset = IIT_4_CONFIG if noise == 0 else config.override(presets.iit4_2026)
     with (
         preset,
         config.override(
@@ -368,7 +368,7 @@ def test_ring_with_ten_million_combinations():
     An independent search over integers found the same maximum, and so did a comparison
     of all combinations that differ.
     """
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         system = pyphi.System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
         relations = system.ces().relations
     assert float(relations.sum_phi()) == pytest.approx(40.76703905787193, rel=1e-12)

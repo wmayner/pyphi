@@ -195,7 +195,7 @@ class LocalBackend:
             shared_path=directory / SHARED_FILENAME,
         )
         label = f"Campaign ({campaign.kind})"
-        show = fallback(self.progress, config.infrastructure.progress_bars)
+        show = fallback(self.progress, config.progress_bars)
         with tqdm(total=len(ids), desc=label, disable=not show) as progress_bar:
             if self.mode == "sequential":
                 for path in paths.values():

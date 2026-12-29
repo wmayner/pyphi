@@ -32,7 +32,7 @@ def _fig1a_system():
 
 @pytest.mark.parametrize("formalism", FORMALISMS_4)
 def test_queries_do_not_depend_on_mechanism_order(formalism):
-    with config.override(**presets.by_name[formalism]):
+    with config.override(presets.by_name[formalism]):
         system = _fig1a_system()
         assert system.distinction((0, 1)).phi > 0
         for mechanism in [(0, 1), (0, 2), (1, 2), (0, 1, 2)]:
@@ -46,7 +46,7 @@ def test_queries_do_not_depend_on_mechanism_order(formalism):
 
 
 def test_unsorted_mechanism_on_a_kary_substrate():
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = pyphi.System(examples.gomez_p53_mdm2_substrate(), (2, 0, 1))
         for direction in Direction.both():
             mip = system.find_mip(direction, (1, 0), (0,))
@@ -55,7 +55,7 @@ def test_unsorted_mechanism_on_a_kary_substrate():
 
 def test_forward_cause_probability_follows_the_given_order():
     """States given with a shuffled mechanism or purview follow that order."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = _fig1a_system()
         mechanism, purview, purview_state = (0, 2), (0, 1, 2), (1, 0, 1)
         mechanism_state = (FIG1A_STATE[0], FIG1A_STATE[2])
@@ -81,7 +81,7 @@ def test_forward_cause_probability_follows_the_given_order():
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
 def test_intrinsic_specification_pairs_the_state_with_its_units(direction):
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = _fig1a_system()
         ref = system.intrinsic_specification(
             direction, (0, 1), (0, 1, 2), specification_measure=GID
@@ -97,7 +97,7 @@ def test_intrinsic_specification_pairs_the_state_with_its_units(direction):
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
 def test_the_same_units_can_be_mechanism_and_purview(direction):
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = _fig1a_system()
         units = (0, 2)
         labels = ("C", "A")
@@ -124,7 +124,7 @@ def test_the_same_units_can_be_mechanism_and_purview(direction):
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
 def test_restricted_specification_pairs_the_states_with_their_units(direction):
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = _fig1a_system()
         units = (0, 2)
         expected = system.intrinsic_specification(
@@ -148,7 +148,7 @@ def test_restricted_specification_pairs_the_states_with_their_units(direction):
 @pytest.mark.parametrize("formalism", FORMALISMS_4)
 @pytest.mark.parametrize("direction", list(Direction.both()))
 def test_a_named_purview_is_given_in_any_order_by_label(formalism, direction):
-    with config.override(**presets.by_name[formalism], parallel=False):
+    with config.override(presets.by_name[formalism], parallel=False):
         system = _fig1a_system()
         units = (0, 2)
         for query in (
@@ -161,7 +161,7 @@ def test_a_named_purview_is_given_in_any_order_by_label(formalism, direction):
 
 
 def test_distinction_accepts_separate_purviews_in_any_order():
-    with config.override(**presets.iit4_2026, parallel=False):
+    with config.override(presets.iit4_2026, parallel=False):
         system = _fig1a_system()
         units = (0, 2)
         expected = system.distinction(units, purviews=[units])
@@ -175,7 +175,7 @@ def test_distinction_accepts_separate_purviews_in_any_order():
 
 
 def test_an_evaluated_partition_accepts_labels_in_any_order():
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = _fig1a_system()
         units = (0, 2)
         mip = system.find_mip(Direction.EFFECT, units, units)
@@ -227,7 +227,7 @@ def test_an_iterator_is_refused_where_units_are_expected(argument):
     """An iterator can be read only once, and units are often read more than once."""
     call = _units_arguments()[argument]
     with (
-        config.override(**presets.iit4_2023, parallel=False),
+        config.override(presets.iit4_2023, parallel=False),
         pytest.raises(TypeError, match="expected a list or tuple of"),
     ):
         call(iter((0, 1)))
@@ -245,7 +245,7 @@ SPELLINGS = [
 
 @pytest.mark.parametrize("spell", SPELLINGS)
 def test_repertoire_methods_accept_any_spelling(spell):
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         system = _fig1a_system()
         mechanism, purview = (0, 1), (0, 2)
         assert system.cause_repertoire(mechanism, purview).size == 4
@@ -272,7 +272,7 @@ def test_repertoire_methods_accept_any_spelling(spell):
 
 
 def test_a_state_of_the_wrong_length_is_rejected_in_any_spelling():
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = _fig1a_system()
         for mechanism in [(0, 2), [0, 2], (2, 0), ("A", "C")]:
             with pytest.raises(ValueError, match="one entry per unit"):
@@ -302,7 +302,7 @@ def test_big_phi_of_a_subset_does_not_depend_on_unit_order():
     cm = np.zeros((4, 4), dtype=int)
     cm[:3, :3] = 1 - np.eye(3, dtype=int)
     alone = pyphi.Substrate(tpm[:8, :3], cm=cm[:3, :3])
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for state in [(1, 1, 0), (1, 0, 1), (0, 1, 1)]:
             expected = pyphi.analyze(alone, state)
             assert expected.phi == 0
@@ -322,7 +322,7 @@ def test_big_phi_does_not_depend_on_order_when_the_state_breaks_a_symmetry(forma
     tpm = np.where(np.vstack([on, [[1, 0, 0], [1, 1, 1]]]), 0.75, 0.25)
     cm = np.ones((3, 3), dtype=int)
     big_phis = set()
-    with config.override(**presets.by_name[formalism]):
+    with config.override(presets.by_name[formalism]):
         for order in itertools.permutations(range(3)):
             analysis = pyphi.analyze(*_reordered(tpm, cm, (0, 1, 1), order))
             assert analysis.phi == 0
@@ -352,7 +352,7 @@ def test_null_sia_and_assemble_without_sia_share_the_diagnostic_state(formalism)
     diagnostic state. An explicitly supplied resolution state is kept."""
     tpm = np.array([[s, w ^ c, 0] for c, s, w in itertools.product((0, 1), repeat=3)])
     cm = np.array([[0, 1, 0], [1, 0, 0], [0, 1, 0]])
-    with config.override(**presets.by_name[formalism], parallel=False):
+    with config.override(presets.by_name[formalism], parallel=False):
         for order in itertools.permutations(range(3)):
             substrate, state = _reordered(tpm, cm, (0, 1, 0), order)
             analysis = pyphi.analyze(substrate, state)
@@ -369,7 +369,7 @@ def test_null_sia_and_assemble_without_sia_share_the_diagnostic_state(formalism)
             spec = system_intrinsic_specification(
                 system,
                 specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
+                    config.specification_measure
                 ),
             )
             explicit = _build_untied_system_state(

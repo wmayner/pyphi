@@ -45,7 +45,7 @@ def test_precomputed_sia_skips_sia_shards(tmp_path):
 
     substrate = examples.basic_substrate()
     with pyphi.config.override(
-        **presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
+        presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
     ):
         sia = pyphi.System(substrate, BASIC_STATE).sia()
     directory = tmp_path / "camp"
@@ -195,7 +195,7 @@ def test_multi_cell_rejects_precomputed_sia(tmp_path):
 
     substrate = examples.basic_substrate()
     with pyphi.config.override(
-        **_presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
+        _presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
     ):
         sia = pyphi.System(substrate, BASIC_STATE).sia()
     with pytest.raises(ValueError, match="single-cell"):
@@ -253,13 +253,13 @@ def _resolution_state_for(substrate, state, formalism="IIT_4_0_2026"):
     from pyphi.measures.distribution import resolve_mechanism_measure
 
     with pyphi.config.override(
-        **_presets.by_name[formalism], parallel=False, progress_bars=False
+        _presets.by_name[formalism], parallel=False, progress_bars=False
     ):
         system = pyphi.System(substrate, state)
         return system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(
-                pyphi.config.formalism.iit.specification_measure
+                pyphi.config.specification_measure
             ),
         )
 
@@ -464,7 +464,7 @@ def test_condor_transfer_sandbox_end_to_end(tmp_path):
 
     result = Campaign.open(directory).collect_one()
     with config.override(
-        **presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
+        presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
     ):
         reference = pyphi.System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
@@ -496,7 +496,7 @@ def test_precomputed_sia_of_another_state_is_rejected_before_writing(tmp_path):
 
     substrate = examples.basic_substrate()
     with pyphi.config.override(
-        **_presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
+        _presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
     ):
         sia = pyphi.System(substrate, (1, 1, 0)).sia()
     directory = tmp_path / "camp"

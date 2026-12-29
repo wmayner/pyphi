@@ -247,7 +247,7 @@ def test_phi_is_zero_if_a_macro_unit_has_no_effect_on_average(preset):
     on = [level[b + c], level[a + c], level[a + b]]
     substrate = Substrate(marginals=[np.stack([1 - p, p], axis=-1) for p in on])
     units = (MacroUnit((0, 1), 1, (0, 1, 1, 1)), micro_unit(2))
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         for state in product((0, 1), repeat=3):
             assert MacroSystem.from_micro(substrate, units, state).sia().phi == 0
 
@@ -383,7 +383,7 @@ class TestMicroReductionWithBackground:
         subset = data.draw(
             unit_subset(tuple(i for i in substrate.unit_indices if i != excluded))
         )
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             self._assert_identity(substrate, state, subset)
 
     def test_cause_and_effect_differ_with_background(self):
@@ -561,7 +561,7 @@ def test_macro_background_average_preserves_representable_sums(preset):
         assert macro.state == (state[0],)
         np.testing.assert_array_equal(macro.cause_marginal.factor(0)[..., 1], expected)
 
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         # Equal posterior weights. Rounding the two products separately
         # gives zero or 2t and can make the observed ON state unreachable.
         check([factor([t, t]), factor([0.5, 0.5])], (1, 1), t)

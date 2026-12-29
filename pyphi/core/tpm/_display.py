@@ -132,10 +132,10 @@ def state_by_unit_grid(
     """Return a state-by-unit table: one row per current state, one column per unit.
 
     Rows are in little-endian order. Each cell is the probability that the unit is
-    in state 1 next. At most ``config.infrastructure.repr_max_table_rows`` rows and
+    in state 1 next. At most ``config.repr_max_table_rows`` rows and
     ``max_cols`` unit columns are shown.
     """
-    cap = config.infrastructure.repr_max_table_rows
+    cap = config.repr_max_table_rows
     total = 1
     for size in state_axis_sizes:
         total *= size
@@ -177,10 +177,10 @@ def distribution_grid(
     states in little-endian order and columns are labeled ``"{unit_label}={state}"``.
     ``state_axis_sizes`` gives the number of current states of each unit where that
     differs from ``alphabet_sizes`` because some units are held in one state. At
-    most ``config.infrastructure.repr_max_table_rows`` rows and ``max_cols``
+    most ``config.repr_max_table_rows`` rows and ``max_cols``
     probability columns are shown.
     """
-    cap = config.infrastructure.repr_max_table_rows
+    cap = config.repr_max_table_rows
     n_units = len(alphabet_sizes)
     if state_axis_sizes is None:
         state_axis_sizes = alphabet_sizes

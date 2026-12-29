@@ -106,7 +106,7 @@ def test_analytical_relations_have_no_len():
     from pyphi.system import System
 
     with pyphi.config.override(
-        **presets.by_name["IIT_4_0_2026"], progress_bars=False, parallel=False
+        presets.by_name["IIT_4_0_2026"], progress_bars=False, parallel=False
     ):
         s = System(examples.basic_substrate(), (1, 0, 0), subset=None)
         ar = AnalyticalRelations(s.distinctions())
@@ -282,7 +282,7 @@ def test_relations_are_equal_as_sets():
 
 def test_self_relations_are_the_same_for_every_representation():
     sub = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         ces = pyphi.analyze(sub, (0, 0, 0)).ces
         ar = ces.relations
         cr = ar.materialize()

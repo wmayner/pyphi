@@ -741,7 +741,7 @@ class TrajectoryAnalysis(
             Row("Distinct states skipped", len(self.skipped)),
         ]
         if self.config is not None:
-            rows.append(Row("Formalism", self.config.formalism.iit.version))
+            rows.append(Row("Formalism", self.config.iit_version))
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="Trajectory analysis",
@@ -885,7 +885,7 @@ def analyze_trajectory(
     steps = pd.DataFrame(
         {
             "time": range(len(path)),
-            "formalism": settings.formalism.iit.version,
+            "formalism": settings.iit_version,
             "subset": [unit_names(request.subset, substrate.unit_labels)] * len(path),
             "state": list(path),
             "reachable": [state in analyzed for state in path],

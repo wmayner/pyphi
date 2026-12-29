@@ -3,7 +3,7 @@
 
 A *formalism* is an object that computes φ, φₛ and cause-effect structures as one
 version of IIT defines them. :data:`FORMALISM_REGISTRY` holds those that
-``config.formalism.iit.version`` can select.
+``config.iit_version`` can select.
 
 You need this module only to add a version; see :class:`FormalismRegistry`. To
 choose one of the published versions, see :doc:`/howto/earlier-versions`.
@@ -35,17 +35,17 @@ class PhiFormalism(Protocol):
     Attributes
     ----------
     name : str
-        The name that selects the version in ``config.formalism.iit.version``.
+        The name that selects the version in ``config.iit_version``.
     compatible_measures : frozenset[str]
         The names of the measures that the version can use.
     uses_system_phi_measure : bool
-        Whether the version reads ``config.formalism.iit.system_phi_measure``. IIT
+        Whether the version reads ``config.system_phi_measure``. IIT
         3.0 does not: its Φ is a distance between cause-effect structures.
     compatible_system_partition_schemes : frozenset[str] or None
-        The names that ``config.formalism.iit.system_partition_scheme`` can have.
+        The names that ``config.system_partition_scheme`` can have.
         None allows any.
     compatible_mechanism_partition_schemes : frozenset[str] or None
-        The names that ``config.formalism.iit.mechanism_partition_scheme`` can
+        The names that ``config.mechanism_partition_scheme`` can
         have. None allows any.
 
     Notes
@@ -60,7 +60,7 @@ class PhiFormalism(Protocol):
     - ``compatible_ces_measures`` limits ``ces_measure``;
     - ``compatible_mip_searches`` limits ``mip_search``;
     - ``compatible_sia_tie_strategies`` limits which of PyPhi's rules can be in
-      ``sia_tie_resolution``;
+      ``system_partition_tie_resolution``;
     - ``compatible_background_conditioning`` limits ``background_conditioning``.
 
     ``applies_intrinsic_information_requirement`` says whether φₛ is subject to the
@@ -148,12 +148,12 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
     """The available versions of IIT, by name.
 
     :data:`FORMALISM_REGISTRY` holds the names that
-    ``config.formalism.iit.version`` accepts: ``"IIT_3_0"``, ``"IIT_4_0_2023"`` and
+    ``config.iit_version`` accepts: ``"IIT_3_0"``, ``"IIT_4_0_2023"`` and
     ``"IIT_4_0_2026"``.
 
     To add a version, subclass one of those of IIT 4.0, override the methods of
     :class:`PhiFormalism` that differ, and register an instance. Then set
-    ``config.formalism.iit.version`` to its name, together with the preset of the
+    ``config.iit_version`` to its name, together with the preset of the
     version you started from, which sets the measures and partitions that it needs.
     The ``formalism=`` argument of :func:`pyphi.analyze` accepts only the built-in
     versions. The computation of IIT 3.0 works only under its own name.
@@ -171,7 +171,7 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
     ...         return super().evaluate_system(system, **kwargs)
     >>> _ = FORMALISM_REGISTRY.register("IIT_4_0_BIPARTITIONS", BipartitionFormalism())
     >>> system = examples.basic_system()
-    >>> with config.override({**iit4_2023, "iit.version": "IIT_4_0_BIPARTITIONS"}):
+    >>> with config.override(iit4_2023, iit_version="IIT_4_0_BIPARTITIONS"):
     ...     type(system.sia().partition).__name__
     'DirectedBipartition'
 
@@ -206,4 +206,4 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
 
 
 FORMALISM_REGISTRY: FormalismRegistry = FormalismRegistry()
-"""The versions of IIT that ``config.formalism.iit.version`` can select, by name."""
+"""The versions of IIT that ``config.iit_version`` can select, by name."""

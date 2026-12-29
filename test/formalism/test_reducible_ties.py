@@ -40,8 +40,8 @@ def _search(name):
 )
 def test_ties_of_a_mechanism(preset, rule, search, stop):
     settings = dict(getattr(presets, preset)) | {
-        "mip_tie_resolution": rule,
-        "shortcircuit_sia": stop,
+        "mechanism_partition_tie_resolution": rule,
+        "shortcircuit_partitions": stop,
         "parallel": False,
     }
 
@@ -86,9 +86,9 @@ def test_ties_of_a_system(search):
     ]
     with (
         config.override(
-            **presets.iit4_2026,
-            sia_tie_resolution=("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"),
-            shortcircuit_sia=False,
+            presets.iit4_2026,
+            system_partition_tie_resolution=("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"),
+            shortcircuit_partitions=False,
             parallel=False,
         ),
         _search(search),

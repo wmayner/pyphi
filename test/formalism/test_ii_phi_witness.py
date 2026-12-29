@@ -41,7 +41,7 @@ def _witness_system():
 
 
 def _phi_and_ii(preset) -> tuple[float, float, float]:
-    with pyphi.config.override(progress_bars=False, **preset):
+    with pyphi.config.override(preset, progress_bars=False):
         sia = _witness_system().sia()
         phi = float(sia.phi)
         ii_cause = float(sia.system_state.cause.intrinsic_specification)

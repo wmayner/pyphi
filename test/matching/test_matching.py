@@ -34,7 +34,7 @@ def perceptions():
     ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
     ttpm = ps.triggered_tpm(tau=2, tau_clamp=1)
     result = {}
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         for stimulus in [(0,), (1,)]:
             y = ttpm.argmax_state(stimulus)
             ces = substrate.ces(

@@ -186,7 +186,7 @@ class RepertoireIrreducibilityAnalysis(
         :attr:`partition_ties` lists only the partitions that remain tied.
         ``None`` when there was no other partition, or when the search stopped at
         a partition that leaves φ at 0, which it does unless
-        ``config.formalism.iit.shortcircuit_sia`` is off.
+        ``config.shortcircuit_partitions`` is off.
     precision : int
         The number of decimal places to which φ and the margins are compared.
     unit_labels : UnitLabels or None
@@ -218,9 +218,7 @@ class RepertoireIrreducibilityAnalysis(
     )
     reasons: Sequence[NullResultReason] | None = field(default=None, compare=False)
     partition_margin: float | None = field(default=None, compare=False)
-    precision: int = field(
-        default_factory=lambda: config.numerics.precision, compare=False
-    )
+    precision: int = field(default_factory=lambda: config.precision, compare=False)
     unit_labels: UnitLabels | None = field(default=None, compare=False)
     _state_ties: tuple[Self, ...] | None = field(default=None, init=False, compare=False)
     _partition_ties: tuple[Self, ...] | None = field(
@@ -443,7 +441,7 @@ class RepertoireIrreducibilityAnalysis(
         """This analysis, and one for each other partition that ties with its own.
 
         These are the partitions that remain tied after every rule in
-        ``config.formalism.iit.mip_tie_resolution``. If φ is 0, this analysis is
+        ``config.mechanism_partition_tie_resolution``. If φ is 0, this analysis is
         the only one: a single partition that makes no difference shows that the
         mechanism is reducible, so others like it are not recorded.
         """

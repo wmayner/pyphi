@@ -182,7 +182,7 @@ def capped_table(
 ) -> Table:
     """Return a table of the first items of a collection.
 
-    It has at most ``config.infrastructure.repr_max_table_rows`` rows. Only the items
+    It has at most ``config.repr_max_table_rows`` rows. Only the items
     that are shown are read, so this is fast even for millions of relations.
 
     Parameters
@@ -205,7 +205,7 @@ def capped_table(
     Table
         The table, with the number of items left out in ``overflow``.
     """
-    shown = list(islice(items, _config.infrastructure.repr_max_table_rows))
+    shown = list(islice(items, _config.repr_max_table_rows))
     return Table(
         headers=headers,
         rows=tuple(row(item) for item in shown),

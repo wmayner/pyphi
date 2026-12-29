@@ -403,7 +403,7 @@ pyphi/_symmetry.py: is_part_of_pyphi(entry) and «name != _DEPEND_ON_NUMBERING.g
 test/test_symmetry.py::test_every_candidate_is_analyzed_with_partitions_in_the_order_of_the_units
 
 Symmetries are used with a rule for tied purviews that depends on the order of the units.
-pyphi/_symmetry.py: "iit.purview_tie_resolution": «"PARTITION_LEX" → None»,
+pyphi/_symmetry.py: "purview_tie_resolution": «"PARTITION_LEX" → None»,
 test/test_symmetry.py::test_symmetries_are_only_used_with_functions_that_treat_all_units_alike
 
 Units can be exchanged if their connections with each single unit are alike.

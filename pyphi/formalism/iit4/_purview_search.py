@@ -64,7 +64,7 @@ _RULES = PARTITION_RULES | {"PURVIEW_SIZE", "NEGATIVE_PURVIEW_SIZE"}
 
 def ranks_purviews() -> bool:
     """Whether the configured rule for ties between purviews can be applied here."""
-    names = resolve_ties.rules(config.formalism.iit.purview_tie_resolution)
+    names = resolve_ties.rules(config.purview_tie_resolution)
     return names[0] in resolve_ties.POSITIVE_BEATS_ZERO and _RULES.issuperset(names)
 
 
@@ -77,9 +77,7 @@ def applies() -> bool:
     return (
         _mechanism_mip.applies()
         and ranks_purviews()
-        and _RULES.issuperset(
-            resolve_ties.rules(config.formalism.iit.state_tie_resolution)
-        )
+        and _RULES.issuperset(resolve_ties.rules(config.purview_state_tie_resolution))
     )
 
 
@@ -473,7 +471,7 @@ class _Search:
         self.direction = direction
         self.mechanism = mechanism
         self.mechanism_measure = mechanism_measure
-        self.state_rules = resolve_ties.rules(config.formalism.iit.state_tie_resolution)
+        self.state_rules = resolve_ties.rules(config.purview_state_tie_resolution)
         # For purviews whose units are all linked with the mechanism: at most how large φ
         # is for each specified state, divided by the selectivity.
         self._ratios: dict[tuple[int, ...], dict[tuple[int, ...], float]] = {}
@@ -621,18 +619,17 @@ def find_mice(
         rest is smaller than over at least two purviews, so the purview margin doesn't
         depend on it.
     """
-    iit = config.formalism.iit
-    measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
+    measure = resolve_mechanism_measure(config.mechanism_phi_measure)
     search = _Search(system, direction, mechanism, measure)
     candidates = _candidates(
         system,
         direction,
         mechanism,
         purviews,
-        resolve_mechanism_measure(iit.specification_measure),
+        resolve_mechanism_measure(config.specification_measure),
     )
     # The bounds are for φ, not for normalized φ.
-    first_rule = resolve_ties.rules(iit.purview_tie_resolution)[0]
+    first_rule = resolve_ties.rules(config.purview_tie_resolution)[0]
     bounded = first_rule == "PHI"
     if bounded:
         candidates.sort(key=lambda candidate: candidate.bound, reverse=True)

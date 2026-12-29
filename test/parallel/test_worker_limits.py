@@ -36,7 +36,7 @@ def test_cpu_affinity_and_scheduler_caps(cpu_limits, monkeypatch, tmp_path):
         assert get_num_processes() == 5
         monkeypatch.setenv("PYPHI_PARALLEL_WORKERS", "3")
         assert get_num_processes() == 3
-        assert config.infrastructure.parallel_workers == -1
+        assert config.parallel_workers == -1
         monkeypatch.setenv("PYPHI_PARALLEL_WORKERS", "20")
         assert get_num_processes() == 5
 

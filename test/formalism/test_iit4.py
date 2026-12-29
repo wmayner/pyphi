@@ -23,7 +23,7 @@ COUNTS = {
 
 @pytest.mark.parametrize("name", COUNTS)
 def test_ces_components_and_repeatability(name):
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = EXAMPLES["system"][name]()
         result = system.ces()
         assert (len(result.distinctions), result.relations.num_relations()) == COUNTS[

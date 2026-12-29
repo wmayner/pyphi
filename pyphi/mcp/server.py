@@ -431,7 +431,7 @@ def analyze(
         reused = ref is not None
         if ref is None:
             result = _worker.run(_guard.run, request, confirm_large)
-            summary = result_summary(result, pyphi.config.formalism.iit.version)
+            summary = result_summary(result, pyphi.config.iit_version)
             summary["subset"] = subset
             if request.scope is not None:
                 summary["scope"] = request.scope.summary()

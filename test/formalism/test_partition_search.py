@@ -185,7 +185,7 @@ def test_iit4(analyses, rules, size, waiting):
 )
 def test_iit3(analyses, rules, size, waiting):
     """Φ ties up to the configured precision, and there is no margin."""
-    with config.override(**presets.iit3), pytest.MonkeyPatch.context() as patch:
+    with config.override(presets.iit3), pytest.MonkeyPatch.context() as patch:
         criterion = Criterion(rules, numerics.eq_mask, margin_rule=None)
         _assert_ranks(Evaluated(analyses, criterion), analyses, criterion)
         patch.setattr(_partition_search, "MAX_WAITING", waiting)
@@ -285,9 +285,9 @@ def test_only_partitions_that_can_matter_are_kept(kind, monkeypatch):
     monkeypatch.setattr(_partition_search, "MAX_WAITING", 8)
     level = {"parallel": True, "sequential_threshold": 1, "chunksize": 16}
     with (
-        config.override(**presets.iit4_2026, parallel=False, progress_bars=False),
+        config.override(presets.iit4_2026, parallel=False, progress_bars=False),
         config.override(
-            {f"iit.{kind}_partition_scheme": "WATCHED"}, shortcircuit_sia=False
+            {f"iit.{kind}_partition_scheme": "WATCHED"}, shortcircuit_partitions=False
         ),
     ):
         result = search()
@@ -299,7 +299,7 @@ def test_only_partitions_that_can_matter_are_kept(kind, monkeypatch):
             parallel=True,
             parallel_backend="thread",
             parallel_workers=2,
-            parallel_partition_evaluation=level,
+            parallel_system_partition_evaluation=level,
             parallel_mechanism_partition_evaluation=level,
         ):
             in_threads = search()

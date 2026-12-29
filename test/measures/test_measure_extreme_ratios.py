@@ -147,8 +147,8 @@ class TestNearUnityLog2Ratio:
         q_eff = (2 - fa - fb) / 2
         exact_stored = float(p_eff) * math.log1p(float(p_eff / q_eff - 1)) / math.log(2)
         with config.override(
-            **presets.iit4_2023,
-            shortcircuit_sia=False,
+            presets.iit4_2023,
+            shortcircuit_partitions=False,
             single_micro_units_with_selfloops_have_phi=True,
         ):
             system = pyphi.System(
@@ -164,8 +164,8 @@ class TestNearUnityLog2Ratio:
         copy_tpm = np.array([[1.0 - p], [p]])
         exact_copy_phi = p * _exact_log2_ratio(2.0 * p, 1.0)
         with config.override(
-            **presets.iit4_2023,
-            shortcircuit_sia=False,
+            presets.iit4_2023,
+            shortcircuit_partitions=False,
             single_micro_units_with_selfloops_have_phi=True,
         ):
             copy_sia = pyphi.System(

@@ -184,7 +184,7 @@ def of_units(*indices):
 
 @pytest.fixture(params=["iit3", "iit4_2023", "iit4_2026"])
 def version(request):
-    with config.override(**getattr(pyphi, request.param)):
+    with config.override(getattr(pyphi, request.param)):
         yield request.param
 
 
@@ -267,7 +267,7 @@ def test_limits_can_name_a_unit_outside_the_system(version):
 
 def test_differences_name_the_units_of_both_systems():
     substrate = examples.iit4_2023_fig1a_substrate()
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         first, second = (
             pyphi.analyze(substrate, FIG1A_STATE, subset=subset)
             for subset in ((0, 1), (1, 2))

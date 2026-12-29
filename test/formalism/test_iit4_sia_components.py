@@ -39,7 +39,7 @@ def test_null_partition(fixture, request):
 
 def test_directional_results(s):
     """Each directional analysis describes the full system and chosen state."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         result = s.sia()
         for ria, state in (
             (result.cause, result.system_state.cause),
@@ -117,7 +117,7 @@ def test_sia_single_direction_with_shortcircuit():
     from pyphi import examples
     from pyphi.formalism import FORMALISM_REGISTRY
 
-    with config.override(**presets.iit4_2026, shortcircuit_sia=True):
+    with config.override(presets.iit4_2026, shortcircuit_partitions=True):
         system = examples.basic_system()
         formalism = FORMALISM_REGISTRY["IIT_4_0_2026"]
         for direction in Direction.both():
@@ -138,7 +138,7 @@ def test_given_partitions_are_evaluated_whatever_the_connections(preset):
     # cause is the smaller side: state (1, 1) has probability 0.72 after two of the four
     # states, and 0.02 after the others.
     phi = 0.72 / (2 * 0.72 + 2 * 0.02) * math.log2(0.8 / 0.5)
-    with config.override(**preset):
+    with config.override(preset):
         system = System(substrate, (1, 1))
         a_to_b = DirectedBipartition(Direction.EFFECT, (0,), (1,))
         b_to_a = DirectedBipartition(Direction.EFFECT, (1,), (0,))
@@ -155,7 +155,7 @@ def test_given_partitions_of_a_system_without_an_effect():
     # After state (0, 0), every state has probability 1/4, the same as by chance. A
     # partition changes these probabilities.
     substrate = Substrate([[0.5, 0.5], [0.2, 0.7], [0.8, 0.7], [0.5, 0.1]])
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         cut = DirectedBipartition(Direction.EFFECT, (0,), (1,))
         found = System(substrate, (0, 0)).sia(partitions=[cut])
     assert found.phi == 0
@@ -191,7 +191,7 @@ class TestNullSIAIntrinsicInformation:
         from pyphi.formalism.iit4 import sia as iit4_sia
         from pyphi.formalism.iit4 import system_intrinsic_specification
 
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             system = self._reducible_system()
             system_measure = resolve_system_measure(config.system_phi_measure)
             specification_measure = resolve_mechanism_measure(

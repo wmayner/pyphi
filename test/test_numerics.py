@@ -6,7 +6,7 @@ import pytest
 import pyphi
 from pyphi import numerics
 
-TOL = 10 ** (-13)  # default config.numerics.precision == 13
+TOL = 10 ** (-13)  # default config.precision == 13
 
 
 def test_eq_within_tolerance():

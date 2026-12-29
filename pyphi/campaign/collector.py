@@ -142,9 +142,7 @@ def _intrinsic_specification(system: Any) -> Any:
     _warn_missing_resolution_state(system)
     return system_intrinsic_specification(
         system,
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
+        specification_measure=resolve_mechanism_measure(config.specification_measure),
     )
 
 
@@ -158,7 +156,7 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
         "phi": math.nan,
         "reasons": [NullResultReason.NOT_COMPUTED],
     }
-    if config.formalism.iit.version == "IIT_3_0":
+    if config.iit_version == "IIT_3_0":
         sia = _null_sia(system, **not_computed)
     else:
         if resolution_state is None:
@@ -399,7 +397,7 @@ def _merge_cell(
     if manifest.compute == "all_distinctions":
         result: Any = distinctions
     elif manifest.compute == "distinctions":
-        if config.formalism.iit.version == "IIT_3_0":
+        if config.iit_version == "IIT_3_0":
             result = ResolvedDistinctions(distinctions, scope=effective_scope)
         elif resolution_state is not None:
             result = distinctions.resolve_congruence(

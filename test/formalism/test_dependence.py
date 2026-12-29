@@ -451,7 +451,7 @@ RING_MECHANISMS = [(0,), (0, 1), (0, 2), (0, 1, 2), (0, 1, 2, 3), (0, 1, 2, 3, 4
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 @pytest.mark.parametrize("name", list(SYSTEMS))
 def test_positive_results_are_unchanged(name, preset, monkeypatch):
-    with config.override(**getattr(presets, preset), **QUIET):
+    with config.override(getattr(presets, preset), **QUIET):
         seen = assert_filter_changes_no_positive_result(
             SYSTEMS[name],
             monkeypatch,
@@ -494,7 +494,7 @@ def test_positive_results_are_unchanged_in_parallel(backend, monkeypatch):
             parallel_backend=backend,
             parallel_workers=2,
             parallel_purview_evaluation={
-                **config.infrastructure.parallel_purview_evaluation,
+                **config.parallel_purview_evaluation,
                 **options,
             },
         ),
@@ -548,7 +548,7 @@ def test_margin_when_one_purview_remains(parallel):
         "parallel_workers": 2,
         "parallel_backend": "thread",
         "parallel_purview_evaluation": {
-            **config.infrastructure.parallel_purview_evaluation,
+            **config.parallel_purview_evaluation,
             "parallel": parallel,
             "sequential_threshold": 1,
         },
@@ -587,7 +587,7 @@ def test_same_result_below_and_above_the_parallel_threshold(threshold, monkeypat
             parallel_workers=2,
             parallel_backend="thread",
             parallel_purview_evaluation={
-                **config.infrastructure.parallel_purview_evaluation,
+                **config.parallel_purview_evaluation,
                 "parallel": True,
                 "sequential_threshold": threshold,
             },
@@ -679,7 +679,7 @@ def test_distinction_without_an_effect_purview(shortcircuit):
 @pytest.mark.parametrize(
     "options",
     [
-        {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
+        {"mechanism_partition_scheme": "JOINT_BIPARTITION"},
         {"distinction_phi_normalization": "NONE"},
         {"purview_tie_resolution": ["PURVIEW_SIZE", "PHI"]},
         {"purview_tie_resolution": ["NEGATIVE_PHI"]},
@@ -824,7 +824,7 @@ def test_unused_cm_edge_to_constant_unit_does_not_change_phi_issue_164(preset):
         return cm
 
     variants = (true_cm, None, with_extra(1, 2), with_extra(0, 2))
-    with config.override(**getattr(presets, preset), **QUIET):
+    with config.override(getattr(presets, preset), **QUIET):
         for cm in variants:
             analysis = pyphi.analyze(Substrate(tpm, cm=cm), (0, 0, 0))
             assert float(analysis.phi) == 0.0
@@ -845,7 +845,7 @@ def test_a_tie_between_states_with_zero_phi_s_is_explained():
 
     tpm = np.array([[0.1, 0.9], [0.9, 0.9], [0.1, 0.9], [0.1, 0.1]])
     substrate = Substrate(tpm)
-    with config.override(**presets.iit4_2026, **QUIET):
+    with config.override(presets.iit4_2026, **QUIET):
         analysis = pyphi.analyze(substrate, (1, 0))
         sia_only = pyphi.analyze(substrate, (1, 0), compute="sia")
 
@@ -897,7 +897,7 @@ def test_tied_states_are_recorded_without_a_partition_search(
     tpm, state, reason, n_causes, n_effects, monkeypatch
 ):
     """φₛ is 0 without a search, and the structure is that with the largest Φ."""
-    with config.override(**presets.iit4_2023, **QUIET):
+    with config.override(presets.iit4_2023, **QUIET):
         system = System(Substrate(tpm), state)
         ces = system.ces()
         cause, effect = (

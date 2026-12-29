@@ -44,7 +44,7 @@ with any new options.
   `distinction_phi_normalization`
   (`pyphi.models.state_specification.distinction_phi_normalizations`),
   `relation_computation` (`pyphi.relations.relation_computations`), and under
-  `actual_causation`: `alpha_measure`, `mechanism_partition_scheme` and
+  `actual_causation`: `actual_causation_measure`, `mechanism_partition_scheme` and
   `partitioned_repertoire_scheme`
   (`pyphi.formalism.actual_causation.compute.partitioned_repertoire_schemes`).
   The registries live in modules that import `pyphi.conf`, so they are imported

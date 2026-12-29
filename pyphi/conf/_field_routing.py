@@ -33,7 +33,7 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
     "repertoire_distance": _MEASURES,
     "repertoire_distance_specification": ("formalism.iit.specification_measure",),
     "ces_distance": ("formalism.iit.ces_measure",),
-    "actual_causation_measure": ("formalism.actual_causation.alpha_measure",),
+    "actual_causation_measure": ("formalism.actual_causation.actual_causation_measure",),
     "partition_type": ("formalism.iit.mechanism_partition_scheme",),
     "system_partition_type": ("formalism.iit.system_partition_scheme",),
     "system_partition_include_complete": (
@@ -47,10 +47,12 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
         "formalism.iit.single_micro_units_with_selfloops_have_phi",
     ),
     "number_of_cores": ("infrastructure.parallel_workers",),
-    "parallel_cut_evaluation": ("infrastructure.parallel_partition_evaluation",),
+    "parallel_cut_evaluation": ("infrastructure.parallel_system_partition_evaluation",),
     "parallel_concept_evaluation": ("infrastructure.parallel_distinction_evaluation",),
-    "maximum_cache_memory_percentage": ("infrastructure.memory_ceiling_percentage",),
-    "maximum_cache_memory_bytes": ("infrastructure.memory_ceiling_bytes",),
+    "maximum_cache_memory_percentage": (
+        "infrastructure.maximum_cache_memory_percentage",
+    ),
+    "maximum_cache_memory_bytes": ("infrastructure.maximum_cache_memory_bytes",),
     "validate_subsystem_states": ("infrastructure.validate_system_states",),
 }
 """The options that take the place of each renamed option.
@@ -91,10 +93,10 @@ REMOVED_FIELDS: dict[str, str] = {
     "alpha_aggregation": "it had a single value and did not affect results",
     "background_scheme": "it had a single value and did not affect results",
     "cache_repertoires": (
-        "to keep no repertoires, set infrastructure.memory_ceiling_percentage=0"
+        "to keep no repertoires, set infrastructure.maximum_cache_memory_percentage=0"
     ),
     "cache_macro_construction": (
-        "to keep no intermediate results, set infrastructure.memory_ceiling_percentage=0"
+        "to keep no intermediate results, set infrastructure.maximum_cache_memory_percentage=0"
     ),
     "cache_potential_purviews": "looking the purviews up took longer than finding them",
     "clear_subsystem_caches_after_computing_sia": "call system.clear_caches()",

@@ -256,7 +256,7 @@ def test_distinction_nonexistent(s):
 )
 def test_intrinsic_specification_uses_the_configured_measure(s, preset, measure):
     units = (Direction.EFFECT, s.unit_indices, s.unit_indices)
-    with config.override(**preset, specification_measure=measure):
+    with config.override(preset, specification_measure=measure):
         found = s.intrinsic_specification(*units)
         assert found == s.intrinsic_specification(*units, specification_measure=measure)
     # The next state is certain, so its intrinsic information is zero.
@@ -609,7 +609,7 @@ def test_iit3_ces_holds_resolved_distinctions():
     from pyphi.models import CauseEffectStructure
     from pyphi.models import ResolvedDistinctions
 
-    with config.override(**presets.iit3, progress_bars=False):
+    with config.override(presets.iit3, progress_bars=False):
         ces = System(pyphi.examples.basic_substrate(), (1, 0, 0)).ces()
         analysis = pyphi.analyze(pyphi.examples.basic_substrate(), (1, 0, 0))
     assert isinstance(ces, CauseEffectStructure)
@@ -631,7 +631,7 @@ def test_formalism_argument_checks_the_state_under_that_formalism(method):
     state = (0, 0, 0, 1)
     with pytest.raises(exceptions.StateUnreachableForwardsError):
         pyphi.analyze(substrate, state, subset=(0, 2), formalism="IIT_3_0")
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(substrate, state, subset=(0, 2))
     with pytest.raises(exceptions.StateUnreachableForwardsError):
         getattr(system, method)(formalism="IIT_3_0")
@@ -646,7 +646,7 @@ def test_distinctions_are_those_of_the_structure(version):
     from pyphi.conf import presets
 
     substrate, state = examples.iit4_2023_fig1a_substrate(), (0, 1, 1)
-    with config.override(**getattr(presets, version)):
+    with config.override(getattr(presets, version)):
         system = System(substrate, state)
         structure = system.ces()
         distinctions, every = system.distinctions(), system.all_distinctions()
@@ -669,7 +669,7 @@ def test_ces_rejects_results_computed_for_another_system():
     from pyphi.conf import presets
 
     basic = examples.basic_substrate()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = System(basic, (1, 0, 0))
         own = system.ces(sia=system.sia(), distinctions=system.distinctions())
         assert own.big_phi == pytest.approx(system.ces().big_phi)
@@ -690,7 +690,7 @@ def test_mic_and_mie_accept_purviews_in_any_order_or_as_labels():
     from pyphi import examples
     from pyphi.conf import presets
 
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = System(examples.basic_substrate(), (1, 0, 0))
         for method in (system.mic, system.mie):
             expected = method((0,), purviews=[(1, 2)])
@@ -720,7 +720,7 @@ def test_mic_rejects_unknown_units_with_a_clear_message(mechanism, purviews, mat
 
 
 def test_distinction_considers_only_the_given_purviews():
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = examples.basic_system()
         assert system.distinction(("C",)).phi == 0.5
         both = system.distinction(("C",), purviews=[("A", "B")])
@@ -737,7 +737,7 @@ def test_mip_queries_accept_a_measure_name():
     import pyphi
     from pyphi import examples
 
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
         named = system.find_mip(
             Direction.CAUSE,
@@ -753,7 +753,7 @@ def test_a_given_measure_replaces_the_configured_one_under_iit3():
     from pyphi import examples
 
     units = (0, 1, 2)
-    with config.override(**pyphi.iit3):
+    with config.override(pyphi.iit3):
         system = System(examples.basic_noisy_selfloop_substrate(), (1, 0, 0))
         configured = system.find_mip(Direction.CAUSE, units, units)
         mip = system.find_mip(Direction.CAUSE, units, units, mechanism_measure="L1")
@@ -801,7 +801,7 @@ def test_mip_query_options_are_checked(query, error, match):
     import pyphi
     from pyphi import examples
 
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
         with pytest.raises(Exception, match=match) as raised:
             query(system)
@@ -820,7 +820,7 @@ def test_mip_query_options_are_checked(query, error, match):
     ],
 )
 def test_the_options_for_one_partition_are_checked(options, error, match):
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
         mip = system.find_mip(Direction.CAUSE, (0,), (1,))
         arguments = {
@@ -843,7 +843,7 @@ def test_partitions_of_other_units_are_refused(preset, mechanism, purview):
     """φ over a partition is about the mechanism and the purview that it divides."""
     pair = Direction.EFFECT, (0, 1), (0, 2)
     partitions = list(mechanism_partitions(mechanism, purview))
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         system = System(examples.basic_substrate(), (1, 0, 0))
         state = system.find_mip(*pair).specified_state
         with pytest.raises(ValueError, match=r"mechanism A,?B and purview A,?C"):
@@ -856,7 +856,7 @@ def test_partitions_of_other_units_are_refused(preset, mechanism, purview):
     ("direction", "purview"), [(Direction.EFFECT, (2,)), (Direction.CAUSE, (0,))]
 )
 def test_a_state_of_another_purview_is_refused(direction, purview):
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = System(examples.basic_substrate(), (1, 0, 0))
         state = system.find_mip(Direction.EFFECT, (0, 1), (0,)).specified_state
         mip = system.find_mip(direction, (0, 1), purview)
@@ -874,7 +874,7 @@ def test_a_state_of_another_purview_is_refused(direction, purview):
 )
 def test_one_partition_can_be_evaluated_with_a_named_measure(preset, measure):
     pair = Direction.CAUSE, (0,), (1,)
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         system = System(examples.basic_substrate(), (1, 0, 0))
         mip = system.find_mip(*pair, mechanism_measure=measure)
         by_name, by_object = (
@@ -896,7 +896,7 @@ def test_a_direction_may_be_given_by_value(value):
     import pyphi
     from pyphi import examples
 
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
         by_value = system.find_mip(value, (0,), (1,))
         assert by_value == system.find_mip(Direction(value), (0,), (1,))
@@ -908,7 +908,7 @@ def test_a_direction_other_than_cause_or_effect_is_rejected(value):
     import pyphi
     from pyphi import examples
 
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
         with pytest.raises(ValueError, match=r"Direction\.CAUSE or Direction\.EFFECT"):
             system.find_mip(value, (0,), (1,))
@@ -916,7 +916,7 @@ def test_a_direction_other_than_cause_or_effect_is_rejected(value):
 
 @pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
 def test_an_active_override_checks_the_state_under_that_formalism(method):
-    """Computing under config.override(**iit3) a System built under IIT 4.0
+    """Computing under config.override(iit3) a System built under IIT 4.0
     must reject a state IIT 3.0 cannot analyze, as formalism= does."""
     import pyphi
     from pyphi import examples
@@ -924,10 +924,10 @@ def test_an_active_override_checks_the_state_under_that_formalism(method):
 
     substrate = examples.marshall_2023_fig1_substrate()
     state = (0, 0, 0, 1)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(substrate, state, subset=(0, 2))
     with (
-        config.override(**pyphi.iit3),
+        config.override(pyphi.iit3),
         pytest.raises(exceptions.StateUnreachableForwardsError),
     ):
         getattr(system, method)()
@@ -948,9 +948,9 @@ def test_a_system_built_without_state_validation_is_not_rechecked():
     state = (0, 0, 0, 1)
     with config.override(validate_system_states=False):
         system = System(substrate, state, subset=(0, 2))
-    with config.override(**pyphi.iit3):
+    with config.override(pyphi.iit3):
         assert system.sia().phi == 0
-    with config.override(**pyphi.iit3, validate_system_states=False):
+    with config.override(pyphi.iit3, validate_system_states=False):
         assert system.sia().phi == 0
 
 
@@ -1004,7 +1004,7 @@ def test_ces_from_its_own_precomputed_parts_equals_the_full_computation(
     from test.hypothesis_utils import random_substrate
 
     substrate = random_substrate(**kwargs)
-    with config.override(**presets.by_name[name]):
+    with config.override(presets.by_name[name]):
         system = System(substrate, state, subset=subset)
         full = system.ces()
         sia, distinctions = system.sia(), system.distinctions()
@@ -1077,7 +1077,7 @@ CAUSE, EFFECT = Direction.CAUSE, Direction.EFFECT
 )
 def test_units_outside_the_system_are_rejected(query, units):
     """They belong to the background, so a mechanism or purview cannot have them."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0), subset=(0, 1))
         with pytest.raises(ValueError, match=r"\['C'\] are outside the system"):
             query(system, units)
@@ -1208,7 +1208,7 @@ def test_equal_substrates_and_systems_have_the_same_hash():
 def test_system_and_substrate_ces_distinctions_options():
     sub = examples.basic_substrate()
     scope = pyphi.CESScope.up_to_order(1)
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         sys = pyphi.System(sub, (1, 0, 0))
         ces_seq = sys.ces(parallel=False, progress=False)
         ces_sub = sub.ces((1, 0, 0), parallel=False, progress=False)

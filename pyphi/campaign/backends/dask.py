@@ -141,7 +141,7 @@ class DaskBackend:
                 futures[future] = tid
 
         label = f"Campaign Dask ({campaign.kind})"
-        show = fallback(self.progress, config.infrastructure.progress_bars)
+        show = fallback(self.progress, config.progress_bars)
         with tqdm(total=len(futures), desc=label, disable=not show) as progress_bar:
             for future in distributed.as_completed(list(futures)):
                 # Without a reference to it, Dask forgets the result. It would keep

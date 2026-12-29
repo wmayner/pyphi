@@ -305,7 +305,7 @@ class BoundViolationError(AssertionError):
     """A computed φ exceeded an upper bound that is proved for it.
 
     This means that PyPhi computed φ incorrectly. It is raised only when
-    ``config.infrastructure.validate_phi_bounds`` is set and the bound's
+    ``config.validate_phi_bounds`` is set and the bound's
     assumptions hold: an IIT 4.0 formalism with its own measures, binary units
     and, for the size-based bound on φₛ, a partition that severs no
     self-connection.

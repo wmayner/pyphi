@@ -146,7 +146,7 @@ def _resolved_sia() -> tuple[Any, dict[str, Any]]:
     """
     from pyphi.formalism import FORMALISM_REGISTRY
 
-    formalism: Any = FORMALISM_REGISTRY[config.formalism.iit.version]
+    formalism: Any = FORMALISM_REGISTRY[config.iit_version]
     return formalism.evaluate_system, {"progress": False}
 
 
@@ -296,7 +296,7 @@ def _evaluate_candidates(
         if value is not None
     }
     pkwargs: dict[str, Any] = conf.parallel_kwargs(
-        config.infrastructure.parallel_complex_evaluation, **overrides
+        config.parallel_complex_evaluation, **overrides
     )
     if only_positive:
         result: Any = map_fold(
@@ -446,7 +446,7 @@ def maximal_complex(
             return found[0]
         # No irreducible candidate; return a null-object Complex over the empty
         # system (falsy, with empty units).
-        if config.formalism.iit.version == "IIT_3_0":
+        if config.iit_version == "IIT_3_0":
             null_sia: Any = _null_sia(System(substrate, state, subset=()))
         else:
             from pyphi.models.sia import NullSystemIrreducibilityAnalysis

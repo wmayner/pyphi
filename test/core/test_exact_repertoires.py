@@ -152,7 +152,7 @@ def test_repertoires_match_exact_fractions(monkeypatch, seed, small):
     monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", small)
     monkeypatch.setattr(_mean_product, "_SMALL_PRODUCT", small)
     rng = np.random.default_rng(seed)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         for _ in range(20):
             system = random_system(rng)
             check_all_pairs(system)
@@ -193,7 +193,7 @@ def test_unreachable_state_has_effects_but_no_causes():
     """A state without a predecessor has no cause repertoire (Eq. 4 is undefined)."""
     copy = np.eye(2)
     substrate = Substrate.from_factors([copy, copy], parents=[(0,), (0,)])
-    with config.override(**presets.iit4_2023, validate_system_states=False):
+    with config.override(presets.iit4_2023, validate_system_states=False):
         system = System(substrate, (0, 1))
         with pytest.raises(StateUnreachableBackwardsError):
             system.cause_repertoire((0,), (0,))

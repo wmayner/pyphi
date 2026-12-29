@@ -45,15 +45,15 @@ class TestNestedYAMLLoader:
             ---
             formalism:
               actual_causation:
-                alpha_measure: WPMI
+                actual_causation_measure: WPMI
             """)
         )
-        original = config.formalism.actual_causation.alpha_measure
+        original = config.formalism.actual_causation.actual_causation_measure
         try:
             config.load_yaml(str(path))
-            assert config.formalism.actual_causation.alpha_measure == "WPMI"
+            assert config.formalism.actual_causation.actual_causation_measure == "WPMI"
         finally:
-            config.alpha_measure = original
+            config.actual_causation_measure = original
 
     def test_load_colliding_subnamespace_fields_route_by_nesting(self, tmp_path):
         # ``mechanism_partition_scheme`` exists in both the iit and
@@ -368,7 +368,7 @@ class TestRenamedFieldHint:
     def test_unknown_field_matching_a_renamed_field_names_its_replacement(self):
         """The error for a renamed option names the replacement, consulting
         RENAMED_FIELDS rather than only pointing at the migration guide."""
-        with pytest.raises(ConfigurationError, match="memory_ceiling_bytes"):
+        with pytest.raises(ConfigurationError, match="maximum_cache_memory_bytes"):
             config.maximum_cache_memory_bytes = 0
 
 
@@ -458,11 +458,11 @@ class TestAFileThatSetsNothing:
             return check(checked)
 
         path = tmp_path / "config.yml"
-        path.write_text("formalism:\n  iit:\n    shortcircuit_sia: false\n")
+        path.write_text("formalism:\n  iit:\n    shortcircuit_partitions: false\n")
         monkeypatch.setattr(_global, "check_config_constraints", record)
         with config.override():
             config.load_yaml(path)
-            assert config.shortcircuit_sia is False
+            assert config.shortcircuit_partitions is False
         assert len(calls) == 1
 
     def test_a_file_that_sets_an_unregistered_name_is_rejected(self, tmp_path):
@@ -532,12 +532,12 @@ class TestAFileThatCannotBeApplied:
                 "must be int",
             ),
             (
-                "formalism:\n  iit:\n    shortcircuit_sia: maybe\n",
-                "formalism.iit.shortcircuit_sia",
+                "formalism:\n  iit:\n    shortcircuit_partitions: maybe\n",
+                "formalism.iit.shortcircuit_partitions",
                 "must be bool",
             ),
         ],
-        ids=["precision", "parallel_workers", "shortcircuit_sia"],
+        ids=["precision", "parallel_workers", "shortcircuit_partitions"],
     )
     def test_a_value_of_the_wrong_type_names_the_option(
         self, tmp_path, text, option, reason

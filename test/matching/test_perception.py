@@ -33,7 +33,7 @@ def perception():
     stimulus = (1,)
     y = ttpm.argmax_state(stimulus)
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(relation_computation="CONCRETE"),
     ):
         ces = substrate.ces(
@@ -87,7 +87,7 @@ def test_consistency_guard_rejects_wrong_state():
     stimulus = (1,)
     y = ttpm.argmax_state(stimulus)
     wrong = tuple(1 - v for v in y)
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         ces = substrate.ces(
             state=_full_state(sensory, system, stimulus, wrong), subset=system
         )
@@ -143,7 +143,7 @@ def analytical_perception():
     stimulus = (1,)
     y = ttpm.argmax_state(stimulus)
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(relation_computation="ANALYTICAL"),
     ):
         ces = substrate.ces(

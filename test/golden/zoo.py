@@ -34,7 +34,6 @@ system integration and has co-optimal mechanism partitions.
 from __future__ import annotations
 
 import itertools
-from dataclasses import replace
 
 import numpy as np
 
@@ -224,7 +223,7 @@ def _make_fixtures() -> list[GoldenFixture]:
             description="NOR/NAND in state (0, 1). The two tied cause states "
             "have different system phi. Each reducible mechanism has one "
             "partition, although every partition is evaluated.",
-            config_overrides={**IIT_4_2023_CONFIG, "shortcircuit_sia": False},
+            config_overrides={**IIT_4_2023_CONFIG, "shortcircuit_partitions": False},
             substrate_factory=_nor_nand_substrate,
             state=(0, 1),
             capture_ties=True,
@@ -261,11 +260,8 @@ def _make_fixtures() -> list[GoldenFixture]:
             description="Evaluate the basic substrate under IIT 3.0 with Earth Mover's "
             "Distance and wedge tripartitions.",
             config_overrides={
-                **{k: v for k, v in IIT_3_CONFIG.items() if k != "iit"},
-                "iit": replace(
-                    IIT_3_CONFIG["iit"],
-                    mechanism_partition_scheme="WEDGE_TRIPARTITION",
-                ),
+                **IIT_3_CONFIG,
+                "mechanism_partition_scheme": "WEDGE_TRIPARTITION",
             },
             substrate_factory=examples.basic_substrate,
             state=(1, 0, 0),
@@ -349,11 +345,8 @@ def _make_fixtures() -> list[GoldenFixture]:
             "marginalization of the background (SIA phi = 0.41607); "
             "companion to noisy_or_subset_iit3_emd.",
             config_overrides={
-                **{k: v for k, v in IIT_3_CONFIG.items() if k != "iit"},
-                "iit": replace(
-                    IIT_3_CONFIG["iit"],
-                    background_conditioning="CAUSAL_MARGINALIZATION",
-                ),
+                **IIT_3_CONFIG,
+                "background_conditioning": "CAUSAL_MARGINALIZATION",
                 # Deliberate off-preset variant: IIT 3.0 constrains
                 # background_conditioning, so this fixture opts out of
                 # config validation to pin the marginalized semantics.
@@ -429,13 +422,10 @@ def _make_fixtures() -> list[GoldenFixture]:
             "mechanism_partition_scheme=WEDGE_TRIPARTITION. First k>2 golden "
             "under IIT 3.0; reproduces the paper's Phi=0.44 over 3 mechanisms.",
             config_overrides={
-                **{k: v for k, v in IIT_3_CONFIG.items() if k != "iit"},
-                "iit": replace(
-                    IIT_3_CONFIG["iit"],
-                    mechanism_phi_measure="AID",
-                    ces_measure="SUM_SMALL_PHI",
-                    mechanism_partition_scheme="WEDGE_TRIPARTITION",
-                ),
+                **IIT_3_CONFIG,
+                "mechanism_phi_measure": "AID",
+                "ces_measure": "SUM_SMALL_PHI",
+                "mechanism_partition_scheme": "WEDGE_TRIPARTITION",
             },
             substrate_factory=examples.gomez_p53_mdm2_substrate,
             state=(0, 0, 1),
@@ -454,13 +444,10 @@ def _make_fixtures() -> list[GoldenFixture]:
             "mechanism_partition_scheme=WEDGE_TRIPARTITION. Locks the non-binary "
             "EMD ground-metric and effect-EMD paths.",
             config_overrides={
-                **{k: v for k, v in IIT_3_CONFIG.items() if k != "iit"},
-                "iit": replace(
-                    IIT_3_CONFIG["iit"],
-                    mechanism_phi_measure="EMD",
-                    ces_measure="SUM_SMALL_PHI",
-                    mechanism_partition_scheme="WEDGE_TRIPARTITION",
-                ),
+                **IIT_3_CONFIG,
+                "mechanism_phi_measure": "EMD",
+                "ces_measure": "SUM_SMALL_PHI",
+                "mechanism_partition_scheme": "WEDGE_TRIPARTITION",
             },
             substrate_factory=_multivalued_k3_tiny,
             state=(0, 0),

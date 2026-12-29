@@ -67,17 +67,15 @@ def test_effect_repertoire_is_read_only():
 
 
 def test_intrinsic_specification_collects_noise_tied_states() -> None:
-    """States within ``config.numerics.precision`` of the maximum join the
+    """States within ``config.precision`` of the maximum join the
     tie family, even when their float values differ by ulp-level noise."""
     import pyphi
     from pyphi import examples
     from pyphi.conf import presets
     from pyphi.measures.distribution import resolve_mechanism_measure
 
-    with pyphi.config.override(**presets.iit4_2026):
-        measure = resolve_mechanism_measure(
-            pyphi.config.formalism.iit.specification_measure
-        )
+    with pyphi.config.override(presets.iit4_2026):
+        measure = resolve_mechanism_measure(pyphi.config.specification_measure)
         system = examples.iit4_2023_fig1a_system()
         spec = system.intrinsic_specification(
             Direction.EFFECT, (2,), (0, 2), specification_measure=measure
@@ -95,10 +93,8 @@ def test_intrinsic_specification_winner_is_first_enumerated_tied_state() -> None
     from pyphi.conf import presets
     from pyphi.measures.distribution import resolve_mechanism_measure
 
-    with pyphi.config.override(**presets.iit4_2026):
-        measure = resolve_mechanism_measure(
-            pyphi.config.formalism.iit.specification_measure
-        )
+    with pyphi.config.override(presets.iit4_2026):
+        measure = resolve_mechanism_measure(pyphi.config.specification_measure)
         system = examples.iit4_2023_fig1a_system()
         # (1, 1) ties the raw argmax (0, 1) within precision; enumerating it
         # first makes it the winner under enumeration-order selection.

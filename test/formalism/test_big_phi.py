@@ -63,7 +63,6 @@ def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
     non-empty disjoint parts covering all units of the system; edge
     cuts that don't disconnect the system violate that.
     """
-    from dataclasses import replace
 
     from pyphi import connectivity
 
@@ -77,10 +76,7 @@ def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
     monkeypatch.setattr(iit4, "evaluate_partition", capture)
 
     with config.override(
-        iit=replace(
-            config.formalism.iit,
-            system_partition_scheme="EDGE_CUT_ALL",
-        ),
+        system_partition_scheme="EDGE_CUT_ALL",
     ):
         s.sia()
 
@@ -94,7 +90,7 @@ def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
 
 @pytest.mark.emd
 @skip_if_no_emd_backend
-@config.override(**presets.iit3, single_micro_units_with_selfloops_have_phi=True)
+@config.override(presets.iit3, single_micro_units_with_selfloops_have_phi=True)
 def test_sia_single_micro_node_selfloops_have_phi(noisy_selfloop_single):
     """Single micro-node with self-loop has nonzero phi under canonical IIT 3.0.
 
@@ -112,7 +108,7 @@ def test_sia_single_micro_node_selfloops_have_phi(noisy_selfloop_single):
     ids=["3.0", "2023", "2026"],
 )
 def test_sia_single_micro_node_selfloops_dont_have_phi(noisy_selfloop_single, preset):
-    with config.override(**preset, single_micro_units_with_selfloops_have_phi=False):
+    with config.override(preset, single_micro_units_with_selfloops_have_phi=False):
         assert noisy_selfloop_single.sia().phi == 0.0
 
 
@@ -140,10 +136,10 @@ def test_iit3_minimum_partitions(s, xor_iit3_s):
 @pytest.mark.parametrize("fixture", ["micro_s", "macro_s"])
 def test_iit3_parallel_distinctions_match_ces(fixture, request, forced_dispatch):
     system = request.getfixturevalue(fixture)
-    with config.override(**presets.iit3, parallel=False):
+    with config.override(presets.iit3, parallel=False):
         expected = system.ces().distinctions
     with (
-        config.override(**presets.iit3),
+        config.override(presets.iit3),
         forced_dispatch("parallel_distinction_evaluation"),
     ):
         actual = system.distinctions()
@@ -151,7 +147,7 @@ def test_iit3_parallel_distinctions_match_ces(fixture, request, forced_dispatch)
 
 
 def test_runner_up_ranked_by_selection_quantity(s):
-    """Under the default ``sia_tie_resolution`` (primary NORMALIZED_PHI) the
+    """Under the default ``system_partition_tie_resolution`` (primary NORMALIZED_PHI) the
     runner-up is ranked by normalized φ, carries its normalized value, and
     the gap finding reports the same quantity — so the reported runner-up is
     the actual nearest competitor at MIP selection."""
@@ -231,7 +227,7 @@ def test_iit3_phi_with_each_set_of_mechanism_partitions(scheme, phi):
         [0.935, 0.123, 0.184],
         [0.785, 0.946, 0.435],
     ]
-    with config.override({**presets.iit3, "iit.mechanism_partition_scheme": scheme}):
+    with config.override(presets.iit3, mechanism_partition_scheme=scheme):
         sia = System(Substrate(tpm), (0, 1, 0)).sia()
     assert float(sia.phi) == pytest.approx(phi, abs=1e-5)
 

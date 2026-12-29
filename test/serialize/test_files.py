@@ -34,7 +34,7 @@ from test.serialize import samples
 
 @pytest.fixture(scope="module")
 def sia():
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         return examples.basic_system().sia()
 
 
@@ -280,7 +280,7 @@ def test_a_binary_unit_needs_one_number_per_state():
 def test_loaded_systems_can_be_analyzed():
     *_, macro_system, _ = samples.complexes_and_macro_units()
     for system in (examples.basic_system(), macro_system):
-        with config.override(**pyphi.iit4_2023):
+        with config.override(pyphi.iit4_2023):
             loaded = serialize.loads(serialize.dumps(system))
             assert loaded.ces() == system.ces()
 
@@ -288,9 +288,9 @@ def test_loaded_systems_can_be_analyzed():
 def test_loading_does_not_apply_the_current_settings():
     # Under IIT 3.0, which fixes the other unit, the first can't have reached its state.
     substrate = Substrate(np.array([[0.0, 0], [0, 1], [1, 0], [1, 1]]))
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         analysis = pyphi.analyze(substrate, (1, 0), subset=(0,))
-    with config.override(**pyphi.iit3):
+    with config.override(pyphi.iit3):
         loaded = serialize.loads(serialize.dumps(analysis))
         with pytest.raises(StateUnreachableForwardsError):
             loaded.system.sia()
@@ -319,7 +319,7 @@ def test_other_objects_are_refused(thing):
 
 
 def test_parts_of_a_structure_are_refused():
-    with config.override(**pyphi.iit4_2023):
+    with config.override(pyphi.iit4_2023):
         structure = examples.basic_system().ces()
     fold = structure.fold([structure.distinctions[0]])
     with pytest.raises(NotImplementedError, match="structure"):
@@ -436,7 +436,7 @@ def test_settings_can_differ_between_versions():
     row = {"type": "ConfigSnapshot", "options": {"dict": [["numerics", numerics]]}}
     loaded = serialize.loads(write({"root": {"ref": 0}, "objects": [row]}))
     assert loaded == ConfigSnapshot.from_builtins({"numerics": {"precision": 6}})
-    assert loaded.numerics.precision == 6
+    assert loaded.precision == 6
 
 
 def test_a_value_of_another_type_gives_a_warning():

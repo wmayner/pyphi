@@ -94,7 +94,7 @@ def structure(system):
     ids=["ring", "constants", *(f"seed-{seed}" for seed in range(4))],
 )
 def test_declared_connections_do_not_change_the_structure(substrate, state, preset):
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         expected = structure(System(with_every_connection(substrate), state))
         assert structure(System(substrate, state)) == pytest.approx(expected)
 
@@ -105,7 +105,7 @@ def test_the_reason_for_a_system_with_no_phi_does_not_depend_on_the_declaration(
         (0, 1, 2): NullResultReason.NO_STRONG_CONNECTIVITY,
         (1,): NullResultReason.MONAD_WITH_NO_SELFLOOP,
     }
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         for substrate in (chain(), with_every_connection(chain())):
             for units, reason in reasons.items():
                 sia = System(substrate, (0, 0, 0), subset=units).sia()
@@ -117,7 +117,7 @@ def test_the_reason_for_a_system_with_no_phi_does_not_depend_on_the_declaration(
 @pytest.mark.parametrize("scheme", ["EDGE_CUT_ALL", "EDGE_CUT_BIDIRECTIONAL"])
 def test_declared_connections_do_not_change_which_cuts_divide_a_system(scheme, preset):
     """These schemes cut single connections, so most of their cuts divide nothing."""
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         for seed in range(6):
             phis = [
                 System(substrate, (0, 0, 0)).sia(partition_scheme=scheme).phi
@@ -132,7 +132,7 @@ def test_declared_connections_do_not_change_which_cuts_divide_a_system(scheme, p
 def test_declared_connections_do_not_change_the_candidate_systems():
     for substrate in (chain(), with_every_connection(chain())):
         assert substrate.causally_significant_units == (1,)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             assert [sia.unit_indices for sia in substrate.all_sias((0, 0, 0))] == [(1,)]
 
 
@@ -140,7 +140,7 @@ def test_declared_connections_do_not_change_the_analysis_of_a_transition():
     """B copies A, and nothing connects them with C."""
     substrate = Substrate.from_factors([[0.4, 0.6], COPY, COPY], [(), (0,), (2,)])
     states = (1, 1, 1), (1, 1, 1)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         for substrate_ in (substrate, with_every_connection(substrate)):
             transition = Transition(substrate_, *states, (0, 2), (1, 2))
             assert actual.sia(transition).reasons == [
@@ -162,7 +162,7 @@ def test_declared_connections_do_not_change_the_analysis_of_a_transition():
         presets.iit4_2023,
         presets.iit4_2026,
         presets.iit3,
-        {**presets.iit3, "iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION"},
+        {**presets.iit3, "mechanism_partition_scheme": "WEDGE_TRIPARTITION"},
     ],
     ids=["2023", "2026", "iit3", "iit3-wedge"],
 )
@@ -176,7 +176,7 @@ def test_a_given_purview_can_have_a_unit_without_a_connection(direction, options
 
 
 def test_a_given_purview_of_a_transition_can_have_a_unit_without_a_connection():
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         transition = Transition(ring(), (1, 0, 0), (0, 1, 0), (0, 1, 2), (0, 1, 2))
         for direction in Direction.both():
             for mechanism, purview in itertools.product(subsets(), repeat=2):
@@ -191,7 +191,7 @@ def test_a_scope_can_name_purviews_with_a_unit_without_a_connection():
     """In the ring, each unit has an effect on one other unit only."""
     named = (("u0", "u1"), ("u1", "u2"))
     scope = CESScope(effect_purviews=AxisScope(explicit=named))
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = System(ring(), (1, 0, 0))
         effects = {d.mechanism: d.effect for d in system.ces(scope=scope).distinctions}
         assert {m: e.purview for m, e in effects.items()} == {
@@ -222,7 +222,7 @@ def test_a_scope_can_name_purviews_with_a_unit_without_a_connection():
 def test_a_scope_gives_the_best_of_the_purviews_it_allows(limits):
     axis = AxisScope(**limits)
     allowed = AxisScope(explicit=tuple(filter(axis.admits, subsets())))
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         for seed in range(3):
             system = System(random_sparse(seed), (0, 0, 0))
             found, expected = (
@@ -248,6 +248,6 @@ def test_connections_can_be_declared_beyond_the_inputs_of_each_table(preset):
         [tpm.parents(i) for i in range(3)],
         cm=np.ones((3, 3)),
     )
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         expected = structure(System(substrate, (0, 0, 0)))
         assert structure(System(extra, (0, 0, 0))) == pytest.approx(expected)

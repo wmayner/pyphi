@@ -27,14 +27,14 @@ def _fresh_cache(tmp_path, monkeypatch):
 
 def test_off_by_default_writes_nothing(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         examples.basic_system().sia()
     assert not any(tmp_path.rglob("*")), "cache off must create no files"
 
 
 def test_sia_disk_hit_equals_recompute(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         cold = examples.basic_system().sia()
         warm = examples.basic_system().sia()  # second call: disk hit
     assert warm == cold
@@ -43,7 +43,7 @@ def test_sia_disk_hit_equals_recompute(tmp_path, monkeypatch):
 
 def test_ces_disk_hit_equals_recompute(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         cold = examples.basic_system().ces()
         warm = examples.basic_system().ces()
     assert warm == cold
@@ -51,7 +51,7 @@ def test_ces_disk_hit_equals_recompute(tmp_path, monkeypatch):
 
 def test_a_damaged_file_is_not_used(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         system = examples.iit4_2023_fig1a_system()
         phi = system.sia().phi
         assert phi > 0
@@ -71,7 +71,7 @@ def test_a_damaged_file_is_not_used(tmp_path, monkeypatch):
 
 def test_xor_disk_hit_preserves_alternative_partition_groups(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2026, disk_cache_results=True):
+    with config.override(presets.iit4_2026, disk_cache_results=True):
         cold = examples.xor_system().ces()
         hits = disk._RESULT_DISK_CACHE.hits
         warm = examples.xor_system().ces()
@@ -90,12 +90,10 @@ def test_kwargs_bypass_the_cache(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
     from pyphi.measures.distribution import resolve_system_measure
 
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         # passing an explicit measure kwarg must bypass (key can't capture it)
         examples.basic_system().sia(
-            system_measure=resolve_system_measure(
-                config.formalism.iit.system_phi_measure
-            )
+            system_measure=resolve_system_measure(config.system_phi_measure)
         )
     assert not any(tmp_path.rglob("*")), "explicit kwargs must not be cached"
 
@@ -107,11 +105,11 @@ def test_config_flip_forces_recompute_not_stale_hit(tmp_path, monkeypatch):
     sub = examples.basic_substrate()
     state = examples.basic_state()
     with config.override(
-        **presets.iit4_2023, relation_computation="CONCRETE", disk_cache_results=True
+        presets.iit4_2023, relation_computation="CONCRETE", disk_cache_results=True
     ):
         first = sub.ces(state)
     with config.override(
-        **presets.iit4_2023, relation_computation="ANALYTICAL", disk_cache_results=True
+        presets.iit4_2023, relation_computation="ANALYTICAL", disk_cache_results=True
     ):
         second = sub.ces(state)
     assert type(first.relations).__name__ == "ConcreteRelations"
@@ -146,7 +144,7 @@ def test_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     from pyphi.substrate import Substrate
 
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         cold = examples.basic_system().sia()
         sub = examples.basic_substrate()
         twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
@@ -162,7 +160,7 @@ def test_ces_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     from pyphi.substrate import Substrate
 
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         examples.basic_system().ces()
         sub = examples.basic_substrate()
         twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
@@ -220,9 +218,9 @@ def test_supplied_system_state_bypasses_the_cache(tmp_path, monkeypatch):
     by) the plain result.
     """
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         state = examples.basic_system().sia().system_state  # cache still off
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         # Cold cache: a forced-state call must not populate the plain entry.
         examples.basic_system().sia(system_state=state)
     assert not any(tmp_path.rglob("*")), (
@@ -232,7 +230,7 @@ def test_supplied_system_state_bypasses_the_cache(tmp_path, monkeypatch):
 
 def test_progress_and_parallel_share_the_disk_entry(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit4_2023, disk_cache_results=True):
+    with config.override(presets.iit4_2023, disk_cache_results=True):
         system = examples.basic_system()
         cold = system.sia(progress=False)
         warm = system.sia(parallel=False)
@@ -245,7 +243,7 @@ def test_sia_uses_effective_partition_scheme_for_cache_and_snapshot(
 ):
     _fresh_cache(tmp_path, monkeypatch)
     scheme = "DIRECTED_BIPARTITION"
-    with config.override(**presets.iit4_2026, disk_cache_results=True):
+    with config.override(presets.iit4_2026, disk_cache_results=True):
         system = examples.basic_system()
         cold = system.sia(partition_scheme=scheme)
         with config.override(system_partition_scheme=scheme):
@@ -257,7 +255,7 @@ def test_sia_uses_effective_partition_scheme_for_cache_and_snapshot(
 
 def test_sia_warm_cache_still_rejects_invalid_options(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
-    with config.override(**presets.iit3, disk_cache_results=True):
+    with config.override(presets.iit3, disk_cache_results=True):
         system = System(examples.basic_substrate(), examples.basic_state(), subset=())
         system.sia()
         system.sia()
@@ -265,7 +263,7 @@ def test_sia_warm_cache_still_rejects_invalid_options(tmp_path, monkeypatch):
         for option, value in [
             ("parallel", "False"),
             ("progress", "False"),
-            ("partition_scheme", config.formalism.iit.system_partition_scheme),
+            ("partition_scheme", config.system_partition_scheme),
         ]:
             with pytest.raises(TypeError, match=option):
                 system.sia(**{option: value})
@@ -312,7 +310,7 @@ def test_a_warning_says_once_why_the_cache_is_not_used(tmp_path, monkeypatch):
     disk._warn_bypass.cache_clear()
     monkeypatch.setattr(disk, "_git_info", lambda: ("head", True))
     with (
-        config.override(**presets.iit4_2023, disk_cache_results=True),
+        config.override(presets.iit4_2023, disk_cache_results=True),
         pytest.warns(PyPhiWarning, match="changed since the last commit") as warned,
     ):
         for _ in range(2):

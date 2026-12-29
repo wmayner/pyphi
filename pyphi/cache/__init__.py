@@ -4,7 +4,7 @@
 PyPhi keeps repertoires, tables of partitions and other intermediate results in
 memory, so that each has to be computed only once. What belongs to a system or a
 substrate is deleted with it. When the process uses as much memory as
-``pyphi.config.memory_ceiling_percentage`` allows, PyPhi keeps no more repertoires
+``pyphi.config.maximum_cache_memory_percentage`` allows, PyPhi keeps no more repertoires
 and no more intermediate results of macro units, and computes further ones each time.
 The other caches are small.
 
@@ -133,7 +133,7 @@ class ObjectCache:
         The name under which :func:`info` lists the cache.
     limited : bool, optional
         Whether to add no more results while the process uses as much memory as
-        ``pyphi.config.memory_ceiling_percentage`` allows (default ``True``).
+        ``pyphi.config.maximum_cache_memory_percentage`` allows (default ``True``).
 
     Notes
     -----

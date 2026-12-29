@@ -17,7 +17,7 @@ def _labels(analysis):
 
 def test_purview_labels_use_the_specified_state():
     # basic_substrate in (1, 1, 0): current and specified states differ.
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         a = pyphi.analyze(examples.basic_substrate(), (1, 1, 0))
     assert _labels(a) == {
         (1,): ("C", "A"),
@@ -44,7 +44,7 @@ def _kary_substrate():
 
 def test_kary_purview_label_uses_the_specified_value():
     # P is currently 0, but the mechanism Q specifies P = 2 in both directions.
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         a = pyphi.analyze(_kary_substrate(), (0, 1))
     q = next(d for d in a.ces.distinctions if d.mechanism == (1,))
     assert q.cause.current_state == (0,)
@@ -58,7 +58,7 @@ def test_kary_purview_label_uses_the_specified_value():
 def test_ces_plot_endpoints_use_the_specified_state():
     from pyphi.visualize.projection import project_ces
 
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         a = pyphi.analyze(examples.basic_substrate(), (1, 1, 0))
     endpoints = project_ces(a.ces).endpoints
     labels = {(e.distinction_id, e.direction): e.label for e in endpoints}
@@ -69,7 +69,7 @@ def test_ces_plot_endpoints_use_the_specified_state():
 
 
 def test_per_direction_quantity_is_called_intrinsic_specification():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         sia = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(),
             (0, 1, 1),
@@ -84,7 +84,7 @@ def test_per_direction_quantity_is_called_intrinsic_specification():
 
 
 def test_current_state_replaces_purview_state():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         a = pyphi.analyze(examples.basic_substrate(), (1, 1, 0))
     b = next(d for d in a.ces.distinctions if d.mechanism == (1,))
     assert b.cause.current_state == (0,)
@@ -99,7 +99,7 @@ def test_2023_analysis_card_has_no_ii_row():
         formalism="IIT_4_0_2023",
     )
     assert "ii(s)" not in str(a)
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         a = pyphi.analyze(examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1))
     assert "ii(s)" in str(a)
 

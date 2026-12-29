@@ -148,7 +148,7 @@ def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):
     preset = presets.by_name["IIT_3_0"]
     custom_iit = replace(preset["iit"], ces_measure="SUM_SMALL_PHI")
     with config.override(
-        **{k: v for k, v in preset.items() if k != "iit"},
+        preset,
         iit=custom_iit,
         parallel=False,
         progress_bars=False,

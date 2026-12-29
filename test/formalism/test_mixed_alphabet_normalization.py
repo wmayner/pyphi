@@ -217,7 +217,7 @@ def test_uniform_alphabet_keeps_the_mechanism_mip_and_rescales(
 @pytest.mark.parametrize(("k", "seed"), [(3, 0), (4, 2)])
 def test_uniform_alphabet_system_normalization(k: int, seed: int) -> None:
     alphabet = (k, k)
-    with IIT_4_CONFIG, config.override(shortcircuit_sia=False):
+    with IIT_4_CONFIG, config.override(shortcircuit_partitions=False):
         sia = System(random_substrate(alphabet, seed), (0, 0)).sia()
         count = sia.partition.num_connections_cut()
         assert float(sia.signed_normalized_phi) == pytest.approx(
@@ -289,14 +289,12 @@ def test_system_phi_is_at_most_the_maximum_for_every_partition(
     substrate = random_substrate(alphabet, seed)
     units = tuple(range(len(alphabet)))
     checked = 0
-    with IIT_4_CONFIG, config.override(shortcircuit_sia=False):
+    with IIT_4_CONFIG, config.override(shortcircuit_partitions=False):
         from pyphi.measures.distribution import resolve_mechanism_measure
         from pyphi.measures.distribution import resolve_system_measure
 
-        system_measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
-        specification_measure = resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        )
+        system_measure = resolve_system_measure(config.system_phi_measure)
+        specification_measure = resolve_mechanism_measure(config.specification_measure)
         for state in itertools.product(*(range(k) for k in alphabet)):
             try:
                 system = System(substrate, state)
@@ -410,7 +408,7 @@ def test_no_normalization_leaves_phi_unscaled_over_mixed_alphabets() -> None:
 def test_presets_give_the_same_mechanism_normalization() -> None:
     values = []
     for preset in (presets.iit4_2023, presets.iit4_2026):
-        with config.override(**preset, progress_bars=False):
+        with config.override(preset, progress_bars=False):
             system = System(random_substrate((2, 3), 0), (0, 0))
             mip = system.find_mip(Direction.CAUSE, (0, 1), (0, 1))
             values.append((mip.normalized_phi, mip.partition))

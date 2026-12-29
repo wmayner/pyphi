@@ -3,7 +3,7 @@
 Covers single-unit systems under ``DIRECTED_BIPARTITION_CUT_ONE``, the
 Eq. 14 disconnection filter for ``EDGE_CUT_BIDIRECTIONAL``, single-direction
 analyses with tied specified states, the membership of ``sia.ties``, and the
-determinism of the mechanism MIP under ``shortcircuit_sia=False``.
+determinism of the mechanism MIP under ``shortcircuit_partitions=False``.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def test_monad_sia_under_cut_one_scheme_is_zero():
         np.array([[0.0], [1.0]]), cm=np.array([[1]]), unit_labels=["A"]
     )
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"),
     ):
         sia = pyphi.System(substrate, (1,), subset=(0,)).sia()
@@ -45,7 +45,7 @@ def test_monad_sia_under_cut_one_scheme_is_zero():
 def test_single_unit_subset_sia_under_cut_one_scheme_is_zero():
     substrate = examples.basic_noisy_selfloop_substrate()
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"),
     ):
         result = pyphi.analyze(substrate, (1, 1, 0), subset=(0,), compute="sia")
@@ -59,7 +59,7 @@ def test_edge_cut_bidirectional_mip_disconnects_the_system():
     """The MIP under EDGE_CUT_BIDIRECTIONAL must be a disconnecting cut
     (Eq. 14); grid3 is irreducible, so φ_s is positive."""
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(system_partition_scheme="EDGE_CUT_BIDIRECTIONAL"),
     ):
         system = examples.grid3_system()
@@ -72,7 +72,7 @@ def test_edge_cut_bidirectional_mip_disconnects_the_system():
 
 def test_edge_cut_all_filter_still_applies():
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(system_partition_scheme="EDGE_CUT_ALL"),
     ):
         system = examples.grid3_system()
@@ -95,7 +95,7 @@ def test_single_direction_sia_resolves_ties_within_that_direction(preset_name, e
     analysis must resolve the tie within the cause direction rather than
     raising on the empty effect-candidate set."""
     preset = getattr(presets, preset_name)
-    with pyphi.config.override(**preset):
+    with pyphi.config.override(preset):
         system = pyphi.System(examples.xor_substrate(), (0, 0, 0), subset=(0, 1, 2))
         sia = system.sia(directions=[Direction.CAUSE])
     assert float(sia.phi) == pytest.approx(expected)
@@ -112,7 +112,7 @@ def test_sia_reuses_direction_iterators(search):
 
 
 def test_single_direction_sia_is_deterministic():
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         system = pyphi.System(examples.xor_substrate(), (0, 0, 0), subset=(0, 1, 2))
         first = system.sia(directions=[Direction.CAUSE])
         system.clear_caches()
@@ -151,7 +151,7 @@ def test_sia_ties_exclude_readings_that_lost_the_cascade(
     member of ``sia.ties`` must be φ-equal to the winner."""
     from pyphi import numerics
 
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         sia = pyphi.System(asymmetric_tied_state_substrate, (1, 0, 1)).sia()
     assert len(sia.ties) == 1
     for tied in sia.ties:
@@ -163,7 +163,7 @@ def test_sia_ties_exclude_readings_that_lost_the_cascade(
 def test_given_states_that_tie_are_compared_without_repertoires(
     asymmetric_tied_state_substrate, monkeypatch
 ):
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         system = pyphi.System(asymmetric_tied_state_substrate, (1, 0, 1))
         original = system.sia()
         monkeypatch.setattr(_large_systems, "MAX_COMPARED_STATES", 1)
@@ -178,7 +178,7 @@ def test_given_states_that_tie_are_compared_without_repertoires(
 def test_sia_ties_keep_genuinely_tied_readings():
     """xor at (0, 0, 0): both tied cause readings have equal φ_s and both
     remain in ``sia.ties``."""
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         sia = pyphi.System(examples.xor_substrate(), (0, 0, 0)).sia()
     assert len(sia.ties) == 2
     phis = {round(float(t.phi), 12) for t in sia.ties}
@@ -186,17 +186,17 @@ def test_sia_ties_keep_genuinely_tied_readings():
 
 
 def test_mechanism_mip_deterministic_without_shortcircuit():
-    """With ``shortcircuit_sia=False`` and parallel partition evaluation, the
+    """With ``shortcircuit_partitions=False`` and parallel partition evaluation, the
     reported mechanism MIP must match the sequential result on every run."""
     from pyphi.partition import mechanism_partitions
 
     units = (0, 1, 2)
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         system = examples.xor_system()
 
         def run_mip(**overrides):
             with pyphi.config.override(
-                progress_bars=False, shortcircuit_sia=False, **overrides
+                progress_bars=False, shortcircuit_partitions=False, **overrides
             ):
                 # Partitions that are given are evaluated one by one.
                 partitions = list(mechanism_partitions(units, units))
@@ -205,9 +205,7 @@ def test_mechanism_mip_deterministic_without_shortcircuit():
                 )
 
         sequential = run_mip(parallel=False)
-        forced = dict(
-            pyphi.config.infrastructure.parallel_mechanism_partition_evaluation
-        )
+        forced = dict(pyphi.config.parallel_mechanism_partition_evaluation)
         forced.update(parallel=True, sequential_threshold=1, chunksize=1, progress=False)
         for _ in range(5):
             parallel_result = run_mip(
@@ -253,7 +251,7 @@ def test_iit4_2023_high_system_phi_with_zero_or_one_distinction(
             tpm[idx, 2 + q] = h_bit
     state = (1,) + (0,) * (n - 1)
     subset = tuple(range(1, n))
-    with pyphi.config.override(**presets.iit4_2023, parallel=False):
+    with pyphi.config.override(presets.iit4_2023, parallel=False):
         system = pyphi.System(pyphi.Substrate(tpm), state, subset=subset)
         sia = system.sia()
         ces = system.ces(sia=sia)

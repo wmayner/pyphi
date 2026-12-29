@@ -80,7 +80,7 @@ def test_every_replacement_of_an_attribute_exists(make, replacements):
     ("name", "replacement"), [("subsystem", "unit_indices"), ("cut", "sia.partition")]
 )
 def test_the_attributes_of_a_1x_complex_give_their_replacement(name, replacement):
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         found = examples.basic_substrate().maximal_complex((1, 0, 0))
     with pytest.raises(AttributeError, match=re.escape(f"`{replacement}`")):
         getattr(found, name)
@@ -130,7 +130,7 @@ def test_an_unknown_utils_name_gets_the_ordinary_error():
 
 
 def test_iit4_sia_cut_gives_partition():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         sia = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (1, 0, 0), compute="sia"
         )
@@ -139,7 +139,7 @@ def test_iit4_sia_cut_gives_partition():
 
 
 def test_distinctions_hold_no_concepts_attribute():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         distinctions = pyphi.System(
             examples.iit4_2023_fig1a_substrate(), (1, 0, 0)
         ).distinctions()

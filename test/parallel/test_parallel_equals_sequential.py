@@ -40,9 +40,9 @@ _SUBSTRATES = {
 def test_iit3_parallel_equals_sequential(name, forced_dispatch):
     """Compare the full structure and an independent cost-balanced concept sweep."""
     factory, state = _SUBSTRATES[name]
-    with config.override(**presets.iit3, parallel=False):
+    with config.override(presets.iit3, parallel=False):
         seq = System(factory(), state).ces()
-    with config.override(**presets.iit3), forced_dispatch():
+    with config.override(presets.iit3), forced_dispatch():
         par = System(factory(), state).ces()
     assert seq.sia == par.sia
     assert seq.distinctions == par.distinctions
@@ -50,7 +50,7 @@ def test_iit3_parallel_equals_sequential(name, forced_dispatch):
     # ces() can reuse the SIA's distinctions. Request them directly so
     # this comparison has to exercise the concept scheduler itself.
     with (
-        config.override(**presets.iit3),
+        config.override(presets.iit3),
         forced_dispatch("parallel_distinction_evaluation", chunksize=2),
     ):
         independent = System(factory(), state).distinctions()
@@ -64,9 +64,9 @@ def test_iit4_sia_parallel_equals_sequential(name, backend, request, forced_disp
     if backend == "dask":
         request.getfixturevalue("dask_client")
     factory, state = _SUBSTRATES[name]
-    with config.override(**presets.iit4_2023, parallel=False):
+    with config.override(presets.iit4_2023, parallel=False):
         seq = System(factory(), state).sia()
-    with config.override(**presets.iit4_2023), forced_dispatch(backend=backend):
+    with config.override(presets.iit4_2023), forced_dispatch(backend=backend):
         par = System(factory(), state).sia()
     assert seq == par
 
@@ -87,7 +87,7 @@ def test_purviews_parallel_equals_sequential(name, version, monkeypatch):
     monkeypatch.setattr(_purview_search, "find_mice", recording)
     factory, state = _SUBSTRATES[name]
     with config.override(
-        **getattr(presets, version), parallel_backend="thread", parallel_workers=2
+        getattr(presets, version), parallel_backend="thread", parallel_workers=2
     ):
         system = System(factory(), state)
         for side in product(Direction.both(), powerset(range(3), nonempty=True)):
@@ -121,7 +121,7 @@ def test_iit3_partitions_are_distributed_by_default(monkeypatch):
     substrate = Substrate(0.1 + 0.8 * (states @ ring))
     threads = _record_threads(monkeypatch, iit3, "evaluate_partition")
     with config.override(
-        **presets.iit3, parallel=True, parallel_backend="thread", parallel_workers=2
+        presets.iit3, parallel=True, parallel_backend="thread", parallel_workers=2
     ):
         System(substrate, (1, 0, 0, 0)).sia()
     assert threads
@@ -135,7 +135,7 @@ def test_iit3_purviews_are_distributed_by_default(monkeypatch):
     substrate = Substrate(np.outer(ones, np.full(7, 0.1)) + 0.1)
     purviews = list(powerset(range(7), nonempty=True))
     with config.override(
-        **presets.iit3, parallel=True, parallel_backend="thread", parallel_workers=2
+        presets.iit3, parallel=True, parallel_backend="thread", parallel_workers=2
     ):
         search = _queries.search_purviews
         arguments = System(substrate, (0,) * 7), Direction.CAUSE, (0,)
@@ -159,11 +159,11 @@ def test_iit3_runs_serially_when_parallel_is_off(setting, argument, monkeypatch)
     level = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     threads = _record_threads(monkeypatch, System, "find_mice")
     with config.override(
-        **presets.iit3,
+        presets.iit3,
         parallel=setting,
         parallel_backend="thread",
         parallel_workers=2,
-        parallel_partition_evaluation=level,
+        parallel_system_partition_evaluation=level,
         parallel_distinction_evaluation=level,
     ):
         examples.basic_system().sia(parallel=argument)

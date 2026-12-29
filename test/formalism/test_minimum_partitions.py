@@ -87,7 +87,7 @@ def test_minimum_without_normalization(seed, direction):
     """If φ isn't normalized, the minimum partition is the one with the least φ."""
     units = (0, 1, 2)
     table = np.random.default_rng(seed).integers(0, 2, (8, 3))
-    with config.override(**iit4_2023, distinction_phi_normalization="NONE"):
+    with config.override(iit4_2023, distinction_phi_normalization="NONE"):
         system = System(Substrate(table), tuple(table[seed].tolist()))
         mip = system.find_mip(direction, units, units)
         least = min(
@@ -108,8 +108,8 @@ def test_eligibility_survives_early_stop_and_relabeling(
 ):
     n = table.shape[1]
     with config.override(
-        **preset,
-        shortcircuit_sia=stop,
+        preset,
+        shortcircuit_partitions=stop,
         parallel=False,
         progress_bars=False,
     ):
@@ -260,7 +260,7 @@ def test_non_complement_decimal_ratio_tie(monkeypatch):
     )
     expected_phi = 0.9 * 0.54 * math.log2((9.0 / 5.0) ** 2)
     with config.override(
-        **iit4_2023,
+        iit4_2023,
         parallel=False,
         progress_bars=False,
     ):
@@ -304,7 +304,7 @@ def test_decimal_mechanism_partition_tie_across_paths(direction):
         tpm = np.column_stack([vals, 1.0 - vals])
         state = (1, 1)
     with config.override(
-        **iit4_2026,
+        iit4_2026,
         parallel=False,
         progress_bars=False,
     ):
@@ -337,7 +337,7 @@ def test_weak_decimal_copy_ties_across_coupling_scales(coupling, preset):
         ]
     )
     cm = np.array([[0, 1], [1, 0]])
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         phis = []
         for kw in ({}, {"cm": cm}):
             sub = Substrate(tpm, **kw)
@@ -394,7 +394,7 @@ def test_decimal_mechanism_ties_preserve_big_phi_and_cm_invariance():
             (1, 0, 1),
         ),
     ]
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         for p, state in cases:
             rounded = np.round(p * 2**20) / 2**20
             got = analyze(Substrate(p), state)
@@ -436,7 +436,7 @@ def test_symmetric_parity_four_units_all_states_and_relabeled():
         for j in range(4):
             tpm[i, j] = (1.0 - q) if (sum(s) - s[j]) % 2 == 1 else q
     cm = np.ones((4, 4), dtype=int) - np.eye(4, dtype=int)
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         sub = Substrate(tpm, cm=cm)
         phis = []
         for i in range(16):

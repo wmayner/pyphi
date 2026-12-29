@@ -48,7 +48,7 @@ A level is a part of the computation that can be divided. It has a name for the 
 | `distinctions` | `parallel_distinction_evaluation` | Mechanisms | yes | 16 |
 | `complexes` | `parallel_complex_evaluation` | Candidate systems | yes | 32 |
 | `macro_systems` | `parallel_macro_system_evaluation` | Candidate macro systems | yes | 16 |
-| `partitions` | `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
+| `partitions` | `parallel_system_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
 | `purviews` | `parallel_purview_evaluation` | Purviews of a mechanism | yes | 256, or 64 under IIT 3.0 |
 | `mechanism_partitions` | `parallel_mechanism_partition_evaluation` | Partitions of a mechanism | no | 8192 |
 

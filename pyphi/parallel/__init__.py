@@ -243,7 +243,7 @@ def map_fold[T, R](
     elif not isinstance(chunksize, Integral) or chunksize < 1:
         raise ValueError(f"chunksize must be a positive integer, not {chunksize!r}")
     parallel = fallback(check_parallel_flag(parallel), True)
-    show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
+    show = fallback(check_progress_flag(progress), config.progress_bars)
     total = fallback(try_len(items, *more_items), total)
     stream = enumerate(zip(items, *more_items, strict=False))
     task = _workers.Task(fn, map_kwargs or {}, shortcircuit_func)

@@ -588,7 +588,7 @@ class Distinctions(
         UnresolvedCompositionError
             If the ties can be combined in so many ways that the search for the
             best combination reaches its limit, and
-            ``config.infrastructure.allow_greedy_composition`` is off. The
+            ``config.allow_greedy_composition`` is off. The
             error's ``distinctions`` attribute holds the best combination that
             the search found. With that setting on, this combination is returned
             with a warning.
@@ -747,7 +747,7 @@ def _choose_congruent_readings(
     Notes
     -----
     Every combination whose Σφ_r equals the largest up to
-    ``config.numerics.precision`` counts as one of the best.
+    ``config.precision`` counts as one of the best.
     """
     from pyphi.automorphism import _StructureForm
 
@@ -907,7 +907,7 @@ class ResolvedDistinctions(Distinctions):
         ----------
         selection : bool, optional
             If True, raise the error even when
-            ``config.infrastructure.allow_greedy_composition`` is on. PyPhi does
+            ``config.allow_greedy_composition`` is on. PyPhi does
             this when the structure's Φ is about to decide between candidate
             systems or states.
 
@@ -918,7 +918,7 @@ class ResolvedDistinctions(Distinctions):
             setting is off.
         """
         if self.resolution_method == "greedy" and (
-            selection or not config.infrastructure.allow_greedy_composition
+            selection or not config.allow_greedy_composition
         ):
             raise UnresolvedCompositionError(self)
 

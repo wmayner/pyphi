@@ -141,7 +141,7 @@ def test_richness_of_an_enumerated_structure_uses_its_own_relations(enumerated):
 @skip_if_no_emd_backend
 def test_richness_without_relations_is_that_of_the_distinctions():
     """IIT 3.0 has no relations. A perception can still be shown and plotted."""
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         system = PerceptualSystem(
             examples.grid3_substrate(), system_indices=("B", "C"), sensory_indices=("A",)
         )
@@ -631,7 +631,7 @@ def _perceptions_of(rule, *, n_sensory):
         system_indices=units[n_sensory:],
         sensory_indices=units[:n_sensory],
     )
-    with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2026, progress_bars=False):
         return system.perceptions(tau=1, tau_clamp=1)
 
 
@@ -944,7 +944,7 @@ def test_perceptual_system_unfolds_the_structure_of_every_stimulus():
     substrate, sensory, system = hierarchy_substrate(2)
     reference = triggered_perceptions(substrate, sensory, system, tau=3, tau_clamp=3)
     ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         perceptions = ps.perceptions(tau=3, tau_clamp=3)
     assert list(perceptions) == list(reference)
     for stimulus, perception in perceptions.items():

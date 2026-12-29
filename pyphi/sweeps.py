@@ -120,7 +120,7 @@ class SweepResult(
     - ``signed_phi``, ``signed_normalized_phi``: the same values before a negative
       number is replaced by 0. Where φₛ = 0, the search can stop before it has
       found the minimum partition. These values then belong to the partition at
-      which it stopped, unless you set ``shortcircuit_sia=False``.
+      which it stopped, unless you set ``shortcircuit_partitions=False``.
     - ``is_irreducible``: whether φₛ is positive at the configured precision.
     - ``cause_phi``, ``effect_phi``, ``intrinsic_information``: the cause
       integration φ_c and the effect integration φ_e, both signed, and the
@@ -432,7 +432,7 @@ def _require_reachable(
         key = label, formalism, state
         if errors.get(key, key) is None:
             continue
-        with config.override(**formalism_preset(formalism)):
+        with config.override(formalism_preset(formalism)):
             try:
                 System(substrates[label], state, subset=subset)
             except _UNREACHABLE as error:
@@ -693,10 +693,10 @@ def sweep(
         ``subsets="all"``, these are then skipped.
     parallel : bool, optional
         Whether to analyze the combinations in parallel processes. By default,
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default,
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
 
     Returns
     -------
@@ -750,7 +750,7 @@ def sweep(
     )
     results = dict(zip(distinct, computed, strict=True))
     compute = requests[0].compute
-    active = config.formalism.iit.version
+    active = config.iit_version
     keys, analyzed, skipped = [], [], []
     for cell in cells:
         key = _named(cell, by_label[cell[0]].unit_labels, active)

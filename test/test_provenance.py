@@ -87,7 +87,7 @@ def test_every_config_carrying_result_carries_provenance():
 
     system = examples.basic_system()
     results = [system.sia(), system.ces()]  # IIT 4.0 SIA + CES
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         results.append(iit3.sia(system))  # IIT 3.0 SIA
     transition = examples.prevention_transition()
     results.append(actual.sia(transition, Direction.BIDIRECTIONAL))  # AcSIA

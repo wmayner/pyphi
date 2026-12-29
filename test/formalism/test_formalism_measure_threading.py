@@ -76,7 +76,7 @@ def test_omitted_system_measure_uses_config(
     noisy_copy_system, formalism, preset, expected
 ):
     """Both evaluators read the active measure. The 2026 preset caps GID at ii."""
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         result = formalism().evaluate_system(
             noisy_copy_system,
             specification_measure=composite_measures["INTRINSIC_SPECIFICATION"],
@@ -89,7 +89,7 @@ def test_2026_explicit_system_measure_immune_to_config_mechanism_measure(
 ):
     """An explicit ``system_measure`` fully determines partition scoring.
 
-    ``config.formalism.iit.mechanism_phi_measure`` must not leak into the
+    ``config.mechanism_phi_measure`` must not leak into the
     system-level partition evaluation when the caller passed the measure
     explicitly: per-partition ii capping shifts the MIP, which the Eq. 23
     design forbids. ``INTRINSIC_INFORMATION`` is not a mechanism measure
@@ -120,7 +120,7 @@ def test_iit3_functions_require_iit3(name):
     system = examples.basic_system()
     mechanism = [(1,)] if name == "concept" else []
     with (
-        config.override(**presets.iit4_2026),
+        config.override(presets.iit4_2026),
         pytest.raises(ConfigurationError, match="IIT_4_0_2026"),
     ):
         getattr(iit3, name)(system, *mechanism)
@@ -129,11 +129,11 @@ def test_iit3_functions_require_iit3(name):
 def test_iit3_evaluate_partition_requires_iit3():
     system = examples.basic_system()
     partition = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         concepts = system.distinctions()
         assert iit3.evaluate_partition(partition, system, concepts).phi > 0
     with (
-        config.override(**presets.iit4_2026),
+        config.override(presets.iit4_2026),
         pytest.raises(ConfigurationError, match="IIT_4_0_2026"),
     ):
         iit3.evaluate_partition(partition, system, concepts)

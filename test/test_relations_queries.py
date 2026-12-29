@@ -752,7 +752,7 @@ def test_analytical_relations_equal_concrete_ones_and_satisfy_eq59(
         return pytest.approx(x, rel=1e-10, abs=1e-10)
 
     substrate = random_substrate(**kwargs)
-    with config.override(**presets.by_name[name], parallel=False):
+    with config.override(presets.by_name[name], parallel=False):
         analytical = pyphi.analyze(substrate, state, subset=subset, progress=False)
         with config.override(relation_computation="CONCRETE"):
             concrete = pyphi.analyze(substrate, state, subset=subset, progress=False)

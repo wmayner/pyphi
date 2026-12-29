@@ -208,7 +208,7 @@ def time_stage(
         )
         start = time.perf_counter()
         if stage == "complexes":
-            with pyphi.config.override(**PRESETS[formalism]):
+            with pyphi.config.override(PRESETS[formalism]):
                 result = substrate.complexes(state)
         else:
             result = pyphi.analyze(substrate, state, formalism=formalism, compute=stage)
@@ -235,7 +235,7 @@ def time_actual_causation(n: int, beta: float, trials: int) -> Iterator[Trial]:
     on = tuple([1] * n)
     units = tuple(range(n))
     for t in range(trials):
-        with pyphi.config.override(**pyphi.iit3):
+        with pyphi.config.override(pyphi.iit3):
             transition = pyphi.actual.Transition(substrate, on, on, units, units)
             start = time.perf_counter()
             pyphi.actual.account(transition)

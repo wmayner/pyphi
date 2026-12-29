@@ -102,7 +102,7 @@ def test_iit3_null_sia_carries_reason(s_empty):
     from pyphi.conf import presets
     from pyphi.formalism import iit3
 
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         analysis = iit3.sia(s_empty)
     assert analysis.phi == 0
     assert NullResultReason.NO_SYSTEM in (analysis.reasons or [])
@@ -135,7 +135,7 @@ def test_runner_up_retained_on_phi_positive_system(s):
     assert float(sia4.runner_up.phi) > float(sia4.phi)
 
     # IIT 3.0: same property along the distribution-distance path.
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         sia3 = iit3.sia(s)
     assert sia3.phi > 0
     assert sia3.runner_up is not None
@@ -171,7 +171,7 @@ def test_iit3_sia_explain(s, s_empty):
     from pyphi.conf import presets
     from pyphi.formalism import iit3
 
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         sia = iit3.sia(s)
         null = iit3.sia(s_empty)
 
@@ -190,7 +190,7 @@ def test_mechanism_explain(s):
     from pyphi.conf import presets
     from pyphi.formalism import iit3
 
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         distinction = iit3.concept(s, (1,))
 
     expl = distinction.explain()
@@ -237,7 +237,7 @@ def test_explain_is_total(s):
     from pyphi.models.explanation import Explanation
 
     results = [FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)]
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         results.append(iit3.sia(s))  # IIT3SystemIrreducibilityAnalysis
         distinction = iit3.concept(s, (1,))  # Distinction
         results.append(s.find_mip(Direction.CAUSE, (1,), (0,)))  # RIA
@@ -324,7 +324,7 @@ class TestRequirementBindingFinding:
         # (docs/theory/intrinsic-information.md).
         system = System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1))
         with config.override(
-            **presets.by_name[preset_name],
+            presets.by_name[preset_name],
             validate_system_states=False,
             progress_bars=False,
         ):
@@ -360,7 +360,7 @@ class TestRequirementBindingFinding:
         """A unit that usually keeps its state has as few alternatives for its cause as
         for its effect."""
         unit = pyphi.Substrate(np.array([[0.1], [0.9]]))
-        with pyphi.config.override(**pyphi.iit4_2026):
+        with pyphi.config.override(pyphi.iit4_2026):
             sia = pyphi.System(unit, (1,)).sia()
         (finding,) = (
             f for f in sia.explain().findings if f.kind == "requirement_binding"
@@ -393,7 +393,7 @@ class TestRequirementBindingFinding:
         from pyphi.formalism import FORMALISM_REGISTRY
 
         with config.override(
-            **presets.iit4_2026, validate_system_states=False, progress_bars=False
+            presets.iit4_2026, validate_system_states=False, progress_bars=False
         ):
             sia = FORMALISM_REGISTRY["IIT_4_0_2026"].evaluate_system(
                 examples.iit4_2023_fig1a_system()

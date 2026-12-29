@@ -73,24 +73,19 @@ def test_frog_accounts_have_composite_causes():
     causes — most in F3 (which has the composite super-bug detector CC) and
     fewest in the reduced F1 — reproducing the point of Grasso et al. (2021).
     """
-    from dataclasses import replace
 
     from pyphi import actual
     from pyphi import config
 
     composite_counts = {}
     with config.override(
-        actual_causation=replace(
-            config.formalism.actual_causation,
-            mechanism_partition_scheme="WEDGE_TRIPARTITION",
-            alpha_measure="WPMI",
-        ),
+        actual_causation_partition_scheme="WEDGE_TRIPARTITION",
+        actual_causation_measure="WPMI",
         validate_system_states=False,
         progress_bars=False,
     ):
-        settings = config.formalism.actual_causation
-        assert settings.mechanism_partition_scheme == "WEDGE_TRIPARTITION"
-        assert settings.alpha_measure == "WPMI"
+        assert config.actual_causation_partition_scheme == "WEDGE_TRIPARTITION"
+        assert config.actual_causation_measure == "WPMI"
         for species in ("F1", "F2", "F3"):
             account = actual.account(examples.frog_transition(species))
             composite_counts[species] = sum(
@@ -206,16 +201,13 @@ def test_marshall_2023_fig3_cluster_phi_of_each_variant(moderate, expected):
     prints (Marshall et al. 2023, Fig 3C gives 0.12), under the paper's
     formalism: IIT 4.0 (2023) with the background conditioned on its current
     state (Section 2.1)."""
-    from dataclasses import replace
 
     from pyphi import config
     from pyphi.conf import presets
 
     with config.override(
-        **{key: value for key, value in presets.iit4_2023.items() if key != "iit"},
-        iit=replace(
-            presets.iit4_2023["iit"], background_conditioning="CONDITION_CURRENT_STATE"
-        ),
+        presets.iit4_2023,
+        background_conditioning="CONDITION_CURRENT_STATE",
         validate_system_states=False,
         progress_bars=False,
     ):

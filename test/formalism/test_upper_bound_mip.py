@@ -51,7 +51,7 @@ def _search(substrate, state, preset="iit4_2023", *, early_stop=True, **options)
 
 class TestMipSearchConfig:
     def test_default_is_exact(self):
-        assert config.formalism.iit.mip_search == "EXACT"
+        assert config.mip_search == "EXACT"
         assert config.mip_search == "EXACT"
 
     @pytest.mark.parametrize("value", ["BOGUS", 123])
@@ -61,21 +61,21 @@ class TestMipSearchConfig:
             config.override(mip_search=value),
         ):
             pass
-        assert config.formalism.iit.mip_search == "EXACT"
+        assert config.mip_search == "EXACT"
 
     def test_rejected_under_iit3_and_restores_state(self):
         with (
             pytest.raises(ConfigurationError, match=r"accepts \['EXACT'\]"),
-            config.override(**presets.iit3, mip_search="UPPER_BOUND"),
+            config.override(presets.iit3, mip_search="UPPER_BOUND"),
         ):
             pass
-        assert config.formalism.iit.mip_search == "EXACT"
+        assert config.mip_search == "EXACT"
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_presets_reset_mip_search_to_exact(self, preset):
         with config.override(mip_search="UPPER_BOUND"):
             assert config.mip_search == "UPPER_BOUND"
-            with config.override(**preset):
+            with config.override(preset):
                 assert config.mip_search == "EXACT"
 
 
@@ -482,9 +482,7 @@ def test_values_of_many_partitions(substrate, preset):
                 _upper_bound_mip._partition(system, row),
                 system,
                 states,
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
+                system_measure=resolve_system_measure(config.system_phi_measure),
             )
             for (phi, normalized), side in zip(
                 values, (expected.cause, expected.effect), strict=True

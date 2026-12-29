@@ -31,7 +31,7 @@ UPPER_BOUND = {"mip_search": "UPPER_BOUND"}
 
 @pytest.fixture(autouse=True)
 def formalism(fresh_server_state):
-    with pyphi.config.override(**presets.iit4_2026, parallel=False):
+    with pyphi.config.override(presets.iit4_2026, parallel=False):
         yield
 
 
@@ -48,7 +48,12 @@ def analyze(substrate, **arguments):
         (dense_substrate, 8, {"compute": "all_distinctions"}, {}),
         (dense_substrate, 5, IIT_3_0, {}),
         # From nine units, the partitions are then evaluated one by one.
-        (dense_substrate, 8, {"compute": "sia"}, {"sia_tie_resolution": "PHI"}),
+        (
+            dense_substrate,
+            8,
+            {"compute": "sia"},
+            {"system_partition_tie_resolution": "PHI"},
+        ),
         (majority_ring_substrate, 20, {"compute": "sia"}, {}),
     ],
 )

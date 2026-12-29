@@ -423,8 +423,8 @@ class _GlobalConfig:
         >>> with pyphi.config.override(precision=6, repr_verbosity=0):
         ...     pyphi.config.precision, pyphi.config.repr_verbosity
         (6, 0)
-        >>> with pyphi.config.override(**pyphi.iit4_2023, shortcircuit_sia=False):
-        ...     pyphi.config["iit.version"], pyphi.config.shortcircuit_sia
+        >>> with pyphi.config.override(**pyphi.iit4_2023, shortcircuit_partitions=False):
+        ...     pyphi.config["iit.version"], pyphi.config.shortcircuit_partitions
         ('IIT_4_0_2023', False)
         """
         if isinstance(_paths, ConfigSnapshot):

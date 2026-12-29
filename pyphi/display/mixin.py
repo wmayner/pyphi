@@ -22,7 +22,7 @@ PROVENANCE = 4  # FULL plus how the result was computed
 class Displayable:
     """Base class of objects that are printed as a summary in a box.
 
-    ``config.infrastructure.repr_verbosity`` sets how much is shown:
+    ``config.repr_verbosity`` sets how much is shown:
 
     - ``LOW`` (0): one line.
     - ``MEDIUM`` (1): the summary, without large tables such as a transition
@@ -75,7 +75,7 @@ class Displayable:
         return replace(description, sections=(*description.sections, section))
 
     def __repr__(self) -> str:
-        verbosity = config.infrastructure.repr_verbosity
+        verbosity = config.repr_verbosity
         if verbosity == LOW:
             return self._compact_repr()
         return render_text(self._card(verbosity))
@@ -87,7 +87,7 @@ class Displayable:
         return self._describe(LOW).compact
 
     def _repr_html_(self) -> str:
-        verbosity = config.infrastructure.repr_verbosity
+        verbosity = config.repr_verbosity
         card = self._card(verbosity)
         if verbosity == LOW:
             card = replace(card, sections=())

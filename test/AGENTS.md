@@ -154,7 +154,7 @@ A φ value is only meaningful relative to a formalism. Any test that asserts a
 default. Pin with the complete preset-sourced context managers
 (`IIT_3_CONFIG`, `IIT_4_CONFIG` in `test/conftest.py`, sourced from
 `pyphi.conf.presets`), not a hand-listed subset of `iit.*` fields: setting
-`iit.version` alone leaves the measures on the ambient default — the
+`iit_version` alone leaves the measures on the ambient default — the
 partial-pin trap that silently recomputes under a different formalism when the
 default changes. Tests that compute φ at module-fixture setup must pin inside
 the fixture (a function-scoped autouse pin does not wrap module-fixture setup).

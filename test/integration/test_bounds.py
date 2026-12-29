@@ -52,7 +52,7 @@ class TestUpperBound:
         assert isinstance(float(bound), float)
 
     def test_float_conversion_rounds_an_exact_ceiling_up(self):
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             integer = bounds.sum_phi_relations_upper_bound(6, bound="I")
             general = bounds.sum_phi_relations_upper_bound(2, bound="GENERAL")
         for bound, exact in [(integer, integer.value), (general, Fraction(88, 3))]:
@@ -94,7 +94,7 @@ class TestCounts:
         assert bounds.number_of_possible_relations(n) == (1 << 127) - 1
         faces = bounds.number_of_possible_relation_faces_with_unique_purviews_of_order
         assert faces(n, np.int64(1)) == faces(7, 1)
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             assert bounds.report(n=n) == bounds.report(n=7)
 
     def test_numpy_size_does_not_wrap_distinction_count(self):
@@ -162,7 +162,7 @@ class TestDomainGuard:
 
     def test_iit3_raises(self):
         with (
-            config.override(**presets.iit3),
+            config.override(presets.iit3),
             pytest.raises(ValueError, match="Zaeemzadeh"),
         ):
             bounds.distinction_phi_upper_bound((0,), (0,))
@@ -184,7 +184,7 @@ class TestDomainGuard:
             bounds.system_phi_upper_bound(3)
 
     def test_counts_are_measure_free(self):
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             assert bounds.number_of_possible_distinctions(3) == 7
 
 
@@ -359,7 +359,7 @@ class TestByOrder:
         if n <= 4:
             assert relations == distinctions + _naive_subset_min_sum(means)
 
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             for compute, exact in (
                 (bounds.sum_phi_distinctions_upper_bound, distinctions),
                 (bounds.sum_phi_relations_upper_bound, relations),
@@ -392,7 +392,7 @@ class TestByOrder:
 
         total = sum(levels)
         relations = total + _weighted_sorted_sum(levels)
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             for compute, lo, hi in (
                 (bounds.sum_phi_distinctions_upper_bound, lower, upper),
                 (bounds.sum_phi_relations_upper_bound, relations, relations),
@@ -454,14 +454,14 @@ class TestByOrder:
             pytest.fail("The relation count at 77 units is too large to construct")
 
         monkeypatch.setattr(bounds, "_order_relations", unexpected_relations)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             value = bounds.sum_phi_distinctions_upper_bound(77, "JOINT").value
         # The degree-24 rational bound crosses one more integer than 1/e here.
         assert isinstance(value, int)
         assert value == 13_776_217_234_427_802_071_112_319
 
     def test_report_includes_order_ceilings(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             report = bounds.report(n=np.int64(4))
         assert report["sum_phi_distinctions:BY_ORDER"].value == 70
         assert report["sum_phi_relations:BY_ORDER"].value == 54_340
@@ -475,14 +475,14 @@ class TestByOrder:
     @pytest.mark.parametrize(
         "setting",
         [
-            {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
+            {"mechanism_partition_scheme": "JOINT_BIPARTITION"},
             {"distinction_phi_normalization": "NONE"},
-            {"mip_tie_resolution": ("PHI",)},
+            {"mechanism_partition_tie_resolution": ("PHI",)},
         ],
     )
     @pytest.mark.parametrize("profile", ["BY_ORDER", "JOINT"])
     def test_requires_normalized_effect_minimum(self, setting, profile):
-        with config.override(**presets.iit4_2026), config.override(setting):
+        with config.override(presets.iit4_2026), config.override(setting):
             for compute in (
                 bounds.sum_phi_distinctions_upper_bound,
                 bounds.sum_phi_relations_upper_bound,
@@ -663,10 +663,8 @@ TOL = 1e-9
 def _ces(system):
     return new_big_phi.ces(
         system,
-        system_measure=resolve_system_measure(config.formalism.iit.system_phi_measure),
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
+        system_measure=resolve_system_measure(config.system_phi_measure),
+        specification_measure=resolve_mechanism_measure(config.specification_measure),
     )
 
 
@@ -737,11 +735,9 @@ class TestCertifiedBoundsAgainstPipeline:
         with config.override(**DOMAIN_CONFIGS[config_name]):
             sia = new_big_phi.sia(
                 system,
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
+                system_measure=resolve_system_measure(config.system_phi_measure),
                 specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
+                    config.specification_measure
                 ),
             )
             assert float(sia.phi) <= float(bounds.system_phi_upper_bound(n)) + TOL
@@ -896,7 +892,7 @@ class TestMeasuredBounds:
             in_domain = bounds.sum_phi_relations_measured_bound(distinctions)
         # The IIT 3.0 preset is a valid configuration outside the bounds'
         # confirmed (version, mechanism measure) set.
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             out_of_domain = bounds.sum_phi_relations_measured_bound(distinctions)
             assert float(out_of_domain) == float(in_domain)
             with pytest.raises(ValueError, match="not confirmed"):
@@ -1181,7 +1177,7 @@ class TestIntrinsicInformationCeiling:
         a = 2 ** (-1 / 3)
         substrate = Substrate(np.where(targets, a, 1 - a))
         state = (0, 0, 0)
-        with config.override(**preset, progress_bars=False):
+        with config.override(preset, progress_bars=False):
             sia = substrate.sia(state)
             ceiling = bounds.intrinsic_information_upper_bound(3)
         assert sia.system_state.cause.state == sia.system_state.effect.state == state
@@ -1209,7 +1205,7 @@ class TestIntrinsicInformationCeiling:
         rng = np.random.default_rng(1000 * n + seed)
         substrate = Substrate(rng.random((2,) * n + (n,)))
         ceiling = bounds.intrinsic_information_upper_bound(n).value
-        with config.override(**presets.iit4_2026, progress_bars=False):
+        with config.override(presets.iit4_2026, progress_bars=False):
             for state in itertools.product(range(2), repeat=n):
                 try:
                     sia = System(substrate, state).sia()
@@ -1225,7 +1221,7 @@ class TestIntrinsicInformationCeiling:
     def test_holds_on_proper_subsets(self, seed):
         rng = np.random.default_rng(7000 + seed)
         substrate = Substrate(rng.random((2, 2, 2, 3)))
-        with config.override(**presets.iit4_2026, progress_bars=False):
+        with config.override(presets.iit4_2026, progress_bars=False):
             for subset in [(0,), (1, 2), (0, 2)]:
                 ceiling = bounds.intrinsic_information_upper_bound(len(subset)).value
                 for state in itertools.product(range(2), repeat=3):
@@ -1248,7 +1244,7 @@ class TestIntrinsicInformationCeiling:
             factors.append(factor / factor.sum(axis=-1, keepdims=True))
         substrate = Substrate(marginals=factors)
         ceiling = bounds.intrinsic_information_upper_bound(alphabet_sizes=alphabet).value
-        with config.override(**presets.iit4_2026, progress_bars=False):
+        with config.override(presets.iit4_2026, progress_bars=False):
             for state in itertools.product(*(range(k) for k in alphabet)):
                 try:
                     sia = System(substrate, state).sia()
@@ -1323,9 +1319,7 @@ class TestSystemCeilings:
 
         # The size-based bound refuses a scheme that severs self-connections;
         # the bound for a given partition has no such assumption.
-        with config.override(
-            **presets.iit4_2023, system_partition_scheme="EDGE_CUT_ALL"
-        ):
+        with config.override(presets.iit4_2023, system_partition_scheme="EDGE_CUT_ALL"):
             assert bounds.system_partition_phi_upper_bound(TotalCut((0, 1))).value == 4
             with pytest.raises(ValueError, match="sever self-connections"):
                 bounds.system_phi_upper_bound(2)
@@ -1334,7 +1328,7 @@ class TestSystemCeilings:
     @pytest.mark.parametrize("state", [(0,), (1,)])
     def test_single_unit_passes_the_runtime_checks(self, preset, state):
         with config.override(
-            **getattr(presets, preset), progress_bars=False, validate_phi_bounds=True
+            getattr(presets, preset), progress_bars=False, validate_phi_bounds=True
         ):
             sia = _single_unit_system(state).sia()
         assert 0 < float(sia.phi) <= 1
@@ -1348,7 +1342,7 @@ class TestSystemCeilings:
         from pyphi.models.partitions import TotalCut
 
         with config.override(
-            **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+            presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
         ):
             system = System(Substrate(_TOTAL_CUT_TPM), (1, 1))
             # Control: the default candidates do not include the total cut.
@@ -1380,7 +1374,7 @@ class TestRuntimeChecksAreLive:
         monkeypatch.setattr(bounds, "system_partition_phi_upper_bound", self._tiny)
         with (
             config.override(
-                **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+                presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
             ),
             pytest.raises(bounds.BoundViolationError),
         ):
@@ -1390,7 +1384,7 @@ class TestRuntimeChecksAreLive:
         monkeypatch.setattr(bounds, "system_phi_upper_bound", self._tiny)
         with (
             config.override(
-                **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+                presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
             ),
             pytest.raises(bounds.BoundViolationError),
         ):
@@ -1401,7 +1395,7 @@ class TestRuntimeChecksAreLive:
         rng = np.random.default_rng(0)
         substrate = Substrate(rng.random((2, 2, 2, 3)))
         with config.override(
-            **presets.iit4_2026, progress_bars=False, validate_phi_bounds=True
+            presets.iit4_2026, progress_bars=False, validate_phi_bounds=True
         ):
             system = System(substrate, (0, 0, 0))
             with pytest.raises(bounds.BoundViolationError):
@@ -1414,14 +1408,14 @@ class TestRuntimeChecksAreLive:
         # exceed the ceiling on ii(s).
         monkeypatch.setattr(bounds, "intrinsic_information_upper_bound", self._tiny)
         with config.override(
-            **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+            presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
         ):
             assert float(examples.basic_system().sia().phi) > 0
 
     def test_checks_are_silent_when_validation_is_off(self, monkeypatch):
         monkeypatch.setattr(bounds, "system_partition_phi_upper_bound", self._tiny)
         with config.override(
-            **presets.iit4_2023, progress_bars=False, validate_phi_bounds=False
+            presets.iit4_2023, progress_bars=False, validate_phi_bounds=False
         ):
             assert float(examples.basic_system().sia().phi) > 0
 
@@ -1429,7 +1423,7 @@ class TestRuntimeChecksAreLive:
     def test_real_ceilings_hold_on_examples(self, preset):
         rng = np.random.default_rng(3)
         with config.override(
-            **getattr(presets, preset), progress_bars=False, validate_phi_bounds=True
+            getattr(presets, preset), progress_bars=False, validate_phi_bounds=True
         ):
             for build in (
                 examples.basic_system,
@@ -1475,7 +1469,7 @@ class TestOverflow:
         huge = bounds.UpperBound(
             value=10**400, certified=True, assumptions=("test",), citation="test"
         )
-        with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+        with config.override(presets.iit4_2023, validate_phi_bounds=True):
             bounds.check_phi_bound(
                 1e300, lambda: huge, system=examples.basic_system(), label="x"
             )
@@ -1484,7 +1478,7 @@ class TestOverflow:
         def overflowing():
             raise OverflowError("integer division result too large for a float")
 
-        with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+        with config.override(presets.iit4_2023, validate_phi_bounds=True):
             bounds.check_phi_bound(
                 1.0, overflowing, system=examples.basic_system(), label="x"
             )
@@ -1493,7 +1487,7 @@ class TestOverflow:
         infinite = bounds.UpperBound(
             value=math.inf, certified=True, assumptions=("test",), citation="test"
         )
-        with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+        with config.override(presets.iit4_2023, validate_phi_bounds=True):
             bounds.check_phi_bound(
                 1e308, lambda: infinite, system=examples.basic_system(), label="x"
             )
@@ -1546,7 +1540,7 @@ class TestMultivaluedMechanismCeilings:
             factors.append(factor / factor.sum(axis=-1, keepdims=True))
         substrate = Substrate(marginals=factors)
         subsets = [(0,), (1,), (0, 1)]
-        with config.override(**presets.iit4_2023, progress_bars=False):
+        with config.override(presets.iit4_2023, progress_bars=False):
             for state in itertools.product(*(range(k) for k in alphabet)):
                 system = System(substrate, state)
                 for direction in Direction.both():
@@ -1588,7 +1582,7 @@ class TestSystemEffectPerturbationUpperBound:
 
     def test_certifies_exact_zero_across_permutations_and_breaks_on_1ulp(self):
         tpm = self._three_unit_exact_zero_tpm()
-        with config.override(**presets.iit4_2023, parallel=False):
+        with config.override(presets.iit4_2023, parallel=False):
             for perm in itertools.permutations(range(3)):
                 row_map = [
                     sum(((idx >> k) & 1) << old_u for k, old_u in enumerate(perm))
@@ -1617,7 +1611,7 @@ class TestSystemEffectPerturbationUpperBound:
     ):
         rng = np.random.default_rng(20261218)
         with config.override(
-            **preset,
+            preset,
             parallel=False,
             system_partition_include_total=include_total,
             single_micro_units_with_selfloops_have_phi=True,
@@ -1643,14 +1637,14 @@ class TestSystemEffectPerturbationUpperBound:
         tpm = rng.uniform(0.05, 0.95, size=(8, 3))
         system = System(Substrate(tpm), (0, 1, 0))
         with config.override(
-            **presets.iit4_2023, sia_tie_resolution="PHI", parallel=False
+            presets.iit4_2023, system_partition_tie_resolution="PHI", parallel=False
         ):
             ub = bounds.system_effect_perturbation_upper_bound(system)
             assert ub.certified
             assert float(system.sia().phi) <= float(ub)
             # Prefactor is 1 under raw-phi minimization, 3 under normalized-phi.
             for rule in ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"):
-                with config.override(sia_tie_resolution=rule):
+                with config.override(system_partition_tie_resolution=rule):
                     ub_norm = bounds.system_effect_perturbation_upper_bound(system)
                     assert float(system.sia().phi) <= float(ub_norm)
                 assert float(ub_norm) == pytest.approx(3.0 * float(ub), rel=1e-15)
@@ -1660,13 +1654,13 @@ class TestSystemEffectPerturbationUpperBound:
         substrate = Substrate(tpm, cm=np.ones((1, 1), dtype=int))
         system = System(substrate, (0,))
         with config.override(
-            **presets.iit4_2023, single_micro_units_with_selfloops_have_phi=True
+            presets.iit4_2023, single_micro_units_with_selfloops_have_phi=True
         ):
             ub = bounds.system_effect_perturbation_upper_bound(system)
             assert float(ub) == pytest.approx(0.6, abs=1e-15)
             assert float(system.sia().phi) <= float(ub)
         with config.override(
-            **presets.iit4_2023, single_micro_units_with_selfloops_have_phi=False
+            presets.iit4_2023, single_micro_units_with_selfloops_have_phi=False
         ):
             ub_off = bounds.system_effect_perturbation_upper_bound(system)
             assert ub_off.value == 0
@@ -1679,7 +1673,7 @@ class TestSystemEffectPerturbationUpperBound:
                 if (idx >> ((i - 1) % 4)) & 1:
                     tpm[idx, i] = 0.5
         system = System(Substrate(tpm), (0, 0, 0, 0))
-        with config.override(**presets.iit4_2023, system_partition_include_total=True):
+        with config.override(presets.iit4_2023, system_partition_include_total=True):
             ub = bounds.system_effect_perturbation_upper_bound(system)
             exact = Fraction(16, 3) * Fraction(1, 4)  # 4/3
             assert math.nextafter(float(ub), -math.inf) < exact <= float(ub)
@@ -1694,7 +1688,7 @@ class TestSystemEffectPerturbationUpperBound:
             background_state=(1, 1, 1),
             background_conditioning="CONDITION_CURRENT_STATE",
         )
-        with config.override(**presets.iit4_2023, parallel=False):
+        with config.override(presets.iit4_2023, parallel=False):
             assert float(system.sia().phi) == 2
             bound = bounds.system_effect_perturbation_upper_bound(system)
             assert float(bound) == 2
@@ -1702,7 +1696,7 @@ class TestSystemEffectPerturbationUpperBound:
     def test_one_macro_unit(self):
         rng = np.random.default_rng(4)
         unit = MacroUnit((0, 1), 1, (0, 0, 0, 1))
-        with config.override(**presets.iit4_2023, parallel=False):
+        with config.override(presets.iit4_2023, parallel=False):
             for _ in range(10):
                 substrate = Substrate(rng.uniform(0.02, 0.98, size=(8, 3)))
                 system = MacroSystem.from_micro(substrate, (unit,), ((1, 1, 0),))
@@ -1715,7 +1709,7 @@ class TestSystemEffectPerturbationUpperBound:
         no_background = System(
             system.substrate, system.state, subset=(0, 1), external_indices=()
         )
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             for other, message in (
                 (system.apply_partition(partition), "unpartitioned"),
                 (no_background, "background"),
@@ -1727,7 +1721,7 @@ class TestSystemEffectPerturbationUpperBound:
         system = examples.basic_system()
         with (
             config.override(
-                **presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"
+                presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"
             ),
             pytest.raises(ValueError, match="DIRECTED_SET_PARTITION"),
         ):
@@ -1736,7 +1730,7 @@ class TestSystemEffectPerturbationUpperBound:
         factor = np.full((3, 3, 3), 1 / 3)
         ternary = System(Substrate(marginals=[factor, factor]), (0, 0))
         with (
-            config.override(**presets.iit4_2023),
+            config.override(presets.iit4_2023),
             pytest.raises(ValueError, match="binary"),
         ):
             bounds.system_effect_perturbation_upper_bound(ternary)

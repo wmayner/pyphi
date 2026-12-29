@@ -106,14 +106,16 @@ def test_memory_limit_is_at_most_the_memory_of_the_job(
 
 def test_caches_stop_growing_at_the_ceiling(limit):
     in_use = psutil.Process().memory_info().rss
-    with config.override(memory_ceiling_bytes=None, memory_ceiling_percentage=100):
+    with config.override(
+        maximum_cache_memory_bytes=None, maximum_cache_memory_percentage=100
+    ):
         limit(in_use // 2)
         assert _resources.memory_full()
         limit(None)
         assert not _resources.memory_full()
-        with config.override(memory_ceiling_bytes=1):
+        with config.override(maximum_cache_memory_bytes=1):
             assert _resources.memory_full()
-        with config.override(memory_ceiling_percentage=0):
+        with config.override(maximum_cache_memory_percentage=0):
             assert _resources.memory_full()
 
 

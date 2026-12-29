@@ -38,9 +38,9 @@ _MECHANISM_FIELDS = (
     "mechanism_partition_scheme",
     "distinction_phi_normalization",
     "background_conditioning",
-    "shortcircuit_sia",
-    "state_tie_resolution",
-    "mip_tie_resolution",
+    "shortcircuit_partitions",
+    "purview_state_tie_resolution",
+    "mechanism_partition_tie_resolution",
     "purview_tie_resolution",
 )
 
@@ -77,8 +77,8 @@ def _check_settings(
             )
     if snapshot.numerics != config.numerics:
         raise ValueError(
-            f"Precomputed {argument} used precision={snapshot.numerics.precision}, "
-            f"but this analysis uses precision={config.numerics.precision}. "
+            f"Precomputed {argument} used precision={snapshot.precision}, "
+            f"but this analysis uses precision={config.precision}. "
             f"Use the same precision or recompute {argument}."
         )
 
@@ -213,7 +213,7 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
     if not for_ces:
         _check_identity(system, "sia", sia)
         return
-    version = config.formalism.iit.version
+    version = config.iit_version
     if (family == "IIT_3_0") != (version == "IIT_3_0"):
         raise ValueError(
             f"sia belongs to {family}, but this analysis uses {version}. "
@@ -256,10 +256,10 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
             f"distinctions must be a Distinctions collection, "
             f"got {type(distinctions).__name__}"
         )
-    version = config.formalism.iit.version
+    version = config.iit_version
     source = distinctions.config
     if source is not None:
-        previous = source.formalism.iit.version
+        previous = source.iit_version
         if (previous == "IIT_3_0") != (version == "IIT_3_0"):
             raise ValueError(
                 f"distinctions were computed under {previous}, "

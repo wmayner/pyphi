@@ -1,5 +1,5 @@
 """Tests for distinction-level reducibility short-circuiting
-(``formalism.iit.shortcircuit_distinctions``)."""
+(``shortcircuit_distinctions``)."""
 
 import numpy as np
 import pytest
@@ -38,7 +38,7 @@ def test_presets_carry_shortcircuit_distinctions():
     from pyphi.conf import presets
 
     for preset in (presets.iit3, presets.iit4_2023, presets.iit4_2026):
-        assert preset["iit"].shortcircuit_distinctions is True
+        assert preset["shortcircuit_distinctions"] is True
 
 
 @pytest.fixture
@@ -172,7 +172,7 @@ class TestNullMiceCarrySystemContext:
     def test_effect_shortcircuited_distinction_displays(self):
         from pyphi.conf import presets
 
-        with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(presets.iit4_2026, progress_bars=False):
             substrate = examples.basic_substrate()
             system = System(substrate, (1, 0, 0), subset=substrate.unit_indices)
             distinction = system.distinction((0, 1))
@@ -183,7 +183,7 @@ class TestNullMiceCarrySystemContext:
     def test_both_null_distinction_displays(self):
         from pyphi.conf import presets
 
-        with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(presets.iit4_2026, progress_bars=False):
             substrate = examples.basic_substrate()
             system = System(substrate, (0, 0, 0), subset=substrate.unit_indices)
             distinction = system.distinction((0, 2))
@@ -194,7 +194,7 @@ class TestNullMiceCarrySystemContext:
         from pyphi.conf import presets
         from pyphi.utils import state_of
 
-        with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(presets.iit4_2026, progress_bars=False):
             substrate = examples.basic_substrate()
             system = System(substrate, (1, 0, 0), subset=substrate.unit_indices)
             distinction = system.distinction((0, 1))

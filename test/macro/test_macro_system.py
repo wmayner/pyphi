@@ -107,7 +107,7 @@ class TestConstruction:
         expected = MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
         phi = expected.sia(formalism="IIT_4_0_2026").phi
         message = r"defined only for IIT 4\.0"
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             system = MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
             assert system == expected
             assert system.cause_marginal == expected.cause_marginal
@@ -229,7 +229,7 @@ def _examples_for_reduction():
 
 class TestMicroReduction:
     """Identity macroing == System (paper p. 10). The macro TPMs come out of
-    different arithmetic, so φ values agree to config.numerics.precision,
+    different arithmetic, so φ values agree to config.precision,
     not bit for bit."""
 
     @pytest.mark.parametrize(
@@ -238,7 +238,7 @@ class TestMicroReduction:
         ids=["basic", "xor", "grid3"],
     )
     def test_full_system_sia_matches(self, substrate, state):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             subset = tuple(range(substrate.size))
             labels = [str(label) for label in substrate.unit_labels]
             macro = _identity_macro(substrate, state, subset, labels)
@@ -254,7 +254,7 @@ class TestMicroReduction:
         ids=["basic", "xor", "grid3"],
     )
     def test_full_system_ces_matches(self, substrate, state):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             subset = tuple(range(substrate.size))
             labels = [str(label) for label in substrate.unit_labels]
             macro = _identity_macro(substrate, state, subset, labels)
@@ -273,7 +273,7 @@ class TestMicroReduction:
 
     def test_subset_system_sia_matches(self):
         """Background path: identity macroing of a proper subset."""
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             substrate = EXAMPLES["substrate"]["basic"]()
             state = (1, 0, 0)
             subset = (0, 1)
@@ -289,7 +289,7 @@ class TestPaperExample1:
     """
 
     def test_micro_panel(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             state = (0, 0, 0, 0)
             panel = {
@@ -312,13 +312,13 @@ class TestPaperExample1:
         The value below is the 2.0 pipeline's result for the exact
         construction TPM, recorded as this project's golden.
         """
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             system = _cg_macro_system()
             assert system.sia().phi == pytest.approx(1.0040208141253277, abs=1e-13)
 
     def test_authors_committed_tpm_reproduces_their_phi_s(self):
         """Config-mapping cross-check against the authors' literal TPM."""
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             authors_tpm = np.array(
                 [
                     [0.006833, 0.006833],
@@ -332,7 +332,7 @@ class TestPaperExample1:
             assert phi == pytest.approx(1.0039763812908649, abs=1e-15)
 
     def test_macro_beats_micro(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             system = _cg_macro_system()
             assert system.sia().phi > 0.044088890564147803
 
@@ -357,13 +357,13 @@ class TestPaperExample2:
         entering it by hand), the construction matches it to 1e-16, and
         the committed phi_s reproduces bit-for-bit under the mapped
         config."""
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             assert self._macro_system().sia().phi == pytest.approx(
                 1.1183776016500528, abs=1e-13
             )
 
     def test_micro_panel(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             substrate = Substrate(_bbx_micro_tpm(), unit_labels=tuple("ABCDEFGH"))
             ones = (1,) * 8
             panel = {
@@ -375,7 +375,7 @@ class TestPaperExample2:
                 assert phi == pytest.approx(expected, abs=1e-13)
 
     def test_macro_beats_micro(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             assert self._macro_system().sia().phi > 0.135185781056239
 
 
@@ -410,7 +410,7 @@ def test_macro_construction_accepts_numpy_histories(spell):
         MacroUnit((2,), 1, (0, 1)),
     )
     grain2 = (MacroUnit((0, 1), 2, blackbox(2, 2, (1,))), MacroUnit((2,), 1, (0, 1)))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for units, history in [
             (grain1, ((1, 0, 1, 0),)),
             (grain2, ((0, 1, 1, 0), (1, 0, 1, 0))),
@@ -433,7 +433,7 @@ def test_identity_macro_of_a_disconnected_system_is_reducible_like_the_micro():
     from test.example_substrates import dual_and_xor_substrate
 
     substrate, state = dual_and_xor_substrate(), (0, 0, 0, 0)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         micro = System(substrate, state).sia()
         macro = MacroSystem.from_micro(
             substrate, [micro_unit(i) for i in range(4)], (state,)
@@ -474,7 +474,7 @@ def test_identity_macro_system_equals_the_micro_system_under_2026(
     substrate = random_substrate(**kwargs)
     if inactivated:
         substrate = substrate.inactivate(inactivated)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         micro = System(substrate, state, subset=tuple(sorted(units))).ces()
         macro = MacroSystem.from_micro(
             substrate, [micro_unit(i) for i in units], (state,)
@@ -523,7 +523,7 @@ def test_tied_partitions_count_the_same_for_micro_and_macro_units(preset, phi):
         [end[b], middle[a + c], middle[b + d], end[c]] for a, b, c, d in all_states(4)
     ]
     substrate, state = Substrate(tpm), (0, 1, 1, 0)
-    with config.override(**preset):
+    with config.override(preset):
         micro = System(substrate, state, subset=(1, 2)).sia()
         macro = MacroSystem.from_micro(
             substrate, [micro_unit(1), micro_unit(2)], state

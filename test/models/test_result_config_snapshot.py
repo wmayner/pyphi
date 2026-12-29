@@ -30,20 +30,20 @@ class TestSIASnapshot:
     def test_snapshot_records_precision_at_construction(self, cs):
         with config.override(precision=7):
             result = cs.sia()
-        assert result.config.numerics.precision == 7
+        assert result.config.precision == 7
 
     def test_mutating_global_after_construction_doesnt_change_snapshot(self, cs):
         result = cs.sia()
-        original = result.config.numerics.precision
+        original = result.config.precision
         try:
             config.precision = 99
-            assert result.config.numerics.precision == original
+            assert result.config.precision == original
         finally:
             config.precision = 13
 
     def test_snapshot_records_formalism_at_construction(self, cs):
         result = cs.sia()
-        assert result.config.formalism.iit.version == config.formalism.iit.version
+        assert result.config.iit_version == config.iit_version
 
     def test_snapshot_override_reproduces_recorded_config(self, cs):
         with config.override(precision=11):
@@ -51,9 +51,9 @@ class TestSIASnapshot:
         overrides = result.config.as_overrides()
         assert overrides["precision"] == 11
         with config.override(**overrides):
-            assert config.numerics.precision == 11
+            assert config.precision == 11
         with config.override(result.config):
-            assert config.numerics.precision == 11
+            assert config.precision == 11
 
     def test_iit4_sia_recompute_under_recorded_snapshot_matches(self, cs):
         """``install_snapshot(r1.config)`` + recompute yields ``r2 == r1``.
@@ -86,17 +86,17 @@ class TestIIT3SIASnapshot:
     def test_iit3_sia_records_parent_iit3_version_sequential(self, cs):
         with IIT_3_CONFIG, config.override(parallel=False):
             r = iit3.sia(cs)
-        assert r.config.formalism.iit.version == "IIT_3_0", (
+        assert r.config.iit_version == "IIT_3_0", (
             "Sequential IIT 3.0 SIA must record parent's iit.version; "
-            f"got {r.config.formalism.iit.version!r}."
+            f"got {r.config.iit_version!r}."
         )
 
     def test_iit3_sia_records_parent_iit3_version_parallel(self, cs, forced_dispatch):
         with IIT_3_CONFIG, forced_dispatch():
             r = iit3.sia(cs)
-        assert r.config.formalism.iit.version == "IIT_3_0", (
+        assert r.config.iit_version == "IIT_3_0", (
             "Parallel IIT 3.0 SIA must record parent's iit.version; "
-            f"got {r.config.formalism.iit.version!r}."
+            f"got {r.config.iit_version!r}."
         )
 
     def test_iit3_sia_recompute_under_recorded_snapshot_matches(self, cs):
@@ -123,4 +123,4 @@ class TestAcSIASnapshot:
     def test_acsia_records_alpha_measure_at_construction(self, transition):
         with IIT_3_CONFIG:
             result = actual.sia(transition)
-        assert result.config.formalism.actual_causation.alpha_measure == "PMI"
+        assert result.config.actual_causation_measure == "PMI"

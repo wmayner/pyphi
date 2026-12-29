@@ -804,7 +804,7 @@ class PhiPosterior(
         configuration active when it is read.
         """
         source = config if self.config is None else self.config
-        return numerics.tolerance(source.numerics.precision)
+        return numerics.tolerance(source.precision)
 
     def _labels(self) -> UnitLabels | None:
         """The labels of all units of the substrate."""
@@ -838,8 +838,8 @@ class PhiPosterior(
                 "assumes_causal_dynamics": self.regime == "observational",
                 "uncovered_states": [uncovered] * n,
                 "prior_only_rows": len(uncovered),
-                "formalism": self.config.formalism.iit.version if self.config else None,
-                "precision": self.config.numerics.precision if self.config else None,
+                "formalism": self.config.iit_version if self.config else None,
+                "precision": self.config.precision if self.config else None,
             }
         )
 
@@ -881,7 +881,7 @@ class PhiPosterior(
             Row("Regime", self.regime),
         ]
         if self.config is not None:
-            rows.append(Row("Formalism", self.config.formalism.iit.version))
+            rows.append(Row("Formalism", self.config.iit_version))
         rows += [Row("Seed", self.seed), Row(f"Draws with {phi} > 0", p_positive)]
         n_unreachable = int(np.count_nonzero(self.unreachable))
         if n_unreachable:
@@ -1217,10 +1217,10 @@ def phi_posterior(
         and continue (the default), or raise an error.
     parallel : bool, optional
         Whether to analyze the draws in parallel processes. This does not change the
-        result. By default, ``config.infrastructure.parallel`` decides.
+        result. By default, ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default,
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
 
     Returns
     -------

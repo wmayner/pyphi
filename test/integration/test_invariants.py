@@ -14,7 +14,7 @@ from test import example_substrates
 
 @pytest.fixture(autouse=True)
 def _pin_2026():
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         yield
 
 
@@ -76,7 +76,7 @@ class TestPermutationSymmetry:
         )
 
     def test_system_intrinsic_specification_symmetric(self, systems):
-        measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
+        measure = resolve_mechanism_measure(config.specification_measure)
         ax, xa = (
             system_intrinsic_specification(system, specification_measure=measure)
             for system in systems

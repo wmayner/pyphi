@@ -207,18 +207,18 @@ def test_iit3_sia_consults_sia_tie_resolution():
 
     rules = ["PHI", "NOT_A_RULE"]
     with (
-        config.override(**presets.iit3),
-        config.override(sia_tie_resolution=rules, validate_config=False),
+        config.override(presets.iit3),
+        config.override(system_partition_tie_resolution=rules, validate_config=False),
         pytest.raises(KeyError, match="NOT_A_RULE"),
     ):
         examples.xor_system().sia()
 
 
 def test_iit3_default_sia_tie_resolution_is_phi_partition_lex():
-    """presets.iit3's sia_tie_resolution is ("PHI", "PARTITION_LEX")."""
+    """presets.iit3's system_partition_tie_resolution is ("PHI", "PARTITION_LEX")."""
     from pyphi.conf import presets
 
-    assert presets.iit3["iit"].sia_tie_resolution == ("PHI", "PARTITION_LEX")
+    assert presets.iit3["system_partition_tie_resolution"] == ("PHI", "PARTITION_LEX")
 
 
 def test_iit3_mechanism_consults_mip_tie_resolution():
@@ -228,8 +228,10 @@ def test_iit3_mechanism_consults_mip_tie_resolution():
     from pyphi.direction import Direction
 
     with (
-        config.override(**presets.iit3),
-        config.override(mip_tie_resolution=["NOT_A_RULE"], validate_config=False),
+        config.override(presets.iit3),
+        config.override(
+            mechanism_partition_tie_resolution=["NOT_A_RULE"], validate_config=False
+        ),
         pytest.raises(KeyError, match="NOT_A_RULE"),
     ):
         examples.basic_system().find_mip(Direction.CAUSE, (0,), (1, 2))
@@ -243,13 +245,15 @@ def test_unregistered_mip_tie_resolution_rejected_eagerly():
     from pyphi.exceptions import ConfigurationError
 
     bad = {**presets.iit3}
-    bad["iit"] = replace(bad["iit"], mip_tie_resolution=["DEFINITELY_NOT_A_STRATEGY"])
+    bad["iit"] = replace(
+        bad["iit"], mechanism_partition_tie_resolution=["DEFINITELY_NOT_A_STRATEGY"]
+    )
     with pytest.raises(ConfigurationError), config.override(**bad):
         pass
 
 
 def test_iit3_default_mip_tie_resolution_is_raw_phi():
-    """presets.iit3's mip_tie_resolution is ["PHI", "PARTITION_LEX"]."""
+    """presets.iit3's mechanism_partition_tie_resolution is ["PHI", "PARTITION_LEX"]."""
     from pyphi.conf import presets
 
-    assert presets.iit3["iit"].mip_tie_resolution == ("PHI", "PARTITION_LEX")
+    assert presets.iit3["mechanism_partition_tie_resolution"] == ("PHI", "PARTITION_LEX")

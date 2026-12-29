@@ -138,11 +138,11 @@ class SystemIrreducibilityAnalysis(
         In a null analysis, why φₛ is zero or was not computed.
     runner_up : RunnerUp or None
         The partition with the next larger normalized φ after the minimum
-        partition, or the next larger φ if ``sia_tie_resolution`` compares φ
+        partition, or the next larger φ if ``system_partition_tie_resolution`` compares φ
         first. Partitions with the same value as the minimum partition are passed
         over. If several tie for the next place, the other rules in
-        ``sia_tie_resolution`` choose one. ``None`` when there is none, or when the
-        search did not compare all the partitions.
+        ``system_partition_tie_resolution`` choose one. ``None`` when there is none, or
+        when the search did not compare all the partitions.
     partition_margin : float or None
         How much larger the normalized φ of the best other partition is, before
         the intrinsic-information requirement. Zero when another partition has
@@ -188,8 +188,8 @@ class SystemIrreducibilityAnalysis(
     -----
     By default the exact search stops at the first partition over which φ is zero
     or negative, since that proves that φₛ = 0 for the specified state
-    (``shortcircuit_sia``). ``signed_phi`` is then the value over that partition,
-    which can depend on the order of the units. With ``shortcircuit_sia=False``,
+    (``shortcircuit_partitions``). ``signed_phi`` is then the value over that partition,
+    which can depend on the order of the units. With ``shortcircuit_partitions=False``,
     the analysis has the partition with the lowest signed normalized φ, and
     ``signed_phi`` does not depend on the order of the units. See
     :ref:`tie-early-stop`.
@@ -302,10 +302,10 @@ class SystemIrreducibilityAnalysis(
     def ties(self):
         """The analyses that tie with this one, itself included.
 
-        Their partitions tie on every criterion of ``sia_tie_resolution``. The last
-        criterion of the default, ``"PARTITION_LEX"``, separates any two partitions
-        that sever different connections, so other partitions with the same φ are
-        then not listed. If φₛ is 0, they are never listed, because one partition
+        Their partitions tie on every criterion of ``system_partition_tie_resolution``.
+        The last criterion of the default, ``"PARTITION_LEX"``, separates any two
+        partitions that sever different connections, so other partitions with the same φ
+        are then not listed. If φₛ is 0, they are never listed, because one partition
         that makes no difference shows that the system is reducible.
         ``partition_margin`` is zero if there are any.
 
@@ -748,9 +748,7 @@ class SystemIrreducibilityAnalysis(
         if self.config is None:
             return False
         try:
-            measure = resolve_system_measure(
-                self.config.formalism.iit.system_phi_measure
-            )
+            measure = resolve_system_measure(self.config.system_phi_measure)
         except (AttributeError, KeyError, ValueError):
             return False
         return bool(getattr(measure, "applies_intrinsic_information_requirement", False))
