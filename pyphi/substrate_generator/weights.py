@@ -5,6 +5,8 @@ In every matrix ``W``, ``W[i, j]`` is the weight from unit ``i`` to unit ``j``, 
 :func:`~pyphi.substrate_generator.build_substrate` takes it.
 """
 
+import math
+
 import numpy as np
 
 # A sum of weights counts as zero when it is this small relative to the sum of
@@ -16,7 +18,8 @@ _CANCELLATION_TOLERANCE = 1e-12
 def _normalize(W, axis):
     """Divide each line of ``W`` along ``axis`` by its sum."""
     W = np.asarray(W, dtype=float)
-    total = W.sum(axis=axis, keepdims=True)
+    # Rounded only once, so that the order of the weights makes no difference.
+    total = np.expand_dims(np.apply_along_axis(math.fsum, axis, W), axis)
     magnitude = np.abs(W).sum(axis=axis, keepdims=True)
     cancels = np.abs(total) <= _CANCELLATION_TOLERANCE * magnitude
     if np.any(cancels & (magnitude > 0)):
