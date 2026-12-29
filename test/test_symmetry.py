@@ -281,7 +281,7 @@ def test_probabilities_that_differ_by_rounding_are_equal():
     rounded = tpm.copy()
     rounded[1, 0] = 0.7 + 1e-16
     different = tpm.copy()
-    different[1, 0] = 0.7 + 1e-12
+    different[1, 0] = 0.7 + 3e-15
     for given_tpm, count in [(tpm, 2), (rounded, 2), (different, 1)]:
         system = System(Substrate(given_tpm), (1, 1))
         assert len(generated(system)) == count
@@ -461,6 +461,18 @@ def test_results_of_random_symmetric_networks_are_the_same(network):
         except StateUnreachableError:
             assume(False)
         assert_symmetries_change_nothing(substrate, state)
+
+
+def test_units_that_are_almost_equal_are_computed_separately():
+    """An error of 1e-15 in a probability can decide whether a φ is above 0.
+
+    Φ would be 0 instead of 0.11 here if the two units counted as equal.
+    """
+    on = np.array([[[0.25, 0.1], [0.1, 0.25]]] * 2)
+    on += np.array([[[-20, -7], [3, -18]], [[8, 9], [0, -1]]]) * 1e-16
+    substrate = Substrate(marginals=[np.stack([1 - p, p], axis=-1) for p in on])
+    with config.override(**presets.iit4_2026, **QUIET):
+        assert_same_structure(lambda: System(substrate, (0, 0)))
 
 
 @pytest.mark.emd

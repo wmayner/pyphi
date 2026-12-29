@@ -18,8 +18,9 @@ all others follow.
 Notes
 -----
 Two probabilities count as equal here if they differ by at most :data:`TOLERANCE` of
-their size, which is about the rounding error of an analysis. If two units are meant to
-be equal but their probabilities differ by more, each of them is computed.
+their size, which allows for the rounding of both. If units are meant to be equal but
+their probabilities differ by more, each of them is computed. Even such a difference can
+decide whether a φ is above 0.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ if TYPE_CHECKING:
 
     type _Ints = NDArray[np.int64]
 
-TOLERANCE = 1e-14
+TOLERANCE = 1e-15
 """Relative difference up to which two probabilities count as equal."""
 
 MAX_FAILURES = 100
