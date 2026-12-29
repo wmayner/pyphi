@@ -2,6 +2,7 @@
 """Functions of a unit's inputs and weights, used to define unit functions."""
 
 import functools
+import math
 
 import numpy as np
 from scipy.special import expit
@@ -108,7 +109,7 @@ def inputs(element, weights, state):
 
 
 def _weighted_sum(weights, states):
-    """Return ``Σᵢ weights[i] · states[..., i]``, where the states are integers.
+    """Return ``Σᵢ weights[i] · states[..., i]``, where the states are −1, 0 or 1.
 
     The sum is exact and rounded once. Otherwise it would depend on the order of the
     inputs, and units with the same rule and the same weights could differ.
@@ -116,12 +117,27 @@ def _weighted_sum(weights, states):
     weights = np.asarray(weights, dtype=float)
     if not np.isfinite(weights).all():
         raise ValueError("weights must be finite numbers")
+    with np.errstate(over="ignore"):
+        if not np.isfinite(np.abs(weights).sum()):
+            raise ValueError("the weights are too large to be added")
     # The weights are integers divided by a common power of two.
     integers, divisor = _dyadic.integers(weights)
-    if sum(map(abs, integers)) >= 1 << 63:
-        return np.asarray(states @ integers / divisor, dtype=float)
-    total = states @ integers.astype(np.int64)
-    return np.ldexp(total.astype(float), 1 - divisor.bit_length())
+    exponent = 1 - divisor.bit_length()
+    if sum(map(abs, integers)) < 1 << 63:
+        total = states @ integers.astype(np.int64)
+        return np.ldexp(total.astype(float), exponent)
+    # Add their digits in parts, so short that floats can hold the sums.
+    bits = 53 - len(weights).bit_length()
+    integers, parts = np.abs(integers), []
+    while integers.any():
+        parts.append(np.sign(weights) * (integers % (1 << bits)).astype(float))
+        integers >>= bits
+    exponents = exponent + bits * np.arange(len(parts))
+    sums = np.ldexp(states @ np.transpose(parts), exponents)
+    if len(parts) == 2:
+        return sums.sum(axis=-1)
+    totals = [math.fsum(row) for row in sums.reshape(-1, len(parts)).tolist()]
+    return np.reshape(totals, sums.shape[:-1])
 
 
 def total_weighted_input(element, weights, state):

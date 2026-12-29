@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from fractions import Fraction
 from functools import partial
 
 import numpy as np
@@ -144,6 +145,19 @@ def test_gates_read_only_the_states_of_their_inputs(gate, n):
         assert np.array_equal(substrate.joint_tpm()[..., 1], expected)
 
 
+@pytest.mark.parametrize("spread", [0, 20, 60, 300, 1000])
+def test_the_weighted_input_is_rounded_once(spread):
+    """Its digits don't get lost if the weights have very different sizes or cancel."""
+    rng = np.random.default_rng(spread)
+    weights = rng.normal(size=8) * 2.0 ** rng.integers(-spread, spread + 1, 8)
+    weights[-1] = -weights[0]
+    states = np.array(list(itertools.product((0, 1), repeat=8)))
+    for rows in (states, ising.utils.binary2spin(states)):
+        found = ising.energy(0, weights[:, np.newaxis], rows)
+        exact = rows.astype(object) @ list(map(Fraction, weights))
+        assert found.tolist() == list(map(float, exact))
+
+
 def test_threshold_gates_compare_the_weighted_input():
     """``"logical_or"`` compares it with 1, and ``"logical_and"`` with the number of
     positive weights, so weak inputs add up and a negative weight inhibits."""
@@ -242,6 +256,9 @@ def test_builders_take_nested_lists_of_finite_weights():
         for weight in (np.nan, np.inf):
             with pytest.raises(ValueError, match="finite"):
                 build("ising", [[0.0, weight], [1.0, 0.0]])
+        with pytest.raises(ValueError, match="too large"):
+            build("ising", np.full((2, 2), 1e308))
+        assert build("ising", np.full((2, 2), 8e307)) is not None
 
 
 @pytest.mark.parametrize("build", [build_tpm, build_substrate])
