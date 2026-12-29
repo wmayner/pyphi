@@ -480,6 +480,50 @@ def all_joint_partitions(
             yield JointPartition(*map(pair, blocks, assignment), unit_labels=unit_labels)
 
 
+def _joint_parts(
+    kept: Sequence[int], n_purview: int
+) -> tuple[Any, tuple[Any, ...], tuple[Any, ...]]:
+    """Return the parts of a partition of :func:`all_joint_partitions`.
+
+    Parameters
+    ----------
+    kept : Sequence[int]
+        For each unit of the mechanism, the purview units in the same part, as a bitmask
+        of their positions.
+    n_purview : int
+        The number of units in the purview.
+
+    Returns
+    -------
+    order : object
+        Orders the ways to divide the mechanism.
+    mechanism, purview : tuple[tuple[int, ...], ...]
+        The positions of the units in each part.
+    """
+    # Mechanism units in the same part have the same purview units.
+    order, blocks = combinatorics._set_partition_order(kept)
+    assigned = [kept[block[0]] for block in blocks]
+    # The mechanism's parts take no purview unit twice, and the rest are alone.
+    assigned.append((1 << n_purview) - 1 - sum(assigned))
+    units = range(n_purview)
+    purview = (tuple(j for j in units if mask >> j & 1) for mask in assigned)
+    return order, (*blocks, ()), tuple(purview)
+
+
+def joint_partition_place(kept: Sequence[int], n_purview: int) -> tuple[Any, ...]:
+    """Return a key that orders partitions as :func:`all_joint_partitions` does.
+
+    The parameters are those of :func:`_joint_parts`.
+    """
+    order, _, assigned = _joint_parts(kept, n_purview)
+    nonempty = tuple(sorted(filter(None, assigned)))
+    part_of = {unit: i for i, part in enumerate(nonempty) for unit in part}
+    key, _ = combinatorics._set_partition_order(
+        [part_of[unit] for unit in range(n_purview)]
+    )
+    return order, len(nonempty), key, assigned
+
+
 def _joint_assignments(
     purview: tuple[int, ...], k: int
 ) -> Iterator[tuple[tuple[int, ...], ...]]:

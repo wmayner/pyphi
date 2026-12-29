@@ -30,9 +30,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from collections.abc import Hashable
 from collections.abc import Iterable
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -113,6 +115,10 @@ class Candidate:
     compute_big_phi : Callable, optional
         A function that takes the system and returns its Φ. By default, this
         computes the cause-effect structure.
+    orbit : hashable, optional
+        The same value for candidates that are known to have the same Φ, because an
+        automorphism of the substrate turns one into the other. By default, each
+        candidate has its own.
     """
 
     footprint: frozenset[int]
@@ -121,6 +127,7 @@ class Candidate:
     system_provider: Callable[[], Any]
     macro_units: tuple[Any, ...] | None = None
     compute_big_phi: Callable[[Any], Score] = _structure_phi
+    orbit: Hashable = field(default_factory=object)
 
 
 @dataclass(frozen=True)
@@ -218,23 +225,22 @@ def _fingerprint_key(system: Any):
 def _composition_scores(candidates: list[Candidate]) -> dict[Candidate, Score]:
     """Return the Φ of each candidate.
 
-    Φ is computed once for candidates whose systems have equal fingerprints. If all
-    of them do, Φ necessarily ties and an empty dictionary is returned.
+    Φ is computed once for candidates in the same orbit, and for those whose systems
+    have equal fingerprints. If this is so for all of them, Φ necessarily ties and an
+    empty dictionary is returned.
     """
-    representatives: dict[Any, tuple[Candidate, Any]] = {}
-    keys = {}
+    first: dict[Hashable, Candidate] = {}
     for candidate in candidates:
-        system = candidate.system_provider()
-        key = _fingerprint_key(system)
-        keys[candidate] = key
-        representatives.setdefault(key, (candidate, system))
-    if len(representatives) == 1:
+        first.setdefault(candidate.orbit, candidate)
+    systems = {orbit: candidate.system_provider() for orbit, candidate in first.items()}
+    keys = {orbit: _fingerprint_key(system) for orbit, system in systems.items()}
+    if len(set(keys.values())) == 1:
         return {}
-    scores = {
-        key: candidate.compute_big_phi(system)
-        for key, (candidate, system) in representatives.items()
-    }
-    return {candidate: scores[key] for candidate, key in keys.items()}
+    scores: dict[Hashable, Score] = {}
+    for orbit, key in keys.items():
+        if key not in scores:
+            scores[key] = first[orbit].compute_big_phi(systems[orbit])
+    return {candidate: scores[keys[candidate.orbit]] for candidate in candidates}
 
 
 def _resolve_phi_tied_group(

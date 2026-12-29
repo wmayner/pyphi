@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
+from pyphi import _symmetry
 from pyphi import automorphism as auto
 from pyphi import config
 from pyphi.conf import presets
@@ -56,8 +57,8 @@ def test_canonical_form_invariant_under_relabeling():
 
 
 def test_canonical_keys_have_a_fixed_byte_order():
-    _, tables = auto._essential_factors(es.and_xor_substrate().tpm, 13)
-    assert all(table.dtype == np.dtype("<i8") for table in tables)
+    ranked = _symmetry.RankedTPM.of(es.and_xor_substrate().tpm)
+    assert all(table.dtype == np.dtype("<i8") for table in ranked.tables)
 
 
 def test_canonical_permutation_maps_to_canonical_form():
@@ -134,7 +135,9 @@ def test_causes_tell_apart_states_that_are_the_same_for_the_effects():
         System(Substrate(probabilities), (0, 0, 0), subset=(0, 1))
         for probabilities in (on, on.transpose(1, 0, 2, 3)[..., [1, 0, 2]])
     )
-    assert auto._effect_perms(system) == ((0, 1), (1, 0))
+    effects = Substrate(system.proper_effect_marginal)
+    assert auto.substrate_automorphisms(effects) == ((0, 1), (1, 0))
+    assert not _symmetry.of_system(system)
     states = [((0, 1), None), ((1, 0), None)]
     chosen, _ = auto.canonical_state_pair(system, states)
     assert auto.canonical_state_pair(exchanged, states) == (chosen[::-1], None)
@@ -143,13 +146,12 @@ def test_causes_tell_apart_states_that_are_the_same_for_the_effects():
 def test_the_order_for_tied_partitions_is_found_once_and_only_if_needed(monkeypatch):
     """It takes long to find, and most searches never compare tied partitions."""
     found = []
-    find = auto._canonical_frame_perms
 
-    def finding(*args, **kwargs):
-        found.append(find(*args, **kwargs))
+    def finding(*args):
+        found.append(_symmetry.canonical_order(*args))
         return found[-1]
 
-    monkeypatch.setattr(auto, "_canonical_frame_perms", finding)
+    monkeypatch.setattr(auto, "canonical_order", finding)
     system = System(es.symmetric_triple_substrate(), (0, 0, 0))
     partitions = list(system_partitions(system.unit_indices))
     key = auto.canonical_partition_key_fn(system)

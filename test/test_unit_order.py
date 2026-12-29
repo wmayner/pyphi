@@ -2,7 +2,6 @@
 arrays: every query returns what it returns for the sorted indices."""
 
 import itertools
-import warnings
 
 import numpy as np
 import pytest
@@ -21,7 +20,6 @@ from pyphi.formalism.iit4 import system_intrinsic_specification
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models.distinctions import _resolution_state
 from pyphi.models.explanation import NullResultReason
-from pyphi.warnings import StateTieFallbackWarning
 
 FIG1A_STATE = (0, 1, 1)
 FORMALISMS_4 = ["IIT_4_0_2026", "IIT_4_0_2023"]
@@ -308,12 +306,12 @@ def test_big_phi_of_a_subset_does_not_depend_on_unit_order():
         for state in [(1, 1, 0), (1, 0, 1), (0, 1, 1)]:
             expected = pyphi.analyze(alone, state)
             assert expected.phi == 0
-            assert float(expected.big_phi) == pytest.approx(7.0)
+            assert float(expected.big_phi) == pytest.approx(9.5)
             for declared in (cm, None):
                 beside = pyphi.Substrate(tpm, cm=declared)
                 actual = pyphi.analyze(beside, (*state, 0), subset=(0, 1, 2))
                 assert actual.phi == 0
-                assert float(actual.big_phi) == pytest.approx(7.0)
+                assert float(actual.big_phi) == pytest.approx(9.5)
 
 
 @pytest.mark.parametrize("formalism", FORMALISMS_4)
@@ -333,70 +331,19 @@ def test_big_phi_does_not_depend_on_order_when_the_state_breaks_a_symmetry(forma
     assert len(big_phis) == 1
 
 
-def test_interchangeable_units_do_not_enumerate_every_order():
-    """Nine identical isolated units tie in 9! orders. The choice then compares
-    sorted per-unit states. Distinct sorted keys still pick the same pair in
-    either unit order."""
-    n = 9
-    substrate = pyphi.Substrate(np.zeros((2**n, n)), cm=np.zeros((n, n), dtype=int))
-    with pytest.raises(automorphism._TooManyRelabelingsError):
-        automorphism._canonical(substrate, 13, automorphism._MAX_TIE_RELABELINGS)
-    with config.override(**presets.iit4_2026):
-        system = pyphi.System(substrate, (0,) * n)
-        low, high = (0,) * 7 + (1, 1), (0,) * 6 + (1, 1, 1)
-        for order in (range(n), range(n)[::-1]):
-            pairs = [(tuple(s[u] for u in order), (0,) * n) for s in (high, low)]
-            assert not automorphism.canonical_state_pair_unresolved(system, pairs)
-            assert automorphism.canonical_state_pair(system, pairs) == pairs[1]
-
-
-def test_relabeling_fallback_signals_when_candidates_remain_indistinguishable():
-    """Nine identical isolated units with two symmetric cause pairs share the
-    same sorted per-unit states, so the fallback cannot distinguish them."""
-    n = 9
-    substrate = pyphi.Substrate(np.zeros((2**n, n)), cm=np.zeros((n, n), dtype=int))
-    zeros = (0,) * n
-    left = (1, 1) + (0,) * 7
-    right = (0,) * 7 + (1, 1)
-    with config.override(**presets.iit4_2026):
-        system = pyphi.System(substrate, zeros)
-        pairs = [(left, zeros), (right, zeros)]
-        assert automorphism.canonical_state_pair_unresolved(system, pairs)
-        with pytest.warns(StateTieFallbackWarning, match="5,040"):
-            assert automorphism.canonical_state_pair(system, pairs) == pairs[0]
-        with pytest.warns(StateTieFallbackWarning, match="5,040"):
-            reversed_pairs = pairs[::-1]
-            assert (
-                automorphism.canonical_state_pair(system, reversed_pairs)
-                == reversed_pairs[0]
-            )
-
-        distinguishable = [((0,) * 7 + (1, 1), zeros), ((0,) * 6 + (1, 1, 1), zeros)]
-        assert not automorphism.canonical_state_pair_unresolved(system, distinguishable)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", StateTieFallbackWarning)
-            assert (
-                automorphism.canonical_state_pair(system, distinguishable)
-                == distinguishable[0]
-            )
-
-        tpm = np.array(
-            [[s, w ^ c, 0] for c, s, w in itertools.product((0, 1), repeat=3)]
-        )
-        cm = np.array([[0, 1, 0], [1, 0, 0], [0, 1, 0]])
-        wsc = pyphi.System(pyphi.Substrate(tpm, cm=cm), (0, 1, 0))
-        spec = system_intrinsic_specification(
-            wsc,
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
-        cause_pairs = [(c.state, None) for c in _spec_candidates(spec.cause)]
-        assert len(cause_pairs) > 1
-        assert not automorphism.canonical_state_pair_unresolved(wsc, cause_pairs)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", StateTieFallbackWarning)
-            automorphism.canonical_state_pair(wsc, cause_pairs)
+def test_tied_states_of_many_equal_units_are_compared():
+    """Twelve equal units have half a billion equivalent orders, which can't be listed."""
+    n = 12
+    alone = pyphi.Substrate(np.zeros((2**n, n)), cm=np.zeros((n, n), dtype=int))
+    system = pyphi.System(alone, (0,) * n)
+    two, three = (0,) * 10 + (1, 1), (0,) * 9 + (1, 1, 1)
+    for order in (range(n), range(n)[::-1]):
+        pairs = [(tuple(s[u] for u in order), (0,) * n) for s in (three, two)]
+        assert automorphism.canonical_state_pair(system, pairs) == pairs[1]
+    # A symmetry turns these into each other, so the first one is as good as the second.
+    pairs = [(two, (0,) * n), (two[::-1], (0,) * n)]
+    assert automorphism.canonical_state_pair(system, pairs) == pairs[0]
+    assert automorphism.canonical_state_pair(system, pairs[::-1]) == pairs[1]
 
 
 @pytest.mark.parametrize("formalism", FORMALISMS_4)

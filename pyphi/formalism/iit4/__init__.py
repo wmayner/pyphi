@@ -34,6 +34,7 @@ from typing import Any
 
 import numpy as np
 
+from pyphi import _symmetry
 from pyphi import _work
 from pyphi import automorphism
 from pyphi import combinatorics
@@ -84,6 +85,7 @@ from pyphi.partition import directed_set_partitions
 from pyphi.partition import system_partition_types
 from pyphi.partition import system_partitions
 from pyphi.provenance import stamp_wall_time
+from pyphi.relabel import relabel_sia
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import relations as compute_relations
 from pyphi.scope import _normalize_scope
@@ -293,7 +295,7 @@ def _state_tie_at_zero(
         alternatives=tuple(itertools.product(causes, effects)),
         maximizers=(),
         status="inapplicable",
-        selected=(cause.state if cause else None, effect.state if effect else None),
+        selected=_states(cause, effect),
     )
 
 
@@ -879,10 +881,18 @@ def _search_sia(
         for cause in _spec_candidates(system_state.cause) or (None,)
         for effect in _spec_candidates(system_state.effect) or (None,)
     ]
-    if partitions is not None and len(pairs) > 1:
-        partitions = tuple(partitions)
+    by_states: dict[StatePair, Any] = {_states(*pair): pair for pair in pairs}
+    # Of the pairs that automorphisms turn into each other, only one is analyzed.
+    symmetries = ()
     if len(pairs) > 1:
-        _work.charge("specified-state pairs", len(pairs))
+        if partitions is None:
+            symmetries = _symmetry.of_system(system)
+        else:
+            partitions = tuple(partitions)
+    orbits = _symmetry.orbits(by_states, symmetries, _assigned_states)
+    representatives = [key for key in by_states if orbits[key].representative == key]
+    if len(representatives) > 1:
+        _work.charge("specified-state pairs", len(representatives))
     find_mip = partial(
         _find_mip,
         system,
@@ -906,13 +916,31 @@ def _search_sia(
 
     if len(pairs) == 1:
         return finish(analyze(system_state))
-    per_pair_sias = {
-        tuple(None if spec is None else spec.state for spec in pair): analyze(
-            _build_untied_system_state(*pair)
-        )
-        for pair in pairs
+    analyses = {
+        key: analyze(_build_untied_system_state(*by_states[key]))
+        for key in representatives
     }
-    return finish(_resolve_pair_sias(system, per_pair_sias, system_state))
+    return finish(
+        _resolve_pair_sias(
+            system, analyses, system_state, {key: orbits[key] for key in by_states}
+        )
+    )
+
+
+def _states(
+    cause: StateSpecification | None, effect: StateSpecification | None
+) -> StatePair:
+    """Return the state of a specified cause and that of a specified effect."""
+    return cause.state if cause else None, effect.state if effect else None
+
+
+def _assigned_states(pair: StatePair, assignment: _symmetry.Assignment) -> StatePair:
+    """Return the pair of states into which an automorphism turns a pair."""
+    cause, effect = (
+        None if state is None else _symmetry.assigned_state(state, assignment)
+        for state in pair
+    )
+    return cause, effect
 
 
 def _check_system_phi_bounds(
@@ -985,72 +1013,86 @@ def _check_system_phi_bounds(
 
 def _resolve_pair_sias(
     system: System,
-    per_pair_sias: dict,
+    analyses: dict[StatePair, SystemIrreducibilityAnalysis],
     system_state: SystemStateSpecification,
+    orbits: dict[StatePair, _symmetry.Orbit],
 ) -> SystemIrreducibilityAnalysis:
     """Select one pair of tied specified states and return its analysis.
 
-    ``per_pair_sias`` maps each ``(cause_state, effect_state)`` to the analysis of
-    its minimum partition. The pair with the largest φₛ is selected (Albantakis et
-    al. 2023, S1 Text). If several pairs have the same positive φₛ,
-    :func:`_escalate_state_tie_to_composition` compares the Φ of their structures.
-    If that leaves a tie between isomorphic structures, or if φₛ is zero, one pair is
-    chosen independently of the order of the units. A tie between structures that
-    are not isomorphic gives a null analysis with one of these states, chosen in the
-    same way. The result records the tied states, also in this case, and its ``ties``
-    become the analyses of all the tied pairs, each with its tied partitions.
+    ``orbits`` has every pair ``(cause_state, effect_state)`` with its orbit, and
+    ``analyses`` has the analysis of the minimum partition for the first pair of each
+    orbit. The pair with the largest φₛ is selected (Albantakis et al. 2023, S1 Text). If
+    several pairs have the same positive φₛ,
+    :func:`_escalate_state_tie_to_composition` compares the Φ of their structures. If
+    that leaves a tie between isomorphic structures, or if φₛ is zero, one pair is chosen
+    independently of the order of the units. This is always the first of an orbit. A tie
+    between structures that are not isomorphic gives a null analysis with one of these
+    states, chosen in the same way. The result records the tied states, also in this
+    case, and its ``ties`` become the analyses of all the tied pairs, each with its tied
+    partitions.
     """
+
+    def members(representatives: Iterable[StatePair]) -> tuple[StatePair, ...]:
+        """Return every pair in the orbits of these."""
+        among = set(representatives)
+        return tuple(key for key in orbits if orbits[key].representative in among)
+
     # numerics: exact — zero does not tie with a positive φₛ, however small.
-    positive = [key for key, sia in per_pair_sias.items() if sia.phi > 0]
-    candidates = positive or list(per_pair_sias)
+    positive = [key for key, sia in analyses.items() if sia.phi > 0]
+    candidates = positive or list(analyses)
     # numerics: exact — ties are measured from the largest value itself.
-    best = max(float(per_pair_sias[key].phi) for key in candidates)
-    tied_keys: list = [
-        key for key in candidates if numerics.eq(float(per_pair_sias[key].phi), best)
+    best = max(float(analyses[key].phi) for key in candidates)
+    tied_keys = [
+        key for key in candidates if numerics.eq(float(analyses[key].phi), best)
     ]
-    alternatives: tuple[StatePair, ...] = tuple(tied_keys)
-    chosen_key = tied_keys[0] if len(tied_keys) == 1 else None
+    alternatives = members(tied_keys)
     information_violation = False
     winners: list = []
-    if chosen_key is None:
-        # S1: readings tied at φ_s escalate to Composition (Φ) — but only
-        # among readings that exist. When every tied reading has φ_s = 0
-        # the system is not a complex under any of them; nothing remains
-        # for Φ to adjudicate, and the choice below is presentational.
-        # A single-direction analysis has no cause-effect structure, so Φ
-        # is undefined and the tie falls through to the canonical
-        # representative.
-        composition = (
-            numerics.strictly_positive(float(per_pair_sias[tied_keys[0]].phi))
-            and system_state.cause is not None
-            and system_state.effect is not None
-        )
+    # S1: readings tied at φ_s escalate to Composition (Φ) — but only
+    # among readings that exist. When every tied reading has φ_s = 0
+    # the system is not a complex under any of them; nothing remains
+    # for Φ to adjudicate, and the choice below is presentational.
+    # A single-direction analysis has no cause-effect structure, so Φ
+    # is undefined and the tie falls through to the canonical
+    # representative.
+    if len(alternatives) > 1 and (
+        numerics.strictly_positive(float(analyses[tied_keys[0]].phi))
+        and system_state.cause is not None
+        and system_state.effect is not None
+    ):
+        winners = tied_keys
+    if len(tied_keys) > 1:
         # What follows needs the structures, or the TPM of the whole substrate.
         whole = len(system) == system.substrate.tpm.n_units
-        if (composition or whole) and _large_systems.too_large(
+        if (winners or whole) and _large_systems.too_large(
             system.substrate, system.unit_indices
         ):
             raise ValueError(
                 f"choosing between tied specified states of these {len(system)} units "
                 "is infeasible, because there are too many states"
             )
-        if composition:
-            winners, violation = _escalate_state_tie_to_composition(
-                system, per_pair_sias, tied_keys
+        if winners:
+            # If the structures with the largest Φ are not isomorphic, the system does
+            # not comply with the information postulate and does not qualify as a
+            # complex (S1). Otherwise any of them is legitimate.
+            winners, information_violation = _escalate_state_tie_to_composition(
+                system, analyses, tied_keys
             )
-            if violation:
-                # Φ-tied readings with genuinely distinct structures: the
-                # system does not comply with the information postulate
-                # and does not qualify as a complex (S1).
-                information_violation = True
-            elif len(winners) == 1:
-                chosen_key = winners[0]
-            else:
-                # Extrinsic Φ tie (intrinsically identical structures):
-                # any representative is legitimate; fall through to the
-                # canonical tie-break over the Φ-maximal subset.
-                tied_keys = winners
-    ties = tuple(tie for key in alternatives for tie in per_pair_sias[key].ties)
+            tied_keys = winners
+    # The canonical tie-break makes the reported state, and the structure
+    # built on it, invariant under relabeling of the units.
+    chosen_key = canonical_state_pair(system, tied_keys)
+    chosen = analyses[chosen_key]
+
+    ties = []
+    for key in alternatives:
+        orbit = orbits[key]
+        found = analyses[orbit.representative]
+        assignment = orbit.assignment(key)
+        if assignment is not None:
+            found = relabel_sia(found, assignment, system.unit_labels)
+        ties.extend(found.ties)
+    ties = tuple(ties)
     for tie in ties:
         _restore_tie_metadata(
             tie,
@@ -1058,40 +1100,34 @@ def _resolve_pair_sias(
             original_effect=system_state.effect,
         )
         tie.set_ties(ties)
+    maximizers = members(winners)
     if information_violation:
-        # numerics: exact — symmetric summary across the Φ-maximal tied readings.
-        tied_phi = max(float(per_pair_sias[key].phi) for key in winners)
-        shown = per_pair_sias[canonical_state_pair(system, winners)]
         null = NullSystemIrreducibilityAnalysis(
-            system_state=shown.system_state,
+            system_state=chosen.system_state,
             current_state=system.proper_state,
             unit_indices=system.unit_indices,
             unit_labels=system.unit_labels,
             reasons=[NullResultReason.NONUNIQUE_SYSTEM_STATE],
-            pre_specificity_phi=tied_phi,
-            state_tie=StateTieEvidence(alternatives, tuple(winners), "nonunique", None),
+            # numerics: exact — symmetric summary across the Φ-maximal tied readings.
+            pre_specificity_phi=max(float(analyses[key].phi) for key in winners),
+            state_tie=StateTieEvidence(alternatives, maximizers, "nonunique", None),
         )
         null.set_ties(ties)
         return null
-    if chosen_key is None:
-        # The canonical tie-break makes the reported state, and the structure
-        # built on it, invariant under relabeling of the units.
-        chosen_key = canonical_state_pair(system, tied_keys)
-    mip_sia = per_pair_sias[chosen_key]
     if len(alternatives) > 1:
         status = (
             "inapplicable"
-            if not winners
+            if not maximizers
             else "resolved"
-            if len(winners) == 1
+            if len(maximizers) == 1
             else "extrinsic"
         )
         _set(
-            mip_sia,
+            chosen,
             "state_tie",
-            StateTieEvidence(alternatives, tuple(winners), status, chosen_key),
+            StateTieEvidence(alternatives, maximizers, status, chosen_key),
         )
-    return mip_sia
+    return chosen
 
 
 def _escalate_state_tie_to_composition(

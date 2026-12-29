@@ -5,20 +5,22 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 from typing import Any
 
+from pyphi import _symmetry
 from pyphi import conf
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._queries import distinction
+from pyphi.models import Distinction
 from pyphi.models import UnresolvedDistinctions
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
+from pyphi.relabel import relabel_distinction
 from pyphi.scope import CESScope
 from pyphi.scope import enumerate_scoped_mechanisms
 from pyphi.scope import resolve_scope
 from pyphi.types import Mechanism
 
 if TYPE_CHECKING:
-    from pyphi.models import Distinction
     from pyphi.system import System
 
 
@@ -42,6 +44,25 @@ def _find_distinction(
         if not purviews[name]:
             return None
     return distinction(system, mechanism, **purviews, progress=False)
+
+
+def _assigned(
+    found: Distinction, assignment: _symmetry.Assignment | None, labels: Any
+) -> Distinction:
+    """Return the distinction of the mechanism to which an automorphism assigns another.
+
+    ``found`` is the distinction of the other one. If causes or effects tie, the result
+    has the one that a search would choose, which is always the first.
+    """
+    if assignment is None:
+        return found
+    moved = relabel_distinction(found, assignment, labels)
+    return Distinction(moved.mechanism, _first(moved.cause), _first(moved.effect))
+
+
+def _first(mice: Any) -> Any:
+    """Return the first of the causes or effects that tie with this one."""
+    return mice.purview_ties[0].state_ties[0].partition_ties[0]
 
 
 def compute_distinctions(
@@ -80,13 +101,19 @@ def compute_distinctions(
         scope = resolve_scope(scope, system.substrate.unit_labels)
     searched = CESScope() if scope is None else scope
     mechanisms = enumerate_scoped_mechanisms(system, searched)
-    concepts: Any = map_fold(
+    # Of the mechanisms that automorphisms turn into each other, only one is searched.
+    generators = ()
+    if not (searched.cause_purviews.names_units or searched.effect_purviews.names_units):
+        generators = _symmetry.of_system(system)
+    orbits = _symmetry.orbits(mechanisms, generators, _symmetry.assigned_units)
+    representatives = [m for m in mechanisms if orbits[m].representative == m]
+    found: Any = map_fold(
         _find_distinction,
-        mechanisms,
+        representatives,
         folder=FilterFold(bool),
         map_kwargs={"system": system, "scope": searched},
         desc="Computing distinctions",
-        total=len(mechanisms),
+        total=len(representatives),
         # Larger mechanisms span larger cause/effect repertoires; a cheap
         # directional proxy for per-mechanism cost.
         size_func=_mech_cost,
@@ -94,6 +121,16 @@ def compute_distinctions(
             config.infrastructure.parallel_distinction_evaluation, **kwargs
         ),
     )
+    by_mechanism = {distinction.mechanism: distinction for distinction in found}
+    concepts = [
+        _assigned(
+            by_mechanism[orbits[mechanism].representative],
+            orbits[mechanism].assignment(mechanism),
+            system.unit_labels,
+        )
+        for mechanism in mechanisms
+        if orbits[mechanism].representative in by_mechanism
+    ]
     # ``find_mice`` may return tied specified states under the active
     # formalism (IIT 4.0 in particular), so the conservative answer is
     # ``UnresolvedDistinctions``. Callers in IIT 4.0 phi_structure
