@@ -94,6 +94,25 @@ The API reference, the glossary, configuration options, and conventions.
 :link-type: doc
 Moving to PyPhi 2.0 from earlier versions and related tools.
 :::
+
+:::{grid-item-card} {octicon}`pencil` Build a substrate
+:link: howto/build-substrate
+:link-type: doc
+Describe a network by its transition probabilities, its connection weights, a function
+for each unit, or recorded data.
+:::
+
+:::{grid-item-card} {octicon}`search` Read a result
+:link: howto/read-result
+:link-type: doc
+What the rows of a result mean, and what you can conclude from them.
+:::
+
+:::{grid-item-card} {octicon}`graph` Papers and examples
+:link: reference/papers
+:link-type: doc
+The networks behind the figures in the IIT papers, ready to analyze.
+:::
 ::::
 
 ::::{grid} 1 1 2 2
