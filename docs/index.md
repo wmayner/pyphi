@@ -56,44 +56,61 @@ The release on PyPI is still 1.x, which has
 
 ## Where to start
 
-::::{grid} 1 2 2 3
+::::{grid} 1 2 3 3
 :gutter: 3
 
-:::{grid-item-card} {octicon}`rocket` First analysis
+:::{grid-item-card} {octicon}`rocket` Getting started
 :link: getting-started/index
 :link-type: doc
-Install PyPhi, analyze a small network and read the result. Ten minutes.
+Install PyPhi and compute your first φ.
 :::
 
-:::{grid-item-card} {octicon}`pencil` Your own network
-:link: howto/build-substrate
+:::{grid-item-card} {octicon}`book` Tutorials
+:link: tutorials/index
 :link-type: doc
-Describe a network by its transition probabilities, its connection weights, a function
-for each unit, or recorded data.
+Learn the library through worked, executable examples.
 :::
 
-:::{grid-item-card} {octicon}`search` What a result means
-:link: howto/read-result
+:::{grid-item-card} {octicon}`tools` How-to guides
+:link: howto/index
 :link-type: doc
-What the rows of a result mean, and what you can conclude from them.
+Build a substrate, read a result, size a run, configure, parallelize, export.
 :::
 
-:::{grid-item-card} {octicon}`beaker` The theory in code
+:::{grid-item-card} {octicon}`beaker` Theory
 :link: theory/index
 :link-type: doc
-Each quantity of IIT 4.0 beside the call that computes it.
+How IIT's mathematics maps onto PyPhi's types and functions.
 :::
 
-:::{grid-item-card} {octicon}`graph` Published results
-:link: reference/papers
+:::{grid-item-card} {octicon}`list-unordered` Reference
+:link: reference/index
 :link-type: doc
-The networks behind the figures in the IIT papers, ready to analyze.
+The API reference, the glossary, configuration options, and conventions.
 :::
 
-:::{grid-item-card} {octicon}`arrow-switch` Coming from PyPhi 1.x
+:::{grid-item-card} {octicon}`arrow-switch` Migration
 :link: migration/index
 :link-type: doc
-What is new in 2.0, what changed by default, and how to port your code.
+Moving to PyPhi 2.0 from earlier versions and related tools.
+:::
+::::
+
+::::{grid} 1 1 2 2
+:gutter: 3
+
+:::{grid-item-card} {octicon}`book` Learn IIT with an AI assistant
+:link: howto/ai-assistants
+:link-type: doc
+IIT Expert answers questions about the theory from its primary literature, with
+citations. A work in progress.
+:::
+
+:::{grid-item-card} {octicon}`dependabot` Compute with an AI assistant
+:link: howto/mcp-server
+:link-type: doc
+PyPhi's MCP server lets an assistant build substrates, size runs, and analyze
+them. This site is also readable by AI agents.
 :::
 ::::
 
@@ -131,13 +148,6 @@ eight units, the search for all complexes up to a minute in a network of twelve,
 $\varphi_s$ of a single system up to half a minute for eighteen.
 {doc}`Estimate the cost <howto/estimate-cost>` before a large analysis.
 {doc}`howto/large-systems` describes what you can compute beyond those sizes.
-
-## Use an AI assistant
-
-[IIT Expert](https://learniit.org) answers questions about the theory from its
-primary literature. PyPhi's own {doc}`MCP server <howto/mcp-server>` lets an
-assistant build networks, estimate the cost of a run and analyze them. See
-{doc}`howto/ai-assistants`.
 
 ## Cite and contribute
 
