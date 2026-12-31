@@ -129,7 +129,7 @@ class SearchBounds:
         ``"FAMILIES"`` (coarse-grainings and black-boxings) or
         ``"EXHAUSTIVE"`` (every surjective table, capped).
     exhaustive_cap : int
-        Largest sequence-state count for EXHAUSTIVE.
+        Largest sequence-state count for EXHAUSTIVE. Must be at least 1.
     apportionment : str
         ``"NONE"`` or ``"ENUMERATE"`` (assign background micro units to
         derived candidates).
@@ -163,6 +163,8 @@ class SearchBounds:
             )
         if self.max_depth < 0:
             raise ValueError(f"max_depth must be >= 0; got {self.max_depth}")
+        if self.exhaustive_cap < 1:
+            raise ValueError(f"exhaustive_cap must be >= 1; got {self.exhaustive_cap}")
         if self.mappings not in _MAPPING_POLICIES:
             raise ValueError(
                 f"unknown mappings policy {self.mappings!r}; "

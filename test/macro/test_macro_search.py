@@ -2060,3 +2060,9 @@ def test_dropped_candidate_warning_is_the_same_in_parallel():
     assert str(warning.message) == str(expected.message)
     assert warning.filename == expected.filename == __file__
     assert parallel == sequential
+
+
+@pytest.mark.parametrize("bad_cap", [-5, -1, 0])
+def test_search_bounds_rejects_nonpositive_exhaustive_cap(bad_cap):
+    with pytest.raises(ValueError, match="exhaustive_cap must be >= 1"):
+        SearchBounds(exhaustive_cap=bad_cap)
