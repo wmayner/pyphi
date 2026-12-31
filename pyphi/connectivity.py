@@ -230,7 +230,14 @@ def _reaches_all(adj: list[int], n: int) -> bool:
 
 def _connected(cm: ArrayLike, units: tuple[int, ...] | None, connection: str) -> bool:
     """Return whether units are connected, in the ``"weak"`` or ``"strong"`` sense."""
-    cm_arr = np.asarray(subadjacency(cm, units) if units is not None else cm)
+    full_cm = np.asarray(cm)
+    if full_cm.ndim != 2 or full_cm.shape[0] != full_cm.shape[1]:
+        raise ValueError(
+            f"Connectivity matrix must be a 2-D square array; got shape {full_cm.shape}"
+        )
+    cm_arr = np.asarray(subadjacency(full_cm, units) if units is not None else full_cm)
+    if np.issubdtype(cm_arr.dtype, np.floating) and not np.all(np.isfinite(cm_arr)):
+        raise ValueError("Connectivity matrix must contain finite values")
     n = cm_arr.shape[0]
     if n <= 1:
         return True
@@ -274,6 +281,12 @@ def is_strong(cm: ArrayLike, units: tuple[int, ...] | None = None) -> bool:
     Returns
     -------
     bool
+
+    Raises
+    ------
+    ValueError
+        If ``cm`` is not a 2-D square array, or if a floating matrix contains
+        a non-finite entry.
     """
     return _connected(cm, units, "strong")
 
@@ -295,5 +308,11 @@ def is_weak(cm: ArrayLike, units: tuple[int, ...] | None = None) -> bool:
     Returns
     -------
     bool
+
+    Raises
+    ------
+    ValueError
+        If ``cm`` is not a 2-D square array, or if a floating matrix contains
+        a non-finite entry.
     """
     return _connected(cm, units, "weak")
