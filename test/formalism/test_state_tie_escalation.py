@@ -699,7 +699,12 @@ def test_tied_states_give_the_same_result_every_time(parallel, forced_dispatch):
 
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 def test_parity_ring_two_step_resolves_state_tie_without_unresolved_composition(preset):
-    """A 5-unit noisy parity ring at timescale 2 resolves its state tie."""
+    """The marginalized 2-step TPM of a 5-unit noisy parity ring resolves its state tie.
+
+    The exact 2-step state-by-state TPM is conditionally dependent; taking its
+    per-unit marginals yields a symmetric, fully connected 5-unit substrate with
+    a state tie that resolves without raising ``UnresolvedCompositionError``.
+    """
     n, eps = 5, 0.06
     sbn = np.zeros((1 << n, n), dtype=float)
     for s in range(1 << n):

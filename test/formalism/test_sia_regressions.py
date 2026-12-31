@@ -268,9 +268,13 @@ def test_iit4_2023_high_system_phi_with_zero_or_one_distinction(
     ],
 )
 def test_exact_search_includes_bidirectional_cut_on_two_unit_swap(
-    preset_name, expected_phi, expected_norm
+    preset_name, expected_phi, expected_norm, monkeypatch
 ):
-    """EXACT search includes the bidirectional cut on this 2-unit swap."""
+    """EXACT and UPPER_BOUND both find the bidirectional cut on this 2-unit swap."""
+    from pyphi.formalism.iit4 import _upper_bound_mip
+    from pyphi.partition import directed_set_partitions
+
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
     eps = 0.08
     tpm = np.array(
         [
@@ -285,8 +289,15 @@ def test_exact_search_includes_bidirectional_cut_on_two_unit_swap(
     preset = getattr(presets, preset_name)
     with pyphi.config.override(preset, mip_search="EXACT"):
         exact = pyphi.System(substrate, (1, 0)).sia()
+        enumerated = pyphi.System(substrate, (1, 0)).sia(
+            partitions=list(directed_set_partitions((0, 1)))
+        )
     with pyphi.config.override(preset, mip_search="UPPER_BOUND"):
         upper = pyphi.System(substrate, (1, 0)).sia()
+    assert exact.mip_search == "EXACT"
+    assert upper.mip_search == "UPPER_BOUND"
+    assert exact.partition.removed_edges() == frozenset({(0, 1), (1, 0)})
+    assert float(exact.phi) == pytest.approx(float(enumerated.phi), abs=1e-12)
     assert float(exact.phi) == pytest.approx(float(upper.phi), abs=1e-12)
     assert float(exact.normalized_phi) == pytest.approx(
         float(upper.normalized_phi), abs=1e-12
@@ -295,8 +306,12 @@ def test_exact_search_includes_bidirectional_cut_on_two_unit_swap(
     assert float(exact.normalized_phi) == pytest.approx(expected_norm, abs=1e-9)
 
 
-def test_exact_search_includes_multipart_cut_on_five_unit_system():
-    """EXACT search includes the multi-part cut on this 5-unit system."""
+def test_exact_search_includes_multipart_cut_on_five_unit_system(monkeypatch):
+    """EXACT and UPPER_BOUND both find the 4-part cut on this 5-unit system."""
+    from pyphi.formalism.iit4 import _upper_bound_mip
+    from pyphi.partition import directed_set_partitions
+
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
     eps = 0.08
     hi, lo = 1.0 - eps, eps
     tpm = np.zeros((32, 5), dtype=float)
@@ -308,8 +323,16 @@ def test_exact_search_includes_multipart_cut_on_five_unit_system():
     state = (0, 1, 0, 1, 0)
     with pyphi.config.override(presets.iit4_2026, mip_search="EXACT"):
         exact = pyphi.System(substrate, state).sia()
+        enumerated = pyphi.System(substrate, state).sia(
+            partitions=list(directed_set_partitions(tuple(range(5))))
+        )
     with pyphi.config.override(presets.iit4_2026, mip_search="UPPER_BOUND"):
         upper = pyphi.System(substrate, state).sia()
+    assert exact.mip_search == "EXACT"
+    assert upper.mip_search == "UPPER_BOUND"
+    assert len(exact.partition.parts) == 4
+    assert exact.partition.num_connections_cut() == 12
+    assert float(exact.phi) == pytest.approx(float(enumerated.phi), abs=1e-12)
     assert float(exact.phi) == pytest.approx(float(upper.phi), abs=1e-12)
     assert float(exact.normalized_phi) == pytest.approx(
         float(upper.normalized_phi), abs=1e-12

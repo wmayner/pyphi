@@ -505,20 +505,113 @@ def test_an_impossible_state_makes_no_difference_over_any_partition():
 
 @pytest.mark.usefixtures("small_systems_too")
 def test_upper_bound_matches_exact_on_four_unit_random_substrate():
-    """UPPER_BOUND matches EXACT on this 4-unit substrate."""
-    rng = np.random.default_rng(2026122851)
-    tpm = np.empty((16, 4), dtype=float)
-    state = (0, 0, 0, 0)
-    for n, count in ((3, 60), (4, 17)):
-        for k in range(count):
-            if k < 10:
-                tpm = rng.integers(0, 2, size=(1 << n, n)).astype(float)
-                tpm = np.clip(tpm * 0.90 + 0.05, 0.0, 1.0)
-            else:
-                tpm = rng.uniform(0.02, 0.98, size=(1 << n, n))
-            state = tuple(int(b) for b in rng.integers(0, 2, size=n))
+    """UPPER_BOUND finds the 3-part minimum partition on this 4-unit substrate."""
+    tpm = np.array(
+        [
+            [
+                0.024323937221957585,
+                0.9137480355871757,
+                0.06363123568351937,
+                0.7661718003748521,
+            ],
+            [
+                0.5381623083305348,
+                0.16465246809946277,
+                0.7352595751503999,
+                0.7662945022211992,
+            ],
+            [
+                0.2248014817486533,
+                0.6215707225906824,
+                0.9753675475515292,
+                0.10740203778462053,
+            ],
+            [
+                0.7672544305197706,
+                0.35760909092253274,
+                0.8604051298495788,
+                0.9683113121314937,
+            ],
+            [
+                0.548922923239779,
+                0.9314107725268886,
+                0.34344859740396505,
+                0.050402248095785,
+            ],
+            [
+                0.3681688901909977,
+                0.31110256955884835,
+                0.45620965069553976,
+                0.09437016945331653,
+            ],
+            [
+                0.4029448396465677,
+                0.23585535550990328,
+                0.6303335729048674,
+                0.6331658725520836,
+            ],
+            [
+                0.5119322898600849,
+                0.642351238686257,
+                0.24770541947058736,
+                0.8673646741468559,
+            ],
+            [
+                0.6264845303618974,
+                0.856113707683027,
+                0.3008137152752314,
+                0.6989679413637804,
+            ],
+            [
+                0.7965490104599112,
+                0.4185758948551891,
+                0.8390882459419395,
+                0.40027086460341843,
+            ],
+            [
+                0.9347906787968501,
+                0.1304278647148592,
+                0.1255539918668291,
+                0.8182368475279143,
+            ],
+            [
+                0.6552690271230656,
+                0.18087155360163482,
+                0.5188531200467053,
+                0.402481269246968,
+            ],
+            [
+                0.3445721344078981,
+                0.3937004252838326,
+                0.3610907282719779,
+                0.6742265785136803,
+            ],
+            [
+                0.9133075476308901,
+                0.8261512111972268,
+                0.332336914670032,
+                0.2733967775609345,
+            ],
+            [
+                0.47240476784934027,
+                0.828645393144016,
+                0.8262876987603235,
+                0.7082353498412937,
+            ],
+            [
+                0.056365854673276844,
+                0.08000182136225728,
+                0.5233891955416223,
+                0.7905111497684868,
+            ],
+        ],
+        dtype=float,
+    )
     substrate = Substrate(tpm)
-    exact, found = _search(substrate, state, preset="iit4_2023")
+    exact, found = _search(substrate, (0, 1, 1, 0), preset="iit4_2023")
+    assert exact.mip_search == "EXACT"
+    assert found.mip_search == "UPPER_BOUND"
+    assert exact.partition.num_connections_cut() == 7
     assert float(found.phi) == pytest.approx(float(exact.phi), abs=1e-12)
     assert float(found.normalized_phi) == pytest.approx(
         float(exact.normalized_phi), abs=1e-12
