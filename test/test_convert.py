@@ -24,6 +24,26 @@ def test_be_index2state():
     assert convert.be_index2state(8, 4) == (1, 0, 0, 0)
 
 
+@pytest.mark.parametrize("fn", [convert.le_index2state, convert.be_index2state])
+@pytest.mark.parametrize(
+    ("i", "n_units"),
+    [
+        (-1, 3),
+        (8, 3),
+        (0, -1),
+        (1, -1),
+        (0, -2),
+        (True, 2),
+        (0, True),
+        (1.5, 2),
+        (0, 1.5),
+    ],
+)
+def test_index2state_rejects_invalid_inputs(fn, i, n_units):
+    with pytest.raises(ValueError):
+        fn(i, n_units)
+
+
 # fmt: off
 state_by_unit = np.array([
     [0, 0, 0],

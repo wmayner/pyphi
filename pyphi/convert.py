@@ -8,6 +8,7 @@ different representations that these functions convert between.
 import logging
 from functools import lru_cache
 from math import log2
+from numbers import Integral
 
 import numpy as np
 
@@ -149,6 +150,13 @@ def le_index2state(i, number_of_nodes):
         A state-tuple where the *i*-th element gives the state of the *i*-th
         node.
 
+    Raises
+    ------
+    ValueError
+        If ``i`` or ``number_of_nodes`` is not a nonnegative integer, or if
+        ``i`` is outside the range of states for ``number_of_nodes`` binary
+        units.
+
     Examples
     --------
     >>> number_of_nodes = 5
@@ -158,7 +166,25 @@ def le_index2state(i, number_of_nodes):
     >>> le_index2state(7, number_of_nodes)
     (1, 1, 1, 0, 0, 0, 0, 0)
     """
-    return tuple((i >> n) & 1 for n in range(number_of_nodes))
+    if isinstance(number_of_nodes, bool) or not isinstance(number_of_nodes, Integral):
+        raise ValueError(
+            f"number_of_nodes must be a nonnegative integer; got {number_of_nodes!r}"
+        )
+    n_units = int(number_of_nodes)
+    if n_units < 0:
+        raise ValueError(
+            f"number_of_nodes must be a nonnegative integer; got {number_of_nodes!r}"
+        )
+    if isinstance(i, bool) or not isinstance(i, Integral):
+        raise ValueError(f"state index must be a nonnegative integer; got {i!r}")
+    idx = int(i)
+    limit = 1 << n_units
+    if not 0 <= idx < limit:
+        raise ValueError(
+            f"the states of {n_units} binary units have the numbers 0 to "
+            f"{limit - 1}; got {idx}"
+        )
+    return tuple((idx >> n) & 1 for n in range(n_units))
 
 
 def be_index2state(i, number_of_nodes):
@@ -181,6 +207,13 @@ def be_index2state(i, number_of_nodes):
     tuple[int]
         A state-tuple where the *i*-th element gives the state of the *i*-th
         node.
+
+    Raises
+    ------
+    ValueError
+        If ``i`` or ``number_of_nodes`` is not a nonnegative integer, or if
+        ``i`` is outside the range of states for ``number_of_nodes`` binary
+        units.
 
     Examples
     --------
