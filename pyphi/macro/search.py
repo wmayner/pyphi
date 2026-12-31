@@ -137,7 +137,7 @@ class SearchBounds:
         more. A unit with n constituents and an update grain of τ′ has N = 2^(n·τ′)
         sequences and 2^(N−1) − 1 mappings, not counting those that only exchange its
         two states. The default, 8, is enough for three constituents with an update
-        grain of 1.
+        grain of 1. Must be at least 1.
     apportionment : {"NONE", "ENUMERATE"}
         Whether to try macro units with a background apportionment (see
         :class:`~pyphi.macro.units.MacroUnit`). ``"NONE"``, the default, tries none.
@@ -206,6 +206,8 @@ class SearchBounds:
             )
         if self.max_depth < 0:
             raise ValueError(f"max_depth must be >= 0; got {self.max_depth}")
+        if self.exhaustive_cap < 1:
+            raise ValueError(f"exhaustive_cap must be >= 1; got {self.exhaustive_cap}")
         if self.mappings not in _MAPPING_POLICIES:
             raise ValueError(
                 f"unknown mappings policy {self.mappings!r}; "
