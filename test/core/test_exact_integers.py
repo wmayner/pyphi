@@ -57,13 +57,7 @@ def test_integers_rejects_nonfinite_values(bad):
         _dyadic.integers(np.array([bad, 1.0]))
 
 
-@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
-def test_ising_rejects_nonfinite_weights(bad):
-    """Direct calls to ising.energy and ising.probability reject NaN and Inf weights."""
-    from pyphi.substrate_generator import ising
-
-    weights = np.array([[bad, 1.0], [1.0, 0.0]])
-    with pytest.raises(ValueError, match="finite"):
-        ising.energy(0, weights, (-1, 1))
-    with pytest.raises(ValueError, match="finite"):
-        ising.probability(0, weights, (0, 1))
+def test_integers_accepts_empty_array():
+    numerators, divisor = _dyadic.integers(np.array([], dtype=float))
+    assert numerators.shape == (0,)
+    assert divisor == 1

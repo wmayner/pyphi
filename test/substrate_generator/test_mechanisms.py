@@ -468,3 +468,15 @@ def test_state_dependent_set_matches_the_mechanisms_that_read_their_own_state():
             if off != on:
                 reads_own_state.add(name)
     assert reads_own_state == M.STATE_DEPENDENT
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_ising_rejects_nonfinite_weights(bad):
+    """Direct calls to ising.energy and ising.probability reject NaN and Inf weights."""
+    from pyphi.substrate_generator import ising
+
+    weights = np.array([[bad, 1.0], [1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        ising.energy(0, weights, (-1, 1))
+    with pytest.raises(ValueError, match="finite"):
+        ising.probability(0, weights, (0, 1))
