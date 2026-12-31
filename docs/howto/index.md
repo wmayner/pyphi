@@ -102,7 +102,7 @@ haven't run an analysis yet, start with {doc}`../getting-started/index`.
 : Which tools help with the theory and which with computation.
 
 {doc}`mcp-server`
-: Let an assistant build networks and run analyses with PyPhi.
+: Let an assistant build networks and run analyses with PyPhi (experimental).
 :::
 
 ## Get unstuck

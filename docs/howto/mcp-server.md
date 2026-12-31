@@ -4,6 +4,11 @@ This server lets AI assistants use PyPhi. It works with every application that s
 [Model Context Protocol](https://modelcontextprotocol.io) (MCP). This page explains how to
 connect it and what it can do. For a quick start, see {doc}`ai-assistants`.
 
+:::{note}
+The server is experimental. A minor release of PyPhi can change its tools or remove the server.
+The rest of PyPhi doesn't depend on it.
+:::
+
 ## Connect it
 
 PyPhi must be installed with its `mcp` extra ({doc}`/platforms`). Add `visualize` as well if you

@@ -115,7 +115,7 @@ a large analysis.
 
 ### AI assistants
 
-PyPhi includes an [MCP
+PyPhi includes an experimental [MCP
 server](https://pyphi.readthedocs.io/en/latest/howto/mcp-server.html) with which
 an assistant can build networks, estimate costs and run analyses. [IIT
 Expert](https://learniit.org) answers questions about the theory from its primary

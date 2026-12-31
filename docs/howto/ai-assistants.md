@@ -4,7 +4,8 @@ An AI assistant such as Claude Code or Codex can build networks, run analyses an
 results to you. Two additions help it do this correctly:
 
 - **The PyPhi server** gives the assistant tools to build a network, estimate how long an
-  analysis takes, run it, and draw the result. It runs on your computer.
+  analysis takes, run it, and draw the result. It runs on your computer. It is experimental:
+  its tools can change between minor releases.
 - **IIT Expert** lets the assistant look up what the theory says in the IIT wiki and the papers,
   and cite its sources. It runs online. It is a work in progress, and its contents are still
   being checked against the sources.
