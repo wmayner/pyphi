@@ -25,6 +25,7 @@ def test_all_states():
         (1, 1, 1),
     ]
     assert list(utils.all_states(3)) == states
+    assert list(utils.all_states(np.int64(3))) == states
     assert list(utils.all_states(3, big_endian=True)) == [
         tuple(reversed(state)) for state in states
     ]
@@ -93,26 +94,6 @@ def test_powerset_takes_iterable():
     assert list(utils.powerset(a)) == [(), (0,), (1,), (0, 1)]
 
 
-def test_np_hashable():
-    a = np.ones((2, 2))
-    a_hashable = utils.np_hashable(a)
-    s = {a_hashable}
-    assert a_hashable in s
-    s.add(a_hashable)
-    assert len(s) == 1
-
-    b = np.zeros((2, 2))
-    b_hashable = utils.np_hashable(b)
-    assert b_hashable not in s
-    s.add(b_hashable)
-    assert len(s) == 2
-
-    c = np.zeros((2, 2))
-    c_hashable = utils.np_hashable(c)
-    assert c_hashable == b_hashable
-    assert c_hashable in s
-
-
 @given(iterable_or_list(anything()))
 def test_try_len(iterable):
     expected = len(iterable) if hasattr(iterable, "__len__") else None
@@ -127,24 +108,6 @@ def test_try_len_multiple_iterables(iterables):
         default=None,
     )
     assert utils.try_len(*iterables) == expected
-
-
-def test_np_hashable_caches_hash(monkeypatch):
-    calls = 0
-    real_np_hash = utils.np_hash
-
-    def counting_hash(a):
-        nonlocal calls
-        calls += 1
-        return real_np_hash(a)
-
-    monkeypatch.setattr(utils, "np_hash", counting_hash)
-    wrapped = utils.np_hashable(np.array([[1.0, -0.0], [0.5, 2.0]]))
-    first = hash(wrapped)
-    second = hash(wrapped)
-    third = hash(wrapped)
-    assert first == second == third
-    assert calls == 1
 
 
 def test_substate_small_and_large():

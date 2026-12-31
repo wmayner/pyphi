@@ -1,0 +1,1 @@
+A search across grains is faster, by a factor of 3 to 30 in the networks of four and five units that we tried. The probabilities of a macro unit are computed from its own micro units and their inputs, so macro units that update over several steps can also be analyzed in large networks with few connections.

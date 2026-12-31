@@ -1,8 +1,7 @@
-"""Infrastructure layer of the PyPhi config.
+"""The options for how PyPhi runs: speed, memory, printed output and checks.
 
-Holds knobs that govern how PyPhi runs (parallelism, caching, logging,
-display, validation) but not what it computes. Snapshotted onto every result
-object alongside the formalism config.
+They are in ``pyphi.config.infrastructure``. See :class:`InfrastructureConfig`,
+and :doc:`/howto/configure` for how to set them.
 """
 
 from __future__ import annotations
@@ -13,14 +12,16 @@ from typing import Any
 
 import numpy as np
 
+from pyphi.conf._helpers import PARALLEL_KWARGS
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
 from pyphi.data_structures import FrozenMap
+from pyphi.exceptions import ConfigurationError
 
 _VALID_REPR_VERBOSITY = frozenset({0, 1, 2, 3, 4})
 
-# The backend names pyphi.parallel.scheduler.default_scheduler accepts.
-_PARALLEL_BACKENDS = frozenset({"auto", "local", "process", "thread", "dask"})
+# The backends that pyphi.parallel has.
+_PARALLEL_BACKENDS = frozenset({"auto", "local", "thread", "dask"})
 
 _PARALLEL_LEVEL_FIELDS = (
     "parallel_complex_evaluation",
@@ -28,24 +29,16 @@ _PARALLEL_LEVEL_FIELDS = (
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
-    "parallel_relation_evaluation",
     "parallel_macro_system_evaluation",
 )
 
-# The complete key set of every per-level parallel dict (the keys of
-# ``_default_parallel_map``).
-_PARALLEL_LEVEL_KEYS = frozenset(
-    {"parallel", "sequential_threshold", "chunksize", "progress"}
-)
+_PARALLEL_LEVEL_KEYS = frozenset(PARALLEL_KWARGS)
 
-_NUMPY_SCALAR = (np.bool_, np.integer)
+_BOOL = (bool, np.bool_)
+_INT = (int, np.integer)
 
 _BOOL_FIELDS = (
     "parallel",
-    "cache_repertoires",
-    "cache_potential_purviews",
-    "cache_macro_construction",
-    "clear_system_caches_after_computing_sia",
     "disk_cache_results",
     "progress_bars",
     "print_fractions",
@@ -57,6 +50,13 @@ _BOOL_FIELDS = (
     "validate_phi_bounds",
     "allow_greedy_composition",
     "validate_config",
+)
+_INT_FIELDS = (
+    "parallel_workers",
+    "memory_ceiling_percentage",
+    "memory_ceiling_bytes",
+    "repr_verbosity",
+    "repr_max_table_rows",
 )
 
 
@@ -88,285 +88,228 @@ _PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
         2**4, 2**4, parallel=True, progress=True
     ),
     "parallel_purview_evaluation": _default_parallel_map(
-        2**9, 2**8, parallel=True, progress=True
+        2**8, 2**12, parallel=True, progress=True
     ),
     "parallel_mechanism_partition_evaluation": _default_parallel_map(
         2**13, 2**12, parallel=False, progress=True
     ),
-    "parallel_relation_evaluation": _default_parallel_map(
-        2**13, 2**12, parallel=False, progress=True
-    ),
     "parallel_macro_system_evaluation": _default_parallel_map(
-        2**4, 2**6, parallel=True, progress=True
+        2**4, 2**4, parallel=True, progress=True
     ),
 }
 
 
-def _check_bool(name: str, value: Any) -> None:
-    if type(value) is not bool:
-        raise ValueError(f"{name} must be bool; got {type(value).__name__}")
-
-
-def _check_int(name: str, value: Any) -> None:
-    if type(value) is not int and (
-        not isinstance(value, int) or isinstance(value, bool)
-    ):
-        raise ValueError(f"{name} must be int; got {type(value).__name__}")
-
-
-def _coerce_bool(obj: object, name: str) -> None:
-    value = getattr(obj, name)
-    if type(value) is bool:
-        return
-    if isinstance(value, np.bool_):
-        object.__setattr__(obj, name, bool(value))
-        return
+def _as_bool(name: str, value: Any) -> bool:
+    if isinstance(value, _BOOL):
+        return bool(value)
     raise ValueError(f"{name} must be bool; got {type(value).__name__}")
 
 
-def _coerce_int(obj: object, name: str) -> int:
-    value = getattr(obj, name)
-    if type(value) is int:
-        return value
-    if isinstance(value, np.integer):
-        coerced = int(value)
-        object.__setattr__(obj, name, coerced)
-        return coerced
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
+def _as_int(name: str, value: Any) -> int:
+    if isinstance(value, _INT) and not isinstance(value, bool):
+        return int(value)
     raise ValueError(f"{name} must be int; got {type(value).__name__}")
 
 
 @read_only
 @dataclass(frozen=True)
 class InfrastructureConfig:
-    """Infrastructure-scoped configuration.
+    """The options for how PyPhi runs: speed, memory, printed output and checks.
 
-    Knobs in this layer don't change PyPhi's mathematical output — they
-    affect performance, caching policy, logging, presentation, and
-    validation. Frozen dataclass; replace via :func:`dataclasses.replace`
-    or top-level write on the global config.
+    They do not change the values that are computed. The checks decide which
+    problems raise an error, and ``allow_greedy_composition`` accepts an
+    approximate choice where PyPhi would otherwise raise one.
+
+    Read an option by its name, as in ``pyphi.config.parallel``, or in this
+    group, ``pyphi.config.infrastructure``. Set it on ``pyphi.config``::
+
+        pyphi.config.progress_bars = False
+
+        with pyphi.config.override(parallel=True, parallel_workers=8):
+            analysis = pyphi.analyze(substrate, state)
+
+    See :doc:`/reference/configuration` for what each option does.
     """
 
     parallel: bool = False
-    """Master switch for parallel computation (default ``False``). ``False``
-    runs every level sequentially; ``True`` runs the enabled levels
-    (``partitions``, ``purviews``, ``distinctions``, ``complexes``, and
-    ``macro_systems`` by default) and workflows (``sweep``, ``optimize``,
-    ``analyze_trajectory``, ``landscape_section``, ``phi_posterior``) in
-    parallel. See :doc:`/howto/parallel`."""
-    # Each level's sequential_threshold is the dispatch gate (workloads
-    # below it run sequentially) and encodes that level's typical per-item
-    # cost: parallel dispatch amortizes at roughly 0.5-1 s of total work
-    # (measured in benchmarks/b18_dispatch_gate.py). System partitions,
-    # purviews, distinctions, complexes, and macro systems cost ~1 ms - 10 s
-    # per item, so they default to parallel=True (gated by the master switch).
-    # Mechanism partitions (~50 µs) showed no parallel benefit below 8192
-    # items, and lazy relation construction (~µs, cost dominated by pickling
-    # results back) none at any measured size; those two default to
-    # parallel=False. Workers always run with nested parallelism disabled so
-    # outer levels never oversubscribe cores. The chunksize governs chunk
-    # granularity only.
+    """Whether to divide work between processes or threads (default ``False``).
+    ``True`` applies to :func:`pyphi.sweep`, :func:`pyphi.optimize`,
+    :func:`pyphi.analyze_trajectory`, :func:`pyphi.landscape_section` and
+    :func:`pyphi.phi_posterior`, and to each level of an analysis whose
+    ``parallel_*_evaluation`` option allows it. Many functions also have a
+    ``parallel`` argument, which takes the place of this option for one call.
+    See :doc:`the guide to parallel computation </howto/parallel>`."""
+    # Below its sequential_threshold, a level runs in the calling process, because it
+    # would take longer to send the work to other processes. System partitions, purviews,
+    # distinctions, complexes and macro systems take about 1 ms to 10 s each, so these
+    # levels are on if ``parallel`` is. A partition of a mechanism takes about 10 µs
+    # (0.3 ms under IIT 3.0, where workers help with 5 units or more), and there are
+    # usually many mechanisms, which are divided instead. Workers do not start parallel
+    # work of their own, so there are never more of them than cores. The chunksize is
+    # only an upper limit: there are about 16 chunks for each worker if there are enough
+    # items. Purviews are an exception under IIT 4.0. Each worker searches one part of
+    # them, because a search over many purviews can leave more of them out.
     parallel_complex_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_complex_evaluation"
     ]
-    """Parallelism for the candidate systems of a complexes search: a mapping with the
-    keys ``parallel`` (whether this level runs in parallel when the master switch
-    is on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
-    items than this run sequentially regardless), ``chunksize`` (items per task),
-    and ``progress`` (show a progress bar). A partial mapping merges over the
-    level's defaults; unknown keys are rejected. The master switch ``parallel``
-    must also be on. See :doc:`/howto/parallel`."""
+    """Parallel evaluation of the candidate systems in a search for complexes. The
+    value is a mapping with four keys: ``parallel`` allows this level to run in
+    parallel; ``sequential_threshold`` is the number of items below which it
+    runs sequentially anyway; ``chunksize`` is the largest number of items that a
+    worker receives at a time; and ``progress`` shows a progress bar, if
+    ``progress_bars`` is also on. Keys that are left out keep their default
+    values. The level runs in parallel only if the ``parallel`` option is also
+    ``True``. See :doc:`the guide to parallel computation </howto/parallel>`."""
     parallel_partition_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_partition_evaluation"
     ]
-    """Parallelism for the system partitions of a system irreducibility analysis: a
-    mapping with the keys ``parallel`` (whether this level runs in parallel when
-    the master switch is on; ``True`` by default), ``sequential_threshold``
-    (workloads with fewer items than this run sequentially regardless),
-    ``chunksize`` (items per task), and ``progress`` (show a progress bar). A
-    partial mapping merges over the level's defaults; unknown keys are rejected.
-    The master switch ``parallel`` must also be on. See :doc:`/howto/parallel`."""
+    """Parallel evaluation of the partitions of a system, when φₛ is computed. The
+    keys are those of ``parallel_complex_evaluation``. Under IIT 3.0 a partition
+    takes much longer, so each one is sent to a worker by itself, and
+    ``sequential_threshold`` is at most 8."""
     parallel_distinction_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_distinction_evaluation"
     ]
-    """Parallelism for the mechanisms of a cause-effect structure: a mapping with the
-    keys ``parallel`` (whether this level runs in parallel when the master switch
-    is on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
-    items than this run sequentially regardless), ``chunksize`` (items per task),
-    and ``progress`` (show a progress bar). A partial mapping merges over the
-    level's defaults; unknown keys are rejected. The master switch ``parallel``
-    must also be on. See :doc:`/howto/parallel`."""
+    """Parallel evaluation of the mechanisms of a system, when its distinctions are
+    computed. The keys are those of ``parallel_complex_evaluation``."""
     parallel_purview_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_purview_evaluation"
     ]
-    """Parallelism for the candidate purviews of a mechanism: a mapping with the keys
-    ``parallel`` (whether this level runs in parallel when the master switch is
-    on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
-    items than this run sequentially regardless), ``chunksize`` (items per task),
-    and ``progress`` (show a progress bar). A partial mapping merges over the
-    level's defaults; unknown keys are rejected. The master switch ``parallel``
-    must also be on. See :doc:`/howto/parallel`."""
+    """Parallel evaluation of the candidate purviews of a mechanism. The keys are
+    those of ``parallel_complex_evaluation``. Under IIT 4.0, each worker searches one
+    part of the purviews, or several if a part would have more than ``chunksize``. Under
+    IIT 3.0 every purview is evaluated in full, which takes longer, so
+    ``sequential_threshold`` is at most 64."""
     parallel_mechanism_partition_evaluation: Mapping[str, Any] = (
         _PARALLEL_LEVEL_DEFAULTS["parallel_mechanism_partition_evaluation"]
     )
-    """Parallelism for the partitions of a mechanism and purview: a mapping with the
-    keys ``parallel`` (whether this level may run in parallel; ``False`` by
-    default), ``sequential_threshold`` (workloads with fewer items than this run
-    sequentially regardless), ``chunksize`` (items per task), and ``progress``
-    (show a progress bar). A partial mapping merges over the level's defaults;
-    unknown keys are rejected. The master switch ``parallel`` must also be on.
-    See :doc:`/howto/parallel`."""
-    parallel_relation_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
-        "parallel_relation_evaluation"
-    ]
-    """Parallelism for the relations of a Φ-structure under concrete relation
-    computation: a mapping with the keys ``parallel`` (whether this level may
-    run in parallel; ``False`` by default), ``sequential_threshold`` (workloads
-    with fewer items than this run sequentially regardless), ``chunksize``
-    (items per task), and ``progress`` (show a progress bar). A partial mapping
-    merges over the level's defaults; unknown keys are rejected. The master
-    switch ``parallel`` must also be on. See :doc:`/howto/parallel`."""
+    """Parallel evaluation of the partitions of a mechanism and its purview. It is
+    off by default, because each partition takes too little time for this to
+    help. The keys are those of ``parallel_complex_evaluation``."""
     parallel_macro_system_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
         "parallel_macro_system_evaluation"
     ]
-    """Parallelism for the candidate macro systems of a grain search: a mapping with
-    the keys ``parallel`` (whether this level runs in parallel when the master
-    switch is on; ``True`` by default), ``sequential_threshold`` (workloads with
-    fewer items than this run sequentially regardless), ``chunksize`` (items per
-    task), and ``progress`` (show a progress bar). A partial mapping merges over
-    the level's defaults; unknown keys are rejected. The master switch ``parallel``
-    must also be on. See :doc:`/howto/parallel`."""
+    """Parallel evaluation of the candidate macro systems in a grain search. The
+    keys are those of ``parallel_complex_evaluation``."""
     parallel_workers: int = -1
-    """Number of worker processes or threads; ``-1`` (default) uses every
-    core, ``-2`` every core but one, and so on. It may not be ``0``."""
+    """The number of worker processes or threads. ``-1`` (default) is one for each
+    core that the process may use, ``-2`` is one less, and so on; ``0`` is not
+    allowed. The environment variable ``PYPHI_PARALLEL_WORKERS`` sets an upper
+    limit."""
     parallel_backend: str = "local"
-    """Where parallel work runs: ``"local"`` (default; a pool of processes),
-    ``"thread"`` (a pool of threads), or ``"auto"`` (threads on a
-    free-threaded interpreter, processes otherwise). Cluster schedulers are
-    configured through :mod:`pyphi.parallel` and the ``cluster`` extra."""
+    """Where parallel work runs. ``"local"`` (default) uses processes on this
+    computer, ``"thread"`` uses threads, ``"auto"`` uses threads if Python is
+    free-threaded and processes otherwise, and ``"dask"`` uses a Dask cluster,
+    which needs the ``cluster`` extra. See :mod:`pyphi.parallel`."""
 
     memory_ceiling_percentage: int = 50
-    """The percentage (``0`` to ``100``) of the memory this process may use
-    that the in-memory caches may occupy (default ``50``), above which they
-    evict least recently used entries to admit new ones; ``0`` keeps them
-    empty. The denominator is the
-    process's cgroup allowance where it has one (a scheduler-managed job, a
-    container) and total physical memory otherwise. Local worker processes
-    split the amount left after accounting for the parent's resident memory.
-    This governs cache admission. Other allocations may exceed the budget."""
+    """How much memory the process may use before its in-memory caches stop
+    growing, as a percentage from ``0`` to ``100`` of the memory that is
+    available to it (default ``50``). The memory available is the limit set by a
+    container or a cluster's scheduler, if there is one, or else the computer's
+    memory. The limit applies to repertoires and to the intermediate results of
+    macro units; with ``0``, none are kept. The other caches are small. Worker
+    processes on the same computer share what the main process leaves. An
+    analysis itself can use more than the limit."""
     memory_ceiling_bytes: int | None = None
-    """Per-process resident-memory threshold above which the
-    in-memory caches hold their occupancy steady by evicting least recently
-    used entries (default ``None``). Replaces ``memory_ceiling_percentage``
-    when set, for an allowance no cgroup reports; ``0`` keeps them empty.
-    It is compared against
-    the whole process's resident memory, of which the caches are usually a
-    small part, so size it from what the process may use: the caches get
-    the ceiling less the interpreter, the substrate, and working space."""
-    cache_repertoires: bool = True
-    """Cache the repertoires computed within a system (default ``True``).
-    ``False`` recomputes them on every use, reducing memory retained
-    across calculations at the cost of additional work."""
-    cache_potential_purviews: bool = True
-    """Cache each mechanism's connectivity-pruned candidate purviews on the
-    substrate (default ``True``)."""
-    cache_macro_construction: bool = True
-    """Cache the mapping-independent intermediates of macro-unit
-    construction per substrate (default ``True``). Candidate units with
-    the same footprint and apportionment share the discounted transition.
-    At the same grain they also share micro history tables. Histories
-    grouped by constituent outputs depend on the inner mappings and
-    remain local. Results are identical either way."""
-    clear_system_caches_after_computing_sia: bool = False
-    """Clear a system's caches after each system irreducibility analysis
-    (default ``False``). Frees memory in sweeps over many systems at the
-    cost of recomputing what a later analysis of the same system would
-    have reused."""
+    """The limit of ``memory_ceiling_percentage`` as a number of bytes for each
+    process, which takes the place of the percentage if it is set (default
+    ``None``). Use it when a job has a memory limit that the system does not
+    report. It is compared with all the memory that the process uses, not only
+    its caches, so choose it with the limit of the whole process in mind."""
     disk_cache_results: bool = False
-    """Persist top-level results (system irreducibility analyses and
-    cause-effect structures) to a content-addressed cache on disk, in
-    ``__pyphi_cache__`` under the working directory, and reuse them across
-    runs (default ``False``). The key includes the configuration and the
-    code version, so a changed setting or release never returns a stale
-    result. See :doc:`/howto/cache`."""
+    """Whether to save each system irreducibility analysis and cause-effect
+    structure in the folder ``__pyphi_cache__`` of the working directory, and to
+    load it from there when the same one is requested again (default ``False``).
+    A saved result is used only for the same system, settings and version of
+    PyPhi. See :doc:`the guide to caching </howto/cache>`."""
 
     progress_bars: bool = True
-    """Show progress bars during long computations (default ``True``)."""
+    """Whether to show progress bars during long computations (default ``True``)."""
     repr_verbosity: int = 2
-    """How much a result's ``repr`` shows, ``0`` to ``4``: ``0`` the one-line
-    compact form; ``1`` the card without expensive embedded grids such as a
-    substrate's TPM; ``2`` (default) the standard card; ``3`` the card plus
-    all mathematical content, such as partition cut grids and selection
-    margins; ``4`` that plus a provenance section recording how, when, and
-    by what code the result was computed."""
+    """How much is shown when a result is printed, from ``0`` to ``4``. ``0`` is
+    one line, ``1`` is a summary without large tables such as a TPM, and ``2``
+    (default) is the full summary. ``3`` adds details, such as how close each
+    choice was to another one and which connections the partition of a mechanism
+    cuts. ``4`` adds when, how and with which versions of the software the result
+    was computed."""
     repr_max_table_rows: int = 50
-    """Maximum rows shown in a collection table (distinctions, relations,
-    account links) in a result's text or HTML rendering (default ``50``).
-    Larger collections are truncated with a "… N more" line; the full data
-    is always available from the object itself and ``to_pandas()``."""
+    """The largest number of rows to show when a collection such as distinctions or
+    relations is printed (default ``50``). A last line gives the number of rows
+    left out. ``to_pandas()`` returns all of them."""
     print_fractions: bool = True
-    """When ``True`` (default), a probability in text output that is close to
-    a simple fraction (denominator at most 128) is printed as that fraction;
-    otherwise probabilities print as decimals at the configured
-    precision."""
-    label_separator: str = ""
-    """The string placed between unit labels when a set of units is written
-    as one label (default ``""``, so units A and B print as ``AB``; ``","``
-    gives ``A,B``)."""
+    """Whether ``print()`` and ``str()`` show the value of a measure as a fraction
+    when it equals a simple one, such as ``1/3`` (default ``True``). The
+    denominator can be up to 16, or 32, 64 or 128. This applies to a
+    :class:`~pyphi.measures.distribution.DistanceResult`, which the functions in
+    that module return, and not to the summaries of results."""
+    label_separator: str | None = None
+    """The text between the labels of units when a set of units is printed. With
+    the default, ``None``, labels of one letter each are joined, as in ``AB``. If
+    any label of a substrate is longer, a comma separates them, as in
+    ``V1,MT``."""
     welcome_off: bool = False
-    """Suppress the welcome message printed when PyPhi is imported (default
-    ``False``). The environment variable ``PYPHI_WELCOME_OFF`` has the same
-    effect. Controls only the welcome; the agent note has its own switch."""
+    """Whether to leave out the message that PyPhi prints when it is imported
+    (default ``False``). The message appears during the import, so set this
+    option in ``pyphi_config.yml``, or set the environment variable
+    ``PYPHI_WELCOME_OFF``."""
     agent_note_off: bool = False
-    """Suppress the note printed to standard error when PyPhi is imported
-    under an AI coding agent, detected through the ``CLAUDECODE`` or
-    ``PYPHI_AGENT`` environment variables (default ``False``). The
-    environment variable ``PYPHI_AGENT_NOTE_OFF`` has the same effect.
-    Independent of ``welcome_off``: the two messages have different
-    audiences and channels."""
+    """Whether to leave out the note that PyPhi prints when an AI coding agent
+    imports it (default ``False``). An agent is recognized by the environment
+    variable ``CLAUDECODE`` or ``PYPHI_AGENT``. Set this option in
+    ``pyphi_config.yml``, or set the environment variable
+    ``PYPHI_AGENT_NOTE_OFF``."""
 
     validate_system_states: bool = True
-    """When ``True`` (default), constructing a system checks that its state
-    can be reached under the substrate's dynamics and raises
-    :class:`~pyphi.exceptions.StateUnreachableForwardsError` otherwise,
-    since a state with no possible predecessor has no defined analysis."""
+    """Whether to check that the state of a system can occur when the system is
+    created (default ``True``). If no previous state leads to it, the state has
+    no cause, so it cannot be analyzed, and
+    :class:`~pyphi.exceptions.StateUnreachableForwardsError` is raised."""
     validate_conditional_independence: bool = True
-    """When ``True`` (default), constructing a substrate checks that its
-    units are conditionally independent given the previous state and
-    raises :class:`~pyphi.exceptions.ConditionallyDependentError`
-    otherwise. See :doc:`/theory/conditional-independence`."""
+    """Whether to check that the units of a substrate are conditionally independent
+    given the previous state, when it is created from a state-by-state TPM
+    (default ``True``). IIT requires this. If they are not,
+    :class:`~pyphi.exceptions.ConditionallyDependentError` is raised; with
+    ``False``, the dependence is ignored. See
+    :doc:`the page on conditional independence </theory/conditional-independence>`."""
 
     validate_connectivity: bool = True
-    """When ``True`` (default), a substrate's connectivity matrix is checked
-    against the connections its TPM implies, and a matrix that omits a real
-    connection (which would silently marginalize a true dependency and
-    under-count φ) is rejected with a ``ValueError`` naming the missing
-    connections. Declaring an unused connection stays legal. Set ``False``
-    for a deliberately permissive matrix."""
+    """Whether to check that the connectivity matrix of a substrate includes every
+    connection that its TPM implies (default ``True``). If one is missing,
+    ``ValueError`` is raised and lists the missing connections; with ``False``,
+    the probabilities are averaged over the states of the input whose connection
+    is missing, so the substrate is another one. The matrix can contain
+    connections that the TPM does not use."""
 
     allow_greedy_composition: bool = False
-    """Allow an uncertified mechanism reading for exploratory reporting.
-    The default raises ``UnresolvedCompositionError`` with the feasible
-    distinctions. Exclusion and state selection always require certified
-    Composition scores."""
+    """Whether to accept an approximate Φ-structure when many causes or effects tie
+    and PyPhi cannot find the combination with the largest Φ within its limit on
+    work. With ``False`` (default),
+    :class:`~pyphi.exceptions.UnresolvedCompositionError` is raised, and its
+    ``distinctions`` attribute holds the approximate choice. With ``True``, that
+    choice is used, with a warning, and a different one may have a larger Φ.
+    Comparisons between candidate systems or between tied states of a system
+    need an exact answer, so they raise the error in either case. See
+    :doc:`the guide to ties </howto/tie-breaking>`."""
 
     validate_phi_bounds: bool = False
-    """When ``True``, every result checks its φ against the certified upper
-    bound of Zaeemzadeh et al. (2024) and raises ``BoundViolationError`` on
-    an overshoot within the bound's domain, which would prove a formalism
-    bug. Off by default, since it adds bound arithmetic to the hot path;
-    intended for continuous integration and debugging. Outside the
-    certified domain (non-binary units, other measures) the check is
-    skipped."""
+    """Whether to check each φ against proven upper bounds, such as those of
+    Zaeemzadeh and Tononi (2024) (default ``False``). A value above its bound
+    raises :class:`~pyphi.exceptions.BoundViolationError` and means
+    that PyPhi has a bug. The check is meant for testing PyPhi. It takes extra
+    time, and is skipped where the bounds do not apply, for example with units
+    that are not binary."""
 
     validate_config: bool = True
-    """When ``True`` (default), combinations of options are checked eagerly
-    on ``override`` and when a configuration file is loaded, so that an IIT
-    version paired with a measure or scheme it does not define is rejected
-    with a ``ConfigurationError`` naming the two fields and a fix (see
-    :mod:`pyphi.conf.constraints`). Set ``False`` to experiment with
-    unsupported combinations."""
+    """Whether to check, each time options change, that they agree with one another
+    (default ``True``). A measure, scheme or rule that does not exist, or a
+    combination that matches no version of IIT, raises
+    :class:`~pyphi.exceptions.ConfigurationError`, which says what to change, and the
+    configuration stays as it was. Measures given to a call, and the
+    ``background_conditioning`` given to a system, are checked when they are used.
+    Set this to ``False`` to try combinations that PyPhi does not support. The
+    results may then match no published definition, and some combinations cannot be
+    computed and raise an error."""
 
     __repr__ = yaml_repr
 
@@ -381,32 +324,33 @@ class InfrastructureConfig:
             if type(value) is FrozenMap and value._dict.keys() == _PARALLEL_LEVEL_KEYS:
                 continue  # already normalized (defaults and snapshots)
             if not isinstance(value, Mapping):
-                raise ValueError(f"{name} must be a Mapping; got {type(value).__name__}")
+                raise ValueError(
+                    f"{name} takes a mapping, such as {{'parallel': False}}; "
+                    f"got {value!r}"
+                )
             default = _PARALLEL_LEVEL_DEFAULTS[name]
             unknown = sorted(set(value) - _PARALLEL_LEVEL_KEYS)
             if unknown:
-                from pyphi.conf._field_routing import ConfigurationError
-
                 raise ConfigurationError(
                     f"{name} has unknown key(s) {unknown}; valid keys: {sorted(default)}"
                 )
-            merged = {
-                key: v.item() if isinstance(v, _NUMPY_SCALAR) else v
-                for key, v in {**default, **dict(value)}.items()
-            }
-            _check_bool(f"{name}['parallel']", merged["parallel"])
-            _check_bool(f"{name}['progress']", merged["progress"])
+            merged = {**default, **value}
+            for key in ("parallel", "progress"):
+                merged[key] = _as_bool(f"{name}[{key!r}]", merged[key])
             for key, least in (("sequential_threshold", 0), ("chunksize", 1)):
-                _check_int(f"{name}[{key!r}]", merged[key])
+                merged[key] = _as_int(f"{name}[{key!r}]", merged[key])
                 if merged[key] < least:
                     raise ValueError(f"{name}[{key!r}] must be at least {least}")
             object.__setattr__(self, name, FrozenMap(merged))
 
         for name in _BOOL_FIELDS:
-            _coerce_bool(self, name)
+            object.__setattr__(self, name, _as_bool(name, getattr(self, name)))
+        for name in _INT_FIELDS:
+            value = getattr(self, name)
+            if value is not None or name != "memory_ceiling_bytes":
+                object.__setattr__(self, name, _as_int(name, value))
 
-        workers = _coerce_int(self, "parallel_workers")
-        if workers == 0:
+        if self.parallel_workers == 0:
             raise ValueError(
                 "parallel_workers must not be 0; use a positive number of "
                 "workers, or -1 for every core (-2 for all but one, and so on)"
@@ -415,35 +359,31 @@ class InfrastructureConfig:
             type(self.parallel_backend) is not str
             or self.parallel_backend not in _PARALLEL_BACKENDS
         ):
-            from pyphi.conf._field_routing import ConfigurationError
-
             raise ConfigurationError(
                 f"infrastructure.parallel_backend={self.parallel_backend!r} is "
                 f"not one of {sorted(_PARALLEL_BACKENDS)}."
             )
-        pct = _coerce_int(self, "memory_ceiling_percentage")
-        if not 0 <= pct <= 100:
+        if not 0 <= self.memory_ceiling_percentage <= 100:
             raise ValueError(
-                f"memory_ceiling_percentage must be between 0 and 100; got {pct}"
+                "memory_ceiling_percentage must be between 0 and 100; got "
+                f"{self.memory_ceiling_percentage}"
             )
-        if self.memory_ceiling_bytes is not None:
-            ceiling_bytes = _coerce_int(self, "memory_ceiling_bytes")
-            if ceiling_bytes < 0:
-                raise ValueError(
-                    "memory_ceiling_bytes must be a number of bytes (0 keeps the "
-                    f"caches empty) or None; got {ceiling_bytes}"
-                )
-        verbosity = _coerce_int(self, "repr_verbosity")
-        if verbosity not in _VALID_REPR_VERBOSITY:
+        if self.memory_ceiling_bytes is not None and self.memory_ceiling_bytes < 0:
             raise ValueError(
-                f"repr_verbosity={verbosity!r} not in {sorted(_VALID_REPR_VERBOSITY)}"
+                "memory_ceiling_bytes must be a number of bytes (0 or more) or None; "
+                f"got {self.memory_ceiling_bytes}"
             )
-        max_rows = _coerce_int(self, "repr_max_table_rows")
-        if max_rows < 0:
-            raise ValueError(f"repr_max_table_rows must be at least 0; got {max_rows}")
-        if type(self.label_separator) is not str and not isinstance(
-            self.label_separator, str
-        ):
+        if self.repr_verbosity not in _VALID_REPR_VERBOSITY:
             raise ValueError(
-                f"label_separator must be str; got {type(self.label_separator).__name__}"
+                f"repr_verbosity={self.repr_verbosity} not in "
+                f"{sorted(_VALID_REPR_VERBOSITY)}"
+            )
+        if self.repr_max_table_rows < 0:
+            raise ValueError(
+                f"repr_max_table_rows must be at least 0; got {self.repr_max_table_rows}"
+            )
+        if not isinstance(self.label_separator, str | None):
+            raise ValueError(
+                "label_separator must be a string or None; got "
+                f"{type(self.label_separator).__name__}"
             )

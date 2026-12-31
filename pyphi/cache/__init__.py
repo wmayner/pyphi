@@ -1,160 +1,207 @@
 # cache/__init__.py
-"""Memoization and caching utilities.
+"""Caches of results, and functions to inspect and empty them.
 
-Threading
----------
-Module-level caches and content-addressed caches share a process-wide memory
-budget. Their lock protects recency, byte accounting, statistics and
-invalidation. Cache misses compute outside the lock.
+PyPhi keeps repertoires, tables of partitions and other intermediate results in
+memory, so that each has to be computed only once. What belongs to a system or a
+substrate is deleted with it. When the process uses as much memory as
+``pyphi.config.memory_ceiling_percentage`` allows, PyPhi keeps no more repertoires
+and no more intermediate results of macro units, and computes further ones each time.
+The other caches are small.
 
-Public surface
---------------
-- ``info()``: dict of name -> _CacheInfo across every registered cache.
-- ``clear_all()``: clear every registered in-memory cache. Persistent
-  on-disk stores are skipped; clear those by name.
-- ``clear(name)``: clear one cache by name (including persistent ones).
-- ``register(policy)``: register a CachePolicy adapter.
-- ``unregister(name)``: remove a registration.
+- :func:`~pyphi.cache.info` shows how many results each cache holds and how
+  often they were used.
+- :func:`~pyphi.cache.clear_all` empties the caches in memory, and
+  :func:`~pyphi.cache.clear` empties one cache.
 
-See :mod:`pyphi.cache.policy` for the CachePolicy Protocol and
-:mod:`pyphi.cache.registry` for the registry implementation.
+If ``pyphi.config.disk_cache_results`` is ``True``, complete results are also
+kept on disk, in the folder ``__pyphi_cache__`` in the working directory.
+
+Each process has its own caches in memory. All of its threads share them, and
+can use them at the same time.
+
+See :doc:`/howto/cache` for a guide.
 """
 
-import threading
-from functools import update_wrapper
+from __future__ import annotations
 
-from pyphi import constants
+import functools
+import weakref
+from collections.abc import Callable
+from typing import Any
+from typing import NamedTuple
 
-from .cache_utils import _MISSING
-from .cache_utils import ByteBoundedStore
-from .cache_utils import _CacheInfo
-from .cache_utils import _make_key
+from pyphi.parallel import _resources
+
+# Every cache, by name. Each has the methods ``cache_info`` and ``cache_clear``, like a
+# function that is decorated with ``functools.lru_cache``.
+_caches: dict[str, Any] = {}
+
+_MISSING = object()
 
 
-class _DiskMemory:
-    """An on-disk joblib cache whose directory is created on first use.
+class CacheInfo(NamedTuple):
+    """The statistics of a cache, as :func:`functools.lru_cache` gives them."""
 
-    ``joblib.Memory`` creates its directory when it is constructed and again
-    when a function is decorated, so building it at import would write to the
-    working directory of every program that imports PyPhi.
+    hits: int
+    """How often a result was found in the cache."""
+    misses: int
+    """How often it was not, and had to be computed."""
+    maxsize: int | None
+    """The largest number of results that the cache can hold, or ``None``."""
+    currsize: int
+    """The number of results in the cache."""
+
+
+def info() -> dict[str, CacheInfo]:
+    """Return the statistics of every cache.
+
+    Returns
+    -------
+    dict[str, CacheInfo]
+        For each cache, by name, a named tuple with these fields:
+
+        - ``hits``: how often a result was found in the cache.
+        - ``misses``: how often it was not, and had to be computed.
+        - ``maxsize``: the largest number of results that the cache can hold, or
+          ``None`` if there is no such number.
+        - ``currsize``: the number of results in the cache.
     """
-
-    def cache(self, func):
-        cached = None
-        lock = threading.Lock()
-
-        def wrapper(*args, **kwargs):
-            nonlocal cached
-            if cached is None:
-                with lock:
-                    if cached is None:
-                        import joblib
-
-                        memory = joblib.Memory(
-                            location=constants.DISK_CACHE_LOCATION, verbose=0
-                        )
-                        cached = memory.cache(func)
-            return cached(*args, **kwargs)
-
-        return update_wrapper(wrapper, func)
+    return {name: cache.cache_info() for name, cache in list(_caches.items())}
 
 
-joblib_memory = _DiskMemory()
-
-
-def cache(typed: bool = False):
-    """Memoization decorator bounded by bytes.
-
-    Arguments to the cached function must be hashable. Entries are held in a
-    :class:`pyphi.cache.cache_utils.ByteBoundedStore`, so the cache grows
-    freely until resident memory reaches the configured ceiling and then holds
-    its occupancy steady, evicting least recently used entries to admit new
-    ones.
-
-    The bound is on bytes rather than on entry count because a cached value
-    may be anything from a scalar to an array whose size grows exponentially
-    in the size of the system.
+def clear(name: str) -> None:
+    """Empty one cache.
 
     Parameters
     ----------
-    typed : bool, optional
-        If ``True``, arguments of different types are cached separately: for
-        example, ``f(3.0)`` and ``f(3)`` are treated as distinct calls with
-        distinct results. Defaults to ``False``.
+    name : str
+        The name of the cache, as in :func:`info`.
+
+    Raises
+    ------
+    KeyError
+        If there is no cache with this name.
+    """
+    _caches[name].cache_clear()
+
+
+def clear_all() -> None:
+    """Empty every cache that is in memory.
+
+    This frees the memory that they use. Results on disk are kept. To delete
+    those as well, use ``pyphi.cache.clear("disk.results")``.
+    """
+    for cache in list(_caches.values()):
+        if not getattr(cache, "persistent", False):
+            cache.cache_clear()
+
+
+def cache[T](
+    maxsize: int | None = None,
+) -> Callable[[Callable[..., T]], functools._lru_cache_wrapper[T]]:
+    """Return a decorator that keeps the results of a function in memory.
+
+    It is :func:`functools.lru_cache`, except that :func:`info` lists the cache, under
+    the module and name of the function, and :func:`clear_all` empties it.
+
+    Parameters
+    ----------
+    maxsize : int, optional
+        The largest number of results to keep. The one that has gone unused for longest
+        is removed first. By default, all are kept.
+
+    Returns
+    -------
+    callable
+        The decorator, to be used as ``@cache()``.
+    """
+
+    def decorate(function: Callable[..., T]) -> functools._lru_cache_wrapper[T]:
+        cached = functools.lru_cache(maxsize)(function)
+        _caches[f"{function.__module__}.{function.__qualname__}"] = cached
+        return cached
+
+    return decorate
+
+
+class ObjectCache:
+    """A cache for results that belong to an object, and are deleted with it.
+
+    Parameters
+    ----------
+    name : str
+        The name under which :func:`info` lists the cache.
+    limited : bool, optional
+        Whether to add no more results while the process uses as much memory as
+        ``pyphi.config.memory_ceiling_percentage`` allows (default ``True``).
 
     Notes
     -----
-    The decorated function exposes ``cache_info()``, which returns a
-    ``(hits, misses, currsize, nbytes, evictions, admissions, rejections)`` named tuple;
-    ``cache_clear()``, which empties the cache and resets its statistics; and
-    ``__wrapped__``, the underlying function.
+    Objects are told apart by their identity, so two equal systems do not share their
+    results. If two threads need the same result at the same time, both compute it.
     """
-    store = ByteBoundedStore()
-    entries = store.data
 
-    def decorating_function(user_function, hits=0, misses=0):
-        def wrapper(*args, **kwds):
-            nonlocal hits, misses
-            key = _make_key(args, kwds, typed)
-            result = store.lookup(key)
-            if result is not _MISSING:
-                hits += 1
-                return result
-            with store._store_lock:
-                result = store.lookup(key)
-                if result is not _MISSING:
-                    hits += 1
-                    return result
-                misses += 1
-                generation = store.generation
-            result = user_function(*args, **kwds)
-            with store.lock, store._store_lock:
-                if generation == store.generation:
-                    store.admit(key, result)
+    def __init__(self, name: str, *, limited: bool = True) -> None:
+        self._limited = limited
+        self._results: dict[int, dict[Any, Any]] = {}
+        self._hits = self._misses = 0
+        _caches[name] = self
+
+    def get(self, owner: Any, key: Any, compute: Callable[[], Any]) -> Any:
+        """Return a result from the cache, or compute it and add it.
+
+        Parameters
+        ----------
+        owner : object
+            The object that the result belongs to. The cache does not keep it alive.
+        key : hashable
+            What distinguishes the result from others for the same object.
+        compute : callable
+            A function without arguments that computes the result.
+        """
+        results = self._results.get(id(owner))
+        if results is None:
+            results = self._results.setdefault(id(owner), {})
+            weakref.finalize(owner, self._results.pop, id(owner), None)
+        result = results.get(key, _MISSING)
+        if result is not _MISSING:
+            self._hits += 1
             return result
+        self._misses += 1
+        result = compute()
+        if not (self._limited and _resources.memory_full()):
+            results[key] = result
+        return result
 
-        def cache_info():
-            """Report cache statistics."""
-            with store._store_lock:
-                return _CacheInfo(hits, misses, len(entries), *store.metrics())
+    def cache_info(self) -> CacheInfo:
+        """Return the statistics that :func:`info` describes."""
+        size = sum(map(len, list(self._results.values())))
+        return CacheInfo(self._hits, self._misses, None, size)
 
-        def cache_clear():
-            """Clear the cache and cache statistics."""
-            nonlocal hits, misses
-            with store.lock, store._store_lock:
-                store.clear()
-                hits = misses = 0
+    def cache_clear(self) -> None:
+        """Delete every result and reset the statistics."""
+        for results in list(self._results.values()):
+            results.clear()
+        self._hits = self._misses = 0
 
-        # Cache controls are attached to the wrapper function, as functools does.
-        wrapper.cache_info = cache_info  # pyright: ignore[reportFunctionMemberAccess]
-        wrapper.cache_clear = cache_clear  # pyright: ignore[reportFunctionMemberAccess]
-
-        # Register a CachePolicy adapter under '<module>.<qualname>'.
-        from .policy import _DictCacheAdapter
-        from .registry import register as _register_policy
-
-        _register_policy(
-            _DictCacheAdapter(
-                name=f"{user_function.__module__}.{user_function.__qualname__}",
-                backing=entries,
-                stats=lambda: (hits, misses),
-                weigh=store.metrics,
-                reset=cache_clear,
-            )
-        )
-
-        return update_wrapper(wrapper, user_function)
-
-    return decorating_function
+    def forget(self, owner: Any) -> None:
+        """Delete the results of one object."""
+        self._results.get(id(owner), {}).clear()
 
 
-# Public registry surface — re-exports placed at the bottom of the module so
-# the decorator above is defined before the submodules it shares helpers with
-# are imported.
-from .content import ContentCache as ContentCache  # noqa: E402
-from .disk import DiskCache as DiskCache  # noqa: E402
-from .registry import clear as clear  # noqa: E402
-from .registry import clear_all as clear_all  # noqa: E402
-from .registry import info as info  # noqa: E402
-from .registry import register as register  # noqa: E402
-from .registry import unregister as unregister  # noqa: E402
+def forget(owner: Any) -> None:
+    """Delete the results of one object from every :class:`ObjectCache`.
+
+    Parameters
+    ----------
+    owner : object
+        A system or substrate.
+    """
+    for cache in list(_caches.values()):
+        if isinstance(cache, ObjectCache):
+            cache.forget(owner)
+
+
+# This adds the cache on disk to the list, also before anything is computed. It comes
+# last because it uses the names above.
+from . import disk as disk  # noqa: E402

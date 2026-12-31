@@ -45,7 +45,7 @@
       "note": "Matches the 2.0 golden config: EMD mechanism + EMD CES-distance, JOINT_BIPARTITION mechanism partitions, DIRECTED_BIPARTITION system cuts, precision 6. PICK_SMALLEST_PURVIEW=false (PyPhi 1.x's 10-year default) corresponds to 2.0's purview_tie_resolution=[PHI, PURVIEW_SIZE] resolved with operation=max (prefer the larger purview)."
     },
     "tie_break_sensitivity": {
-      "summary": "The purview tie-break is load-bearing for the system phi, confirming the roadmap audit. Resolving purview ties toward the larger purview (the 2.0 PURVIEW_SIZE / 1.x default) gives sia.phi = 1.100015; resolving toward the smaller purview gives 1.033765.",
+      "summary": "The system phi depends on how tied purviews are resolved. Resolving purview ties toward the larger purview (the 2.0 PURVIEW_SIZE / 1.x default) gives sia.phi = 1.100015; resolving toward the smaller purview gives 1.033765.",
       "pick_largest_purview_sia_phi": 1.100015,
       "pick_smallest_purview_sia_phi": 1.033765
     },

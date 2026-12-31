@@ -1,58 +1,50 @@
+import pickle
+from itertools import permutations
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
+from pyphi import Direction
+from pyphi import Substrate
+from pyphi import System
 from pyphi import automorphism as auto
+from pyphi import config
+from pyphi.conf import presets
+from pyphi.partition import system_partitions
 from test import example_substrates as es
 from test.hypothesis_utils import example_budget
 
 
-def test_relabel_joint_maps_and_xor_to_xor_and():
-    s_ax = es.and_xor_substrate()
-    s_xa = es.xor_and_substrate()
-    relabeled = auto._relabel_joint(s_ax.tpm.to_joint(), (1, 0))
-    assert np.array_equal(relabeled, s_xa.tpm.to_joint())
+def _relabeled(joint, perm):
+    """A joint TPM with unit ``perm[i]`` in position ``i``."""
+    n = len(perm)
+    return joint.transpose((*perm, n, n + 1))[..., list(perm), :]
 
 
-def test_relabel_joint_identity_is_noop():
-    s = es.and_xor_substrate()
-    arr = s.tpm.to_joint()
-    assert np.array_equal(auto._relabel_joint(arr, (0, 1)), arr)
-
-
-def test_candidate_perms_prunes_by_alphabet_and_cm():
-    # and_xor: fully connected, uniform alphabet -> both perms are candidates
-    s = es.and_xor_substrate()
-    assert set(auto._candidate_perms(s)) == {(0, 1), (1, 0)}
-
-
-def test_automorphisms_identity_always_present():
-    for s in (es.and_xor_substrate(), es.xor_and_substrate()):
-        autos = auto.substrate_automorphisms(s)
-        assert tuple(range(len(s.tpm.alphabet_sizes))) in autos
-
-
-def test_automorphisms_distinct_gates_have_only_identity():
-    # Fully connected but AND != XOR: no nontrivial automorphism.
-    s = es.and_xor_substrate()
-    assert auto.substrate_automorphisms(s) == ((0, 1),)
-
-
-def test_automorphisms_preserve_tpm():
-    s = es.and_xor_substrate()
-    arr = s.tpm.to_joint()
-    for perm in auto.substrate_automorphisms(s):
-        assert np.array_equal(auto._relabel_joint(arr, perm), arr)
-
-
-def test_automorphisms_recover_known_symmetries():
-    # Three interchangeable nodes -> full symmetric group S_3 (6 perms).
-    triple = auto.substrate_automorphisms(es.symmetric_triple_substrate())
-    assert len(triple) == 6
-    # Two identical AND-XOR blocks -> identity + the block swap.
-    dual = set(auto.substrate_automorphisms(es.dual_and_xor_substrate()))
-    assert dual == {(0, 1, 2, 3), (2, 3, 0, 1)}
+@pytest.mark.parametrize(
+    ("make", "count"),
+    [
+        (es.and_xor_substrate, 1),
+        (es.symmetric_triple_substrate, 6),
+        (es.dual_and_xor_substrate, 2),
+        (lambda: _ring([0.2] * 5), 5),
+        (lambda: _ring([0.2, 0.4] * 3), 3),
+    ],
+)
+def test_automorphisms_are_the_orders_that_leave_the_tpm_unchanged(make, count):
+    substrate = make()
+    joint = substrate.tpm.to_joint()
+    unchanged = [
+        perm
+        for perm in permutations(range(substrate.size))
+        if np.array_equal(_relabeled(joint, perm), joint)
+    ]
+    assert auto.substrate_automorphisms(substrate) == tuple(unchanged)
+    assert len(unchanged) == count
 
 
 def test_canonical_form_invariant_under_relabeling():
@@ -63,22 +55,15 @@ def test_canonical_form_invariant_under_relabeling():
     assert canon_ax == canon_xa
 
 
-def test_canonical_probabilities_have_fixed_byte_order():
-    """Joint keys and the factor signatures for larger systems agree across CPUs."""
-    s = es.and_xor_substrate()
-    joint = s.tpm.to_joint()
-    for dtype in ("<f8", ">f8"):
-        key = auto._serialization_from_joint(s.cm, (2, 2), joint.astype(dtype), (0, 1))
-        assert key[-1] == joint.astype("<f8").tobytes()
-    _, tables = auto._rounded_essential_factors(s.factored_tpm, 13)
-    assert all(table.dtype == np.dtype("<f8") for table in tables)
+def test_canonical_keys_have_a_fixed_byte_order():
+    _, tables = auto._essential_factors(es.and_xor_substrate().tpm, 13)
+    assert all(table.dtype == np.dtype("<i8") for table in tables)
 
 
 def test_canonical_permutation_maps_to_canonical_form():
     s = es.xor_and_substrate()
     canon, perm = auto.substrate_canonical_form(s)
-    relabeled = auto._relabel_joint(s.tpm.to_joint(), perm)
-    assert np.array_equal(relabeled, canon.tpm.to_joint())
+    assert np.array_equal(_relabeled(s.tpm.to_joint(), perm), canon.tpm.to_joint())
 
 
 def test_isomorphic_pair_and_nonisomorphic_pair():
@@ -123,6 +108,59 @@ def test_canonical_state_orbit_invariant(bits):
     assert auto.canonical_state(s_ax, s) == auto.canonical_state(s_xa, s_prime)
 
 
+def test_exchanging_units_exchanges_the_partitions_of_tied_states():
+    """A symmetry turns one tied state into another, so also the cut reported for it."""
+    # Each unit is 1 if both had the same state, so 0, 0 follows from 1, 0 and from 0, 1.
+    system = System(Substrate([[1, 1], [0, 0], [0, 0], [1, 1]]), (0, 0))
+    with config.override(
+        **presets.iit4_2023, mip_tie_resolution=("NORMALIZED_PHI", "PARTITION_LEX")
+    ):
+        mip = system.find_mip(Direction.CAUSE, (0, 1), (0, 1))
+    cuts = {
+        tie.specified_state.state: tie.partition.removed_edges()
+        for tie in mip.state_ties
+    }
+    assert set(cuts) == {(1, 0), (0, 1)}
+    assert cuts[1, 0] == {(1 - a, 1 - b) for a, b in cuts[0, 1]}
+
+
+def test_causes_tell_apart_states_that_are_the_same_for_the_effects():
+    """The state that is chosen moves along when the units are exchanged."""
+    on = np.random.default_rng(0).random((2, 2, 2, 3))
+    # While C is 0, A and B are interchangeable. C may have been 1 before, though, and
+    # then they weren't.
+    on[:, :, 0, 1] = on[:, :, 0, 0].T
+    system, exchanged = (
+        System(Substrate(probabilities), (0, 0, 0), subset=(0, 1))
+        for probabilities in (on, on.transpose(1, 0, 2, 3)[..., [1, 0, 2]])
+    )
+    assert auto._effect_perms(system) == ((0, 1), (1, 0))
+    states = [((0, 1), None), ((1, 0), None)]
+    chosen, _ = auto.canonical_state_pair(system, states)
+    assert auto.canonical_state_pair(exchanged, states) == (chosen[::-1], None)
+
+
+def test_the_order_for_tied_partitions_is_found_once_and_only_if_needed(monkeypatch):
+    """It takes long to find, and most searches never compare tied partitions."""
+    found = []
+    find = auto._canonical_frame_perms
+
+    def finding(*args, **kwargs):
+        found.append(find(*args, **kwargs))
+        return found[-1]
+
+    monkeypatch.setattr(auto, "_canonical_frame_perms", finding)
+    system = System(es.symmetric_triple_substrate(), (0, 0, 0))
+    partitions = list(system_partitions(system.unit_indices))
+    key = auto.canonical_partition_key_fn(system)
+    assert not found
+    keys = [key(partition) for partition in partitions]
+    # A worker process gets a copy like this one.
+    copy = pickle.loads(pickle.dumps(key))
+    assert [copy(partition) for partition in partitions] == keys
+    assert len(found) == 1
+
+
 def test_structure_signature_and_isomorphism():
     import pyphi
     from pyphi import examples
@@ -135,7 +173,7 @@ def test_structure_signature_and_isomorphism():
 
     # equal signatures under the inverse relabeling
     inverse = {old: perm.index(old) for old in range(3)}
-    assert auto.structure_signature(ces, inverse) == auto.structure_signature(
+    assert auto.structure_signature(ces.relabel(inverse)) == auto.structure_signature(
         permuted_ces
     )
 
@@ -171,8 +209,6 @@ def test_isomorphism_rounding_follows_config_precision():
     import numpy as np
 
     from pyphi.automorphism import are_substrates_isomorphic
-    from pyphi.conf import config
-    from pyphi.substrate import Substrate
 
     tpm = np.array([[0.2, 0.5], [0.6, 0.3], [0.4, 0.8], [0.7, 0.1]])
     perturbed = tpm.copy()
@@ -195,39 +231,47 @@ _BELOW = _BOUNDARY - 3e-16
 _ABOVE = _BOUNDARY + 3e-16
 
 
-def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
-    """A minimal stand-in for a cause-effect structure: one first-order
-    distinction per node and one relation among them, with the given φ."""
-    from types import SimpleNamespace
-
-    def distinction(node, phi):
-        mice = SimpleNamespace(
-            purview=(node,),
-            phi=phi,
-            specified_state=SimpleNamespace(purview=(node,), state=(1,)),
-        )
-        return SimpleNamespace(
-            mechanism=(node,),
-            mechanism_state=(1,),
-            phi=phi,
-            mice=lambda _direction: mice,
-        )
-
-    distinctions = [
-        distinction(node, phi) for node, phi in zip(nodes, distinction_phis, strict=True)
-    ]
-    relation = SimpleNamespace(mechanisms=[(node,) for node in nodes], phi=relation_phi)
+def _mice(direction, mechanism, purview, state, phi=0.5, current=(1, 1, 1)):
+    """A stand-in for a cause or an effect."""
     return SimpleNamespace(
-        distinctions=distinctions,
-        relations=[relation],
-        sia=SimpleNamespace(unit_indices=tuple(nodes)),
+        direction=direction,
+        mechanism=mechanism,
+        mechanism_state=tuple(current[unit] for unit in mechanism),
+        purview=purview,
+        specified_state=None if state is None else SimpleNamespace(state=state),
+        phi=phi,
+    )
+
+
+def _structure(causes_and_effects, current=(1, 1), num_relations=1, sum_phi=0.5):
+    """A stand-in for a cause-effect structure."""
+    return SimpleNamespace(
+        distinctions=SimpleNamespace(flat=causes_and_effects),
+        relations=SimpleNamespace(
+            num_relations=lambda: num_relations, sum_phi=lambda: sum_phi
+        ),
+        sia=SimpleNamespace(
+            unit_indices=tuple(range(len(current))), current_state=current
+        ),
+    )
+
+
+def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
+    """A structure with one first-order distinction per node, and one relation."""
+    return _structure(
+        [
+            _mice(direction, (node,), (node,), (1,), phi)
+            for node, phi in zip(nodes, distinction_phis, strict=True)
+            for direction in Direction.both()
+        ],
+        current=(1,) * (max(nodes) + 1),
+        sum_phi=relation_phi,
     )
 
 
 def test_boundary_values_round_apart_but_are_within_tolerance():
     # The premise of the tests below.
     from pyphi import numerics
-    from pyphi.conf import config
 
     precision = config.numerics.precision
     assert round(_BELOW, precision) != round(_ABOVE, precision)
@@ -254,6 +298,37 @@ def test_structures_isomorphic_across_a_rounding_boundary():
     assert auto.are_structures_isomorphic(low, swapped)
 
 
+def _ring(on_probabilities):
+    """Units in a ring. Each reads the one before it, and is ON with probability 0.7 if
+    that one is OFF, and with its own probability if that one is ON."""
+    n = len(on_probabilities)
+    return Substrate.from_factors(
+        [np.array([[0.3, 0.7], [1 - p, p]]) for p in on_probabilities],
+        [((i - 1) % n,) for i in range(n)],
+    )
+
+
+@pytest.mark.parametrize("n", [3, 8])
+def test_symmetries_survive_rounding_error_in_the_tpm(n):
+    same_up_to_rounding = [_BELOW if i % 2 else _ABOVE for i in range(n)]
+    rotations = {tuple((i + k) % n for i in range(n)) for k in range(n)}
+    assert set(auto.substrate_automorphisms(_ring(same_up_to_rounding))) == rotations
+    different = [*same_up_to_rounding[:-1], _BOUNDARY + 1e-9]
+    assert auto.substrate_automorphisms(_ring(different)) == (tuple(range(n)),)
+
+
+@pytest.mark.parametrize("n", [3, 8])
+def test_substrates_isomorphic_across_a_rounding_boundary(n):
+    others = [0.2 + i / 20 for i in range(n - 1)]
+    low = _ring([_BELOW, *others])
+    high = _ring([*others, _ABOVE])
+    assert auto.are_substrates_isomorphic(low, high)
+    states = [tuple(int(i == k) for i in range(n)) for k in range(n)]
+    assert auto.canonical_state(low, states[0]) == auto.canonical_state(high, states[-1])
+    # The same pattern of equal probabilities, with another value.
+    assert not auto.are_substrates_isomorphic(low, _ring([*others, _BOUNDARY + 1e-9]))
+
+
 def test_structure_signature_still_separates_different_phi():
     base = _fake_structure([0.25, 0.5], 0.125)
     different_distinction = _fake_structure([0.25 + 1e-9, 0.5], 0.125)
@@ -273,8 +348,6 @@ def test_structure_signature_separates_different_discrete_content():
 
 
 def test_structure_signature_follows_config_precision():
-    from pyphi.conf import config
-
     a = _fake_structure([0.25, 0.5], 0.125)
     b = _fake_structure([0.25 + 1e-10, 0.5], 0.125)
     with config.override(precision=6):
@@ -284,8 +357,6 @@ def test_structure_signature_follows_config_precision():
 
 
 def test_automorphisms_and_canonical_form_scale_on_sparse_rings():
-    import pyphi
-    from pyphi.substrate import Substrate
     from pyphi.substrate_generator import build_substrate
 
     def ring_weights(n):
@@ -319,17 +390,8 @@ def test_automorphisms_and_canonical_form_scale_on_sparse_rings():
     c20, _ = auto.substrate_canonical_form(s20)
     assert c20.size == 20
 
-    # Canonicalization cache is registered and cleared by pyphi.cache.clear_all().
-    assert "automorphism.canonical" in pyphi.cache.info()
-    assert pyphi.cache.info()["automorphism.canonical"].currsize >= 1
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["automorphism.canonical"].currsize == 0
-
 
 def test_substrate_automorphisms_respects_config_precision():
-    from pyphi.conf import config
-    from pyphi.substrate import Substrate
-
     # Nearly symmetric 2-node substrate differing by 1e-13 between swapped nodes.
     tpm = np.array([[0.2, 0.2], [0.6, 0.4], [0.4, 0.6 + 1e-13], [0.8, 0.8]])
     sub = Substrate(tpm)
@@ -339,31 +401,119 @@ def test_substrate_automorphisms_respects_config_precision():
         assert auto.substrate_automorphisms(sub) == ((0, 1),)
 
 
-def test_are_structures_isomorphic_handles_mixed_none_and_concrete_specified_states():
-    from types import SimpleNamespace
+def test_structures_whose_relations_are_listed_or_not_are_compared():
+    """A structure is the same whether its relations are listed or only summed."""
+    from pyphi import examples
 
-    def make_ces(order):
-        a, b = order
-        d1 = SimpleNamespace(
-            mechanism=(a,),
-            mechanism_state=(1,),
-            phi=0.5,
-            mice=lambda _d: SimpleNamespace(purview=(a,), phi=0.5, specified_state=None),
-        )
-        d2 = SimpleNamespace(
-            mechanism=(b,),
-            mechanism_state=(1,),
-            phi=0.5,
-            mice=lambda _d: SimpleNamespace(
-                purview=(a, b),
-                phi=0.5,
-                specified_state=SimpleNamespace(purview=(a, b), state=(0, 1)),
-            ),
-        )
-        return SimpleNamespace(
-            distinctions=[d1, d2],
-            relations=[],
-            sia=SimpleNamespace(unit_indices=tuple(sorted(order))),
+    with config.override(**presets.iit4_2023):
+        system = examples.basic_system()
+        summed = system.ces()
+        with config.override(relation_computation="CONCRETE"):
+            listed = system.ces()
+    assert summed == listed
+    for one, other in permutations((summed, listed)):
+        assert auto.are_structures_isomorphic(one, other)
+        assert auto.structure_signature(one) == auto.structure_signature(other)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"num_relations": 2},
+        {"sum_phi": 0.5 + 1e-9},
+        {"current": (1, 0)},
+        {"effect_phi": 0.7},
+        {"mechanism": (0, 1)},
+        {"purview": (0,), "state": (1,)},
+        {"state": (0, 0)},
+    ],
+    ids=lambda change: "-".join(change),
+)
+def test_structures_that_differ_in_one_respect_are_not_isomorphic(change):
+    def make(
+        current=(1, 1),
+        effect_phi=0.6,
+        mechanism=(0,),
+        purview=(0, 1),
+        state=(1, 0),
+        **other,
+    ):
+        """Unit 1 is only in purviews, and φ_d is the φ of the cause."""
+        return _structure(
+            [
+                _mice(Direction.CAUSE, mechanism, (0, 1), (0, 0), current=current),
+                _mice(Direction.EFFECT, mechanism, purview, state, effect_phi, current),
+            ],
+            current=current,
+            **other,
         )
 
-    assert auto.are_structures_isomorphic(make_ces((0, 1)), make_ces((1, 0)))
+    assert auto.are_structures_isomorphic(make(), make())
+    assert not auto.are_structures_isomorphic(make(), make(**change))
+    assert not auto.are_structures_isomorphic(make(**change), make())
+
+
+def test_a_structure_without_specified_states_can_be_compared():
+    def make(a, b):
+        return _structure(
+            [
+                *(_mice(direction, (a,), (a,), None) for direction in Direction.both()),
+                *(
+                    _mice(direction, (b,), (0, 1), (int(a), int(b)))
+                    for direction in Direction.both()
+                ),
+            ]
+        )
+
+    assert auto.are_structures_isomorphic(make(0, 1), make(1, 0))
+
+
+def test_states_of_a_unit_can_have_other_names():
+    """A unit's states keep one name each in the current state, causes and effects."""
+
+    def make(current, cause, effect):
+        states = {Direction.CAUSE: cause, Direction.EFFECT: effect}
+        return _structure(
+            [
+                _mice(direction, (unit,), (0, 1), state, current=current)
+                for unit in (0, 1)
+                for direction, state in states.items()
+            ],
+            current=current,
+        )
+
+    # Swapping the units and exchanging the states of both turns current (0, 1), cause
+    # (0, 0) and effect (1, 0) into current (0, 1), cause (1, 1) and effect (1, 0).
+    assert auto.are_structures_isomorphic(
+        make((0, 1), (0, 0), (1, 0)), make((0, 1), (1, 1), (1, 0))
+    )
+    # A cause in which both units are in their current states isn't like one in which
+    # neither is.
+    assert not auto.are_structures_isomorphic(
+        make((1, 1), (0, 0), (1, 1)), make((1, 1), (1, 1), (1, 1))
+    )
+    # Exchanging the states 1 and 2 of the first unit, but not its current state 0.
+    assert auto.are_structures_isomorphic(
+        make((0, 0), (1, 1), (2, 1)), make((0, 0), (2, 1), (1, 1))
+    )
+
+
+def test_structures_that_look_alike_from_each_unit_are_told_apart():
+    """Pairs of units form a ring of six in one structure, and two triangles in the other.
+    Each unit is in two pairs in both."""
+
+    def make(pairs):
+        return _structure(
+            [
+                _mice(direction, pair, pair, (1, 1), current=(1,) * 6)
+                for pair in pairs
+                for direction in Direction.both()
+            ],
+            current=(1,) * 6,
+        )
+
+    ring = make([(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (0, 5)])
+    other_ring = make([(0, 3), (1, 3), (1, 5), (2, 5), (2, 4), (0, 4)])
+    triangles = make([(0, 1), (1, 2), (0, 2), (3, 4), (4, 5), (3, 5)])
+    assert auto.are_structures_isomorphic(ring, other_ring)
+    assert not auto.are_structures_isomorphic(ring, triangles)

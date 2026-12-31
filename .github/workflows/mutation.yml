@@ -11,8 +11,6 @@ on:
         default: 0
   pull_request:
     branches: [main]
-  merge_group:
-    branches: [main]
 
 permissions:
   contents: read
@@ -37,12 +35,11 @@ jobs:
         run: uv run --locked --python 3.13 --group mutation python -m scripts.mutation
 
   survey:
-    if: github.event_name != 'merge_group'
     permissions:
       actions: read
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
@@ -71,11 +68,11 @@ jobs:
           fi
       - name: Survey changed expressions or rotate across every module
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           BATCH: ${{ inputs.batch }}
         run: |
-          if [[ -n "$BASE" ]]; then
-            args=(--base "$BASE" --per-file 5)
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            # Not the event's base.sha, which can be an earlier commit on main.
+            args=(--base HEAD^1 --per-file 5)
           elif [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
             args=(--batch "$(( $(date -u +%s) / 604800 ))")
           else

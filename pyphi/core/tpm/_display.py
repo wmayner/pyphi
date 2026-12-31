@@ -1,55 +1,125 @@
 # pyright: strict
-"""Matrix-grid builders for TPM and substrate display, plus the xarray export.
+"""The tables that display and export TPMs and connectivity matrices.
 
-The grid :class:`~pyphi.display.Table` builders here are shared: a TPM renders
-its own state-by-unit card from them, and a :class:`~pyphi.substrate.Substrate`
-embeds the same grids (connectivity + TPM) in its card.
+:class:`~pyphi.substrate.Substrate` uses the same tables as the TPM classes.
+This module also imports the optional ``xarray`` package for the TPMs'
+``to_xarray`` methods.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi.conf import config
 from pyphi.display import Table
+from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.utils import all_states
+
+if TYPE_CHECKING:
+    import numpy as np
+    import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
+    from numpy.typing import NDArray
+
+    from pyphi.labels import UnitLabels
 
 MAX_GRID_COLUMNS = 16
 
 
 def require_xarray() -> Any:
-    """Import and return the ``xarray`` module, or raise a helpful error."""
+    """Import the optional ``xarray`` package, or say how to install it.
+
+    Returns
+    -------
+    module
+        The ``xarray`` module.
+
+    Raises
+    ------
+    MissingOptionalDependenciesError
+        If ``xarray`` is not installed.
+    """
     try:
         import xarray as xr
-    except ImportError as e:  # pragma: no cover - depends on optional install
-        raise ImportError(
-            "to_xarray() requires the optional 'xarray' dependency; "
-            "install with `pip install pyphi[xarray]`."
-        ) from e
+    except ModuleNotFoundError as error:
+        raise MissingOptionalDependenciesError(
+            "to_xarray() requires the xarray package; "
+            'install it with `pip install "pyphi[xarray]"`.'
+        ) from error
     return xr
 
 
-def format_items(
-    items: Sequence[str],
-    max_items: int = MAX_GRID_COLUMNS,
-    *,
-    head: int = 8,
-    tail: int = 2,
-) -> str:
-    """Join ``items`` with commas, eliding the middle when longer than ``max_items``."""
-    if len(items) <= max_items:
-        return ", ".join(items)
-    return f"{', '.join(items[:head])}, …, {', '.join(items[-tail:])}"
+def format_units(unit_labels: UnitLabels, indices: Sequence[int]) -> str:
+    """Return a set of units as text, leaving out the middle if there are too many."""
+    if len(indices) <= MAX_GRID_COLUMNS:
+        return unit_labels.label_string(indices)
+    head = unit_labels.label_string(indices[:8])
+    tail = unit_labels.label_string(indices[-2:])
+    return unit_labels.separator.join((head, "…", tail))
 
 
-def _state_label(state: tuple[int, ...]) -> str:
+def next_state_frame(
+    unit_labels: Sequence[str],
+    alphabet_sizes: Sequence[int],
+    state_axis_sizes: Sequence[int],
+    distribution: Callable[[int, tuple[int, ...]], NDArray[np.float64]],
+) -> pd.DataFrame:
+    """Return the probabilities of each unit's next state as a data frame.
+
+    For binary units it has one row per current state and one column per unit, which
+    holds the probability that the unit is in state 1 next. The index has a level per
+    unit, named after it. If a unit has more states, there is one row per current
+    state, unit and next state instead.
+
+    Parameters
+    ----------
+    unit_labels : sequence of str
+        The names of the units.
+    alphabet_sizes : sequence of int
+        The number of states of each unit.
+    state_axis_sizes : sequence of int
+        The number of current states of each unit, which is 1 for a unit that is held
+        in one state.
+    distribution : callable
+        A function that takes a unit's index and a current state, and returns the
+        probabilities of the unit's next states.
+    """
+    import pandas as pd  # pyright: ignore[reportMissingTypeStubs]
+
+    states = list(all_states(state_axis_sizes))
+    units = range(len(unit_labels))
+    if all(size == 2 for size in alphabet_sizes):
+        return pd.DataFrame(
+            [[float(distribution(i, state)[1]) for i in units] for state in states],
+            index=pd.MultiIndex.from_tuples(states, names=unit_labels)
+            if len(units) > 1
+            else pd.Index([state[0] for state in states], name=unit_labels[0]),
+            columns=pd.Index(unit_labels),
+        )
+    return pd.DataFrame(
+        [
+            {
+                "state": state,
+                "unit": unit_labels[i],
+                "next_state": next_state,
+                "probability": float(distribution(i, state)[next_state]),
+            }
+            for state in states
+            for i in units
+            for next_state in range(alphabet_sizes[i])
+        ]
+    )
+
+
+def format_state(state: Sequence[int]) -> str:
+    """Return a state as text, leaving out the middle if it has too many units."""
     if len(state) <= MAX_GRID_COLUMNS:
-        return "(" + ",".join(map(str, state)) + ")"
-    head = ",".join(map(str, state[:8]))
-    tail = ",".join(map(str, state[-2:]))
-    return f"({head},…,{tail})"
+        return str(tuple(map(int, state)))
+    head = ", ".join(map(str, state[:8]))
+    tail = ", ".join(map(str, state[-2:]))
+    return f"({head}, …, {tail})"
 
 
 def state_by_unit_grid(
@@ -59,11 +129,11 @@ def state_by_unit_grid(
     prob_on_for_state: Callable[[tuple[int, ...]], Sequence[float]],
     max_cols: int = MAX_GRID_COLUMNS,
 ) -> Table:
-    """A state-by-unit matrix grid: rows = current state (little-endian), columns
-    = units (labeled by ``unit_labels``), cell = ``P(unit "on" | state)``.
+    """Return a state-by-unit table: one row per current state, one column per unit.
 
-    Capped at ``config.infrastructure.repr_max_table_rows`` rows and
-    ``max_cols`` unit columns.
+    Rows are in little-endian order. Each cell is the probability that the unit is
+    in state 1 next. At most ``config.infrastructure.repr_max_table_rows`` rows and
+    ``max_cols`` unit columns are shown.
     """
     cap = config.infrastructure.repr_max_table_rows
     total = 1
@@ -86,9 +156,9 @@ def state_by_unit_grid(
             break
         probs = [float(p) for p in prob_on_for_state(state)[:shown_cols]]
         if hidden_cols:
-            rows.append((_state_label(state), *probs, "…"))
+            rows.append((format_state(state), *probs, "…"))
         else:
-            rows.append((_state_label(state), *probs))
+            rows.append((format_state(state), *probs))
     overflow = max(0, total - len(rows))
     return Table(headers=headers, rows=tuple(rows), grid=True, overflow=overflow)
 
@@ -101,16 +171,14 @@ def distribution_grid(
     state_axis_sizes: Sequence[int] | None = None,
     max_cols: int = MAX_GRID_COLUMNS,
 ) -> Table:
-    """A full per-unit next-state distribution grid: rows = current state, columns
-    = ``(unit, next-state)`` pairs labeled ``"{unit_label}={state}"``, cell =
-    ``P(unit = next-state | state)``.
+    """Return a table of next-state probabilities, one column per state of each unit.
 
-    Used for non-binary TPMs, where a single "on" probability per unit does not
-    apply. ``state_axis_sizes`` gives the sizes of the current-state axes when
-    they differ from the output alphabets (e.g. a conditioned view whose fixed
-    input axes are singletons); when ``None``, the output alphabets are used.
-    Capped at ``config.infrastructure.repr_max_table_rows`` rows and
-    ``max_cols`` value columns.
+    Used for TPMs with units that have more than two states. Rows are current
+    states in little-endian order and columns are labeled ``"{unit_label}={state}"``.
+    ``state_axis_sizes`` gives the number of current states of each unit where that
+    differs from ``alphabet_sizes`` because some units are held in one state. At
+    most ``config.infrastructure.repr_max_table_rows`` rows and ``max_cols``
+    probability columns are shown.
     """
     cap = config.infrastructure.repr_max_table_rows
     n_units = len(alphabet_sizes)
@@ -148,38 +216,44 @@ def distribution_grid(
             if len(flat) >= shown_cols:
                 break
         if hidden_cols:
-            rows.append((_state_label(state), *flat, "…"))
+            rows.append((format_state(state), *flat, "…"))
         else:
-            rows.append((_state_label(state), *flat))
+            rows.append((format_state(state), *flat))
     overflow = max(0, total - len(rows))
     return Table(headers=headers, rows=tuple(rows), grid=True, overflow=overflow)
 
 
 def matrix_grid(
-    labels: Sequence[str],
+    row_labels: Sequence[str],
     cell: Callable[[int, int], str],
     *,
+    column_labels: Sequence[str] | None = None,
+    corner: str = "",
     max_size: int = MAX_GRID_COLUMNS,
 ) -> Table:
-    """Labeled square-matrix grid, capped to ``max_size × max_size``."""
-    str_labels = [str(label) for label in labels]
-    n = len(str_labels)
-    shown = min(n, max_size)
-    hidden = max(0, n - shown)
-    if hidden:
-        headers: tuple[str, ...] = ("", *str_labels[:shown], f"…+{hidden}")
-        rows = tuple(
-            (str_labels[i], *(cell(i, j) for j in range(shown)), "…")
-            for i in range(shown)
-        )
-    else:
-        headers = ("", *str_labels)
-        rows = tuple((str_labels[i], *(cell(i, j) for j in range(n))) for i in range(n))
-    return Table(headers=headers, rows=rows, grid=True, overflow=hidden)
+    """Return a matrix as a table with labeled rows and columns.
+
+    The columns have the labels of the rows, unless ``column_labels`` are given.
+    ``corner`` is the text above the row labels. At most ``max_size`` rows and columns
+    are shown.
+    """
+    columns = row_labels if column_labels is None else column_labels
+    more = len(columns) - max_size
+    shown = range(min(len(columns), max_size))
+    return Table(
+        headers=(corner, *columns[:max_size], *([f"…+{more}"] if more > 0 else [])),
+        rows=tuple(
+            (label, *(cell(i, j) for j in shown), *(["…"] if more > 0 else []))
+            for i, label in enumerate(row_labels[:max_size])
+        ),
+        grid=True,
+        overflow=max(0, len(row_labels) - max_size),
+    )
 
 
 def connectivity_grid(unit_labels: Sequence[str], cm: Any) -> Table:
-    """An adjacency-matrix grid: rows = from-unit, columns = to-unit, cell =
-    ``1`` for a connection and ``·`` for none.
+    """Return a connectivity matrix as a table of ``1`` (connection) and ``·`` (none).
+
+    Connections go from the unit of the row to the unit of the column.
     """
     return matrix_grid(unit_labels, lambda i, j: "1" if cm[i][j] else "·")

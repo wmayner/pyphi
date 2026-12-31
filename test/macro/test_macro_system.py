@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
@@ -10,14 +11,15 @@ from pyphi.examples import EXAMPLES
 from pyphi.exceptions import TransitionUnreachableError
 from pyphi.macro import MacroSystem
 from pyphi.macro import macro_tpms
-from pyphi.macro.criteria import constituent_system
-from pyphi.macro.criteria import unit_integration
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from pyphi.utils import all_states
+from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_tpm import CG_TPM
 from test.macro.test_macro_tpm import _asymmetric_substrate
 from test.macro.test_macro_tpm import _bbx_micro_tpm
@@ -61,17 +63,11 @@ class TestConstruction:
         }[form]
         expected = MacroSystem.from_micro(substrate, units, states[-2:])
         assert MacroSystem.from_micro(substrate, units, history) == expected
-        assert constituent_system(substrate, units, history) == expected
         cause, effect = macro_tpms(substrate, units, history)
         np.testing.assert_array_equal(cause.factor(0), expected.cause_marginal.factor(0))
-        np.testing.assert_array_equal(
-            effect.factor(0), expected.substrate.factored_tpm.factor(0)
-        )
+        assert Substrate(effect) == expected.substrate
 
-    @pytest.mark.parametrize(
-        "construct",
-        [MacroSystem.from_micro, macro_tpms, constituent_system, unit_integration],
-    )
+    @pytest.mark.parametrize("construct", [MacroSystem.from_micro, macro_tpms])
     def test_zero_probability_history_rejected(self, construct):
         substrate = Substrate([[0, 0], [0, 1], [1, 0], [1, 1]])
         units = (MacroUnit((0,), 2, (0, 0, 0, 1)),)
@@ -105,15 +101,23 @@ class TestConstruction:
         with pytest.raises(ValueError, match=r"disjoint|background"):
             MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
 
-    def test_iit3_rejected_without_suggesting_an_incompatible_setting(self):
+    def test_a_system_can_be_built_under_iit3_but_has_no_phi(self):
         substrate = _asymmetric_substrate()
         units = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
-        with (
-            config.override(**presets.iit3),
-            pytest.raises(ValueError, match="not defined for IIT_3_0") as info,
-        ):
-            MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
-        assert "CAUSAL_MARGINALIZATION" not in str(info.value)
+        expected = MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
+        phi = expected.sia(formalism="IIT_4_0_2026").phi
+        message = r"defined only for IIT 4\.0"
+        with config.override(**presets.iit3):
+            system = MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
+            assert system == expected
+            assert system.cause_marginal == expected.cause_marginal
+            assert system.effect_marginal == expected.effect_marginal
+            for compute in (system.sia, system.ces, system.distinctions):
+                with pytest.raises(ValueError, match=message):
+                    compute()
+            assert system.sia(formalism="IIT_4_0_2026").phi == phi
+        with pytest.raises(ValueError, match=message):
+            system.sia(formalism="IIT_3_0")
 
     def test_eq12_nested_apportionment_rejected(self):
         substrate = _asymmetric_substrate()
@@ -125,7 +129,7 @@ class TestConstruction:
     def test_nonbinary_substrate_rejected(self):
         # A 1-node ternary substrate, built from a uniform factor
         factor = np.full((3, 3), 1 / 3)
-        substrate = Substrate.from_factored(FactoredTPM(factors=[factor]))
+        substrate = Substrate(FactoredTPM(factors=[factor]))
         with pytest.raises(ValueError, match="binary"):
             MacroSystem.from_micro(substrate, (micro_unit(0),), ((0,),))
 
@@ -150,6 +154,18 @@ class TestProtocolSurface:
         for tpm in (system.cause_marginal, system.effect_marginal):
             for k in range(2):
                 assert tpm.factor(k).shape == (2, 2, 2)
+
+    def test_both_tpms_have_the_labels_of_the_units(self):
+        system = _cg_macro_system()
+        given = MacroSystem.from_micro(
+            system.micro_substrate,
+            system.macro_units,
+            system.micro_history,
+            unit_labels=["X", "Y"],
+        )
+        for macro, labels in ((system, ("AB", "CD")), (given, ("X", "Y"))):
+            assert macro.cause_marginal.unit_labels == labels
+            assert macro.effect_marginal.unit_labels == labels
 
     def test_proper_tpms_equal_tpms(self):
         system = _cg_macro_system()
@@ -204,20 +220,10 @@ def _identity_macro(substrate, state, subset, unit_labels):
 
 
 def _examples_for_reduction():
-    # The macro formalism defines no macro connectivity (cm is all-ones),
-    # so micro comparators with explicit sparse cms are rebuilt as
-    # all-ones-cm twins via Substrate.from_factored.
-    basic = EXAMPLES["substrate"]["basic"]()
-    xor = EXAMPLES["substrate"]["xor"]()
-    xor_allones = Substrate.from_factored(xor.factored_tpm, unit_labels=["A", "B", "C"])
-    grid3 = EXAMPLES["substrate"]["grid3"]()
-    grid3_allones = Substrate.from_factored(
-        grid3.factored_tpm, unit_labels=["A", "B", "C"]
-    )
     return [
-        (basic, (1, 0, 0)),
-        (xor_allones, (0, 0, 0)),
-        (grid3_allones, (0, 0, 0)),
+        (EXAMPLES["substrate"]["basic"](), (1, 0, 0)),
+        (EXAMPLES["substrate"]["xor"](), (0, 0, 0)),
+        (EXAMPLES["substrate"]["grid3"](), (0, 0, 0)),
     ]
 
 
@@ -374,11 +380,10 @@ class TestPaperExample2:
 
 
 def test_macro_fingerprint_distinguishes_macro_from_plain_and_is_deterministic():
-    """Regression: the macro cause marginal must enter the kernel-cache key.
+    """The fingerprint of a macro system covers its TPM for causes.
 
-    The inherited System._fingerprint hashes only the (effect-marginal)
-    macro substrate, so a macro system and a plain System on that same substrate
-    would collide and conflate cause repertoires in the kernel cache.
+    System._fingerprint covers only the substrate, which a macro system and an
+    ordinary System can share although their cause repertoires differ.
     """
     m = _cg_macro_system()
     plain = System(m.substrate, m.state)
@@ -424,7 +429,7 @@ def test_macro_construction_accepts_numpy_histories(spell):
 def test_identity_macro_of_a_disconnected_system_is_reducible_like_the_micro():
     """A system that is not strongly connected has a null analysis, whether
     built from micro units or from identity macro units."""
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
     from test.example_substrates import dual_and_xor_substrate
 
     substrate, state = dual_and_xor_substrate(), (0, 0, 0, 0)
@@ -444,16 +449,19 @@ def test_identity_macro_of_a_disconnected_system_is_reducible_like_the_micro():
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "state", "units"),
+    ("kwargs", "inactivated", "state", "units"),
     [
-        ({"seed": 52, "n": 3}, (0, 0, 1), (0, 1, 2)),
-        ({"seed": 120, "n": 3}, (1, 0, 1), (2, 0, 1)),
-        ({"seed": 81, "n": 4, "extreme": 0.3}, (1, 0, 1, 0), (0, 1, 2)),
-        ({"seed": 13, "n": 4, "extreme": 0.3}, (1, 0, 0, 0), (1, 3)),
+        ({"seed": 52, "n": 3}, None, (0, 0, 1), (0, 1, 2)),
+        ({"seed": 120, "n": 3}, None, (1, 0, 1), (2, 0, 1)),
+        ({"seed": 81, "n": 4, "extreme": 0.3}, None, (1, 0, 1, 0), (0, 1, 2)),
+        ({"seed": 81, "n": 4, "extreme": 0.3}, {3: 0}, (1, 0, 1, 0), (0, 1, 2)),
+        ({"seed": 13, "n": 4, "extreme": 0.3}, None, (1, 0, 0, 0), (1, 3)),
     ],
-    ids=["whole", "out-of-order", "background", "non-contiguous"],
+    ids=["whole", "out-of-order", "background", "inactivated", "non-contiguous"],
 )
-def test_identity_macro_system_equals_the_micro_system_under_2026(kwargs, state, units):
+def test_identity_macro_system_equals_the_micro_system_under_2026(
+    kwargs, inactivated, state, units
+):
     """Under 2026, a MacroSystem of single micro units (macro unit i is micro
     unit units[i]) has the micro System's φ_s, MIP, system state,
     distinctions with their purviews and specified states, relations and Φ."""
@@ -464,6 +472,8 @@ def test_identity_macro_system_equals_the_micro_system_under_2026(kwargs, state,
     from test.integration.test_metamorphic import sia_form
 
     substrate = random_substrate(**kwargs)
+    if inactivated:
+        substrate = substrate.inactivate(inactivated)
     with config.override(**presets.iit4_2026):
         micro = System(substrate, state, subset=tuple(sorted(units))).ces()
         macro = MacroSystem.from_micro(
@@ -475,3 +485,48 @@ def test_identity_macro_system_equals_the_micro_system_under_2026(kwargs, state,
     assert_nontrivial(expected)
     assert expected["ces"]["relations"]
     assert_same_analysis(expected, got)
+
+
+def test_macro_system_apply_partition_preserves_macro_fields_and_hash():
+    tpm = np.array([[0.1, 0.2], [0.3, 0.85], [0.85, 0.55], [0.65, 0.7]])
+    sub = Substrate(tpm, unit_labels=("A", "B"))
+    unit = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
+    with IIT_4_CONFIG:
+        ms = MacroSystem.from_micro(sub, (unit,), ((0, 0),))
+        h1 = hash(ms)
+        assert hash(ms) == h1
+        part = DirectedBipartition(Direction.EFFECT, (0,), (0,))
+        cut_ms = ms.apply_partition(part)
+        assert type(cut_ms) is MacroSystem
+        assert cut_ms.macro_units == ms.macro_units
+        assert cut_ms.micro_substrate == ms.micro_substrate
+        assert cut_ms.micro_history == ms.micro_history
+        assert cut_ms.cause_marginal is ms.cause_marginal
+        assert cut_ms != ms
+        assert hash(cut_ms) != h1
+
+
+@pytest.mark.parametrize(
+    ("preset", "phi"),
+    [(presets.iit4_2023, 0.0840385604), (presets.iit4_2026, 0.0582926913)],
+)
+def test_tied_partitions_count_the_same_for_micro_and_macro_units(preset, phi):
+    """Two units in the middle of a chain have minimum partitions with different φ.
+
+    φ is 0.042 if one of their two connections is cut, and 0.084 if both are, so it is
+    the same per connection. The higher φ counts. In the 2026 version, the intrinsic
+    information of the state limits it. The probabilities of the two systems are
+    computed in different ways, and can differ in their last bits.
+    """
+    end, middle = (0.1, 0.7), (0.3, 0.98, 0.9)
+    tpm = [
+        [end[b], middle[a + c], middle[b + d], end[c]] for a, b, c, d in all_states(4)
+    ]
+    substrate, state = Substrate(tpm), (0, 1, 1, 0)
+    with config.override(**preset):
+        micro = System(substrate, state, subset=(1, 2)).sia()
+        macro = MacroSystem.from_micro(
+            substrate, [micro_unit(1), micro_unit(2)], state
+        ).sia()
+    assert micro.phi == pytest.approx(phi, abs=1e-10)
+    assert macro.phi == pytest.approx(micro.phi, abs=1e-13)

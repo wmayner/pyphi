@@ -1,4 +1,4 @@
-"""Tests for the formalism Protocol and registry skeleton.
+"""Tests for the protocol that a formalism follows, and for its registry.
 
 Concrete formalism behavior is tested in the IIT 3.0 / IIT 4.0 specific
 suites; this module verifies only the scaffolding: that the registry
@@ -8,13 +8,19 @@ accepts conforming objects, rejects non-conforming ones, and survives
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
+import pyphi
+from pyphi import config
+from pyphi import examples
+from pyphi.conf import presets
 from pyphi.formalism import FORMALISM_REGISTRY
-from pyphi.formalism import ApproximateFormalism
-from pyphi.formalism import ExactFormalism
 from pyphi.formalism import FormalismRegistry
+from pyphi.formalism import IIT4_2023Formalism
+from pyphi.formalism import IIT4_2026Formalism
 from pyphi.formalism import PhiFormalism
+from pyphi.measures.distribution import composite_measures
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 
@@ -33,9 +39,6 @@ class _DummyFormalism:
     compatible_system_partition_schemes = None
     compatible_mechanism_partition_schemes = None
 
-    def evaluate_mechanism(self, system, direction, mechanism, purview, **kwargs):  # noqa: ARG002
-        return None
-
     def evaluate_mechanism_partition(self, *args, **kwargs):  # noqa: ARG002
         return None
 
@@ -53,7 +56,7 @@ class _NotCallableEnough:
     compatible_measures = frozenset({"EMD"})
     partition_scheme = "JOINT_BIPARTITION"
 
-    def evaluate_mechanism(self, *args, **kwargs):  # noqa: ARG002
+    def evaluate_mechanism_partition(self, *args, **kwargs):  # noqa: ARG002
         return None
 
 
@@ -116,41 +119,94 @@ def test_concrete_formalisms_satisfy_protocol():
         assert all(isinstance(m, str) for m in formalism.compatible_measures)
 
 
-def test_formalism_evaluate_system_matches_legacy_path():
-    """``FORMALISM_REGISTRY['IIT_4_0_2023'].evaluate_system(s)`` produces the
-    same SIA as ``pyphi.formalism.iit4.sia(s)``.
-
-    Pins the wrapper's behavior against the underlying implementation
-    before the cut-over commit moves the dispatch the other way.
-    """
-    from pyphi import config as _config
-    from pyphi import examples
+def test_registered_version_gives_the_analysis_of_its_module():
+    """The registered object calls ``iit4.sia`` with the configured measures."""
     from pyphi.formalism import iit4
 
     s = examples.basic_system()
     direct = iit4.sia(
         s,
-        system_measure=resolve_system_measure(_config.formalism.iit.system_phi_measure),
+        system_measure=resolve_system_measure(config.formalism.iit.system_phi_measure),
         specification_measure=resolve_mechanism_measure(
-            _config.formalism.iit.specification_measure
+            config.formalism.iit.specification_measure
         ),
     )
     via_formalism = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
-    assert direct == via_formalism, (
-        f"IIT 4.0 (2023) formalism wrapper diverges from iit4.sia: "
-        f"{direct.phi} vs {via_formalism.phi}"
+    assert direct == via_formalism
+
+
+@pytest.fixture
+def bipartitions_only():
+    """A version of IIT that evaluates only bipartitions of the system."""
+
+    class BipartitionFormalism(IIT4_2023Formalism):
+        name = "BIPARTITIONS"
+
+        def evaluate_system(self, system, **kwargs):
+            kwargs["partition_scheme"] = "DIRECTED_BIPARTITION"
+            return super().evaluate_system(system, **kwargs)
+
+    FORMALISM_REGISTRY.register("BIPARTITIONS", BipartitionFormalism())
+    with config.override(**presets.iit4_2023):
+        with config.override({"iit.version": "BIPARTITIONS"}):
+            yield
+        del FORMALISM_REGISTRY.store["BIPARTITIONS"]
+
+
+def test_a_structure_has_the_analysis_of_a_registered_version(bipartitions_only):
+    """φₛ of three XOR gates is 0.5 over bipartitions and 1.5 over all partitions."""
+    system = examples.xor_system()
+    sia = system.sia()
+    assert sia.phi == 0.5
+    assert system.ces().sia == sia
+    assert pyphi.analyze(system.substrate, system.state).phi == 0.5
+
+
+@pytest.mark.parametrize(
+    ("version", "has_requirement"),
+    [(IIT4_2023Formalism, False), (IIT4_2026Formalism, True)],
+)
+def test_own_measure_for_mechanisms_and_systems(version, has_requirement):
+    """φ is then the value of that measure, and ii(s) still limits φₛ if it should."""
+
+    class OwnMeasure(version):
+        name = "OWN_MEASURE"
+        compatible_measures = version.compatible_measures | {"LOG_RATIO"}
+        compatible_mechanism_measures = frozenset({"LOG_RATIO"})
+        compatible_system_measures = frozenset({"LOG_RATIO"})
+
+    @composite_measures.register(
+        "LOG_RATIO", applies_intrinsic_information_requirement=has_requirement
     )
+    def log_ratio(
+        forward_repertoire,
+        partitioned_forward_repertoire,
+        selectivity_repertoire,
+        state=None,
+    ):
+        return np.log2(forward_repertoire / partitioned_forward_repertoire)
 
-
-def test_exact_and_approximate_subtypes_exist():
-    """The ``ExactFormalism`` and ``ApproximateFormalism`` subtypes are
-    distinct Protocols. Concrete classes will declare ``exact`` to pick
-    one or the other; this test pins their availability via the public API.
-
-    ``issubclass`` is unsupported on Protocols with non-method members, so
-    the relationship is checked by attribute inspection instead.
-    """
-    assert ExactFormalism is not ApproximateFormalism
-    # ExactFormalism inherits from PhiFormalism per the source
-    assert PhiFormalism in ExactFormalism.__mro__
-    assert PhiFormalism in ApproximateFormalism.__mro__
+    FORMALISM_REGISTRY.register("OWN_MEASURE", OwnMeasure())
+    preset = presets.iit4_2026 if has_requirement else presets.iit4_2023
+    selected = {
+        **preset,
+        "iit.version": "OWN_MEASURE",
+        "iit.mechanism_phi_measure": "LOG_RATIO",
+        "iit.system_phi_measure": "LOG_RATIO",
+    }
+    try:
+        with config.override(selected):
+            system = pyphi.System(
+                examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=("A", "B")
+            )
+            sia = system.sia()
+            distinctions = system.distinctions()
+    finally:
+        del FORMALISM_REGISTRY.store["OWN_MEASURE"]
+        del composite_measures.store["LOG_RATIO"]
+    for part in (sia.cause, sia.effect, *(d.effect for d in distinctions)):
+        ratio = part.repertoire / part.partitioned_repertoire
+        assert part.phi == pytest.approx(float(np.log2(ratio).squeeze()))
+    expected = min(sia.cause.phi, sia.effect.phi)
+    assert sia.intrinsic_information < expected
+    assert sia.phi == (sia.intrinsic_information if has_requirement else expected)

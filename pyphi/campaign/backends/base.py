@@ -1,10 +1,11 @@
-"""Execution backend protocol and shared staging helpers for campaigns."""
+"""The interface of campaign backends, and functions they share."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 import warnings
 from collections.abc import Mapping
@@ -14,11 +15,10 @@ from typing import TYPE_CHECKING
 from typing import Protocol
 from typing import runtime_checkable
 
+from pyphi._files import write_text
 from pyphi.campaign.integrity import STAGED_INPUTS
 from pyphi.campaign.integrity import staged_digest
 from pyphi.campaign.models import CampaignManifest
-from pyphi.campaign.store import _lock_output
-from pyphi.campaign.store import atomic_write_text
 from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
@@ -28,6 +28,7 @@ __all__ = [
     "CampaignBackend",
     "format_env_pairs",
     "resolve_task_ids",
+    "run_submit_command",
     "stage_extra_files",
     "warn_unshipped_callables",
 ]
@@ -35,7 +36,6 @@ __all__ = [
 _RESERVED_CAMPAIGN_NAMES = frozenset(
     {
         STAGED_INPUTS,
-        ".stage.lock",
         "code",
         "logs",
         "manifest.json",
@@ -56,34 +56,59 @@ _RESERVED_CAMPAIGN_NAMES = frozenset(
 
 @runtime_checkable
 class CampaignBackend(Protocol):
-    """Protocol implemented by every campaign execution backend.
+    """The interface that a class needs in order to run campaigns.
 
-    Backends either execute tasks directly (implementing ``run`` — e.g.
-    :class:`LocalBackend`, :class:`DaskBackend`) or generate scheduler
-    submission artifacts (implementing ``stage`` and optionally ``submit`` —
-    e.g. :class:`HTCondorBackend`, :class:`SlurmBackend`). All backends
-    operate over the same scheduler-agnostic campaign directory.
+    Every backend has a ``name`` and a ``stage`` method. One that runs tasks
+    from this Python session, such as :class:`~pyphi.campaign.LocalBackend`,
+    also has ``run(campaign, *, task_ids=None)``, which returns a
+    :class:`~pyphi.campaign.CampaignStatus`. One that submits jobs, such as
+    :class:`~pyphi.campaign.SlurmBackend`, can have ``submit(campaign)``, which
+    returns a message.
     """
 
     @property
     def name(self) -> str:
-        """Short identifier for this backend (e.g. ``'local'``, ``'htcondor'``)."""
+        """A short name for the backend, such as ``"local"``."""
         ...
 
     def stage(self, campaign: Campaign) -> list[Path]:
-        """Write scheduler artifacts for ``campaign`` and return their paths."""
+        """Write the job files for a campaign's remaining tasks.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        list of Path
+            The files written. Empty if the backend doesn't need any.
+        """
         ...
 
 
 def format_env_pairs(env: Mapping[str, str]) -> str:
-    """Format environment key/value pairs as space-separated ``K=V`` tokens."""
+    """Join environment variables as ``NAME=value`` pairs separated by spaces."""
     return " ".join(f"{key}={value}" for key, value in env.items())
 
 
 def resolve_task_ids(campaign: Campaign, task_ids: Sequence[int] | None) -> list[int]:
-    """Resolve explicit or remaining task IDs to a sorted, validated list."""
+    """Return the tasks to run, in order.
+
+    Parameters
+    ----------
+    campaign : Campaign
+        The campaign.
+    task_ids : sequence of int or None
+        The tasks requested. None stands for all that are failed or pending.
+
+    Raises
+    ------
+    ValueError
+        If the campaign has no task with one of the numbers.
+    """
     if task_ids is None:
-        st = campaign.sync()
+        st = campaign.status()
         return sorted(set(st.pending) | set(st.failed))
     n = campaign.n_tasks
     resolved: set[int] = set()
@@ -102,7 +127,34 @@ def stage_extra_files(
     code_files: Sequence[Path | str] = (),
     extra_files: Sequence[Path | str] = (),
 ) -> tuple[list[str], list[str]]:
-    """Pin the first submission's code and data for all jobs and retries."""
+    """Copy the code and data that jobs need into the campaign directory.
+
+    The first call records a checksum of each file. Later calls, for retries,
+    have to give the same files, so that all the tasks of a campaign use the
+    same ones.
+
+    Parameters
+    ----------
+    directory : Path
+        The campaign directory.
+    code_files : sequence of Path or str, optional
+        Python modules or packages, copied to ``code/``.
+    extra_files : sequence of Path or str, optional
+        Data files, copied to the campaign directory.
+
+    Returns
+    -------
+    tuple of (list of str, list of str)
+        The copied code and data files, relative to ``directory``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If one of the files doesn't exist.
+    ValueError
+        If the files differ from those of the first call, if they are added
+        after some tasks have run, or if the name of one is already taken.
+    """
     directory = directory.resolve()
     sources: dict[str, Path] = {}
     code: list[str] = []
@@ -122,7 +174,7 @@ def stage_extra_files(
                 )
                 root = Path(name).parts[0]
                 if root in _RESERVED_CAMPAIGN_NAMES or root.startswith(
-                    ("resolution_state-", "slurm-")
+                    "resolution_state-"
                 ):
                     raise ValueError(
                         f"extra_file {name!r} collides with a reserved campaign path"
@@ -135,33 +187,59 @@ def stage_extra_files(
             (code if is_code else extra).append(name)
 
     record = directory / STAGED_INPUTS
-    with (directory / ".stage.lock").open("ab") as lock:
-        _lock_output(lock)
-        digests = {name: staged_digest(src) for name, src in sources.items()}
-        if record.exists():
-            if digests != json.loads(record.read_text(encoding="utf-8")):
-                raise ValueError(
-                    "staged code or data changed; prepare a new campaign directory"
-                )
-        elif sources and any((directory / "outputs").rglob("task-*.json.gz")):
+    digests = {name: staged_digest(src) for name, src in sources.items()}
+    if record.exists():
+        if digests != json.loads(record.read_text(encoding="utf-8")):
             raise ValueError(
-                "cannot add staged files to a campaign with existing results"
+                "staged code or data changed; prepare a new campaign directory"
             )
-        for name, src in sources.items():
-            dst = directory / name
-            if not dst.exists() and not record.exists():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                if src.is_dir():
-                    shutil.copytree(
-                        src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-                    )
-                else:
-                    shutil.copy2(src, dst)
-            if not dst.exists() or staged_digest(dst) != digests[name]:
-                raise ValueError(f"staged input digest mismatch for {name}")
-        if not record.exists():
-            atomic_write_text(record, json.dumps(digests, sort_keys=True))
+    elif sources and any((directory / "outputs").glob("task-*.json.gz")):
+        raise ValueError("cannot add staged files to a campaign with existing results")
+    for name, src in sources.items():
+        dst = directory / name
+        if not dst.exists() and not record.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(
+                    src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
+                )
+            else:
+                shutil.copy2(src, dst)
+        if not dst.exists() or staged_digest(dst) != digests[name]:
+            raise ValueError(f"staged input digest mismatch for {name}")
+    if not record.exists():
+        write_text(record, json.dumps(digests, sort_keys=True))
     return code, extra
+
+
+def run_submit_command(directory: Path, command: str, *arguments: str) -> str:
+    """Submit jobs from the campaign directory, and return what the command printed.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the command is not installed on this machine.
+    subprocess.CalledProcessError
+        If it fails. A note on the error has what it printed.
+    """
+    executable = shutil.which(command)
+    if executable is None:
+        raise FileNotFoundError(
+            f"{command} not found on PATH; copy the campaign directory to a machine "
+            "that can submit jobs, or run locally with LocalBackend"
+        )
+    try:
+        job = subprocess.run(
+            [executable, *arguments],
+            cwd=directory,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        exc.add_note(exc.stderr)
+        raise
+    return job.stdout
 
 
 def _module_is_bundled_or_installed(top_module: str) -> bool:
@@ -185,7 +263,15 @@ def warn_unshipped_callables(
     manifest: CampaignManifest,
     code_files: Sequence[Path | str] = (),
 ) -> None:
-    """Warn if a callable comes from a local module missing from ``code_files``."""
+    """Warn if a campaign calls a function from a module that the jobs won't have.
+
+    Parameters
+    ----------
+    manifest : CampaignManifest
+        The manifest of the campaign.
+    code_files : sequence of Path or str, optional
+        The modules and packages that are sent with the jobs.
+    """
     refs = [ref for ref in (manifest.compute_ref, manifest.fn_ref) if ref]
     if not refs:
         return

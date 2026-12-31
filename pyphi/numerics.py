@@ -1,76 +1,180 @@
 # pyright: strict
 # numerics.py
-"""Scalar comparisons of φ, Φ, and α values.
+"""Comparisons of φ, Φ and α that allow for rounding error.
 
-Use tolerant comparisons for quantities such as competing positive
-purview scores and sensitivity flags. In an exact IIT 4.0 partition
-search, close losses are compared using the underlying likelihoods
-in :mod:`pyphi.formalism.iit4._partition_scores`. Eligibility then
-requires strict positivity.
+Two values that should be equal often differ slightly after floating-point
+arithmetic. These functions treat them as equal if they differ by at most 10⁻ᵖ, or
+by 10⁻ᵖ times the larger one if that exceeds 1, where p is
+``config.numerics.precision`` (13 by default). Use them in place of ``==``, ``<``
+and ``>`` to compare values that were computed in different ways.
 
-The tolerance is ``10**-precision``. Comparisons use
-``config.numerics.precision`` at call time (default 13) unless a result
-supplies the precision recorded when it was computed.
+Notes
+-----
+A search over partitions in IIT 4.0 compares φ more strictly, whatever the precision is
+(:mod:`pyphi.formalism._ranking`).
 """
 
 import math
+import sys
 
 import numpy as np
 
 from .conf import config
 
+SMALLEST_NORMAL = sys.float_info.min
+"""The smallest positive float with full precision, about 2.2 × 10⁻³⁰⁸.
 
-def _epsilon(precision: int | None = None) -> float:
+Smaller floats have fewer significant digits, so the logarithm of a product or a ratio
+that falls below this value can be far off.
+"""
+
+
+def tolerance(precision: int | None = None) -> float:
+    """Return 10⁻ᵖ, the largest difference between values that count as equal.
+
+    Parameters
+    ----------
+    precision : int, optional
+        The number of decimal places p. Defaults to ``config.numerics.precision``.
+    """
     if precision is None:
         precision = config.numerics.precision
-    return 10 ** (-int(precision))
+    return 10.0 ** -int(precision)
 
 
 def probability_increase(p: float, q: float) -> bool:
-    """Return whether p exceeds q beyond relative error, even for rare events."""
-    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
+    """Return whether one probability exceeds another by more than rounding error.
+
+    The tolerance is relative to the larger one, so that small probabilities are
+    compared at their own scale.
+
+    Parameters
+    ----------
+    p : float
+        The probability that may be larger.
+    q : float
+        The probability to compare it with.
+    """
+    return bool(p > q and not math.isclose(p, q, rel_tol=tolerance(), abs_tol=0.0))
 
 
 def eq(x: float, y: float, *, precision: int | None = None) -> bool:
-    """Return whether two values are equal at the given or configured precision."""
-    epsilon = _epsilon(precision)
+    """Return whether two values are equal up to rounding error.
+
+    Parameters
+    ----------
+    x, y : float
+        A value to compare.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
+
+    Examples
+    --------
+    >>> 0.1 + 0.2 == 0.3
+    False
+    >>> eq(0.1 + 0.2, 0.3)
+    True
+    """
+    epsilon = tolerance(precision)
     return math.isclose(x, y, rel_tol=epsilon, abs_tol=epsilon)
 
 
-def lt(x: float, y: float, *, precision: int | None = None) -> bool:
-    """Return whether ``x`` is less than ``y`` beyond the given or configured
-    precision: strictly less and not within the tolerance of equal.
+def same(x: float | None, y: float | None) -> bool:
+    """Return whether two values are equal up to rounding error, or both missing.
 
-    For the reversed comparisons use ``lt(y, x)`` / ``le(y, x)``.
+    A missing value is None or NaN.
+
+    Parameters
+    ----------
+    x, y : float or None
+        A value to compare.
+    """
+    if x is None or y is None:
+        return x is y
+    return eq(x, y) or (math.isnan(x) and math.isnan(y))
+
+
+def lt(x: float, y: float, *, precision: int | None = None) -> bool:
+    """Return whether ``x`` is less than ``y`` by more than rounding error.
+
+    Exchange the arguments to test whether ``x`` is greater.
+
+    Parameters
+    ----------
+    x, y : float
+        A value to compare.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
     """
     # Need ``bool`` to cast from numpy to native Boolean
     return not eq(x, y, precision=precision) and bool(x < y)
 
 
 def le(x: float, y: float, *, precision: int | None = None) -> bool:
-    """Return whether ``x`` is at most ``y`` at the given or configured precision."""
+    """Return whether ``x`` is less than ``y`` or equal to it up to rounding error.
+
+    Exchange the arguments to test whether ``x`` is greater or equal.
+
+    Parameters
+    ----------
+    x, y : float
+        A value to compare.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
+    """
     # Need ``bool`` to cast from numpy to native Boolean
     return eq(x, y, precision=precision) or bool(x < y)
 
 
 def is_zero(x: float, *, precision: int | None = None) -> bool:
-    """Return whether ``x`` is zero at the given or configured precision."""
+    """Return whether a value is zero up to rounding error.
+
+    Parameters
+    ----------
+    x : float
+        The value.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
+    """
     return eq(x, 0.0, precision=precision)
 
 
 def is_positive(x: float, *, precision: int | None = None) -> bool:
-    """Return whether ``x`` is positive at the given or configured precision."""
+    """Return whether a value exceeds zero by more than rounding error.
+
+    Parameters
+    ----------
+    x : float
+        The value.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
+    """
     # Need ``bool`` to cast from numpy to native Boolean
     return not eq(x, 0, precision=precision) and bool(x > 0)
 
 
 def strictly_positive(x: float) -> bool:
-    """Return whether a refined IIT 4.0 loss is strictly positive."""
+    """Return whether a value exceeds zero, with no tolerance.
+
+    This is the test for φ under IIT 4.0, where the sign of φ is reliable even if its
+    value is very small.
+
+    Parameters
+    ----------
+    x : float
+        The value.
+    """
     return bool(x > 0)
 
 
 def is_nonpositive(x: float) -> bool:
-    """Return whether ``x`` is nonpositive (exact)."""
+    """Return whether a value is zero or less, with no tolerance.
+
+    Parameters
+    ----------
+    x : float
+        The value.
+    """
     # Need ``bool`` to cast from numpy to native Boolean
     return bool(x <= 0)
 
@@ -78,15 +182,28 @@ def is_nonpositive(x: float) -> bool:
 def eq_mask(
     array: np.ndarray, value: float, *, precision: int | None = None
 ) -> np.ndarray:
-    """Return a boolean mask of the elements equal to ``value`` at the given
-    or configured precision.
+    """Return which elements of an array equal a value up to rounding error.
 
-    Elementwise-equivalent to :func:`eq`. The comparison replicates
-    ``math.isclose`` — a symmetric relative tolerance with an absolute
-    floor, and non-finite values equal only to themselves — which differs
-    from ``np.isclose``'s asymmetric additive form.
+    Parameters
+    ----------
+    array : numpy.ndarray
+        The array.
+    value : float
+        The value to compare each element with.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
+
+    Returns
+    -------
+    numpy.ndarray
+        A Boolean array of the same shape.
+
+    Notes
+    -----
+    Each element is compared as by :func:`eq`. The tolerance of
+    :func:`numpy.isclose` is defined differently, so its result can differ.
     """
-    epsilon = _epsilon(precision)
+    epsilon = tolerance(precision)
     a = np.asarray(array, dtype=float)
     value = float(value)
     if not math.isfinite(value) or epsilon == 0:
@@ -106,14 +223,21 @@ def eq_mask(
 
 
 def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndarray:
-    """Return a boolean mask of the elements positive at the given or
-    configured precision.
+    """Return which elements of an array exceed zero by more than rounding error.
 
-    Equivalent to applying :func:`is_positive` elementwise. Values within
-    the tolerance of zero (for example, the surprisal ``-log2(p)`` of a
-    probability that is 1 up to floating-point noise) are masked out.
+    Parameters
+    ----------
+    array : numpy.ndarray
+        The array.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
+
+    Returns
+    -------
+    numpy.ndarray
+        A Boolean array of the same shape.
     """
-    epsilon = _epsilon(precision)
+    epsilon = tolerance(precision)
     # NumPy would round a Python float threshold to a float32 array's dtype.
     a = np.asarray(array, dtype=float)
     if epsilon >= 1.0:
@@ -125,22 +249,44 @@ def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndar
 
 
 def relatively_close(x: np.ndarray, y: np.ndarray, rtol: float) -> np.ndarray:
-    """Return a boolean mask of the elements of ``x`` within ``rtol`` of ``y``.
+    """Return which elements of one array are close to those of another.
 
-    The difference is measured relative to ``y`` alone, with no absolute
-    floor, so a rare probability is compared at its own scale and zero is close
-    only to zero. A non-finite reference is close to nothing.
+    The difference is compared with the element of ``y`` only, so that small
+    probabilities are compared at their own scale. Only zero is close to zero, and
+    nothing is close to an infinite value.
+
+    Parameters
+    ----------
+    x : numpy.ndarray
+        The values to test.
+    y : numpy.ndarray
+        The reference values.
+    rtol : float
+        The largest difference allowed, as a fraction of the reference value.
+
+    Returns
+    -------
+    numpy.ndarray
+        A Boolean array of the same shape.
 
     Notes
     -----
-    For finite input this is ``np.isclose(x, y, rtol=rtol, atol=0)``, whose
-    fixed overhead exceeds the comparison itself below a few thousand elements.
+    For finite values this equals ``numpy.isclose(x, y, rtol=rtol, atol=0)``, and is
+    faster for small arrays.
     """
     return np.isfinite(y) & (np.abs(x - y) <= rtol * np.abs(y))
 
 
 def round_to_precision(x: float, *, precision: int | None = None) -> float:
-    """Return ``x`` rounded to the given or configured decimal places."""
+    """Return a value rounded to a number of decimal places.
+
+    Parameters
+    ----------
+    x : float
+        The value.
+    precision : int, optional
+        The number of decimal places. Defaults to ``config.numerics.precision``.
+    """
     if precision is None:
         precision = config.numerics.precision
     return round(x, int(precision))

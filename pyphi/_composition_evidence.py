@@ -1,4 +1,10 @@
-"""Compact evidence from the Composition appeal for mechanism readings."""
+"""Records of the ties that were resolved by comparing Φ.
+
+:class:`CompositionEvidence` describes the choice among tied causes and effects of
+mechanisms, and is found in ``ces.distinctions.composition``.
+:class:`StateTieEvidence` describes the choice among tied specified states of a
+system, and is found in ``sia.state_tie``. See :doc:`/howto/tie-breaking`.
+"""
 
 import math
 from dataclasses import dataclass
@@ -10,10 +16,19 @@ type Pair = tuple[Reading, Reading]
 
 @dataclass(frozen=True)
 class ReadingOptions:
-    """Congruent alternatives for one mechanism, grouped by score contribution.
+    """The tied causes and effects of one mechanism.
 
-    Each pair gives the cause and effect as (purview, specified state).
-    Members of a group can be interchanged without changing the objective.
+    Each possible pair of a cause and an effect is a *reading* of the mechanism. It has
+    the form ``((cause_purview, cause_state), (effect_purview, effect_state))``, with
+    the unit indices of each purview and the state that the mechanism specifies.
+
+    Attributes
+    ----------
+    mechanism : tuple[int, ...]
+        The unit indices of the mechanism.
+    groups : tuple[tuple[Pair, ...], ...]
+        The readings. Those in the same group contribute equally to Φ, whatever the
+        readings of the other mechanisms are.
     """
 
     mechanism: tuple[int, ...]
@@ -22,22 +37,39 @@ class ReadingOptions:
 
 @dataclass(frozen=True)
 class CompositionEvidence:
-    """Outcome of maximizing Φ across tied mechanism readings.
+    """Which readings of the mechanisms with ties give the largest Φ.
 
-    ``selected`` indexes one group per variable mechanism in ``options``.
-    The first pair of each selected group is the displayed representative.
-    ``maximizers`` lists joint choices of groups, preserving dependencies
-    between mechanisms. Every combination *within* those groups is tied.
-    For a bounded search the list need not be exhaustive. An uncertified
-    search has a feasible choice and no proven maximizers.
+    A *reading* of a mechanism is one of its tied causes together with one of its tied
+    effects. The relations of a distinction depend on the other distinctions, so the
+    choice is made for all mechanisms together.
+    :attr:`CauseEffectStructure.reading_status
+    <pyphi.models.ces.CauseEffectStructure.reading_status>` summarizes the outcome.
 
-    A differing unit profile proves intrinsic differences. An absent
-    witness conveys no assertion of isomorphism.
-
-    ``search_nodes`` and ``search_work`` count branches and budget units of
-    the bounded solver. For a feasible fallback, ``gap_upper_bound`` bounds
-    the possible improvement in the analytical relation sum on these same
-    readings. Missing evidence is distinct from a zero gap.
+    Attributes
+    ----------
+    options : tuple[ReadingOptions, ...]
+        The readings of each mechanism that has more than one.
+    selected : tuple[int, ...]
+        The combination that the structure shows: for each of ``options``, the index
+        of a group. The first reading of the group is the one shown.
+    maximizers : tuple[tuple[int, ...], ...]
+        The combinations that give the largest Φ, in the same form. Empty if none is
+        proved to.
+    complete : bool
+        Whether ``maximizers`` lists all of them.
+    distinct_witness : tuple[Pair, ...] or None
+        One reading for each of ``options`` that also give the largest Φ, but in a
+        structure that differs by more than the names of units and states. None if
+        none was found. This does not prove that there is none, because only a few
+        combinations are examined.
+    search_nodes : int or None
+        How many steps the search took. Each looks at many combinations together. None
+        if every combination was compared.
+    search_work : int or None
+        How much of its budget of operations the search used.
+    gap_upper_bound : float or None
+        The most by which another combination could increase Φ, if the search
+        stopped before it was certain.
     """
 
     options: tuple[ReadingOptions, ...]
@@ -50,7 +82,7 @@ class CompositionEvidence:
     gap_upper_bound: float | None = None
 
     def __post_init__(self) -> None:
-        """Reject ambiguous or incomplete group indices at the wire boundary."""
+        """Raise a ``ValueError`` if the fields contradict each other."""
         if any(x is not None and x < 0 for x in (self.search_nodes, self.search_work)):
             raise ValueError("negative Composition search count")
         if self.gap_upper_bound is not None and (
@@ -85,7 +117,11 @@ class CompositionEvidence:
     def status(
         self,
     ) -> Literal["uncertified", "indeterminate", "tied", "unknown", "unique"]:
-        """What is known at the end of the Composition appeal."""
+        """How certain the choice of readings is.
+
+        :attr:`CauseEffectStructure.reading_status
+        <pyphi.models.ces.CauseEffectStructure.reading_status>` explains the values.
+        """
         if not self.maximizers:
             return "uncertified"
         if self.distinct_witness is not None:
@@ -103,12 +139,25 @@ type StatePair = tuple[tuple[int, ...] | None, tuple[int, ...] | None]
 
 @dataclass(frozen=True)
 class StateTieEvidence:
-    """A system-state tie that survived Integration.
+    """How a tie in φₛ among specified states of a system was resolved.
 
-    Each entry of ``alternatives`` is an ordered cause/effect state pair.
-    ``maximizers`` contains only the states that also maximized Φ. An empty
-    tuple means Composition was inapplicable. The status describes the
-    result of the cascade before any choice of a displayed representative.
+    Attributes
+    ----------
+    alternatives : tuple[StatePair, ...]
+        The pairs of a cause state and an effect state that tie for the largest φₛ.
+    maximizers : tuple[StatePair, ...]
+        Those of them that give the largest Φ. Empty if Φ was not compared.
+    status : str
+        What the comparison of Φ showed:
+
+        - ``"resolved"``: one pair gives the largest Φ.
+        - ``"extrinsic"``: several do, and their structures differ only in the
+          names of the units and of their states.
+        - ``"nonunique"``: several do, and their structures differ in other ways.
+          The system then does not specify one definite state, and φₛ is set to 0.
+        - ``"inapplicable"``: Φ was not compared, for example because φₛ is 0.
+    selected : StatePair or None
+        The pair that was chosen. None if the status is ``"nonunique"``.
     """
 
     alternatives: tuple[StatePair, ...]
@@ -117,7 +166,7 @@ class StateTieEvidence:
     selected: StatePair | None
 
     def __post_init__(self) -> None:
-        """Validate the recorded survivors of successive decisions."""
+        """Raise a ``ValueError`` if the fields contradict each other."""
         alternatives = set(self.alternatives)
         if len(alternatives) < 2 or not alternatives.issuperset(self.maximizers):
             raise ValueError("invalid specified-state candidates")
@@ -126,7 +175,7 @@ class StateTieEvidence:
                 raise ValueError("a nonunique system state cannot select a winner")
             return
         if self.selected not in (self.maximizers or self.alternatives):
-            raise ValueError("selected system state did not survive the tie cascade")
+            raise ValueError("the selected system state is not one of those that tie")
         expected = (
             "inapplicable"
             if not self.maximizers

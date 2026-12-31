@@ -1,0 +1,27 @@
+{
+ "meta": {
+  "beta": 4.0,
+  "trials": 12,
+  "family": "random",
+  "construction": "fully connected, uniformly random probabilities (seed = trial)",
+  "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+  "processor": "x86_64",
+  "cpu": "Intel(R) Xeon(R) Gold 6138 CPU @ 2.00GHz",
+  "python": "3.13.18",
+  "pyphi_version": "2.0.0rc5.dev1267+g22e44452e"
+ },
+ "trials": [
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 0, "seconds": 10.258109105052426, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 0, "peak_rss_mb": 551.704},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 1, "seconds": 11.834265883080661, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 1, "peak_rss_mb": 564.48},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 2, "seconds": 11.50187146384269, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 2, "peak_rss_mb": 564.48},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 3, "seconds": 11.604982618940994, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 3, "peak_rss_mb": 564.48},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 4, "seconds": 11.488070402061567, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 4, "peak_rss_mb": 564.532},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 5, "seconds": 308.51640315307304, "n_distinctions": -1, "n_relations": -1, "phi": 1.716231800437011e-05, "family": "random", "seed": 5, "peak_rss_mb": 640.376},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 6, "seconds": 8.883541481103748, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 6, "peak_rss_mb": 640.376},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 7, "seconds": 8.74653967213817, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 7, "peak_rss_mb": 640.376},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 8, "seconds": 8.658968673087656, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 8, "peak_rss_mb": 640.376},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 9, "seconds": 242.5389716560021, "n_distinctions": -1, "n_relations": -1, "phi": 4.736942747012653e-05, "family": "random", "seed": 9, "peak_rss_mb": 640.376},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 10, "seconds": 8.503707264084369, "n_distinctions": -1, "n_relations": -1, "phi": 0.0, "family": "random", "seed": 10, "peak_rss_mb": 640.376},
+{"formalism": "IIT_4_0_2026", "stage": "sia", "n": 18, "trial": 11, "seconds": 159.8465752368793, "n_distinctions": -1, "n_relations": -1, "phi": 0.0006076344319892652, "family": "random", "seed": 11, "peak_rss_mb": 647.12}
+]
+}

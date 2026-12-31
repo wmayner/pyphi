@@ -1,54 +1,62 @@
-"""phi-by-degree relation spectrum panel."""
+"""The ``"spectrum"`` view of :func:`~pyphi.visualize.plot_ces`."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from pyphi.visualize._deps import require_plotly
+from pyphi._optional import go
+from pyphi.visualize._labels import count
+from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
+from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
-
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
 
 
 def render_relation_spectrum(
     projection: CESProjection, theme: Theme, fig: go.Figure | None = None
 ) -> go.Figure:
-    """A 2-D bar panel of relation count and sum of phi per relation degree.
+    """Draw the sum of φ_r over the relations of each degree.
 
-    Reads the projection's closed-form ``degree_spectrum`` (count and Σφ_r per
-    degree), so the high-degree structure that is hard to read in the 3-D
-    hypergraph view is summarized exactly, whatever relation cap the other
-    views use.
+    This is the ``"spectrum"`` view of :func:`~pyphi.visualize.plot_ces`. It covers every
+    relation of the structure, however many are in ``projection.edges``.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure, from :func:`~pyphi.visualize.project_ces`.
+    theme : Theme
+        Colors, sizes and fonts.
+    fig : plotly.graph_objects.Figure, optional
+        A figure to add the plot to. By default, a new one is made.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
     """
-    go = require_plotly()
-    spectrum = projection.degree_spectrum
-    degrees = sorted(spectrum)
-    count = {d: spectrum[d][0] for d in degrees}
-    sum_phi = {d: spectrum[d][1] for d in degrees}
     figure = go.Figure() if fig is None else fig
-    figure.add_trace(
-        go.Bar(
-            x=degrees,
-            y=[sum_phi[d] for d in degrees],
-            customdata=[[count[d]] for d in degrees],
-            marker={
-                "color": [sum_phi[d] for d in degrees],
-                "colorscale": theme.face_colorscale,
-            },
-            hovertemplate=(
-                "degree %{x}<br>Σφ_r = %{y:.4g}<br>"
-                "count = %{customdata[0]}<extra></extra>"
-            ),
-        )
+    spectrum = dict(sorted(projection.degree_spectrum.items()))
+    numbers = [count(n, "relation") for n, _ in spectrum.values()]
+    figure.add_bar(
+        x=list(spectrum),
+        y=[sum_phi for _, sum_phi in spectrum.values()],
+        # Above many bars there is no room for the numbers.
+        text=numbers if len(spectrum) <= 8 else None,
+        textposition="outside",
+        cliponaxis=False,
+        customdata=numbers,
+        marker={"color": theme.accent_color},
+        hovertemplate=(
+            "degree %{x}<br>Σφ<sub>r</sub> = %{y:.4g}<br>%{customdata}<extra></extra>"
+        ),
     )
-    figure.update_layout(
-        xaxis={"title": "relation degree", "dtick": 1},
-        yaxis={"title": "Σφ_r"},
-        plot_bgcolor=theme.background,
-        paper_bgcolor=theme.background,
-        font={"family": theme.font_family},
-        showlegend=False,
+    finish(
+        figure,
+        theme,
+        structure_title(projection),
+        empty=None if spectrum else "No relations",
     )
+    if spectrum:
+        figure.update_xaxes(title="degree (number of distinctions)", showgrid=False)
+        figure.update_yaxes(title="Σφ<sub>r</sub>")
+        if len(spectrum) <= 30:
+            figure.update_xaxes(dtick=1)
     return figure

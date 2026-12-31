@@ -1,23 +1,37 @@
 # pyright: strict
 # warnings.py
-"""PyPhi warnings."""
+"""The warnings that PyPhi gives.
 
-from . import exceptions
+Most of them are a :class:`PyPhiWarning`, so one filter hides them::
+
+    import warnings
+
+    warnings.filterwarnings("ignore", category=pyphi.warnings.PyPhiWarning)
+
+The others use one of Python's own categories, such as the ``RuntimeWarning`` for
+two ways to compute the same value that disagree.
+
+:doc:`/reference/errors` says what each one means.
+"""
 
 
 class PyPhiWarning(UserWarning):
-    """Class for PyPhi warnings."""
+    """Something about a result or a request that needs attention.
 
-
-class MechanismFallbackWarning(PyPhiWarning):
-    """An exact mechanism MIP search is falling back to partition enumeration."""
+    The message says what. Examples are an approximate choice between ties,
+    candidate systems that a search left out, and states that were never
+    observed when a substrate was estimated from data. The other classes here
+    are subclasses.
+    """
 
 
 class StateTieFallbackWarning(PyPhiWarning):
-    """Tied specified states could not be distinguished after the relabeling cap."""
+    """A choice between tied states of a system depends on the order of its units.
 
-
-class MissingOptionalDependenciesWarning(PyPhiWarning):
-    """Warn about missing dependencies."""
-
-    MSG = exceptions.MissingOptionalDependenciesError.MSG
+    PyPhi normally compares tied states in a way that does not depend on the
+    order. If more than 5,040 orders of the units are equivalent, or the TPM is
+    too large, it uses a simpler comparison. This warning means that the simpler
+    comparison could not tell the states apart, so PyPhi took the first. The
+    choice can change Φ. Repeat the analysis with the units in another order
+    before relying on the result.
+    """

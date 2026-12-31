@@ -12,21 +12,18 @@ kernelspec:
   name: python3
 ---
 
-# A complete worked example
+# Reproduce the example of the IIT 4.0 paper
 
 {download}`Download this page as a Jupyter notebook <worked-example.ipynb>`
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/tutorials/worked-example.ipynb)
 
-This page follows the worked example of the IIT 4.0 paper (Albantakis et al.
-2023) from start to finish, reproducing its published numbers: **Figure 1** —
-is a set of units a complex, and how irreducible is it ($\varphi_s$)? **Figure 2** — what distinctions compose its
-cause-effect structure? **Figure 4** — how do those distinctions bind into
-relations? All three use the same small network:
-{func}`pyphi.examples.iit4_2023_fig1a_substrate`.
+The IIT 4.0 paper (Albantakis et al., 2023) introduces the theory with one small network,
+and works it through in Figures 1, 2 and 4. This page computes every value of φ in those
+figures. It's meant to be read with the paper beside you. If you'd rather have the same
+example explained from the start, read the {doc}`theory pages <../theory/index>`.
 
-The paper's $\varphi_s$ values were computed before the system's intrinsic
-information became part of the definition of $\varphi_s$, so this page pins
-the version of IIT the paper used (see {doc}`../howto/earlier-versions`).
+The paper uses the 2023 definition of $\varphi_s$, and so does this page. The
+{ref}`last section <worked-example-current>` shows what is different today.
 
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
@@ -38,7 +35,7 @@ if sys.version_info < (3, 13):
     raise RuntimeError("Select a Python 3.13 or newer kernel before running this notebook.")
 
 if find_spec("pyphi") is None:
-    %pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+    %pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@main"
 
 import pyphi
 
@@ -48,173 +45,227 @@ if not hasattr(pyphi, "Unit"):
 
 ```{code-cell} python
 import pyphi
-from pyphi.conf import presets
 
 pyphi.config.progress_bars = False
-# Reproduce the paper's published values under the version of IIT it used.
-pyphi.config.iit = presets.iit4_2023["iit"]
+version = "IIT_4_0_2023"
 ```
 
-## The substrate: three logistic units
-
-Fig 1A defines three units $A$, $B$, $C$. Each unit's probability of turning
-ON is a logistic function (slope $k = 4$) of its weighted inputs, with the
-inputs read as $\pm 1$ (paper Eq. 60). $A$ and $B$ excite each other strongly
-($+0.7$ each way), $C$ inhibits $B$ ($-0.8$), and each unit weakly affects itself.
+## The network (Figure 1A)
 
 ```{code-cell} python
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-substrate
-```
-
-The paper analyzes the state written "aBC": $A$ off, $B$ and $C$ on.
-(Lowercase marks an OFF unit.)
-
-```{code-cell} python
 state = (0, 1, 1)
 ```
 
-## Figure 1: integration and exclusion
-
-Fig 1E asks which candidate systems exist. We compute $\varphi_s$ for the
-three candidates the paper compares — the single unit $\{A\}$, the pair
-$\{A, B\}$ ("aB"), and the whole substrate:
-
 ```{code-cell} python
-for subset in [(0,), (0, 1), (0, 1, 2)]:
-    analysis = pyphi.analyze(substrate, state, subset=subset)
-    print(subset, round(analysis.phi, 4))
+---
+mystnb:
+  image:
+    alt: 'Network of three units with the weight of each connection: A to B and B
+      to A 0.7, A to C 0.2, C to B −0.8, A to itself −0.2, B to itself −0.2, C to
+      itself 0.2. A is OFF, and B and C are ON.'
+tags: [remove-input]
+---
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.patches import Circle, FancyArrowPatch
+
+GREY = "#80858c"
+place = {"A": np.array([-1.3, 0.7]), "B": np.array([1.3, 0.7]), "C": np.array([0, -0.8])}
+weights = {"AB": 0.7, "BA": 0.7, "AC": 0.2, "CB": -0.8, "AA": -0.2, "BB": -0.2, "CC": 0.2}
+# Where to write each weight, and the side on which a unit's connection to itself is drawn
+labels = {"AB": (0, 1.03), "BA": (0, 0.37), "AC": (-0.95, -0.2), "CB": (1, -0.2),
+          "AA": (-2.3, 0.7), "BB": (2.3, 0.7), "CC": (0.62, -1.4)}
+loops = {"A": 180, "B": 0, "C": 270}
+
+fig, ax = plt.subplots(figsize=(5, 3))
+for (i, j), weight in weights.items():
+    style = dict(
+        color=GREY, lw=0.8 + 2 * abs(weight), mutation_scale=11, arrowstyle="-|>",
+        linestyle="-" if weight > 0 else (0, (3, 1.5)),
+    )
+    if i == j:
+        start, end = (
+            place[i] + 0.34 * np.array([np.cos(angle), np.sin(angle)])
+            for angle in np.radians([loops[i] - 35, loops[i] + 35])
+        )
+        arrow = FancyArrowPatch(start, end, connectionstyle="arc3,rad=1.6", **style)
+    else:
+        bend = "arc3,rad=-0.12" if i + j in ("AB", "BA") else "arc3"
+        arrow = FancyArrowPatch(place[i], place[j], shrinkA=16, shrinkB=17,
+                                connectionstyle=bend, **style)
+    ax.add_patch(arrow)
+    ax.text(*labels[i + j], f"{weight:+}".replace("-", "−"), color=GREY, fontsize=9,
+            ha="center", va="center")
+for unit, on in zip("ABC", state):
+    ax.add_patch(Circle(place[unit], 0.29, facecolor="#33383d" if on else "white",
+                        edgecolor=GREY, lw=1.2, zorder=3))
+    ax.text(*place[unit], unit, ha="center", va="center_baseline", zorder=4,
+            color="white" if on else "#33383d")
+ax.set(xlim=(-2.6, 2.6), ylim=(-1.75, 1.25), aspect="equal")
+ax.axis("off")
+plt.show()
 ```
 
-These reproduce the paper's Fig 1E values: $0.04$, $0.17$, and $0.13$. The
-pair aB beats both its subset and its superset — and in fact every candidate
-that overlaps it — so **aB is a complex**. The exhaustive competition over all candidates returns aB and one other,
-non-overlapping complex:
+A is OFF, and B and C are ON. The paper writes this state as *aBC*, with a lowercase letter
+for a unit that is OFF. A and B excite each other, and C inhibits B (dashed lines are
+inhibitory).
+
+The weights determine how likely each unit is to turn ON (Eq. 60). Each unit adds up the
+weights of its inputs, but an input that is OFF counts with the opposite sign. The higher the
+sum, the more likely the unit turns ON. When all three units are OFF, for example, A gets −0.7
+from B and +0.2 from itself, which makes −0.5, and it turns ON with a probability of 0.12.
+
+These probabilities are all that PyPhi needs. The table has a row for each current state of
+the three units (0 is OFF and 1 is ON), and gives each unit's probability of being ON one
+step later:
 
 ```{code-cell} python
-for complex_ in substrate.complexes(state):
-    print(complex_.unit_indices, round(float(complex_.phi), 4))
+substrate.tpm.to_pandas().round(2)
 ```
 
-The single unit $\{C\}$ has the globally maximal $\varphi_s$ here, so recursive
-exclusion accepts it first and excludes the candidates that overlap it. It does
-not overlap aB, so aB is accepted next and both exist. The paper presents aB as
-*a* complex: the strongest of the candidates that share its units.
+## What the pair specifies (Figure 1B and C)
 
-Where does aB's $\varphi_s$ come from? Fig 1D splits it by temporal
-direction. Integration is measured separately over the system's causes and
-its effects, and the system is only as integrated as its weaker direction:
+The paper takes A and B as a candidate system, with C as background: C influences the pair,
+but its own causes and effects don't count ({doc}`../theory/substrate-and-system`). This
+computes everything about the pair:
 
 ```{code-cell} python
-aB = pyphi.analyze(substrate, state, subset=(0, 1))
-print("φ_c =", round(float(aB.sia.cause.phi), 4))
-print("φ_e =", round(float(aB.sia.effect.phi), 4))
-print("φ_s =", round(aB.phi, 4))
+pair = pyphi.analyze(substrate, state, subset=("A", "B"), formalism=version)
 ```
 
-$\varphi_c = 0.24$ and $\varphi_e = 0.17$, the paper's published split; the
-effect side is the weaker one, so $\varphi_s = \varphi_e$. The partition
-responsible — the minimum partition — is on the analysis as
-`aB.sia.partition`.
-
-## Figure 2: the distinctions
-
-With the complex fixed, the composition postulate unfolds what exists *within*
-it. Every subset of aB's units — every **mechanism** — is tested for an
-irreducible cause and effect. The irreducible ones are the complex's
-**distinctions**, collected in the cause-effect structure:
+In its current state, the pair makes some of its own past and next states more likely than
+they would be by chance. It specifies the one that it picks out most strongly in each
+direction, its cause state and its effect state:
 
 ```{code-cell} python
-ces = aB.ces
-for d in ces.distinctions:
+for specified in (pair.sia.system_state.cause, pair.sia.system_state.effect):
+    print(specified.direction.name, specified.purview_label,
+          round(specified.intrinsic_specification, 2))
+```
+
+Both are *Ab*, A ON and B OFF, with 0.84 ibits for the cause and 1.1 for the effect, as in
+Figure 1C. (Ibits are bits weighted by a probability.) The paper calls this quantity
+intrinsic information. PyPhi calls it *intrinsic specification*, as later papers do.
+
+## How integrated the pair is (Figure 1D)
+
+Next, the system is divided in every possible way. $\varphi_c$ and $\varphi_e$ measure how
+much its cause and its effect lose over the partition that makes the least difference:
+
+```{code-cell} python
+print("φ_c", round(pair.sia.cause.phi, 2))
+print("φ_e", round(pair.sia.effect.phi, 2))
+print("φₛ ", round(pair.phi, 2))
+pair.sia.partition
+```
+
+$\varphi_s$ is the smaller one of the two. The minimum partition cuts the connection from A
+to B.
+
+## Which systems exist (Figure 1E)
+
+The figure compares four of the seven candidate systems: A has 0.04, the whole network
+0.13, the pair 0.17 and C 0.21. Here are all of them:
+
+```{code-cell} python
+from itertools import combinations
+
+for size in (1, 2, 3):
+    for units in combinations("ABC", size):
+        sia = substrate.sia(state, subset=units, formalism=version)
+        print("".join(units), round(sia.phi, 2))
+```
+
+C has the highest $\varphi_s$, so it is a complex, and the whole network is excluded because
+it contains C. Of the systems that are left, the pair has the highest, so it is a complex too.
+{doc}`recursive-exclusion` explains this procedure, which is what `complexes` does:
+
+```{code-cell} python
+for complex_ in substrate.complexes(state, formalism=version):
+    print("".join(complex_.unit_labels), round(float(complex_.phi), 2))
+```
+
+## The distinctions of the pair (Figure 2)
+
+Within the pair, A, B and the two together can each have a cause and an effect. All three of
+these mechanisms do:
+
+```{code-cell} python
+for distinction in pair.distinctions:
     print(
-        f"{d.mechanism_label:>3}  φ_d = {float(d.phi):.4f}  "
-        f"cause {d.cause_purview}  effect {d.effect_purview}"
+        distinction.mechanism_label,
+        "| cause", distinction.cause_purview_label,
+        "| effect", distinction.effect_purview_label,
+        "| φ_d", round(distinction.phi, 2),
     )
 ```
 
-Three distinctions, matching Fig 2: the first-order mechanisms $a$
-($\varphi_d = 0.33$) and $B$ ($0.32$), and the second-order mechanism $aB$
-($0.07$). Each specifies the *purviews* shown — the units its cause and effect
-power is about. A single distinction prints its mechanism and φ_d and, for each direction, its
-purview, its φ and the state it specifies:
+The second line, for example, says that B being ON specifies that A was ON, and that A will
+be ON and B OFF.
+
+## A relation between two distinctions (Figure 4)
+
+Distinctions are related when their causes or effects have a unit in common, in the same
+state. The figure shows the relation between *a* and *aB*. Both of their causes and both of
+their effects contain *b*, which is unit B being OFF:
 
 ```{code-cell} python
-ces.distinctions[1]
+relations = pair.relations.materialize()
+relation = next(r for r in relations if set(r.labeled_mechanisms) == {"a", "aB"})
+
+print("φ_r  ", round(relation.phi, 4))
+print("Faces", relation.num_faces)
 ```
 
-The whole set converts to a table with `to_pandas`, handy for sorting,
-filtering, or exporting:
+The distinction that contributes less to what they share sets the value of a relation. Here
+it is *aB*. Its cause and effect contain two units, A and B, and only B is shared, so it
+contributes half of its $\varphi_d$ of 0.0714. (The paper prints 0.035, half of the rounded
+0.07.)
+
+The relation has nine **faces**, one for each way in which the two causes and two effects can
+be combined so that both distinctions take part.
+
+## The structure as a whole
+
+There are seven relations in total. $\Phi$ is the sum of φ over the distinctions and the
+relations:
 
 ```{code-cell} python
-ces.to_pandas()
+print("Distinctions", round(pair.ces.sum_phi_distinctions, 2))
+print("Relations   ", round(pair.ces.sum_phi_relations, 2))
+print("Φ           ", round(pair.big_phi, 2))
 ```
 
-## Figure 4: the relations
+$\Phi$ and $\varphi_s$ answer different questions. $\varphi_s$ says how strong a candidate the
+pair is for existing as one whole, and $\Phi$ how much structure it specifies.
 
-Distinctions whose purviews overlap congruently — same units, same specified
-state — bind together into **relations**. Fig 4 works out the relation
-between the distinctions $a$ and $aB$, which overlap over unit $b$. By
-default PyPhi computes the relation set analytically — a closed-form summary
-that answers aggregate queries without building relation objects. To examine
-individual relations, enumerate them explicitly with `materialize()`:
+(worked-example-current)=
+## What the current version changes
+
+Since 2026, $\varphi_s$ also depends on whether a system has alternatives to the states that
+it specifies. This pair is almost certain to go to *Ab* next, so it has hardly any, and its
+$\varphi_s$ is lower. The complexes are the same, and so are the distinctions, the relations
+and $\Phi$:
 
 ```{code-cell} python
-relations = ces.relations.materialize()
-relation = next(
-    r for r in relations
-    if {tuple(m) for m in r.mechanisms} == {(0,), (0, 1)}
-)
-print("φ_r =", round(float(relation.phi), 4))
-print("faces:", relation.num_faces)
+for complex_ in substrate.complexes(state):
+    print("".join(complex_.unit_labels), round(float(complex_.phi), 2))
 ```
 
-$\varphi_r = 0.036$ with all $9$ faces, the paper's Fig 4 relation (quoted
-there as $0.035$, from the rounded $\varphi_d(aB) = 0.07$ divided over the
-two-unit purview union). The structure has seven relations in all — including
-*self-relations*, where a single distinction's own cause and effect purviews
-overlap:
+{doc}`../theory/intrinsic-information` explains the new definition.
 
-```{code-cell} python
-for r in relations:
-    mechs = [tuple(m) for m in r.mechanisms]
-    print(f"φ_r = {float(r.phi):.4f}  mechanisms {mechs}")
-```
+## Next steps
 
-## The Φ-structure, summed
+- The {doc}`theory pages <../theory/index>` go through the same example and explain each
+  quantity.
+- {doc}`../examples/IIT_4.0_demo` is the notebook that was published with the paper. It
+  derives these numbers step by step from the probabilities.
+- {doc}`network-architectures` continues with Figures 6 and 7.
 
-Distinctions and relations together are the complex's $\Phi$-structure, and
-their summed $\varphi$ is the **structure integrated information** $\Phi$:
+## Reference
 
-```{code-cell} python
-print("Σ φ_d =", round(float(ces.sum_phi_distinctions), 4))
-print("Σ φ_r =", round(float(ces.sum_phi_relations), 4))
-print("Φ     =", round(float(ces.big_phi), 4))
-```
-
-Note that $\Phi$ (the structure's total, $1.56$ here) is a different quantity
-from $\varphi_s$ (the system's irreducibility over its minimum partition,
-$0.17$ here). Both are reported on the analysis: `aB.phi` is $\varphi_s$;
-`aB.ces.big_phi` is $\Phi$.
-
-## Summary
-
-For the paper's Fig 1A network in state aBC:
-
-- $\varphi_s = 0.04 / 0.17 / 0.13$ for $\{A\}$ / aB / aBC (Fig 1E), with
-  $\varphi_c = 0.24$, $\varphi_e = 0.17$ for aB (Fig 1D);
-- aB as a complex, alongside the non-overlapping complex $\{C\}$;
-- aB's three distinctions with $\varphi_d = 0.33, 0.32, 0.07$ and their
-  purviews (Fig 2);
-- the relation $r(\{a, aB\})$ with $\varphi_r = 0.035$ and 9 faces (Fig 4);
-- the summed structure, $\Phi = 1.56$.
-
-## Where to go next
-
-- {doc}`../theory/index` — the same pipeline, quantity by quantity, with the
-  full map from paper symbols to code.
-- {doc}`../theory/intrinsic-information` — how the system's intrinsic
-  information enters $\varphi_s$, and why a *deterministic* network has
-  $\varphi_s = 0$.
-- {doc}`../examples/IIT_4.0_demo` — the paper's own supplementary notebook, going deeper
-  into the algorithm.
+- Albantakis L, Barbosa L, Findlay G, et al. (2023). Integrated information theory (IIT)
+  4.0: formulating the properties of phenomenal existence in physical terms. *PLOS
+  Computational Biology* 19(10): e1011465.
+  <https://doi.org/10.1371/journal.pcbi.1011465>

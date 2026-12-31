@@ -13,15 +13,22 @@ structure computation.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi import serialize
+from pyphi.automorphism import are_structures_isomorphic
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.direction import Direction
+from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.explanation import NullResultReason
 from pyphi.utils import all_states
+from test import example_substrates
 
 
 def _noisy_xor_substrate(p: float = 0.85) -> Substrate:
@@ -126,8 +133,6 @@ def test_positive_phi_tie_nonisomorphic_is_information_violation(
     assert float(sia.phi) == pytest.approx(0.0)
     assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
     assert sia.pre_specificity_phi == pytest.approx(expected_tied_phi, abs=1e-13)
-    from pyphi import serialize
-
     assert sia.state_tie.status == "nonunique"
     assert sia.state_tie.selected is None
     assert len(sia.state_tie.maximizers) == 2
@@ -193,7 +198,8 @@ def test_eq23_flips_selected_cause_from_unequal_2023_scores():
     while effect (0, 0) is unique. Under 2023 they score log₂(4/3) vs
     (49/32)·log₂(4/3), so (1, 1) wins outright. Under 2026 the effect's
     intrinsic differentiation caps both to log₂(64/49), escalating to
-    Composition which selects (0, 0).
+    Composition which selects (0, 0). Only the second is a tie in φₛ, so only
+    there does the analysis record one.
     """
     from itertools import product
     from math import isclose
@@ -207,14 +213,17 @@ def test_eq23_flips_selected_cause_from_unequal_2023_scores():
         for i, p in enumerate(row):
             factors[i][state] = p, 1.0 - p
     substrate = Substrate.from_factors(factors, parents=[(0, 1)] * 2)
-    for version, expected_cause, expected_phi in [
-        ("IIT_4_0_2023", (1, 1), (49 / 32) * log2(4 / 3)),
-        ("IIT_4_0_2026", (0, 0), log2(64 / 49)),
+    for version, expected_cause, expected_phi, expected_status in [
+        ("IIT_4_0_2023", (1, 1), (49 / 32) * log2(4 / 3), None),
+        ("IIT_4_0_2026", (0, 0), log2(64 / 49), "resolved"),
     ]:
-        sia = pyphi.analyze(substrate, (0, 0), formalism=version, compute="sia")
+        analysis = pyphi.analyze(substrate, (0, 0), formalism=version)
+        sia = analysis.sia
         assert tuple(sia.system_state.cause.state) == expected_cause
         assert tuple(sia.system_state.effect.state) == (0, 0)
         assert isclose(float(sia.phi), expected_phi, rel_tol=0.0, abs_tol=1e-13)
+        assert (sia.state_tie and sia.state_tie.status) == expected_status
+        assert "tie at φₛ = 0" not in str(analysis.ces)
 
 
 def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
@@ -274,3 +283,255 @@ def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
         pstate = tuple(state[u] for u in perm)
         psia = System(Substrate(ptpm), pstate).sia()
         assert psia.pre_specificity_phi == pytest.approx(expected, abs=1e-13)
+
+
+def _rename_binary_network(tpm: np.ndarray, state: tuple[int, ...], order, flips):
+    """Apply unit permutation ``order`` and per-unit bit flips ``flips``."""
+    n = len(state)
+    states = list(all_states((2,) * n))
+    renamed = np.empty_like(tpm)
+    for idx, new in enumerate(states):
+        old = [0] * n
+        for j in range(n):
+            old[order[j]] = new[j] ^ flips[j]
+        row = tpm[states.index(tuple(old))]
+        renamed[idx] = [
+            1.0 - row[order[j]] if flips[j] else row[order[j]] for j in range(n)
+        ]
+    return renamed, tuple(state[order[j]] ^ flips[j] for j in range(n))
+
+
+@pytest.mark.parametrize(
+    ("eps", "preset"),
+    [
+        (0.0, "iit4_2023"),
+        (0.05, "iit4_2023"),
+        (1 / 16, "iit4_2026"),
+        (0.05, "iit4_2026"),
+    ],
+)
+def test_state_relabeling_preserves_extrinsic_tie_issue_162(eps: float, preset: str):
+    """GitHub #162: swapping a unit's state labels (0 <-> 1) must not turn an
+    extrinsic system-state tie (φₛ > 0) into NONUNIQUE_SYSTEM_STATE."""
+    states = list(all_states((2, 2)))
+    xor = np.array([[a ^ b, a ^ b] for a, b in states], dtype=float)
+    xor = xor * (1.0 - eps) + (1.0 - xor) * eps
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        ref = System(Substrate(xor), (1, 1)).sia()
+        assert float(ref.phi) > 0
+        assert ref.state_tie is not None
+        assert ref.state_tie.status == "extrinsic"
+        for order in itertools.permutations(range(2)):
+            for flips in itertools.product((0, 1), repeat=2):
+                rtpm, rstate = _rename_binary_network(xor, (1, 1), order, flips)
+                sia = System(Substrate(rtpm), rstate).sia()
+                assert float(sia.phi) == pytest.approx(float(ref.phi), abs=1e-13)
+                assert not sia.reasons
+                assert sia.pre_specificity_phi is None
+                assert sia.state_tie is not None
+                assert sia.state_tie.status == "extrinsic"
+
+
+def _ring_of_three() -> np.ndarray:
+    """Return the P(ON) of three units with one rule, which reads the unit's own state,
+    that of the next unit and that of the next but one."""
+    values = [0.1, 0.9, 0.9, 0.5, 0.9, 0.1, 0.5, 0.1]
+    rule = dict(zip(itertools.product((0, 1), repeat=3), values, strict=True))
+    return np.array(
+        [
+            [rule[s[i], s[(i + 1) % 3], s[(i + 2) % 3]] for i in range(3)]
+            for s in all_states((2, 2, 2))
+        ]
+    )
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("flips", [(0, 0, 0), (0, 1, 0), (1, 1, 1)])
+def test_mirror_images_with_several_best_structures_tie_extrinsically(preset, flips):
+    """Three past states are rotations of each other. Causes of mechanisms tie too, so
+    that each state has several structures with the largest Φ, and the ones that are
+    shown for two states need not be mirror images. That doesn't make the states less
+    alike, also if the states of some units have other names."""
+    tpm, state = _rename_binary_network(_ring_of_three(), (1, 1, 1), range(3), flips)
+    substrate = Substrate(tpm)
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        system = System(substrate, state)
+        sia = system.sia()
+        structures = [system.ces(sia=tie) for tie in sia.ties]
+        complexes = substrate.complexes(state)
+    assert sia.phi == pytest.approx(0.3767117164538188, abs=1e-12)
+    assert sia.state_tie.status == "extrinsic"
+    assert len(sia.state_tie.maximizers) == len(structures) == 3
+    assert [c.unit_indices for c in complexes] == [(0, 1, 2)]
+    # What makes this case different from other mirror images.
+    first, *others = structures
+    assert not all(are_structures_isomorphic(first, other) for other in others)
+    for structure in structures:
+        assert structure.big_phi == pytest.approx(27.624904998, abs=1e-6)
+        assert structure.reading_status == "indeterminate"
+
+
+def test_equivalent_states_of_a_unit_tie_extrinsically():
+    """The units treat their three states alike, so exchanging the two states that no
+    unit is in now turns one tied state of the system into another."""
+    weights = [3, 7, 4, 5, 4, 6, 3, 1]
+    rule = dict(zip(itertools.product((False, True), repeat=3), weights, strict=True))
+    states = list(itertools.product(range(3), repeat=3))
+    marginals = []
+    for unit in range(3):
+        # A state is as probable as the weight of the set of units that are in it now.
+        table = np.array(
+            [
+                [
+                    rule[tuple(s[unit - k] == state for k in (0, 2, 1))]
+                    for state in range(3)
+                ]
+                for s in states
+            ],
+            dtype=float,
+        )
+        table /= table.sum(axis=1, keepdims=True)
+        marginals.append(table.reshape(3, 3, 3, 3))
+    with config.override(**presets.iit4_2023, progress_bars=False):
+        sia = System(Substrate(marginals=marginals), (0, 0, 0)).sia()
+    assert sia.phi == pytest.approx(0.053073, abs=1e-6)
+    assert sia.state_tie.status == "extrinsic"
+    assert {cause for cause, _ in sia.state_tie.maximizers} == {(1, 1, 1), (2, 2, 2)}
+    assert len(sia.state_tie.maximizers) == 6
+
+
+def test_one_structure_is_enough_for_mirror_images(monkeypatch):
+    """Their structures have the same Φ, so only one of them is computed."""
+    resolve = UnresolvedDistinctions.resolve_congruence
+    resolved = []
+
+    def count(self, system_state):
+        resolved.append(system_state.cause.state)
+        return resolve(self, system_state)
+
+    monkeypatch.setattr(UnresolvedDistinctions, "resolve_congruence", count)
+    with config.override(**presets.iit4_2023):
+        sia = System(Substrate(_ring_of_three()), (1, 1, 1)).sia()
+    assert len(sia.state_tie.maximizers) == 3
+    assert len(resolved) == 1
+
+
+def _nonunique_tpm() -> np.ndarray:
+    """Return a network whose tied specified states in (1, 1, 1) give two structures."""
+
+    def prob_on(a: int, b: int, c: int) -> list[float]:
+        return [0.75 if on else 0.25 for on in (b == c, c or not a, a or not b)]
+
+    return np.array([prob_on(*s) for s in all_states((2, 2, 2))], dtype=float)
+
+
+def test_the_analyses_of_states_that_give_different_structures_are_kept():
+    """A reader can compare the structures that make φₛ zero."""
+    with config.override(**presets.iit4_2026):
+        system = System(Substrate(_nonunique_tpm()), (1, 1, 1))
+        sia = system.sia()
+        structures = [system.ces(sia=tie) for tie in sia.ties]
+        loaded = serialize.loads(serialize.dumps(sia))
+    assert sia.phi == 0
+    assert sia not in sia.ties
+    assert [
+        tuple(tie.system_state[direction].state for direction in Direction.both())
+        for tie in sia.ties
+    ] == list(sia.state_tie.maximizers)
+    for tie in sia.ties:
+        assert tie.phi == pytest.approx(sia.pre_specificity_phi, abs=1e-13)
+        assert tie.ties == sia.ties
+    first, second = structures
+    assert first.big_phi == pytest.approx(second.big_phi, abs=1e-13)
+    assert first.distinctions != second.distinctions
+    assert loaded == sia
+    assert loaded.ties == sia.ties
+    assert "Tied MIPs" not in str(sia)
+
+
+@pytest.mark.parametrize(
+    ("p_on", "state", "reason", "states", "big_phi"),
+    [
+        pytest.param(
+            # Three cause states tie. (1, 0, 0) has φₛ = 0, and the two others tie in φₛ
+            # and Φ and give different structures.
+            [
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+            ],
+            (0, 0, 1),
+            NullResultReason.NONUNIQUE_SYSTEM_STATE,
+            {(0, 1, 0), (0, 0, 1)},
+            0.276692,
+            id="no-unique-state",
+        ),
+        pytest.param(
+            [
+                [0.5, 0.5, 0.5],
+                [0.5, 0.75, 0.5],
+                [0.25, 0.5, 0.5],
+                [0.5, 0.5, 0.5],
+                [0.5, 0.5, 0.75],
+                [0.5, 0.5, 0.25],
+                [0.5, 0.25, 0.5],
+                [0.75, 0.5, 0.5],
+            ],
+            (0, 0, 0),
+            NullResultReason.NO_EFFECT,
+            {(1, 0, 1)},
+            0.0,
+            id="no-effect",
+        ),
+    ],
+)
+def test_the_state_of_a_reducible_system_does_not_depend_on_the_unit_order(
+    p_on, state, reason, states, big_phi
+):
+    """The reported state is one that no criterion ruled out, and Φ belongs to it."""
+    with config.override(**presets.iit4_2023):
+        for order in itertools.permutations(range(3)):
+            p, own = _rename_binary_network(np.array(p_on), state, order, (0, 0, 0))
+            structure = System(Substrate(p), own).ces()
+            sia = structure.sia
+            assert sia.reasons == [reason]
+            cause = sia.system_state.cause.state
+            assert tuple(cause[order.index(unit)] for unit in range(3)) in states
+            assert structure.big_phi == pytest.approx(big_phi, abs=1e-6)
+            assert len(sia.system_state.cause.ties) == 3
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_genuinely_nonisomorphic_3u_tie_stays_nonunique_under_all_namings(preset: str):
+    """A 3-unit network with genuinely non-isomorphic tied Φ-structures stays
+    NONUNIQUE_SYSTEM_STATE across all 48 unit/state relabelings."""
+    tpm = _nonunique_tpm()
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        for order in itertools.permutations(range(3)):
+            for flips in itertools.product((0, 1), repeat=3):
+                rtpm, rstate = _rename_binary_network(tpm, (1, 1, 1), order, flips)
+                sia = System(Substrate(rtpm), rstate).sia()
+                assert float(sia.phi) == 0.0
+                assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
+                assert sia.pre_specificity_phi == pytest.approx(0.147957, abs=1e-5)
+                assert sia.state_tie is not None
+                assert sia.state_tie.status == "nonunique"
+
+
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "loky"])
+def test_tied_states_give_the_same_result_every_time(parallel, forced_dispatch):
+    """Fifty searches agree with the same sequential reference."""
+    substrate = example_substrates.and_xor_substrate()
+    with config.override(**presets.iit4_2026, parallel=False):
+        baseline = System(substrate, (0, 1)).sia()
+        assert len(baseline.system_state.cause.ties) == 2
+        with forced_dispatch() if parallel else config.override(parallel=False):
+            for _ in range(50):
+                result = System(substrate, (0, 1)).sia()
+                assert result == baseline
+                assert result.phi == baseline.phi

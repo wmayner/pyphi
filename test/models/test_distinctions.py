@@ -1,10 +1,17 @@
 """Tests for predicate selection on distinction bags."""
 
+import numpy as np
 import pytest
 
 from pyphi import examples
+from pyphi.direction import Direction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.relations import relations
+from pyphi.substrate import Substrate
+from pyphi.system import System
+from pyphi.utils import powerset
+from test.conftest import IIT_4_CONFIG
 
 
 @pytest.fixture(scope="module")
@@ -34,6 +41,81 @@ def test_filter_empty_result(xor_ces):
     result = xor_ces.distinctions.filter(lambda _d: False)
     assert len(result) == 0
     assert type(result) is type(xor_ces.distinctions)
+
+
+@pytest.mark.parametrize("cls", [UnresolvedDistinctions, ResolvedDistinctions])
+def test_a_mechanism_has_at_most_one_distinction(xor_ces, cls):
+    """Φ would count a distinction that is given twice, and its relations, twice."""
+    first, *others = xor_ces.distinctions
+    with pytest.raises(ValueError, match=r"got two for the units \(0, 1\)"):
+        cls([first, *others, first])
+
+
+def test_reducible_distinctions_are_not_part_of_a_structure():
+    """φ_d > 0 is required of a distinction (Albantakis et al. 2023, Eq. 48)."""
+    tpm = [[0.1, 0.1], [0.1, 0.1], [0.1, 0.1], [0.5, 0.5]]
+    with IIT_4_CONFIG:
+        system = System(Substrate(tpm), (0, 0))
+        everything = [system.distinction(m) for m in [(0,), (1,), (0, 1)]]
+        # The pair has an irreducible cause, but its effect is reducible.
+        pair = everything[-1]
+        assert pair.cause.phi > 0
+        assert pair.effect.phi == 0
+        assert pair.effect_purview
+        structure = system.ces(
+            distinctions=UnresolvedDistinctions(everything), allow_unverified=True
+        )
+        assert structure.distinctions.mechanisms == ((0,), (1,))
+        assert structure.relations.num_relations() == 3
+        assert structure == system.ces()
+
+
+def test_relations_need_distinctions_that_are_congruent_with_the_system():
+    with IIT_4_CONFIG:
+        system = examples.rule110_system()
+        # Several states tie for the one that the system specifies, so its distinctions
+        # are not compared with one of them.
+        distinctions = system.distinctions()
+        assert type(distinctions) is UnresolvedDistinctions
+        with pytest.raises(TypeError, match="resolve_congruence"):
+            relations(distinctions)
+        resolved = distinctions.resolve_congruence(system.sia().system_state)
+        number = relations(resolved).num_relations()
+        assert number == system.ces().relations.num_relations() == 11
+
+
+def test_a_mechanism_without_effect_can_be_given_with_the_others():
+    with IIT_4_CONFIG:
+        system = examples.basic_system()
+        everything = [
+            system.distinction(m) for m in powerset(system.unit_indices, nonempty=True)
+        ]
+        assert () in [d.effect_purview for d in everything]
+        structure = system.ces(
+            distinctions=UnresolvedDistinctions(everything), allow_unverified=True
+        )
+        assert structure == system.ces()
+
+
+def test_mice_accepts_a_direction_as_an_integer(basic_analysis):
+    """The method accepts the same directions as the methods of ``System``."""
+    distinction = basic_analysis.distinctions[0]
+    for cause, effect in (
+        (Direction.CAUSE, Direction.EFFECT),
+        (0, 1),
+        (np.int64(0), np.int64(1)),
+    ):
+        assert distinction.mice(cause) is distinction.cause
+        assert distinction.mice(effect) is distinction.effect
+    for invalid in (Direction.BIDIRECTIONAL, "CAUSE", None, True):
+        with pytest.raises(ValueError, match=r"Direction\.CAUSE or"):
+            distinction.mice(invalid)
+
+
+def test_the_specified_states_of_a_system_are_not_iterable(basic_analysis):
+    """Otherwise a loop would use integers as directions and fail after two."""
+    with pytest.raises(TypeError, match="not iterable"):
+        iter(basic_analysis.sia.system_state)
 
 
 def test_distinction_identity_includes_specified_states():
@@ -230,13 +312,13 @@ class TestDistinctionsMechanismLookup:
     ):
         from pyphi.models.distinctions import Distinctions
 
-        monkeypatch.setattr(Distinctions, "_unit_labels", lambda _self: None)
+        monkeypatch.setattr(Distinctions, "unit_labels", None)
         assert basic_distinctions[(0, 1)].mechanism == (0, 1)
         assert basic_distinctions[(1, 0)].mechanism == (0, 1)
         assert (0, 1) in basic_distinctions
         assert "B" not in basic_distinctions
         assert basic_distinctions.get("B") is None
-        with pytest.raises(KeyError, match="no node labels"):
+        with pytest.raises(KeyError, match="no unit labels"):
             basic_distinctions["B"]
         with pytest.raises(KeyError, match=r"\(1, 2\) not in this collection"):
             basic_distinctions[(1, 2)]

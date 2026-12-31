@@ -13,6 +13,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "scripts/prune_autosummary.py"
+      - "scripts/check_docs_html.py"
       - ".github/workflows/docs.yml"
 
 # One run per branch or pull request. A newer push to a pull request cancels
@@ -28,6 +29,7 @@ permissions:
 jobs:
   docs-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +50,9 @@ jobs:
 
       - name: Build documentation (warnings are errors, cells execute)
         run: uv run --no-sync sphinx-build -W --keep-going -b html docs docs/_build/html
+
+      - name: Check local links, fragment IDs and API references
+        run: uv run --no-sync python scripts/check_docs_html.py
 
       # `just docs` runs scripts/prune_autosummary.py before every local build
       # to delete stubs of names that no longer exist. The stubs are generated

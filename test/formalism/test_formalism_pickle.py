@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pickle
 
-from pyphi.formalism.actual_causation.formalism import AC2019Formalism
 from pyphi.formalism.iit3.formalism import IIT3Formalism
 from pyphi.formalism.iit4.formalism import IIT4_2023Formalism
 from pyphi.formalism.iit4.formalism import IIT4_2026Formalism
@@ -29,9 +28,3 @@ def test_iit4_2026_formalism_pickle_roundtrip():
     f2 = pickle.loads(pickle.dumps(f))
     assert type(f2) is IIT4_2026Formalism
     assert f2.name == "IIT_4_0_2026"
-
-
-def test_ac_formalism_pickle_roundtrip():
-    f = AC2019Formalism()
-    f2 = pickle.loads(pickle.dumps(f))
-    assert type(f2) is AC2019Formalism

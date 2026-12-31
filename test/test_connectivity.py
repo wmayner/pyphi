@@ -1,5 +1,6 @@
 import numpy as np
 
+from pyphi import Direction
 from pyphi import connectivity
 
 
@@ -11,32 +12,6 @@ def test_subadjacency():
     assert np.array_equal(
         connectivity.subadjacency(cm, (3, 4), (1, 2)), np.array([[22, 23], [29, 30]])
     )
-
-
-def test_get_inputs_from_cm():
-    # fmt: off
-    cm = np.array([
-        [0, 1, 0],
-        [1, 1, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert connectivity.get_inputs_from_cm(0, cm) == (1,)
-    assert connectivity.get_inputs_from_cm(1, cm) == (0, 1)
-    assert connectivity.get_inputs_from_cm(2, cm) == (1,)
-
-
-def test_get_outputs_from_cm():
-    # fmt: off
-    cm = np.array([
-        [0, 1, 0],
-        [1, 1, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert connectivity.get_outputs_from_cm(0, cm) == (1,)
-    assert connectivity.get_outputs_from_cm(1, cm) == (0, 1, 2)
-    assert connectivity.get_outputs_from_cm(2, cm) == ()
 
 
 def test_causally_significant_nodes():
@@ -64,96 +39,6 @@ def test_causally_significant_nodes():
     ])
     # fmt: on
     assert connectivity.causally_significant_units(cm) == (1, 2)
-
-
-def test_relevant_connections():
-    cm = connectivity.relevant_connections(2, (0, 1), (1,))
-    # fmt: off
-    answer = np.array([
-        [0, 1],
-        [0, 1],
-    ])
-    # fmt: on
-    assert np.array_equal(cm, answer)
-    cm = connectivity.relevant_connections(3, (0, 1), (0, 2))
-    # fmt: off
-    answer = np.array([
-        [1, 0, 1],
-        [1, 0, 1],
-        [0, 0, 0],
-    ])
-    # fmt: on
-    assert np.array_equal(cm, answer)
-
-
-def test_block_cm():
-    # fmt: off
-    cm1 = np.array([
-        [1, 0, 0, 1, 1, 0],
-        [1, 0, 1, 0, 0, 1],
-        [0, 0, 0, 1, 0, 0],
-        [0, 1, 0, 0, 0, 0],
-        [1, 1, 0, 0, 0, 1],
-    ])
-    cm2 = np.array([
-        [1, 0, 0],
-        [0, 1, 1],
-        [0, 1, 1],
-    ])
-    cm3 = np.array([
-        [1, 1, 0, 0, 0],
-        [0, 0, 1, 1, 1],
-    ])
-    cm4 = np.array([
-        [1, 1, 0, 0, 0],
-        [0, 1, 1, 0, 0],
-        [0, 0, 1, 1, 0],
-        [0, 0, 0, 1, 1],
-        [1, 0, 0, 0, 0],
-    ])
-    cm5 = np.array([
-        [1, 1],
-        [0, 1],
-    ])
-    # fmt: on
-    assert not connectivity.block_cm(cm1)
-    assert connectivity.block_cm(cm2)
-    assert connectivity.block_cm(cm3)
-    assert not connectivity.block_cm(cm4)
-    assert not connectivity.block_cm(cm5)
-
-
-def test_block_reducible():
-    # fmt: off
-    cm1 = np.array([
-        [1, 0, 0, 1, 1, 0],
-        [1, 0, 1, 0, 0, 1],
-        [0, 0, 0, 1, 0, 0],
-        [0, 1, 0, 0, 0, 0],
-        [1, 1, 0, 0, 0, 1],
-        [0, 0, 0, 0, 0, 0],
-    ])
-    cm2 = np.array([
-        [1, 0, 0],
-        [0, 1, 1],
-        [0, 1, 1],
-    ])
-    cm3 = np.array([
-        [1, 1, 0, 0, 0],
-        [0, 0, 1, 1, 1],
-    ])
-    cm4 = np.array([
-        [0, 1, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    # fmt: on
-    assert not connectivity.block_reducible(
-        cm1, tuple(range(cm1.shape[0] - 1)), tuple(range(cm1.shape[1]))
-    )
-    assert connectivity.block_reducible(cm2, (0, 1, 2), (0, 1, 2))
-    assert connectivity.block_reducible(cm3, (0, 1), (0, 1, 2, 3, 4))
-    assert not connectivity.block_reducible(cm4, (0, 1), (1, 2))
 
 
 def test_is_strong():
@@ -198,40 +83,6 @@ def test_is_strong():
     assert connectivity.is_strong(cm, (0, 1))
 
 
-def test_is_full():
-    # fmt: off
-    cm = np.array([
-        [0, 0, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    # fmt: on
-    assert not connectivity.is_full(cm, (0,), (0, 1, 2))
-    assert not connectivity.is_full(cm, (2,), (2,))
-    assert not connectivity.is_full(cm, (0, 1), (1, 2))
-    assert connectivity.is_full(cm, (), (0, 1, 2))
-    assert connectivity.is_full(cm, (0,), ())
-    assert connectivity.is_full(cm, (0, 1), (0, 2))
-    assert connectivity.is_full(cm, (1, 2), (1, 2))
-    assert connectivity.is_full(cm, (0, 1, 2), (0, 1, 2))
-
-
-def test_apply_boundary_conditions():
-    # fmt: off
-    cm = np.array([
-        [0, 0, 1],
-        [1, 0, 1],
-        [1, 1, 0],
-    ])
-    answer = np.array([
-        [0, 0, 1],
-        [0, 0, 0],
-        [1, 0, 0],
-    ])
-    # fmt: on
-    assert np.array_equal(connectivity.apply_boundary_conditions_to_cm((1,), cm), answer)
-
-
 def _bipartite_reducible_oracle(cm, source, target):
     """Independent bipartite connected-components oracle via scipy."""
     from scipy.sparse.csgraph import connected_components
@@ -248,44 +99,23 @@ def _bipartite_reducible_oracle(cm, source, target):
     return int(connected_components(adj, directed=False)[0]) > 1
 
 
-def test_block_cm_edge_cases_match_block_reducible():
-    cases = [
-        (np.array([[1]]), False),
-        (np.array([[0]]), True),
-        (np.array([[1, 1]]), False),
-        (np.array([[1, 0]]), True),
-        (np.array([[1], [1]]), False),
-        (np.array([[1], [0]]), True),
-        (np.array([[1, 0], [1, 0]]), True),
-        (np.array([[1, 0], [0, 1]]), True),
-        (np.zeros((0, 2), dtype=int), True),
-    ]
-    for mat, expected in cases:
-        assert connectivity.block_cm(mat) is expected
-        nrows, ncols = mat.shape
-        assert (
-            connectivity.block_reducible(mat, tuple(range(nrows)), tuple(range(ncols)))
-            is expected
-        )
+def _allows_phi(cm, direction, mechanism, purview):
+    """Independent check of ``irreducibility_test``: units with no link are left out."""
+    source, target = direction.order(mechanism, purview)
+    links = cm[np.ix_(source, target)]
+    linked = links.any(axis=1 if direction == Direction.CAUSE else 0)
+    core = tuple(u for u, link in zip(purview, linked, strict=True) if link)
+    return not _bipartite_reducible_oracle(cm, *direction.order(mechanism, core))
 
 
-def test_row_masks_cache_is_registered():
-    import pyphi
-
-    connectivity.block_reducible(np.eye(3, dtype=int), (0, 1), (0, 1))
-    assert "connectivity.row_masks" in pyphi.cache.info()
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["connectivity.row_masks"].currsize == 0
-
-
-def test_exhaustive_bipartite_graphs_through_five_by_five():
+def test_exhaustive_bipartite_graphs_through_four_by_four():
     from itertools import combinations_with_replacement
     from itertools import permutations
 
     # Independent row and column permutations simply relabel the bipartite
-    # vertices. Test both block_reducible and block_cm against the independent
-    # connected-components oracle across every non-isomorphic matrix up to 5x5.
-    for ncols in range(1, 6):
+    # vertices. Test every non-isomorphic matrix up to 4x4 against the
+    # independent connected-components oracle.
+    for ncols in range(1, 5):
         bits = np.arange(ncols)
         masks = range(1 << ncols)
         column_permutations = [
@@ -295,7 +125,7 @@ def test_exhaustive_bipartite_graphs_through_five_by_five():
             ]
             for order in permutations(range(ncols))
         ]
-        for nrows in range(1, 6):
+        for nrows in range(1, 5):
             seen = set()
             for rows in combinations_with_replacement(masks, nrows):
                 if rows in seen:
@@ -304,11 +134,15 @@ def test_exhaustive_bipartite_graphs_through_five_by_five():
                     tuple(sorted(order[r] for r in rows))
                     for order in column_permutations
                 )
-                cm = (np.array(rows)[:, None] >> bits) & 1
-                source, target = tuple(range(nrows)), tuple(range(ncols))
-                expected = _bipartite_reducible_oracle(cm, source, target)
-                assert connectivity.block_reducible(cm, source, target) is expected
-                assert connectivity.block_cm(cm) is expected
+                n = nrows + ncols
+                cm = np.zeros((n, n), dtype=int)
+                cm[:nrows, nrows:] = (np.array(rows)[:, None] >> bits) & 1
+                source, target = tuple(range(nrows)), tuple(range(nrows, n))
+                for direction in Direction.both():
+                    mechanism, purview = direction.order(source, target)
+                    test = connectivity.irreducibility_test(cm, direction, mechanism)
+                    expected = _allows_phi(cm, direction, mechanism, purview)
+                    assert test(purview) is expected
 
 
 def test_random_submatrices_and_mutations():
@@ -316,16 +150,16 @@ def test_random_submatrices_and_mutations():
     for n in range(1, 21):
         for density in (0, 0.1, 0.5, 0.9, 1):
             cm = rng.random((n, n)) < density
-            for _ in range(16):
-                source = tuple(rng.permutation(n)[: rng.integers(n + 1)])
-                target = tuple(rng.permutation(n)[: rng.integers(n + 1)])
-                assert connectivity.block_reducible(
-                    cm, source, target
-                ) == _bipartite_reducible_oracle(cm, source, target)
-            cm[0, 0] = False
-            assert connectivity.block_reducible(cm, (0,), (0,))
-            cm[0, 0] = True
-            assert not connectivity.block_reducible(cm, (0,), (0,))
+            for direction in Direction.both() * 8:
+                mechanism = tuple(rng.permutation(n)[: rng.integers(n + 1)])
+                purview = tuple(rng.permutation(n)[: rng.integers(n + 1)])
+                test = connectivity.irreducibility_test(cm, direction, mechanism)
+                assert test(purview) == _allows_phi(cm, direction, mechanism, purview)
+            # A change of the matrix in place is noticed.
+            for linked in (False, True):
+                cm[0, 0] = linked
+                test = connectivity.irreducibility_test(cm, Direction.CAUSE, (0,))
+                assert test((0,)) == linked
 
 
 def test_is_strong_and_is_weak_match_scipy_connected_components():

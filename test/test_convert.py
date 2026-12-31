@@ -8,7 +8,9 @@ from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
+from pyphi import Substrate
 from pyphi import convert
+from pyphi.exceptions import InvalidTPM
 from test.hypothesis_utils import example_budget
 
 
@@ -16,12 +18,6 @@ def test_le_index2state():
     assert convert.le_index2state(7, 8) == (1, 1, 1, 0, 0, 0, 0, 0)
     assert convert.le_index2state(1, 3) == (1, 0, 0)
     assert convert.le_index2state(8, 4) == (0, 0, 0, 1)
-
-
-def test_be_index2state():
-    assert convert.be_index2state(7, 8) == (0, 0, 0, 0, 0, 1, 1, 1)
-    assert convert.be_index2state(1, 3) == (0, 0, 1)
-    assert convert.be_index2state(8, 4) == (1, 0, 0, 0)
 
 
 # fmt: off
@@ -415,42 +411,27 @@ def test_state_by_state2state_by_node_rejects_non_power_of_two():
         convert.state_by_state2state_by_unit(tpm)
 
 
-def test_reverse_bits_edge_cases_and_involution():
-    import pytest
-
-    assert convert.reverse_bits(0, 0) == 0
-    for n in range(1, 7):
-        for i in range(1 << n):
-            rev = convert.reverse_bits(i, n)
-            assert convert.reverse_bits(rev, n) == i
-            assert rev == int(bin(i)[2:].zfill(n)[::-1], 2)
-    with pytest.raises(ValueError, match="non-negative"):
-        convert.reverse_bits(0, -1)
-
-
 def test_state_index_roundtrip_and_validation():
     import pytest
 
-    assert convert.state2be_index(()) == 0
     assert convert.state2le_index(()) == 0
     # Accepts arbitrary iterables, not only sliceable sequences.
     assert convert.state2le_index(x for x in (1, 0, 1)) == 5
-    assert convert.state2be_index(x for x in (1, 0, 1)) == 5
 
     for n in range(1, 6):
         for i in range(1 << n):
             assert convert.state2le_index(convert.le_index2state(i, n)) == i
-            assert convert.state2be_index(convert.be_index2state(i, n)) == i
 
     for bad in ((2,), (0, -1)):
-        with pytest.raises(ValueError, match="binary"):
-            convert.state2be_index(bad)
         with pytest.raises(ValueError, match="binary"):
             convert.state2le_index(bad)
 
 
 def test_be2le_state_by_state_involution_dtype_and_validation():
     import pytest
+
+    def reverse_bits(i, n):
+        return int(f"{i:0{n}b}"[::-1], 2)
 
     rng = np.random.default_rng(123)
     for n in (0, 1, 2, 3, 4):
@@ -462,7 +443,7 @@ def test_be2le_state_by_state_involution_dtype_and_validation():
         # Check against naive elementwise bit-reversal.
         for i in range(size):
             for j in range(size):
-                assert converted[i, j] == mat[convert.be2le(i, n), convert.be2le(j, n)]
+                assert converted[i, j] == mat[reverse_bits(i, n), reverse_bits(j, n)]
         # Involution: applying twice recovers the original matrix.
         assert np.array_equal(convert.be2le_state_by_state(converted), mat)
 
@@ -505,7 +486,7 @@ def test_binary_marginals_empty_and_tiny_off_tail():
         factors = letters_of(view)
         assert np.all(factors[..., 0] == tiny)
         assert np.all(factors[..., 1] == 1)
-        with pytest.raises(ValueError, match="OFF probabilities"):
+        with pytest.raises(ValueError, match="probability of state 0"):
             convert.state_by_state2state_by_unit(view)
 
 
@@ -566,8 +547,35 @@ def test_projection_refuses_to_drop_a_positive_off_probability(case, exponent):
     table[row] = 0.0
     table[row, -1] = 1.0
     table[row, 0] = ldexp(1.0, -exponent)
-    with pytest.raises(ValueError, match="OFF probabilities"):
+    with pytest.raises(ValueError, match="probability of state 0"):
         convert.state_by_state2state_by_unit(table)
+
+
+@pytest.mark.parametrize("off", [0.0005, 1e-5, 3e-9, 1e-12, 3e-16])
+def test_projection_keeps_ordinary_off_probabilities(off):
+    """The complement is off by up to 1e-16, which is much only for tiny values."""
+    table = np.array([[off, 1 - off], [0.5, 0.5]])
+    if off < 1e-9:
+        with pytest.raises(ValueError, match=f"state 0 .{off}. is too small"):
+            convert.state_by_state2state_by_unit(table)
+    else:
+        result = convert.to_2dimensional(convert.state_by_state2state_by_unit(table))
+        np.testing.assert_array_equal(result, table[:, 1:])
+        np.testing.assert_array_equal(Substrate(table).tpm, table[:, None, 1])
+
+
+@pytest.mark.parametrize("n", [3, 6, 9])
+def test_random_tables_can_be_projected(n):
+    """Of thousands of probabilities, some are small, and after rounding, some are 0."""
+    for seed in range(4):
+        on = np.random.default_rng([n, seed]).random((1 << n, n))
+        for table in (on, on.round(2)):
+            joint = convert.state_by_unit2state_by_state(table)
+            result = convert.to_2dimensional(convert.state_by_state2state_by_unit(joint))
+            np.testing.assert_allclose(result, table, rtol=0, atol=1e-13)
+            # What is impossible or certain stays so, although the sums are rounded.
+            np.testing.assert_array_equal(result == 0, table == 0)
+            np.testing.assert_array_equal(result == 1, table == 1)
 
 
 def test_projection_checks_every_row_before_taking_complements():
@@ -575,7 +583,7 @@ def test_projection_checks_every_row_before_taking_complements():
     joint = np.eye(256)
     for extra in (np.nextafter(0.0, 1.0), 2.0**-52):
         joint[-1, 0] = extra
-        with pytest.raises(ValueError, match="OFF probabilities"):
+        with pytest.raises(ValueError, match="probability of state 0"):
             convert.state_by_state2state_by_unit(joint)
 
     # Complementary matrix products can agree while losing all the small
@@ -587,3 +595,29 @@ def test_projection_checks_every_row_before_taking_complements():
     expected = letters_of(joint)[..., 1]
     result = convert.to_2dimensional(convert.state_by_state2state_by_unit(joint))
     np.testing.assert_array_equal(result, expected)
+
+
+@pytest.mark.parametrize("n", [2, 6])
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ({0: 0.9}, r"row 1 \(input state \(1, 0.*\) sums to 0\.9, not 1"),
+        ({0: 1.5, 1: -0.5}, r"row 1 .* next state \(0, 0.* is 1\.5"),
+    ],
+)
+def test_a_wrong_state_by_state_row_is_named(n, entries, message):
+    tpm = np.eye(2**n)
+    tpm[1] = 0
+    for column, value in entries.items():
+        tpm[1, column] = value
+    with pytest.raises(InvalidTPM, match=message):
+        convert.state_by_state2state_by_unit(tpm)
+
+
+@pytest.mark.parametrize("value", [1.5, -0.1, np.nan])
+def test_a_state_by_unit_entry_that_is_not_a_probability_is_named(value):
+    tpm = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=float)
+    tpm[2, 1] = value
+    message = rf"input state \(0, 1\): P\(unit 1 = 1\) = {value}, which is not a prob"
+    with pytest.raises(InvalidTPM, match=message):
+        convert.state_by_unit2state_by_state(tpm)

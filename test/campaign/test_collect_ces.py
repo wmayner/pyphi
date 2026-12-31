@@ -1,26 +1,32 @@
 import json
+import math
 
+import numpy as np
 import pytest
 
+from pyphi import Substrate
 from pyphi import examples
-from pyphi.campaign import CESGroupRecord
-from pyphi.campaign import collect
-from pyphi.campaign import collect_one
-from pyphi.campaign import prepare_ces
-from pyphi.campaign import scope_report
-from pyphi.campaign import scope_reports
+from pyphi.campaign import Campaign
+from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.runner import run_task
+from pyphi.campaign.store import substrate_filename
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.formalism import _queries
+from pyphi.formalism.iit4 import _upper_bound_mip
+from pyphi.models.explanation import NullResultReason
+from pyphi.relabel import relabel_sia
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.serialize import load
+from pyphi.serialize import save
 from pyphi.sweeps import SweepResult
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import BASIC_STATE
-from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import SPLIT_SECONDS
 from test.campaign.helpers import _run_all
+from test.campaign.helpers import output_path
 
 PIN = {"parallel": False, "progress_bars": False}
 
@@ -38,33 +44,32 @@ def _resolution_state(system):
     )
 
 
-def _campaign(tmp_path, formalism, *, budget=SPLIT_BUDGET, **kwargs):
+def _campaign(tmp_path, formalism, *, seconds_per_job=SPLIT_SECONDS, **kwargs):
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms=formalism,
-        directory=directory,
-        units_per_job=budget,
+        seconds_per_job=seconds_per_job,
         **kwargs,
-    )
+    ).write(directory)
     _run_all(directory)
     return directory
 
 
 @pytest.mark.parametrize(
-    "formalism, budget",
+    "formalism, seconds",
     [
-        ("IIT_4_0_2026", 5.0),
-        ("IIT_4_0_2026", SPLIT_BUDGET),
-        ("IIT_4_0_2023", SPLIT_BUDGET),
+        ("IIT_4_0_2026", 0.0002),
+        ("IIT_4_0_2026", SPLIT_SECONDS),
+        ("IIT_4_0_2023", SPLIT_SECONDS),
     ],
 )
-def test_sharded_equals_unsharded(tmp_path, formalism, budget):
-    directory = _campaign(tmp_path, formalism, budget=budget)
-    sweep_res = collect(directory)
+def test_sharded_equals_unsharded(tmp_path, formalism, seconds):
+    directory = _campaign(tmp_path, formalism, seconds_per_job=seconds)
+    sweep_res = Campaign.open(directory).collect()
     assert isinstance(sweep_res, SweepResult)
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     assert result == sweep_res.results[0]
     with config.override(**presets.by_name[formalism], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
@@ -84,40 +89,56 @@ def test_sharded_equals_unsharded(tmp_path, formalism, budget):
     assert result.provenance.wall_time >= 0.0
 
 
-def test_strided_enumerated_sia_equals_unsharded(tmp_path, monkeypatch):
-    """Under an enumerated system partition scheme, SIA strides merge identically."""
+def test_divided_system_search_equals_undivided(tmp_path, monkeypatch):
+    """The search for φₛ is divided if it evaluates the partitions one by one."""
     directory = tmp_path / "enum-camp"
     with config.override(
         **presets.by_name["IIT_4_0_2026"],
         **PIN,
         system_partition_scheme="EDGE_CUT_ALL",
     ):
-        prepare_ces(
+        Campaign.ces(
             examples.basic_substrate(),
             states=BASIC_STATE,
             formalisms=None,
-            directory=directory,
-            units_per_job=5.0,
-        )
+            seconds_per_job=0.0002,
+        ).write(directory)
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["sia_mode"] == "shards"
-    assert sum(1 for t in manifest["tasks"] if t["kind"] == "sia_shard") > 1
+    assert sum(1 for t in manifest["tasks"] if t["kind"] == "sia_range") > 1
 
+    # ``System.sia`` can save its result in the disk cache, which must not have one
+    # for a part of the partitions.
     def unexpected_full_search(*_args, **_kwargs):
-        pytest.fail("strided search should merge without a whole SIA")
+        pytest.fail("a task for some of the partitions called System.sia")
 
     monkeypatch.setattr(System, "sia", unexpected_full_search)
     _run_all(directory)
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     assert float(result.sia.phi) == float(reference.sia.phi)
     assert result.sia.partition == reference.sia.partition
     assert result.sia.runner_up == reference.sia.runner_up
 
 
+def test_search_over_one_system_partition_is_not_divided(tmp_path):
+    """One unit has a single partition, however short the tasks should be."""
+    directory = tmp_path / "camp"
+    substrate = Substrate(np.array([[0.2], [0.9]]))
+    with config.override(
+        **presets.by_name["IIT_4_0_2026"], **PIN, system_partition_scheme="EDGE_CUT_ALL"
+    ):
+        Campaign.ces(
+            substrate, states=(0,), formalisms=None, seconds_per_job=1e-8
+        ).write(directory)
+        reference = System(substrate, (0,)).ces()
+    _run_all(directory)
+    assert Campaign.open(directory).collect_one() == reference
+
+
 def test_iit3_campaign_completes_and_equals_unsharded(tmp_path):
     directory = _campaign(tmp_path, "IIT_3_0")
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     with config.override(**presets.by_name["IIT_3_0"], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
@@ -130,36 +151,34 @@ def test_iit3_campaign_completes_and_equals_unsharded(tmp_path):
     )
 
 
-def test_iit3_partial_collect_before_the_sia_finishes(tmp_path):
-    from pyphi.models import IIT3SystemIrreducibilityAnalysis
-    from pyphi.relations import NullRelations
-
+@pytest.mark.parametrize("formalism", ["IIT_3_0", "IIT_4_0_2026"])
+def test_partial_collect_before_the_sia_finishes(tmp_path, formalism):
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
-        formalisms="IIT_3_0",
-        directory=directory,
-        units_per_job=SPLIT_BUDGET,
-    )
+        formalisms=formalism,
+        seconds_per_job=SPLIT_SECONDS,
+    ).write(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
     sia_tasks = {
-        row["task_id"] for row in manifest["tasks"] if row["kind"] == "sia_shard"
+        row["task_id"] for row in manifest["tasks"] if row["kind"] == "whole_sia"
     }
     assert sia_tasks
     for row in manifest["tasks"]:
         if row["task_id"] not in sia_tasks:
             run_task(
                 directory / "tasks" / f"task-{row['task_id']:04d}.json.gz",
-                substrates_dir=directory / "substrates",
-                outputs_dir=directory / "outputs",
             )
     with pytest.warns(PyPhiWarning, match="incomplete"):
-        partial = collect_one(directory, partial=True)
-    assert isinstance(partial.sia, IIT3SystemIrreducibilityAnalysis)
-    assert isinstance(partial.relations, NullRelations)
+        table = Campaign.open(directory).collect(partial=True).df
+        partial = Campaign.open(directory).collect_one(partial=True)
+    assert Campaign.open(directory).scope_report().missing_groups == ("sia",)
+    _assert_phi_unknown(partial, table, tmp_path)
     _run_all(directory)
-    complete = collect_one(directory)
+    complete = Campaign.open(directory).collect_one()
+    assert not math.isnan(complete.sia.phi)
+    assert type(partial.relations) is type(complete.relations)
     assert sorted(
         (d.mechanism, d.cause.purview, d.effect.purview, float(d.phi))
         for d in partial.distinctions
@@ -173,18 +192,17 @@ def test_resolution_state_is_rejected_under_iit3(tmp_path):
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         state = _resolution_state(System(examples.basic_substrate(), BASIC_STATE))
     with pytest.raises(ValueError, match=r"IIT 3\.0"):
-        prepare_ces(
+        Campaign.ces(
             examples.basic_substrate(),
             states=BASIC_STATE,
             formalisms="IIT_3_0",
-            directory=tmp_path / "camp",
-            units_per_job=SPLIT_BUDGET,
+            seconds_per_job=SPLIT_SECONDS,
             resolution_state=state,
-        )
+        ).write(tmp_path / "camp")
     assert not (tmp_path / "camp").exists()
     directory = _campaign(tmp_path, "IIT_3_0")
     with pytest.raises(ValueError, match=r"IIT 3\.0"):
-        collect(directory, resolution_state=state)
+        Campaign.open(directory).collect(resolution_state=state)
 
 
 def test_scope_report_includes_the_rounded_self_relation():
@@ -200,8 +218,6 @@ def test_scope_report_includes_the_rounded_self_relation():
         label=0,
         formalism="IIT_4_0_2026",
         subset=tuple(range(11)),
-        partition_scheme="DIRECTED_BI_CUT",
-        mechanism_partition_scheme="DIRECTED_BI_CUT",
         mechanisms_admitted=1,
         mechanisms_connected=1,
     )
@@ -222,11 +238,27 @@ def test_scope_report_includes_the_rounded_self_relation():
     assert report.big_phi_upper >= ces.big_phi
 
 
-def test_scope_report_written_and_certified(tmp_path):
+@pytest.mark.parametrize("mip_search", ["EXACT", "UPPER_BOUND"])
+def test_scope_report_written_and_certified(tmp_path, mip_search, monkeypatch):
+    # By default, systems this small are always searched exactly.
+    monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
+    directory = tmp_path / "camp"
     scope = CESScope(mechanisms=AxisScope(containing=(0,)))
-    directory = _campaign(tmp_path, "IIT_4_0_2026", scope=scope)
-    result = collect_one(directory)
-    report = scope_report(directory)
+    substrate, state = examples.grid3_substrate(), (0, 0, 0)
+    with config.override(
+        **presets.by_name["IIT_4_0_2026"], **PIN, mip_search=mip_search
+    ):
+        Campaign.ces(
+            substrate,
+            states=state,
+            formalisms=None,
+            seconds_per_job=SPLIT_SECONDS,
+            scope=scope,
+        ).write(directory)
+        full = System(substrate, state).ces()
+    _run_all(directory)
+    result = Campaign.open(directory).collect_one()
+    report = Campaign.open(directory).scope_report()
     assert report.mechanisms_possible == 7
     assert report.mechanisms_admitted == 4
     assert report.mechanisms_connected == 4
@@ -236,6 +268,10 @@ def test_scope_report_written_and_certified(tmp_path):
     assert report.resolved_distinctions == len(result.distinctions)
     assert report.sum_phi_r_observed == float(result.relations.sum_phi())
     assert report.sum_phi_r_lower == float(result.relations.sum_phi())
+    # The bound doesn't depend on how the partition of the system was found.
+    assert result.sia.mip_search == mip_search
+    assert result.sia.system_state == full.sia.system_state
+    assert 0 < report.sum_phi_r_lower < float(full.relations.sum_phi())
     assert report.sum_phi_r_upper is None or (
         report.sum_phi_r_upper >= report.sum_phi_r_lower
     )
@@ -244,12 +280,12 @@ def test_scope_report_written_and_certified(tmp_path):
     # Delete one real output and ensure collection narrows the saved scope.
     manifest = json.loads((directory / "manifest.json").read_text())
     victim = next(
-        row["task_id"] for row in manifest["tasks"] if row["kind"] == "ces_shard"
+        row["task_id"] for row in manifest["tasks"] if row["kind"] != "whole_sia"
     )
-    (directory / "outputs" / f"task-{victim:04d}.json.gz").unlink()
+    output_path(directory, victim).unlink()
     with pytest.warns(PyPhiWarning):
-        partial = collect_one(directory, partial=True)
-    report = scope_report(directory)
+        partial = Campaign.open(directory).collect_one(partial=True)
+    report = Campaign.open(directory).scope_report()
     assert report.missing_groups
     assert partial.scope is not None
     assert partial.distinctions.scope == partial.scope
@@ -263,58 +299,121 @@ def test_precomputed_sia_mode(tmp_path):
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         sia = pyphi.System(examples.basic_substrate(), BASIC_STATE).sia()
     directory = _campaign(tmp_path, "IIT_4_0_2026", sia=sia)
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     assert float(result.sia.phi) == float(sia.phi)
 
 
+def _assert_phi_unknown(structure, table, directory):
+    """φₛ is NaN with a reason, everywhere that a user could read it as 0."""
+    sia = structure.sia
+    assert math.isnan(sia.phi)
+    assert not sia
+    assert list(sia.reasons) == [NullResultReason.NOT_COMPUTED]
+    (row,) = table.to_dict("records")
+    assert math.isnan(row["phi"])
+    assert row["null_reason"] == "NOT_COMPUTED"
+    assert "not computed" in str(structure)
+    for text in (str(sia), str(sia.explain())):
+        assert "not computed" in text
+        assert NullResultReason.NOT_COMPUTED.description in text
+    # Unlike NaN itself, a structure with an unknown φₛ equals its saved copy.
+    save(structure, directory / "structure.json.gz")
+    assert load(directory / "structure.json.gz") == structure
+
+
 def test_no_sia_mode_carries_no_phi_s(tmp_path):
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
 
     directory = tmp_path / "camp"
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         system = System(examples.basic_substrate(), BASIC_STATE)
         state = _resolution_state(system)
-    prepare_ces(
+    Campaign.ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
         resolution_state=state,
-    )
+    ).write(directory)
     _run_all(directory)
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     assert isinstance(result.sia, NullSystemIrreducibilityAnalysis)
     assert len(result.distinctions) >= 1
-
-
-def test_version_guard_refuses_mismatched_outputs(tmp_path):
-    directory = _campaign(tmp_path, "IIT_4_0_2026")
-    manifest = json.loads((directory / "manifest.json").read_text())
-    manifest["pyphi_version"] = "0.0.0.invalid.test"
-    (directory / "manifest.json").write_text(json.dumps(manifest))
-    with pytest.raises(RuntimeError, match="prepared under"):
-        collect(directory)
+    _assert_phi_unknown(result, Campaign.open(directory).collect().df, tmp_path)
+    assert math.isnan(relabel_sia(result.sia, (2, 0, 1)).phi)
 
 
 def test_partial_collect_reports_missing_groups(tmp_path):
     directory = _campaign(tmp_path, "IIT_4_0_2026")
-    assert {d.mechanism for d in collect_one(directory).distinctions} == {(1,), (2,)}
+    assert {
+        d.mechanism for d in Campaign.open(directory).collect_one().distinctions
+    } == {(1,), (2,)}
     (victim,) = (
-        path.name
+        task.task_id
         for path in (directory / "tasks").glob("task-*.json.gz")
-        if (task := load(path)).kind == "ces_shard"
-        and getattr(task.spec, "mechanism", None) == (1,)
-        and getattr(task.spec, "direction", None) == "CAUSE"
+        if getattr((task := load(path)).spec, "mechanism", None) == (1,)
+        and task.spec.direction == "CAUSE"
     )
-    (directory / "outputs" / victim).unlink()
+    output_path(directory, victim).unlink()
     with pytest.raises(RuntimeError, match="incomplete"):
-        collect(directory)
+        Campaign.open(directory).collect()
     with pytest.warns(PyPhiWarning):
-        partial = collect_one(directory, partial=True)
-    report = scope_report(directory)
-    assert "range:(1,):CAUSE" in report.missing_groups
+        partial = Campaign.open(directory).collect_one(partial=True)
+    report = Campaign.open(directory).scope_report()
+    assert report.missing_groups == ("mechanism:(1,)",)
     assert {d.mechanism for d in partial.distinctions} == {(2,)}
+
+
+def test_partial_collect_needs_every_range_of_partitions(tmp_path):
+    directory = _campaign(tmp_path, "IIT_3_0")
+    task = next(
+        task
+        for path in sorted((directory / "tasks").glob("task-*.json.gz"))
+        if (task := load(path)).spec.kind == "partition_range"
+    )
+    output_path(directory, task.task_id).unlink()
+    with pytest.warns(PyPhiWarning, match="incomplete"):
+        partial = Campaign.open(directory).collect_one(partial=True)
+    assert Campaign.open(directory).scope_report().missing_groups == (
+        f"mechanism:{task.spec.mechanism}",
+    )
+    assert task.spec.mechanism not in partial.scope.mechanisms.explicit
+
+
+def test_partial_structure_has_the_distinctions_of_failed_tasks(tmp_path, monkeypatch):
+    """One mechanism that fails doesn't stop the others of its task."""
+    distinction = _queries.distinction
+
+    def fail_for_one(system, mechanism, **kwargs):
+        if mechanism == (1,):
+            raise MemoryError("the repertoire is too large")
+        return distinction(system, mechanism, **kwargs)
+
+    plan = Campaign.ces(
+        examples.basic_substrate(),
+        states=BASIC_STATE,
+        formalisms="IIT_4_0_2026",
+        seconds_per_job=3600,
+    )
+    camp = plan.write(tmp_path / "camp")
+    with monkeypatch.context() as patch:
+        patch.setattr(_queries, "distinction", fail_for_one)
+        (failed,) = camp.run(mode="sequential", progress=False).failed
+    (error,) = camp.errors()
+    assert error.task_id == failed
+    assert "too large" in error.traceback
+    with pytest.warns(PyPhiWarning, match="incomplete"):
+        partial = camp.collect_one(partial=True)
+    report = camp.scope_report()
+    assert report.missing_groups == ("mechanism:(1,)",)
+    assert report.mechanisms_computed == report.mechanisms_admitted - 1
+    assert {d.mechanism for d in partial.distinctions} == {(2,)}
+    assert (1,) not in partial.scope.mechanisms.explicit
+
+    assert camp.run(mode="sequential", progress=False).complete
+    complete = camp.collect_one()
+    assert {d.mechanism for d in complete.distinctions} == {(1,), (2,)}
+    assert not camp.scope_report().missing_groups
 
 
 def test_multi_state_collect_returns_sweep_result(tmp_path):
@@ -323,21 +422,17 @@ def test_multi_state_collect_returns_sweep_result(tmp_path):
     substrate = examples.basic_substrate()
     states = [(1, 0, 0), (1, 1, 0)]
     directory = tmp_path / "camp"
-    prepare_ces(
-        substrate,
-        states=states,
-        formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=1e9,
-    )
+    Campaign.ces(
+        substrate, states=states, formalisms="IIT_4_0_2026", seconds_per_job=3600
+    ).write(directory)
     _run_all(directory)
-    result = collect(directory)
+    result = Campaign.open(directory).collect()
     assert isinstance(result, SweepResult)
     assert len(result.results) == 2
     with pytest.raises(ValueError, match="exactly 1"):
-        collect_one(directory)
+        Campaign.open(directory).collect_one()
     with pytest.raises(ValueError, match="single-cell"):
-        scope_report(directory)
+        Campaign.open(directory).scope_report()
     for state, structure in zip(states, result.results, strict=True):
         with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
             local = pyphi.System(substrate, state).ces()
@@ -346,7 +441,7 @@ def test_multi_state_collect_returns_sweep_result(tmp_path):
         ) == sorted(
             (tuple(d.mechanism), round(float(d.phi), 10)) for d in local.distinctions
         )
-    reports = scope_reports(directory)
+    reports = Campaign.open(directory).scope_reports()
     assert set(reports) == {
         (0, "IIT_4_0_2026", (0, 1, 2), tuple(state)) for state in states
     }
@@ -357,16 +452,15 @@ def test_weakly_connected_subset_collects(tmp_path):
 
     substrate = examples.basic_substrate()
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         substrate,
         states=BASIC_STATE,
         subsets=[(0, 1)],
         formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=1e9,
-    )
+        seconds_per_job=3600,
+    ).write(directory)
     _run_all(directory)
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         local = pyphi.System(substrate, BASIC_STATE, subset=(0, 1)).ces()
     assert float(result.sia.phi) == float(local.sia.phi)
@@ -383,16 +477,15 @@ def test_multi_subset_sweep_collects_each_cell(tmp_path):
     substrate = examples.basic_substrate()
     subsets = [(0, 1, 2), (0, 1)]
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         substrate,
         states=BASIC_STATE,
         subsets=subsets,
         formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=1e9,
-    )
+        seconds_per_job=3600,
+    ).write(directory)
     _run_all(directory)
-    result = collect(directory)
+    result = Campaign.open(directory).collect()
     assert isinstance(result, SweepResult)
     for subset, structure in zip(subsets, result.results, strict=True):
         with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
@@ -419,18 +512,17 @@ def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
             effect_purviews=AxisScope(containing=("C",)),
         )
     directory = tmp_path / "camp"
-    prepare_ces(
+    Campaign.ces(
         {"a": first, "b": second},
         states=state,
         scope=scope,
         formalisms="IIT_4_0_2026",
-        directory=directory,
-        units_per_job=1e9,
-    )
-    assert (directory / "substrates" / "substrate-a.msgpack.gz").exists()
-    assert (directory / "substrates" / "substrate-b.msgpack.gz").exists()
+        seconds_per_job=3600,
+    ).write(directory)
+    assert (directory / "substrates" / substrate_filename("a")).exists()
+    assert (directory / "substrates" / substrate_filename("b")).exists()
     _run_all(directory)
-    result = collect(directory)
+    result = Campaign.open(directory).collect()
     assert isinstance(result, SweepResult)
     assert len(result.results) == 2
     with config.override(**presets.iit4_2026, **PIN):
@@ -447,13 +539,13 @@ def test_assemble_without_sia_warns_when_resolution_state_missing(monkeypatch):
     monkeypatch.setattr(collect_mod, "_RESOLUTION_STATE_WARN_UNITS", 2)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         system = System(examples.basic_substrate(), (1, 0, 0))
-        distinctions = system.distinctions()
+        distinctions = system.all_distinctions()
         with pytest.warns(PyPhiWarning, match="resolution_state"):
             collect_mod._assemble_without_sia(system, distinctions, None)
 
 
 def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path):
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
 
     substrate = examples.basic_substrate()
     states = [(1, 0, 0), (1, 1, 0)]
@@ -461,36 +553,35 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
         resolution = {tuple(s): _resolution_state(System(substrate, s)) for s in states}
 
     multi_dir = tmp_path / "multi"
-    prepare_ces(
+    Campaign.ces(
         substrate,
         states=states,
         formalisms="IIT_4_0_2026",
-        directory=multi_dir,
-        units_per_job=SPLIT_BUDGET,
+        seconds_per_job=SPLIT_SECONDS,
         resolution_state=resolution,
-    )
+    ).write(multi_dir)
     _run_all(multi_dir)
-    result = collect(multi_dir)
+    result = Campaign.open(multi_dir).collect()
     assert isinstance(result, SweepResult)
 
     multi_manifest = json.loads((multi_dir / "manifest.json").read_text())
     per_cell: dict = {}
     for row in multi_manifest["tasks"]:
         for cell_idx in row["cell_indices"]:
-            per_cell.setdefault(cell_idx, []).append((row["kind"], row["units"]))
+            times = per_cell.setdefault(cell_idx, [])
+            times.append((row["kind"], row["estimated_seconds"]))
 
     for i, s in enumerate(states):
         single_dir = tmp_path / f"single{i}"
-        prepare_ces(
+        Campaign.ces(
             substrate,
             states=s,
             formalisms="IIT_4_0_2026",
-            directory=single_dir,
-            units_per_job=SPLIT_BUDGET,
+            seconds_per_job=SPLIT_SECONDS,
             resolution_state=resolution[tuple(s)],
-        )
+        ).write(single_dir)
         _run_all(single_dir)
-        single = collect_one(single_dir)
+        single = Campaign.open(single_dir).collect_one()
         structure = result.results[i]
         assert isinstance(structure.sia, NullSystemIrreducibilityAnalysis)
         got = sorted(
@@ -504,29 +595,26 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
         assert got == want
         assert float(structure.relations.sum_phi()) == float(single.relations.sum_phi())
         single_manifest = json.loads((single_dir / "manifest.json").read_text())
-        assert per_cell[i] == [(r["kind"], r["units"]) for r in single_manifest["tasks"]]
+        assert per_cell[i] == [
+            (row["kind"], row["estimated_seconds"]) for row in single_manifest["tasks"]
+        ]
 
-    again = collect(multi_dir, resolution_state=resolution)
+    again = Campaign.open(multi_dir).collect(resolution_state=resolution)
     assert isinstance(again, SweepResult)
     assert len(again.results) == 2
 
 
 @pytest.mark.parametrize("formalism", ["IIT_4_0_2026", "IIT_3_0"])
 def test_unsharded_by_default(tmp_path, formalism):
-    """Without units_per_job each cell's structure is one task."""
+    """Without seconds_per_job each cell's structure is one task."""
     directory = tmp_path / "camp"
-    prepare_ces(
-        examples.basic_substrate(),
-        states=BASIC_STATE,
-        formalisms=formalism,
-        directory=directory,
-    )
-    manifest = json.loads((directory / "manifest.json").read_text())
-    assert manifest["units_per_job"] is None
+    Campaign.ces(
+        examples.basic_substrate(), states=BASIC_STATE, formalisms=formalism
+    ).write(directory)
     tasks = sorted((directory / "tasks").glob("task-*.json.gz"))
     assert 1 <= len(tasks) <= 2
     _run_all(directory)
-    result = collect_one(directory)
+    result = Campaign.open(directory).collect_one()
     with config.override(**presets.by_name[formalism], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
@@ -547,14 +635,14 @@ def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
     state = (0, 0, 0)
     scope = CESScope.up_to_order(3, max_purview_order=1)
     with config.override(**presets.iit4_2026, **PIN):
-        prepare_ces(
-            sub, states=state, scope=scope, directory=directory, units_per_job=1000
+        Campaign.ces(sub, states=state, scope=scope, seconds_per_job=0.044).write(
+            directory
         )
         _run_all(directory)
-        result = collect_one(directory)
+        result = Campaign.open(directory).collect_one()
         direct = pyphi.analyze(sub, state, scope=scope)
         full = pyphi.analyze(sub, state)
-    report = scope_report(directory)
+    report = Campaign.open(directory).scope_report()
     assert result.scope == scope
     assert result.big_phi == pytest.approx(direct.big_phi)
     assert report.sum_phi_r_observed > full.ces.sum_phi_relations
@@ -566,3 +654,15 @@ def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
     for fmt in ("json", "msgpack"):
         saved = pyphi.serialize.dumps(result, format=fmt)
         assert pyphi.serialize.loads(saved, format=fmt).scope == scope
+
+
+def test_collecting_with_another_version_gives_a_warning(tmp_path, monkeypatch):
+    """This version then computes the relations, but not the distinctions."""
+    camp = Campaign.open(_campaign(tmp_path, "IIT_4_0_2026"))
+    prepared = camp.manifest.pyphi_version
+    monkeypatch.setattr("pyphi.campaign.collector._pyphi_version", lambda: "99.0")
+    with pytest.warns(PyPhiWarning, match="99.0") as caught:
+        structure = camp.collect_one()
+    (warning,) = caught
+    assert prepared in str(warning.message)
+    assert json.loads(structure.provenance.note)["pyphi_version"] == prepared

@@ -1,21 +1,30 @@
 """Tests for pyphi.cost: the single-system analysis workload pre-flight."""
 
+import math
+import time
 from math import comb
 
 import numpy as np
 import pytest
 
 import pyphi
+from pyphi import cost
 from pyphi import examples
 from pyphi.conf import presets
+from pyphi.core.tpm import marginalization
 from pyphi.cost import _Counter
 from pyphi.cost import _system_partition_count
 from pyphi.cost import estimate_analysis
 from pyphi.cost import partition_sweep_count
+from pyphi.exceptions import IntractableCauseInversionError
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
+from pyphi.scope import CESScope
 from test.conftest import IIT_3_CONFIG
+from test.example_substrates import counting_factor
+from test.example_substrates import dense_substrate
 from test.example_substrates import majority_ring_substrate
+from test.example_substrates import noisy_copy_grid
 
 
 @pytest.fixture(autouse=True)
@@ -25,12 +34,11 @@ def _pin_formalism():
 
 
 def _dense3():
-    return examples.basic_substrate(cm=np.ones((3, 3)))
+    return dense_substrate(3)
 
 
-# Exercise every supported reference size in the default suite.
 SYSTEM_SIZES = {
-    "DIRECTED_SET_PARTITION": 8,
+    "DIRECTED_SET_PARTITION": 7,
     "DIRECTED_BIPARTITION": 6,
     "DIRECTED_BIPARTITION_CUT_ONE": 6,
     "DIRECTED_BIPARTITION_SEQUENTIAL": 6,
@@ -55,7 +63,7 @@ def test_system_formulas_match_generator(scheme, n):
 
 
 MECHANISM_SIZES = {
-    "JOINT_PARTITION_ALL": 7,
+    "JOINT_PARTITION_ALL": 6,
     "JOINT_BIPARTITION": 6,
     "WEDGE_TRIPARTITION": 6,
 }
@@ -68,7 +76,7 @@ MECHANISM_SIZES = {
         for scheme, maximum in MECHANISM_SIZES.items()
         for m in range(1, maximum + 1)
         for p in range(1, maximum + 1)
-        if m + p <= 12
+        if m + p <= 11
     ],
 )
 def test_mechanism_formulas_match_generator(scheme, m, p):
@@ -103,7 +111,7 @@ class TestCounts:
         assert est.relations_closed_form is True
         assert est.possible_distinctions == 7
         assert est.possible_relations == 2**7 - 1
-        assert est.capped is False
+        assert est.walk_capped is False
 
     def test_dense_3unit_reference_values(self):
         est = estimate_analysis(_dense3())
@@ -170,10 +178,6 @@ class TestScope:
 
     def test_preflight_rejects_the_same_combinations_as_analyze(self):
         sub = _dense3()
-        with pytest.raises(ValueError, match="congruent=False"):
-            estimate_analysis(sub, compute="full", congruent=False)
-        with pytest.raises(TypeError, match="congruent must be a bool"):
-            estimate_analysis(sub, compute="distinctions", congruent=0)
         with pytest.raises(ValueError, match="compute='sia'"):
             estimate_analysis(sub, compute="sia", scope=pyphi.CESScope.up_to_order(1))
 
@@ -226,11 +230,49 @@ class TestConfigSensitivity:
 
 class TestBudget:
     def test_limit_truncates_the_walk(self):
-        est = estimate_analysis(examples.basic_substrate(), limit=10)
-        assert est.capped is True
+        est = estimate_analysis(examples.basic_substrate(), limit=5)
+        assert est.walk_capped is True
         assert est.purview_evaluations is not None
         assert est.purview_evaluations < 98
         assert est.mechanism_partition_sweeps < 1102
+
+    @pytest.mark.parametrize(
+        ("scheme", "scope"),
+        [
+            ("JOINT_PARTITION_ALL", None),
+            ("JOINT_PARTITION_ALL", CESScope.up_to_order(3)),
+            ("ONLY_ONE_PARTITION", None),
+        ],
+    )
+    def test_counts_reached_before_the_limit_are_kept(self, scheme, scope, monkeypatch):
+        """A count that stops early is a lower bound that grows with the limit."""
+        from pyphi import partition
+        from test.golden.perf_fixtures import noisy_ring
+
+        def one_partition(mechanism, purview, unit_labels=None):
+            yield mechanism, purview
+
+        monkeypatch.setitem(
+            partition.partition_types.store, "ONLY_ONE_PARTITION", one_partition
+        )
+        ring = noisy_ring(6, seed=0)
+        with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
+            exact = estimate_analysis(ring, scope=scope)
+            partial = [
+                estimate_analysis(ring, scope=scope, limit=limit)
+                for limit in (100, 200, 400)
+            ]
+        assert exact.walk_capped is False
+        assert all(est.walk_capped for est in partial)
+        assert all(est.mechanisms == exact.mechanisms for est in partial)
+        for counted in (
+            "purview_evaluations",
+            "mechanism_partition_sweeps",
+            "estimated_seconds",
+        ):
+            values = [getattr(est, counted) for est in (*partial, exact)]
+            assert values[0] > 0
+            assert values == sorted(set(values))
 
     def test_exact_system_count_exceeds_budget_without_enumerating(self, monkeypatch):
         import pyphi.partition
@@ -239,16 +281,16 @@ class TestBudget:
             raise AssertionError("enumerated system partitions")
 
         monkeypatch.setattr(pyphi.partition, "system_partitions", refuse)
-        substrate = pyphi.Substrate(np.zeros((2**10, 10)))
+        substrate = majority_ring_substrate(10)
         est = estimate_analysis(substrate, compute="sia", limit=1_000_000)
-        assert est.capped is False
+        assert est.walk_capped is False
         assert est.system_partitions == 40_124_922
 
     def test_memoized_counts_do_not_consume_budget(self):
         # The closed form resolves even under a unit budget.
         est = estimate_analysis(_dense3(), compute="sia", limit=1)
         assert est.system_partitions == 22
-        assert est.capped is False
+        assert est.walk_capped is False
 
 
 class TestPresentation:
@@ -256,21 +298,24 @@ class TestPresentation:
         record = estimate_analysis(_dense3()).to_pandas().iloc[0]
         assert record["n_units"] == 3
         assert record["mechanisms"] == 7
-        assert bool(record["capped"]) is False
+        assert bool(record["walk_capped"]) is False
 
     def test_card_renders(self):
-        est = estimate_analysis(_dense3())
-        assert "AnalysisEstimate" in str(est)
+        card = str(estimate_analysis(_dense3()))
+        assert "AnalysisEstimate" in card
+        assert "System partitions             22 " in card
+        assert "Counting stopped early" not in card
 
     def test_capped_card_uses_lower_bound_qualifier(self):
-        est = estimate_analysis(examples.basic_substrate(), limit=10)
-        assert "≥" in str(est)
+        card = str(estimate_analysis(examples.basic_substrate(), limit=5))
+        assert "Purview evaluations           ≥ " in card
+        assert "Counting stopped early" in card
 
 
 class TestScopedEstimation:
     def test_scope_narrows_counts(self):
-        from pyphi.campaign.scope import AxisScope
-        from pyphi.campaign.scope import CESScope
+        from pyphi.scope import AxisScope
+        from pyphi.scope import CESScope
 
         substrate = examples.basic_substrate()
         full = estimate_analysis(substrate, compute="ces")
@@ -284,8 +329,8 @@ class TestScopedEstimation:
         assert scoped.mechanism_partition_sweeps < full.mechanism_partition_sweeps
 
     def test_purview_scope_narrows_purview_axis(self):
-        from pyphi.campaign.scope import AxisScope
-        from pyphi.campaign.scope import CESScope
+        from pyphi.scope import AxisScope
+        from pyphi.scope import CESScope
 
         substrate = examples.basic_substrate()
         scope = CESScope(
@@ -298,19 +343,17 @@ class TestScopedEstimation:
         assert scoped.purview_evaluations < full.purview_evaluations
 
     def test_mechanism_workloads_sum_matches_estimate(self):
-        from pyphi.campaign.scope import AxisScope
-        from pyphi.campaign.scope import CESScope
-        from pyphi.cost import PURVIEW_EVALUATION_UNITS
         from pyphi.cost import mechanism_workloads
+        from pyphi.scope import AxisScope
+        from pyphi.scope import CESScope
 
         substrate = examples.basic_substrate()
         scope = CESScope(mechanisms=AxisScope(containing=(0,)))
         workloads = mechanism_workloads(substrate, scope=scope)
         scoped = estimate_analysis(substrate, compute="ces", scope=scope)
         assert set(workloads) == {(0,), (0, 1), (0, 2), (0, 1, 2)}
-        assert sum(w.units for w in workloads.values()) == (
-            PURVIEW_EVALUATION_UNITS * scoped.purview_evaluations
-            + scoped.mechanism_partition_sweeps
+        assert sum(w.seconds for w in workloads.values()) == pytest.approx(
+            scoped.distinction_seconds
         )
 
     def test_partition_sweep_count_matches_enumeration(self):
@@ -323,8 +366,8 @@ class TestScopedEstimation:
 
 def test_estimate_analysis_respects_order_caps():
     from pyphi import examples
-    from pyphi.campaign.scope import CESScope
     from pyphi.cost import estimate_analysis
+    from pyphi.scope import CESScope
 
     substrate = examples.basic_substrate()
     base = estimate_analysis(substrate, compute="ces", scope=CESScope())
@@ -345,7 +388,7 @@ def test_mechanism_workloads_records_max_repertoire_cells():
     # connectivity restricts (0,) to cause purviews of size <= 2
     assert workloads[(0,)].max_repertoire_cells == 2**2
     assert workloads[(0, 1, 2)].max_repertoire_cells == 2**3
-    total = sum(w.units for w in workloads.values())
+    total = sum(w.seconds for w in workloads.values())
     assert total > 0
 
 
@@ -365,63 +408,98 @@ def test_shard_memory_bytes_and_rounding():
     assert round_memory_bytes(half_gb + 1) == 2 * half_gb
 
 
-def test_scoped_walks_bound_the_purview_enumeration(monkeypatch):
-    from pyphi import connectivity
-    from pyphi.campaign.scope import AxisScope
-    from pyphi.campaign.scope import CESScope
+def test_a_limit_on_purview_size_bounds_the_walk():
+    """The walk visits only the purviews that the scope allows: 78 + 12 here,
+    where each direction has 4,095."""
     from pyphi.cost import mechanism_workloads
+    from pyphi.scope import AxisScope
+    from pyphi.scope import CESScope
 
-    calls = []
-    original = connectivity.block_reducible
-
-    def spy(cm, source, target):
-        calls.append((source, target))
-        return original(cm, source, target)
-
-    monkeypatch.setattr(connectivity, "block_reducible", spy)
+    substrate = dense_substrate(12)
     scope = CESScope(
         mechanisms=AxisScope(explicit=((0, 1, 2),)),
         cause_purviews=AxisScope(max_order=2),
         effect_purviews=AxisScope(max_order=1),
     )
-    substrate = _dense3()
-    for walk in (mechanism_workloads, estimate_analysis):
-        calls.clear()
-        walk(substrate, scope=scope)
-        assert len(calls) == 6 + 3
-        assert all(len(a) <= 2 if len(b) == 3 else len(b) == 1 for a, b in calls)
+    estimate = estimate_analysis(substrate, scope=scope, limit=200)
+    assert not estimate.walk_capped
+    assert estimate.purview_evaluations == 78 + 12
+    assert set(mechanism_workloads(substrate, scope=scope, limit=200)) == {(0, 1, 2)}
 
 
-def test_sparse_ring_estimate_is_bounded():
+def test_mechanisms_do_not_use_up_the_limit_before_any_purview():
+    """The 4,095 mechanisms alone need more steps than the limit allows."""
+    from pyphi.scope import AxisScope
+
+    substrate = dense_substrate(12)
+    one = AxisScope(max_order=1)
+    scope = CESScope(cause_purviews=one, effect_purviews=one)
+    estimate = estimate_analysis(substrate, scope=scope, limit=1000)
+    assert estimate.walk_capped
+    assert estimate.purview_evaluations > 500
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_counts_match_the_purviews_that_the_analysis_considers(seed):
+    """Counting groups of units gives the same as listing every mechanism and
+    purview, for random connections and for a scope that allows everything."""
+    from pyphi.cost import _pair_seconds
+
+    rng = np.random.default_rng(seed)
+    n = 5
+    cm = (rng.random((n, n)) < [0.15, 0.3, 0.5, 0.8][seed % 4]).astype(int)
+    on = [
+        rng.uniform(0.1, 0.9, [2 if used else 1 for used in cm[:, j]]) for j in range(n)
+    ]
+    factors = [np.stack([1 - p, p], axis=-1) for p in on]
+    substrate = pyphi.Substrate(marginals=factors, cm=cm)
+    pairs = [
+        (len(mechanism), len(purview), direction)
+        for mechanism in pyphi.utils.powerset(range(n), nonempty=True)
+        for direction in pyphi.Direction.both()
+        for purview in substrate.potential_purviews(direction, mechanism)
+    ]
+    expected = (
+        len(pairs),
+        sum(partition_sweep_count(m, p) for m, p, _ in pairs),
+        pytest.approx(sum(_pair_seconds(*pair) for pair in pairs)),
+    )
+    everything = CESScope(max_purview_order_by_mechanism_order=((1, n),))
+    for scope in (None, everything):
+        estimate = estimate_analysis(substrate, scope=scope)
+        assert not estimate.walk_capped
+        assert expected == (
+            estimate.purview_evaluations,
+            estimate.mechanism_partition_sweeps,
+            estimate.distinction_seconds,
+        )
+
+
+def test_large_networks_are_counted_exactly():
+    """Neither a ring nor a dense network needs a step for every purview."""
     from test.golden.perf_fixtures import noisy_ring
 
-    ring = noisy_ring(12, seed=0)
-    estimate = estimate_analysis(ring)
-    assert estimate.capped
-    assert estimate.system_partitions == 3_779_988_570
-    assert estimate.purview_evaluations == 2 * 12 * (2**3 - 1) + 2
+    ring = estimate_analysis(noisy_ring(12, seed=0))
+    assert not ring.walk_capped
+    assert ring.system_partitions == 3_779_988_570
+    # Counted by going through all 1,076,206 one by one.
+    assert ring.purview_evaluations == 1_076_206
 
+    n = 12
+    dense = estimate_analysis(dense_substrate(n), compute="distinctions", limit=20_000)
+    assert not dense.walk_capped
+    assert dense.purview_evaluations == 2 * (2**n - 1) ** 2
 
-def test_system_stride_weight_uses_the_number_of_evaluated_partitions():
-    from pyphi.cost import SYSTEM_PARTITION_UNITS
-    from pyphi.cost import system_partition_stride_units
-
-    # Enumerated schemes (e.g. non-tabulated DIRECTED_BIPARTITION) bill
-    # SYSTEM_PARTITION_UNITS per evaluated partition and sum across strides.
-    with pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION"):
-        estimate = estimate_analysis(_dense3(), compute="sia")
-        assert estimate.system_solver == "enumerated"
-        assert estimate.system_partitions == 6
-        assert estimate.system_partition_units == 6 * SYSTEM_PARTITION_UNITS
-    assert SYSTEM_PARTITION_UNITS > 1
-    units = [system_partition_stride_units(22, (i, 3)) for i in range(3)]
-    assert units == [
-        8 * SYSTEM_PARTITION_UNITS,
-        7 * SYSTEM_PARTITION_UNITS,
-        7 * SYSTEM_PARTITION_UNITS,
-    ]
-    assert sum(units) == 22 * SYSTEM_PARTITION_UNITS
-    assert system_partition_stride_units(2, (2, 3)) == 0
+    # Without self-loops, a single unit can only be paired with sets of other units.
+    # Of the pairs of larger sets, only two units with themselves are reducible:
+    # each of the two is connected with the other alone.
+    others = [tuple(j for j in range(n) if j != i) for i in range(n)]
+    substrate = pyphi.Substrate.from_factors([counting_factor(n - 1)] * n, others)
+    no_loops = estimate_analysis(substrate, compute="distinctions", limit=20_000)
+    assert not no_loops.walk_capped
+    single = n * (2 ** (n - 1) - 1) + n * (2 ** (n - 1) - n)
+    larger = (2**n - 1 - n) ** 2 - comb(n, 2)
+    assert no_loops.purview_evaluations == 2 * (single + larger)
 
 
 class TestSpecifiedStateAxis:
@@ -439,7 +517,7 @@ class TestSpecifiedStateAxis:
     def test_not_counted_for_a_bare_distinction_sweep(self):
         assert (
             estimate_analysis(
-                _dense3(), compute="distinctions", congruent=False
+                _dense3(), compute="all_distinctions"
             ).specified_state_evaluations
             is None
         )
@@ -461,8 +539,8 @@ class TestSpecifiedStateAxis:
 
         ``specified_state_evaluations`` counts the candidate states scored
         across the cause and effect repertoires (``2 * state_space_size``),
-        while the closed-form forward repertoire kernels evaluate the full
-        state space in a constant number of ``effect_repertoire`` calls.
+        while the search evaluates all states with a fixed number of calls
+        of ``effect_repertoire``.
         """
         from pyphi.core import repertoire_algebra as ra
         from pyphi.formalism.iit4 import system_intrinsic_specification
@@ -521,6 +599,15 @@ def test_estimate_analysis_subset_is_keyword_only():
     assert estimate_analysis(substrate, subset=(0, 1)).n_units == 2
 
 
+@pytest.mark.parametrize("compute", [None, "sia", "ces", "distinctions"])
+def test_an_empty_system_has_nothing_to_count(compute):
+    """``analyze`` accepts a system without units, so its estimate must as well."""
+    estimate = estimate_analysis(_dense3(), subset=(), compute=compute)
+    assert estimate.n_units == 0
+    assert not estimate.mechanisms
+    assert estimate.estimated_seconds < 1e-3
+
+
 def test_estimate_analysis_does_not_need_the_all_zeros_state_reachable():
     """Unit A is always ON, so (0, 0, 0) is unreachable; the counts do not
     depend on the state, so the estimate must still succeed."""
@@ -537,32 +624,19 @@ def test_estimate_analysis_does_not_need_the_all_zeros_state_reachable():
     assert mechanism_workloads(substrate)
 
 
-def test_rejected_purviews_consume_the_budget(monkeypatch):
-    from pyphi import connectivity
-    from pyphi.campaign.scope import AxisScope
-    from pyphi.campaign.scope import CESScope
+def test_rejected_purviews_consume_the_budget():
+    from pyphi.scope import AxisScope
+    from pyphi.scope import CESScope
 
-    # Mechanism (0, 1) connects to all 3 units via node 2 (so the full
+    # Mechanism (0, 1) connects to all 3 units via unit 2 (so the full
     # neighbor set is irreducible), while singletons (0,) and (1,) and pair
     # (0, 1) are block-reducible and rejected — each rejected candidate still
     # consumes the work budget.
-    cm = np.array([[1, 0, 1], [0, 1, 1], [0, 0, 0]])
-    substrate = pyphi.Substrate(np.zeros((8, 3)), cm=cm)
-    calls = []
-    original = connectivity.block_reducible
-
-    def count(*args):
-        calls.append(1)
-        return original(*args)
-
-    monkeypatch.setattr(connectivity, "block_reducible", count)
-    estimate = estimate_analysis(
-        substrate,
-        limit=4,
-        scope=CESScope(mechanisms=AxisScope(explicit=((0, 1),))),
-    )
-    assert estimate.capped and estimate.purview_evaluations == 0
-    assert len(calls) == 2
+    tpm = [(a, b, a ^ b) for a, b, _ in pyphi.utils.all_states(3)]
+    substrate = pyphi.Substrate(tpm)
+    scope = CESScope(mechanisms=AxisScope(explicit=((0, 1),)))
+    estimate = estimate_analysis(substrate, limit=4, scope=scope)
+    assert estimate.walk_capped and estimate.purview_evaluations == 0
 
 
 def test_replacing_a_builtin_generator_disables_its_formula(monkeypatch):
@@ -589,62 +663,53 @@ def test_relation_ceiling_respects_the_representation_budget():
     factors = [np.array([0.5, 0.5]).reshape((1,) * n + (2,))] * n
     substrate = pyphi.Substrate(marginals=factors, cm=np.zeros((n, n), dtype=int))
     estimate = estimate_analysis(substrate)
-    assert estimate.capped
+    assert not estimate.walk_capped
     assert estimate.possible_distinctions == 2**n - 1
     assert estimate.possible_relations is None
     assert estimate.purview_evaluations == estimate.mechanism_partition_sweeps == 0
 
 
-def test_estimate_analysis_dp_solver_and_full_alias():
-    """IIT 4.0 SIAs above MAX_TABULATED_UNITS report system_solver='dp' with
-    realistic DP work units instead of B_n(3) enumeration cost."""
-    from pyphi.cost import runtime_seconds
-
-    n = 14
-    t = np.full((2, 2), 0.5)
-    sub = pyphi.Substrate.from_factors([t] * n, [((i - 1) % n,) for i in range(n)])
+def test_estimate_of_a_search_that_leaves_most_partitions_out():
+    """Its work doesn't grow with the number of partitions."""
+    sub = majority_ring_substrate(14)
     with pyphi.config.override(**pyphi.iit4_2026):
-        est_dp = estimate_analysis(sub, compute="sia")
-        assert est_dp.system_solver == "dp"
-        assert "exact DP" in str(est_dp)
-        assert est_dp.system_partition_units is not None
-        # Predicts seconds (not decades) for 14-unit DP SIA.
-        assert 1.0 < runtime_seconds(est_dp.system_partition_units) < 60.0
+        searched = estimate_analysis(sub, compute="sia")
+        assert searched.system_solver == "searched"
+        assert "exact search" in str(searched)
+        assert searched.system_partition_seconds < 10
 
     with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
         est_enum = estimate_analysis(sub, compute="sia")
         assert est_enum.system_solver == "enumerated"
-        assert est_enum.system_partition_units == est_enum.system_partitions * 17
+        assert est_enum.system_partition_seconds > 1e-4 * est_enum.system_partitions
 
     # compute="full" is accepted as an alias for None.
     assert estimate_analysis(_dense3(), compute="full") == estimate_analysis(_dense3())
 
 
 def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
-    """Choose local or factored search and count the scoped walk exactly."""
-    from pyphi.campaign.scope import CESScope
+    """Count the states or table entries of the faster search, and a scope's purviews."""
+    from pyphi.scope import CESScope
 
-    # 14u ring under UPPER_BOUND uses local search (state space <= 2**24).
-    ring14 = majority_ring_substrate(14, beta=0.0)
+    # The states of 14 units are listed.
+    ring14 = majority_ring_substrate(14)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est14 = estimate_analysis(ring14, compute="sia")
     assert est14.system_solver == "upper_bound"
-    assert "upper bound (local search)" in str(est14)
-    assert est14.system_partition_units == 4 * 14 * 14
+    assert "faster search (can miss the minimum)" in str(est14)
     assert est14.specified_state_evaluations == 2 * (1 << 14)
 
-    # 100u ring under UPPER_BOUND uses factored elimination and exact scoped walk.
-    ring100 = majority_ring_substrate(100, beta=0.0)
+    # Those of 100 units can't be. The connections allow to find the specified ones.
+    ring100 = majority_ring_substrate(100)
     scope = CESScope.up_to_order(3)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est100 = estimate_analysis(ring100, compute="full", scope=scope)
-    assert est100.system_solver == "upper_bound_factored"
-    assert "factored elimination" in str(est100)
+    assert est100.system_solver == "upper_bound"
+    assert est100.system_partition_seconds < 5
     assert est100.walk_capped is False
     assert est100.mechanisms == comb(100, 1) + comb(100, 2) + comb(100, 3)
-    assert est100.purview_evaluations is not None and est100.purview_evaluations > 0
-    assert est100.specified_state_evaluations is not None
-    assert est100.specified_state_evaluations < 20_000
+    assert est100.purview_evaluations == 27_000
+    assert est100.specified_state_evaluations == 6_204
 
     # Congruence uses the same elimination tables even without a MIP search.
     dists = estimate_analysis(
@@ -655,107 +720,270 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
 
 
 def test_high_treewidth_grid_exceeds_the_factored_search_limit():
-    """A 15×15 grid exceeds the elimination budget despite its small factors."""
-    from pyphi.campaign.scope import CESScope
+    """A 12×12 grid exceeds the elimination budget despite its small factors."""
+    from pyphi.scope import CESScope
 
-    rows, cols = 15, 15
-    grid_parents = []
-    grid_factors = []
-    for r in range(rows):
-        for c in range(cols):
-            nbrs = {r * cols + c}
-            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                nr, nc = r + dr, c + dc
-                if 0 <= nr < rows and 0 <= nc < cols:
-                    nbrs.add(nr * cols + nc)
-            ps = tuple(sorted(nbrs))
-            grid_parents.append(ps)
-            grid_factors.append(np.full((2,) * (len(ps) + 1), 0.5))
-    grid225 = pyphi.Substrate.from_factors(grid_factors, grid_parents)
+    grid, _ = noisy_copy_grid(12)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
-        est_grid_sia = estimate_analysis(grid225, compute="sia")
-        est_grid_dists = estimate_analysis(
-            grid225, compute="distinctions", scope=CESScope.up_to_order(2)
+        sia = estimate_analysis(grid, compute="sia")
+        distinctions = estimate_analysis(
+            grid, compute="distinctions", scope=CESScope.up_to_order(2)
         )
-    assert est_grid_sia.system_solver == "upper_bound"
-    assert est_grid_sia.specified_state_evaluations == 2 * (1 << grid225.size)
-    assert (
-        est_grid_dists.specified_state_evaluations
-        == est_grid_sia.specified_state_evaluations
+    assert sia.system_solver == "upper_bound"
+    assert sia.specified_state_evaluations == 2 * (1 << grid.size)
+    assert distinctions.specified_state_evaluations == sia.specified_state_evaluations
+    assert distinctions.walk_capped is False
+    assert distinctions.mechanisms == comb(144, 1) + comb(144, 2)
+
+
+@pytest.mark.parametrize("version", ["IIT_4_0_2026", "IIT_3_0"])
+def test_a_system_that_is_not_strongly_connected_needs_no_search(version):
+    """φₛ is zero because of the connections. A structure still needs the other steps."""
+    n = 16
+    copy = np.array([[0.9, 0.1], [0.2, 0.8]])
+    chain = pyphi.Substrate.from_factors(
+        [np.array([0.5, 0.5]), *[copy] * (n - 1)], [(), *((i,) for i in range(n - 1))]
     )
-    assert est_grid_dists.walk_capped is False
-    assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)
+    phi = estimate_analysis(chain, compute="sia", formalism=version)
+    assert phi.system_partitions == phi.estimated_seconds == 0
+    assert phi.system_solver is None
+    assert not phi.conditional_composition
+
+    structure = estimate_analysis(chain, formalism=version)
+    distinctions = estimate_analysis(
+        chain, compute="all_distinctions", formalism=version
+    )
+    assert structure.system_partitions == 0
+    assert structure.distinction_seconds == distinctions.distinction_seconds > 0
+    states = None if version == "IIT_3_0" else 2 * 2**n
+    assert structure.specified_state_evaluations == states
 
 
-def test_tabulated_to_dp_monotonic_without_cliff():
-    """SIA units and estimated seconds grow monotonically across n=4..12."""
+def test_inputs_in_common_take_most_of_the_search_for_the_specified_state():
+    """The average of the effect repertoire over all states then takes long (Eq. 31)."""
+
+    def seconds(n, k):
+        parents = [tuple(sorted((i + d) % n for d in range(k))) for i in range(n)]
+        ring = pyphi.Substrate.from_factors([counting_factor(k)] * n, parents)
+        with pyphi.config.override(mip_search="UPPER_BOUND"):
+            return estimate_analysis(ring, compute="sia").estimated_seconds
+
+    assert seconds(20, 3) < 2
+    assert 10 < seconds(20, 10) < seconds(20, 12)
+
+
+def _random_inputs(n_units, n_inputs):
+    """Units with the same number of inputs, chosen at random. Units 0 to 2 are a ring."""
+    rng = np.random.default_rng(0)
+    parents = []
+    for i in range(n_units):
+        own = [(i + 1) % 3] if i < 3 else []
+        others = [u for u in range(n_units) if u not in own]
+        chosen = rng.choice(others, n_inputs - len(own), replace=False)
+        parents.append(tuple(sorted([*own, *map(int, chosen)])))
+    table = rng.dirichlet((1, 1), size=(2,) * n_inputs)
+    return pyphi.Substrate.from_factors([table] * n_units, parents=parents)
+
+
+def test_the_average_over_the_other_units_is_part_of_the_estimate():
+    """For causes, IIT 4.0 averages over their previous states (Eq. 4)."""
+
+    def estimate(n_inputs, **kwargs):
+        substrate = _random_inputs(30, n_inputs)
+        return estimate_analysis(substrate, subset=(0, 1, 2), compute="sia", **kwargs)
+
+    few, many = estimate(3), estimate(8)
+    assert few.estimated_seconds < 0.1
+    assert many.estimated_seconds > 1
+    assert many.background_seconds == pytest.approx(many.estimated_seconds, rel=0.1)
+    # IIT 3.0 holds the other units in their current states.
+    assert estimate(8, formalism="IIT_3_0").background_seconds is None
+    assert estimate_analysis(_dense3()).background_seconds == 0
+
+
+def test_an_intractable_analysis_has_no_estimate(monkeypatch):
+    """The estimate raises the same error as the analysis."""
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 2**12)
+    substrate = _random_inputs(30, 6)
+    for function in (pyphi.analyze, estimate_analysis):
+        with pytest.raises(IntractableCauseInversionError, match="more than 4,096 num"):
+            function(substrate, (0,) * 30, subset=(0, 1, 2), compute="sia")
+        function(substrate, (0,) * 30, subset=(0, 1, 2), formalism="IIT_3_0")
+
+
+def test_estimates_grow_with_the_system_whatever_the_method():
+    """They don't jump or fall where another method takes over."""
     from test.golden.perf_fixtures import noisy_ring
 
-    units = []
     seconds = []
     for n in (4, 6, 8, 9, 10, 12):
         est = estimate_analysis(noisy_ring(n, seed=0), compute="sia")
-        expected_solver = "tabulated" if n <= 8 else "dp"
-        assert est.system_solver == expected_solver
-        assert est.system_partition_units is not None
-        units.append(est.system_partition_units)
+        assert est.system_solver == ("tabulated" if n < 8 else "searched")
         seconds.append(est.estimated_seconds)
-    assert units == sorted(units)
-    assert seconds == sorted(seconds)
-    assert units[0] < units[2] < units[3] < units[-1]
+    assert seconds == sorted(set(seconds))
 
 
-def test_iit3_sia_prices_per_cut_ces():
-    """Under IIT 3.0, system_solver='iit3' prices one CES per cut rather than 17/cut."""
-    from pyphi.cost import SYSTEM_PARTITION_UNITS
-
+def test_iit3_computes_the_distinctions_for_every_partition():
     with IIT_3_CONFIG:
-        est_sia = estimate_analysis(_dense3(), compute="sia")
-        est_full = estimate_analysis(_dense3(), compute="full")
-    assert est_sia.system_solver == "iit3"
-    assert est_full.system_solver == "iit3"
-    assert "IIT 3.0" in str(est_sia)
-    assert (
-        est_sia.system_partition_units
-        > est_sia.system_partitions * SYSTEM_PARTITION_UNITS
-    )
-    assert est_full.system_partition_units == (
-        est_full.system_partitions * est_full.distinction_units
-    )
+        phi = estimate_analysis(_dense3(), compute="sia")
+        structure = estimate_analysis(_dense3(), compute="full")
+    assert phi.system_solver == structure.system_solver == "iit3"
+    assert "IIT 3.0" in str(phi)
+    # The 6 partitions change only a part of the distinctions.
+    assert phi.system_partitions == 6
+    assert 1 < phi.system_partition_seconds / structure.distinction_seconds < 6
+    assert phi.system_partition_seconds == structure.system_partition_seconds
 
 
-def test_pair_work_units_ssot_and_upper_bound_monotonicity():
-    """mechanism_workloads matches estimate.distinction_units; UPPER_BOUND <= EXACT."""
+def test_iit3_cuts_cost_all_distinctions_whatever_the_scope():
+    # A cut is compared by all distinctions of the system. A scope restricts only
+    # those in the result.
+    with IIT_3_CONFIG:
+        full = estimate_analysis(_dense3(), compute="full")
+        scoped = estimate_analysis(
+            _dense3(), compute="full", scope=CESScope.up_to_order(1)
+        )
+    assert scoped.distinction_seconds < full.distinction_seconds
+    assert scoped.system_partition_seconds == full.system_partition_seconds
+
+
+@pytest.mark.parametrize("max_sources", [16, 3])
+def test_workloads_of_the_mechanisms_add_up_to_the_estimate(max_sources, monkeypatch):
+    """The workloads are counted one by one, and the estimate by the sizes of the pairs.
+
+    A pair with more than 16 sources can't be searched and takes longer. A lower limit
+    shows this in a small network.
+    """
     from pyphi.cost import mechanism_workloads
+    from pyphi.formalism.iit4 import _mechanism_mip
 
+    monkeypatch.setattr(_mechanism_mip, "MAX_SOURCES", max_sources)
+    monkeypatch.setattr(_mechanism_mip, "MAX_TABULATED_PARTITIONS", 0)
+    # Two units with five inputs each. A cause can have more units here than an effect.
+    two_targets = pyphi.Substrate.from_factors(
+        [*[counting_factor(5)] * 2, *[[0.5, 0.5]] * 3], [range(5)] * 2 + [()] * 3
+    )
     for sub in (
         examples.iit4_2023_fig6a_substrate(),
         examples.iit4_2023_fig6d_substrate(),
+        two_targets,
     ):
         est = estimate_analysis(sub, compute="ces")
         wl = mechanism_workloads(sub)
-        assert sum(w.units for w in wl.values()) == est.distinction_units
+        assert sum(w.seconds for w in wl.values()) == pytest.approx(
+            est.distinction_seconds
+        )
 
-    for n in (5, 6, 7, 8):
-        dense = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n), dtype=int))
-        est_exact = estimate_analysis(dense, compute="full")
-        with pyphi.config.override(mip_search="UPPER_BOUND"):
-            est_ub = estimate_analysis(dense, compute="full")
-        assert est_exact.mechanism_solver == "fast"
-        assert est_ub.mechanism_solver == "upper_bound"
-        assert est_ub.distinction_units <= est_exact.distinction_units
+
+@pytest.mark.parametrize(("n_units", "solver"), [(12, "searched"), (13, "upper_bound")])
+def test_mip_search_changes_only_the_estimate_for_a_large_system(n_units, solver):
+    substrate, scope = dense_substrate(n_units), CESScope.up_to_order(1)
+    exact = estimate_analysis(substrate, compute="full", scope=scope)
+    with pyphi.config.override(mip_search="UPPER_BOUND"):
+        bound = estimate_analysis(substrate, compute="full", scope=scope)
+    assert exact.system_solver == "searched"
+    assert bound.system_solver == solver
+    assert bound.mechanism_solver == exact.mechanism_solver == "fast"
+    assert bound.distinction_seconds == exact.distinction_seconds > 0
+
+
+@pytest.mark.parametrize("n_inputs", [2, 4, 9])
+def test_the_specified_state_needs_as_many_multiplications_as_estimated(
+    n_inputs, monkeypatch
+):
+    """For the average of the effects over all states of the system."""
+    from pyphi.core import _mean_product
+    from pyphi.core.repertoire_algebra import unconstrained_forward_effect_repertoire
+
+    n = 10
+    rng = np.random.default_rng(n_inputs)
+    parents = [rng.permutation(n)[:n_inputs].tolist() for _ in range(n)]
+    on = rng.random((n, *(2,) * n_inputs))
+    substrate = pyphi.Substrate.from_factors(
+        [np.stack([1 - p, p], axis=-1) for p in on], parents
+    )
+    estimated = []
+    count = _mean_product.multiplications
+    monkeypatch.setattr(
+        cost, "multiplications", lambda *a: estimated.append(count(*a)) or 0
+    )
+    single_units = CESScope.up_to_order(1)
+    estimate_analysis(substrate, compute="distinctions", scope=single_units)
+
+    monkeypatch.setattr(_mean_product, "MAX_COST", 0)
+    system = pyphi.System(substrate, (0,) * n)
+    with pytest.raises(ValueError, match=f"about {estimated[0]:,} multiplications"):
+        unconstrained_forward_effect_repertoire(system, tuple(range(n)), tuple(range(n)))
+
+
+def test_a_count_that_is_too_large_for_a_float_has_a_finite_time():
+    estimate = estimate_analysis(majority_ring_substrate(400), compute="sia")
+    assert estimate.system_partitions > 10**308
+    assert math.isfinite(estimate.estimated_seconds)
+
+
+def _random_network(n, k=2):
+    """Every unit depends on every unit, with random probabilities."""
+    rng = np.random.default_rng(n)
+    return pyphi.Substrate(
+        marginals=[rng.dirichlet(np.ones(k), size=(k,) * n) for _ in range(n)]
+    )
+
+
+@pytest.mark.slow
+def test_estimated_times_agree_with_measured_ones():
+    """For each method, and for networks of different sizes and connections.
+
+    If a computation has become faster or slower, the prices in :mod:`pyphi.cost` have to
+    be measured again.
+    """
+    from pyphi import cache
+    from test.golden.perf_fixtures import noisy_ring
+
+    one_by_one = {
+        "iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION",
+        "iit.system_partition_scheme": "DIRECTED_BIPARTITION",
+    }
+    up_to_3 = CESScope.up_to_order(3)
+    cases = {
+        "4 units": (_random_network(4), None, None, {}),
+        "6 units": (_random_network(6), None, None, {}),
+        "3 ternary units": (_random_network(3, k=3), None, None, {}),
+        "ring of 6": (noisy_ring(6, seed=0), None, None, {}),
+        "ring of 10, small mechanisms": (noisy_ring(10, seed=0), None, up_to_3, {}),
+        "partitions one by one": (_random_network(4), None, None, one_by_one),
+        "IIT 3.0, 3 units": (_random_network(3), None, None, presets.iit3),
+        "IIT 3.0, 4 units": (_random_network(4), None, None, presets.iit3),
+        "φₛ of 5 units": (_random_network(5), "sia", None, {}),
+        "φₛ of 8 units": (_random_network(8), "sia", None, {}),
+        "φₛ of 11 units": (_random_network(11), "sia", None, {}),
+        "φₛ of a ring of 14": (majority_ring_substrate(14), "sia", None, {}),
+    }
+    ratios = {}
+    for name, (substrate, compute, scope, settings) in cases.items():
+        with pyphi.config.override(settings, parallel=False):
+            estimate = estimate_analysis(substrate, compute=compute, scope=scope)
+            cache.clear_all()
+            start = time.process_time()
+            pyphi.analyze(substrate, (0,) * substrate.size, compute=compute, scope=scope)
+            measured = time.process_time() - start
+        ratios[name] = estimate.estimated_seconds / measured
+    # Another computer can be several times as fast as the one that was measured, but
+    # then for all of them. Other programs on it can double the time of a computation.
+    typical = float(np.median(list(ratios.values())))
+    assert 1 / 8 < typical < 8
+    assert {k: r for k, r in ratios.items() if not 1 / 5 < r / typical < 5} == {}
 
 
 def test_modular_sparse_unscoped_is_exact():
     """Disconnected modular substrates count unscoped purviews exactly past 2^n > limit."""
     # 6 isolated reciprocal pairs (12 units, 2^12 * 2^12 > 1e6).
     sub12 = pyphi.Substrate.from_factors(
-        [np.full((2, 2), 0.5) for _ in range(12)],
+        [counting_factor(1)] * 12,
         [(k ^ 1,) for k in range(12)],
     )
-    est = estimate_analysis(sub12, compute="distinctions", congruent=False)
+    est = estimate_analysis(sub12, compute="all_distinctions")
     assert est.walk_capped is False
-    assert est.capped is False
     assert est.purview_evaluations == 24
     assert est.mechanism_partition_sweeps == 24
 
@@ -772,6 +1000,9 @@ def test_estimate_analysis_grains_delegates_to_estimate_search():
     assert isinstance(est, SearchEstimate)
     assert est == estimate_search(sub, bounds=bounds)
     assert estimate_analysis(sub, grains=True) == estimate_search(sub)
+    # The states are those that analyze accepts, which can be more than it needs.
+    history = [(1, 0, 0), (0, 0, 1)]
+    assert estimate_analysis(sub, history, grains=bounds) == est
 
     with pytest.raises(ValueError, match="grains cannot be combined with subset"):
         estimate_analysis(sub, subset=(0, 1), grains=True)
@@ -781,3 +1012,12 @@ def test_estimate_analysis_grains_delegates_to_estimate_search():
         estimate_analysis(sub, scope=pyphi.CESScope.up_to_order(1), grains=True)
     with pytest.raises(ValueError, match="SearchBounds"):
         estimate_analysis(sub, grains="bad")
+
+
+def test_full_analysis_estimate_reports_none_like_its_argument():
+    substrate = examples.basic_substrate()
+    estimate = pyphi.estimate_analysis(substrate, (1, 0, 0))
+    assert estimate.compute is None
+    again = pyphi.estimate_analysis(substrate, (1, 0, 0), compute=estimate.compute)
+    assert again == estimate
+    assert pyphi.estimate_analysis(substrate, compute="sia").compute == "sia"

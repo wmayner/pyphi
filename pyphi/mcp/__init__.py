@@ -1,31 +1,40 @@
 # pyright: strict
-"""Model Context Protocol server exposing PyPhi to AI agents.
+"""A server through which AI assistants can use PyPhi.
 
-The server lets an agent build substrates, run IIT analyses, inspect the
-resulting cause-effect structures, and read a grounded reference on the theory,
-all through the tools, resources, and prompts of the Model Context Protocol.
+It implements the Model Context Protocol (MCP). An assistant that is connected to it can
+build substrates, analyze them, inspect and plot the results, and read a reference on the
+theory. The server runs on your own computer and uses the PyPhi that is installed in its
+environment. See :doc:`/howto/mcp-server` for how to set it up.
 
-It runs locally against the PyPhi installed in the current environment. Install
-its dependency with ``pip install pyphi[mcp]`` and start it with the
-``pyphi-mcp`` console script (or ``python -m pyphi.mcp``).
+Install its dependency with ``pip install "pyphi[mcp]"``. The commands ``pyphi-mcp`` and
+``python -m pyphi.mcp`` start the server, but usually the assistant's application does
+this for you.
 
-The server implementation lives in :mod:`pyphi.mcp.server`, which requires the
-optional ``mcp`` dependency; importing this package does not.
+This package can be imported without the ``mcp`` extra. Only the server needs it.
 """
 
 import sys
 
 
 def main(argv: list[str] | None = None) -> int:
-    """The ``pyphi-mcp`` entry point.
+    """Run the ``pyphi-mcp`` command, which starts the server or sets it up.
 
-    Runs :func:`pyphi.mcp.server.main`, or says how to install the optional
-    ``mcp`` dependency if it is missing.
+    If the ``mcp`` extra is missing, it prints how to install it.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        The command-line arguments. By default, those of the current process.
+
+    Returns
+    -------
+    int
+        The exit status: 0 for success and 1 for failure.
     """
     try:
         from .server import main as run
     except ModuleNotFoundError as error:
-        if (error.name or "").split(".")[0] != "mcp":
+        if (error.name or "").split(".")[0] not in {"anyio", "mcp"}:
             raise
         sys.stderr.write(
             "pyphi-mcp needs the optional `mcp` dependency; install it with "

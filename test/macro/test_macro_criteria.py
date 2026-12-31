@@ -5,22 +5,14 @@ import pytest
 
 from pyphi import config
 from pyphi.conf import presets
+from pyphi.examples import marshall_2026_fig4_substrate as min_substrate
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import canonical_units
-from pyphi.macro.criteria import constituent_system
 from pyphi.macro.criteria import judge_candidate
-from pyphi.macro.criteria import unit_integration
-from pyphi.macro.units import MacroUnit
-from pyphi.macro.units import blackbox
-from pyphi.macro.units import coarse_grain
+from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from test.conftest import IIT_4_CONFIG
-from test.macro.test_macro_tpm import MIN_TPM
-
-
-def min_substrate():
-    return Substrate(MIN_TPM, unit_labels=("A", "B"))
 
 
 def bu_substrate():
@@ -107,63 +99,26 @@ class TestJudgeCandidate:
             verdict.valid = False
 
 
-class TestConstituentSystem:
-    def test_micro_indices_become_micro_units(self):
-        system = constituent_system(min_substrate(), (0, 1), ((0, 0),))
-        assert system.macro_units == (micro_unit(0), micro_unit(1))
-
-    def test_constituent_order_is_canonical(self):
-        a = constituent_system(min_substrate(), (1, 0), ((0, 0),))
-        b = constituent_system(min_substrate(), (0, 1), ((0, 0),))
-        assert a == b
-
-    def test_bare_state_accepted_at_grain_one(self):
-        system = constituent_system(min_substrate(), (0, 1), (0, 0))
-        assert system.micro_history == ((0, 0),)
-
-    def test_meso_constituent_keeps_full_definition(self):
-        meso = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
-        system = constituent_system(min_substrate(), (meso,), ((0, 0),))
-        assert system.macro_units == (meso,)
-
-    def test_history_trimmed_to_constituent_grain(self):
-        # Grain-1 constituents with a length-2 history (as supplied for
-        # a grain-2 candidate): only the trailing state is used.
-        system = constituent_system(min_substrate(), (0, 1), ((1, 1), (0, 0)))
-        assert system.micro_history == ((0, 0),)
-
-    def test_history_too_short_rejected(self):
-        meso = MacroUnit((0,), 2, blackbox(1, 2, (0,)))
-        with pytest.raises(ValueError, match="history"):
-            constituent_system(min_substrate(), (meso,), ((0, 0),))
-
-
-class TestUnitIntegration:
-    def test_min_pair_anchor(self):
-        with config.override(**presets.iit4_2023):
-            phi = unit_integration(min_substrate(), (0, 1), ((0, 0),))
-            assert phi == pytest.approx(0.005106576483955726, abs=1e-13)
-
-    def test_min_singletons_zero(self):
-        with config.override(**presets.iit4_2023):
-            assert unit_integration(min_substrate(), (0,), ((0, 0),)) == 0.0
-            assert unit_integration(min_substrate(), (1,), ((0, 0),)) == 0.0
-
-    def test_reducible_singleton_gives_zero(self):
-        # bu unit C is forced ON when (A, B) = (0, 0), so with the
-        # background held at its current state C = 0 has no predecessor.
-        # The cause TPM weights the background's past by its posterior,
-        # which reaches C = 0 through (A, B) = (0, 1); the one-unit system
-        # exists and is reducible.
-        with config.override(**presets.iit4_2023):
-            assert unit_integration(bu_substrate(), (2,), ((0, 0, 0),)) == 0.0
-
-    def test_bu_singleton_anchors(self):
-        # See bu_substrate's docstring for why these are 1.0, not the
-        # stale committed 0.0.
-        with config.override(**presets.iit4_2023):
-            assert unit_integration(bu_substrate(), (0,), ((0, 0, 0),)) == 1.0
-            assert unit_integration(bu_substrate(), (1,), ((0, 0, 0),)) == 1.0
+@pytest.mark.parametrize(
+    ("make_substrate", "unit", "phi"),
+    [
+        (min_substrate, 0, 0.0),
+        (min_substrate, 1, 0.0),
+        # C is forced ON when (A, B) = (0, 0), so with the background held at its current
+        # state, C = 0 has no predecessor. The cause TPM weights the background's past by
+        # its posterior, which reaches C = 0 through (A, B) = (0, 1). So the system of C
+        # exists, and is reducible.
+        (bu_substrate, 2, 0.0),
+        # The docstring of bu_substrate says why these are 1.0.
+        (bu_substrate, 0, 1.0),
+        (bu_substrate, 1, 1.0),
+    ],
+)
+def test_phi_of_a_single_micro_unit(make_substrate, unit, phi):
+    substrate = make_substrate()
+    system = MacroSystem.from_micro(substrate, [micro_unit(unit)], (0,) * substrate.size)
+    with config.override(**presets.iit4_2023):
+        assert system.sia().phi == phi
 
 
 class TestCanonicalUnits:

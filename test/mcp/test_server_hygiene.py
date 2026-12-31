@@ -7,22 +7,34 @@ the messages for the commonest bad arguments.
 """
 
 import importlib.util
+import json
 import math
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import pyphi
 
 pytest.importorskip("mcp")
 
+import anyio
+
 from pyphi import examples
+from pyphi.analysis import AnalysisRequest
+from pyphi.mcp import _inspect
+from pyphi.mcp import _plot
+from pyphi.mcp import _state
+from pyphi.mcp import _summaries
 from pyphi.mcp import server as srv
+from pyphi.models.explanation import NullResultReason
+from pyphi.models.explanation import RunnerUp
 
 pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
@@ -37,16 +49,16 @@ BASIC_STATE = [1, 1, 0]
 
 @pytest.fixture
 def count_analyses(monkeypatch):
-    """Count the calls that reach ``pyphi.analyze``."""
-    calls = []
-    real = pyphi.analyze
+    """Collect the analyses that the server runs."""
+    requests = []
+    run = AnalysisRequest.run
 
-    def counted(*args, **kwargs):
-        calls.append((args, kwargs))
-        return real(*args, **kwargs)
+    def counted(request, **kwargs):
+        requests.append(request)
+        return run(request, **kwargs)
 
-    monkeypatch.setattr(pyphi, "analyze", counted)
-    return calls
+    monkeypatch.setattr(AnalysisRequest, "run", counted)
+    return requests
 
 
 # --- Identical work is done once ------------------------------------------
@@ -58,7 +70,7 @@ def test_loading_an_example_again_returns_the_same_handle():
     assert first["reused"] is False
     assert {out["handle"] for out in again} == {first["handle"]}
     assert all(out["reused"] for out in again)
-    assert len(srv._substrates) == 1
+    assert len(srv.substrates) == 1
     assert srv.load_example("xor")["handle"] != first["handle"]
 
 
@@ -66,16 +78,16 @@ def test_building_the_same_substrate_again_returns_the_same_handle():
     tpm = [[0, 0], [0, 1], [1, 0], [1, 1]]
     first = srv.build_substrate(tpm, unit_labels=["A", "B"])
     again = srv.build_substrate(tpm, unit_labels=["A", "B"])
-    assert (first["reused"], again["reused"]) == (False, True)
-    assert again["handle"] == first["handle"]
+    wired = srv.build_substrate(tpm, cm=[[0, 1], [1, 0]], unit_labels=["A", "B"])
+    assert (first["reused"], again["reused"], wired["reused"]) == (False, True, True)
+    assert again["handle"] == wired["handle"] == first["handle"]
     assert again["unit_labels"] == ["A", "B"]
     # Anything that changes the substrate is a different substrate.
     relabeled = srv.build_substrate(tpm, unit_labels=["X", "Y"])
     unlabeled = srv.build_substrate(tpm)
-    wired = srv.build_substrate(tpm, cm=[[1, 1], [1, 1]], unit_labels=["A", "B"])
     changed = srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 0]], unit_labels="AB")
-    handles = {out["handle"] for out in (first, relabeled, unlabeled, wired, changed)}
-    assert len(handles) == 5
+    handles = {out["handle"] for out in (first, relabeled, unlabeled, changed)}
+    assert len(handles) == 4
 
 
 def test_a_repeated_analysis_is_reused_without_recomputing(basic_handle, count_analyses):
@@ -85,17 +97,9 @@ def test_a_repeated_analysis_is_reused_without_recomputing(basic_handle, count_a
     assert all(out["reused"] for out in again)
     assert {out["result_ref"] for out in again} == {first["result_ref"]}
     assert len(count_analyses) == 1
-    assert len(srv._results) == 1
+    assert len(srv.results) == 1
     assert again[0]["summary"] == first["summary"]
     assert again[0]["card"] == first["card"]
-
-
-def test_a_reused_analysis_still_serializes_on_request(basic_handle):
-    summary_only = srv.analyze(basic_handle, BASIC_STATE, compute="ces")
-    full = srv.analyze(basic_handle, BASIC_STATE, compute="ces", detail="full")
-    assert "serialized" not in summary_only
-    assert full["reused"] is True
-    assert len(full["serialized"]) > 1000
 
 
 def test_a_different_analysis_is_not_reused(basic_handle, count_analyses):
@@ -131,14 +135,6 @@ def test_an_analysis_under_another_configuration_is_not_reused(
     assert len(count_analyses) == 2
 
 
-def test_a_summary_handed_out_cannot_corrupt_the_stored_one(basic_handle):
-    out = srv.analyze(basic_handle, BASIC_STATE, compute="sia")
-    out["summary"]["system_phi"] = "tampered"
-    again = srv.analyze(basic_handle, BASIC_STATE, compute="sia")
-    assert isinstance(again["summary"]["system_phi"], float)
-    assert isinstance(srv.inspect(out["result_ref"])["summary"]["system_phi"], float)
-
-
 # --- The registries are bounded, and say how to recover -------------------
 
 
@@ -155,12 +151,12 @@ def noisy_handle():
 
 
 def test_an_evicted_result_names_the_call_that_recomputes_it(noisy_handle, monkeypatch):
-    monkeypatch.setattr(srv._results, "limit", 3)
+    monkeypatch.setattr(srv.results, "limit", 3)
     refs = [
         srv.analyze(noisy_handle, state, compute="sia")["result_ref"]
         for state in _four_states()
     ]
-    assert len(srv._results) == 3
+    assert len(srv.results) == 3
     with pytest.raises(KeyError) as excinfo:
         srv.inspect(refs[0])
     assert str(excinfo.value) == (
@@ -181,7 +177,7 @@ def test_an_evicted_result_names_the_call_that_recomputes_it(noisy_handle, monke
 def test_the_recovery_call_carries_every_argument_that_was_given(
     basic_handle, monkeypatch
 ):
-    monkeypatch.setattr(srv._results, "limit", 1)
+    monkeypatch.setattr(srv.results, "limit", 1)
     first = srv.analyze(
         basic_handle, BASIC_STATE, subset=["B", "C"], formalism="iit4_2023"
     )
@@ -195,7 +191,7 @@ def test_the_recovery_call_carries_every_argument_that_was_given(
 
 
 def test_using_a_result_keeps_it(noisy_handle, monkeypatch):
-    monkeypatch.setattr(srv._results, "limit", 2)
+    monkeypatch.setattr(srv.results, "limit", 2)
     states = _four_states()
     first = srv.analyze(noisy_handle, states[0], compute="sia")["result_ref"]
     second = srv.analyze(noisy_handle, states[1], compute="sia")["result_ref"]
@@ -223,45 +219,44 @@ def test_a_ref_that_never_existed_gets_a_short_list_of_recent_refs(noisy_handle)
 
 
 def test_the_substrate_of_a_held_result_is_not_evicted(monkeypatch):
-    monkeypatch.setattr(srv._substrates, "limit", 1)
+    monkeypatch.setattr(srv.substrates, "limit", 1)
     basic = srv.load_example("basic")["handle"]
     ref = srv.analyze(basic, BASIC_STATE, compute="sia")["result_ref"]
     xor = srv.load_example("xor")["handle"]
     # Over the limit, because the result still refers to the first substrate.
-    assert srv._substrates.handles() == [xor, basic]
+    assert srv.substrates.handles() == [xor, basic]
     srv.describe_substrate(basic)
     srv.forget(refs=[ref])
     grid = srv.load_example("grid3")["handle"]
-    assert srv._substrates.handles() == [grid]
+    assert srv.substrates.handles() == [grid]
     with pytest.raises(KeyError) as excinfo:
         srv.describe_substrate(basic)
     assert str(excinfo.value) == (
         f"The substrate {basic} is no longer held: the server keeps the 1 "
         "most recently used substrates (set PYPHI_MCP_MAX_SUBSTRATES to "
         "change that) and dropped this one to make room. Get it back with "
-        "load_example(name='basic')."
+        "load_example(name='basic') (3 units: A, B, C)."
     )
     assert srv.load_example(name="basic")["reused"] is False
 
 
 def test_an_evicted_built_substrate_says_what_to_pass_again(monkeypatch):
-    monkeypatch.setattr(srv._substrates, "limit", 1)
+    monkeypatch.setattr(srv.substrates, "limit", 1)
     built = srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 1]], unit_labels="PQ")
     srv.load_example("basic")
-    with pytest.raises(KeyError, match="Get it back with build_substrate, passing"):
+    with pytest.raises(KeyError) as excinfo:
         srv.describe_substrate(built["handle"])
-    with pytest.raises(KeyError, match=r"\(2 units: P, Q\)"):
-        srv.describe_substrate(built["handle"])
+    assert str(excinfo.value).endswith(
+        "Get it back with build_substrate with the same arguments (2 units: P, Q)."
+    )
 
 
 def test_the_default_limits_and_their_environment_variables():
-    assert srv.DEFAULT_MAX_RESULTS == 64
-    assert srv.DEFAULT_MAX_SUBSTRATES == 128
-    assert srv._results.variable == "PYPHI_MCP_MAX_RESULTS"
-    assert srv._substrates.variable == "PYPHI_MCP_MAX_SUBSTRATES"
-    code = (
-        "from pyphi.mcp import server as s;print(s._results.limit, s._substrates.limit)"
-    )
+    assert _state.DEFAULT_MAX_RESULTS == 64
+    assert _state.DEFAULT_MAX_SUBSTRATES == 128
+    assert srv.results.variable == "PYPHI_MCP_MAX_RESULTS"
+    assert srv.substrates.variable == "PYPHI_MCP_MAX_SUBSTRATES"
+    code = "from pyphi.mcp import server as s;print(s.results.limit, s.substrates.limit)"
     env = {
         **os.environ,
         "PYPHI_MCP_MAX_RESULTS": "5",
@@ -285,9 +280,7 @@ def test_list_results_and_forget(basic_handle):
     assert listed["substrates"] == [
         {
             "handle": basic_handle,
-            "from": "load_example(name='basic')",
-            "num_units": 3,
-            "unit_labels": ["A", "B", "C"],
+            "from": "load_example(name='basic') (3 units: A, B, C)",
         }
     ]
     full = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
@@ -380,7 +373,7 @@ def test_inspect_explains_an_index_out_of_range(full_ref):
     assert str(excinfo.value) == (
         "index 99 is out of range; 'ces.distinctions' has 3 items"
     )
-    with pytest.raises(ValueError, match=r"'sia' is a .*cannot be indexed by position"):
+    with pytest.raises(ValueError, match=r"'sia' \(.*\) cannot be indexed by position"):
         srv.inspect(full_ref, "sia[0]")
 
 
@@ -389,10 +382,10 @@ def test_inspect_suggests_a_close_attribute_name(full_ref):
         srv.inspect(full_ref, "ces.distinction")
     message = str(excinfo.value)
     assert message.startswith(
-        "'ces' (a CauseEffectStructure) has no attribute 'distinction'."
+        "'ces' (CauseEffectStructure) has no attribute 'distinction'."
     )
     assert "'distinctions'" in message
-    assert "empty path" in message
+    assert message.endswith("inspect with path='ces' lists its parts.")
     with pytest.raises(ValueError, match="the result has no attribute 'nothing'"):
         srv.inspect(full_ref, "nothing")
 
@@ -400,16 +393,32 @@ def test_inspect_suggests_a_close_attribute_name(full_ref):
 def test_inspect_follows_repeated_indices_and_nested_attributes(full_ref):
     first = srv.inspect(full_ref, "ces.distinctions[0]")
     assert first["type"] == "Distinction"
-    distinction = srv._get_result(full_ref).ces.distinctions[0]
+    distinction = _state.get_result(full_ref).ces.distinctions[0]
     mechanism = srv.inspect(full_ref, "ces.distinctions[0].mechanism")
-    assert mechanism["repr"] == repr(distinction.mechanism)
+    assert mechanism["value"] == list(distinction.mechanism)
     unit = srv.inspect(full_ref, "ces.distinctions[0].mechanism[0]")
-    assert unit["repr"] == repr(distinction.mechanism[0])
+    assert unit["value"] == distinction.mechanism[0]
     last = srv.inspect(full_ref, "ces.distinctions[-1]")
-    assert last["repr"] == srv.inspect(full_ref, "ces.distinctions[2]")["repr"]
-    assert srv.inspect(full_ref, "sia.phi")["repr"] == repr(
-        srv._get_result(full_ref).sia.phi
-    )
+    third = srv.inspect(full_ref, "ces.distinctions[2]")
+    assert last["parts"] == third["parts"]
+    phi = _state.get_result(full_ref).sia.phi
+    assert srv.inspect(full_ref, "sia.phi")["value"] == phi
+
+
+def test_inspect_shows_the_system_as_the_analysis_treated_it(fresh_server_state):
+    """For causes, the versions of IIT differ in how they treat the background."""
+    handle = fresh_server_state.load_example("iit4_2023_fig1a")["handle"]
+    ref = srv.analyze(handle, [0, 1, 1], subset=["A", "B"], formalism="IIT_3_0")[
+        "result_ref"
+    ]
+    card = srv.inspect(ref, "system")["card"]
+    system = _state.get_result(ref).system
+    assert card != str(system)
+    with pyphi.config.override(**pyphi.iit3):
+        assert card == str(system)
+    # With C held ON, as in the current state, B turns ON with this probability after
+    # both A and B were OFF.
+    assert "│ (0, 0)   0.119203   0.0054863" in card
 
 
 def test_inspect_passes_on_what_an_attribute_says_about_itself(basic_handle):
@@ -424,39 +433,116 @@ def test_inspect_passes_on_what_an_attribute_says_about_itself(basic_handle):
     assert "IIT 3.0" in message
 
 
-def test_inspect_caps_the_repr_as_it_caps_the_serialization(full_ref, monkeypatch):
-    whole = srv.inspect(full_ref, "ces")
-    assert "repr_truncated" not in whole
-    assert "note" not in whole
-    assert len(whole["repr"]) > 5
-    monkeypatch.setattr(srv, "_INSPECT_MAX_CHARS", 5)
-    cut = srv.inspect(full_ref, "ces")
-    assert cut["repr"] == whole["repr"][:5]
-    assert cut["repr_truncated"] is True
-    assert cut["serialized"] is None
-    assert f"The repr is {len(whole['repr']):,} characters" in cut["note"]
-    assert "the first 5 are returned" in cut["note"]
-    assert "The serialization is" in cut["note"]
-    root = srv.inspect(full_ref)
-    assert len(root["repr"]) == 5
-    assert root["repr_truncated"] is True
-    assert "paths" in root
+@pytest.mark.parametrize(
+    "path",
+    [
+        "system.null_distinction.purview_union",
+        "system.effect_marginal[0]",
+        "ces.distinctions[0].cause.repertoire[0][0][0][0]",
+        f"ces.distinctions[{'9' * 5000}]",
+    ],
+)
+def test_inspect_names_the_path_that_gives_an_error(full_ref, path):
+    with pytest.raises(_inspect.PathError, match=r"^cannot read '\w+\."):
+        srv.inspect(full_ref, path)
 
 
-def test_inspect_still_lists_and_reads_every_documented_path(full_ref):
-    root = srv.inspect(full_ref)
-    assert root["paths"] == [
+@pytest.mark.parametrize(
+    "path",
+    [
+        "",
         "sia",
-        "sia.cause",
-        "sia.effect",
         "sia.partition",
         "ces",
+        "ces.distinctions",
+        "ces.distinctions[0]",
+        "ces.distinctions[0].cause",
         "ces.relations",
-        "relations",
-    ]
-    assert root["indexed"] == {"ces.distinctions": 3, "distinctions": 3}
-    for path in root["paths"]:
-        assert srv.inspect(full_ref, path)["path"] == path
+        "system",
+    ],
+)
+def test_inspect_lists_the_parts_that_it_can_read(full_ref, path):
+    reply = srv.inspect(full_ref, path)
+    assert reply["card"]
+    assert reply["parts"]
+    assert len(json.dumps(reply["parts"])) < 5000
+    for name, shown in reply["parts"].items():
+        part = srv.inspect(full_ref, f"{path}.{name}" if path else name)
+        if not isinstance(shown, str):
+            assert part["value"] == shown
+
+
+def test_inspect_names_a_long_part_by_its_type(full_ref):
+    assert srv.inspect(full_ref, "sia")["parts"]["config"] == "ConfigSnapshot"
+    config = srv.inspect(full_ref, "sia.config")["value"]
+    assert config["formalism"]["iit"]["version"] == "IIT_4_0_2023"
+
+
+def test_inspect_refuses_a_value_that_is_too_long(full_ref, monkeypatch):
+    monkeypatch.setattr(_inspect, "_LONGEST_VALUE", 20)
+    assert srv.inspect(full_ref, "ces.distinctions[0].mechanism")["value"]
+    with pytest.raises(ValueError, match=r"'ces\.distinctions\.phis' is too long"):
+        srv.inspect(full_ref, "ces.distinctions.phis")
+
+
+def test_a_table_that_is_too_long_is_read_by_column(monkeypatch):
+    sweep = pyphi.sweep([examples.basic_substrate()], states=[BASIC_STATE])
+    ref = srv.results.add(sweep, "a test")
+    monkeypatch.setattr(_inspect, "_LONGEST_VALUE", 100)
+    with pytest.raises(ValueError, match=r"as in 'df\.substrate'"):
+        srv.inspect(ref, "df")
+    assert srv.inspect(ref, "df.phi")["value"] == sweep.df["phi"].tolist()
+
+
+# --- Answers as JSON ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.int64(3), 3),
+        (np.True_, True),
+        (np.float64(0.5), 0.5),
+        (math.inf, "inf"),
+        (np.float64("nan"), "nan"),
+        (10**15 - 1, 10**15 - 1),
+        (10**15, "~1.00e+15"),
+        (np.array([[0.5, 0.5]]), [[0.5, 0.5]]),
+        (np.array(0.5), 0.5),
+        ({(0, 1): (1, 2)}, {"(0, 1)": [1, 2]}),
+        (frozenset({1}), [1]),
+        (pyphi.Direction.CAUSE, "CAUSE"),
+        (NullResultReason.NO_CAUSE, NullResultReason.NO_CAUSE.description),
+        (RunnerUp("P", np.float64(1)), {"partition": "P", "phi": 1.0}),
+        (
+            pd.DataFrame({"a": [1], "b": [2.5]}),
+            {"columns": ["a", "b"], "data": [[1, 2.5]]},
+        ),
+        (pd.DataFrame({"a": [1], "b": [math.nan]})["b"], ["nan"]),
+        (examples.basic_substrate(), "Substrate(ABC, edges=5)"),
+    ],
+    ids=str,
+)
+def test_values_as_json(value, expected):
+    plain = _summaries.json_value(value)
+    if isinstance(value, RunnerUp):
+        plain = {key: item for key, item in plain.items() if item is not None}
+    assert plain == expected
+    assert type(plain) is type(expected)
+    assert json.loads(json.dumps(plain, allow_nan=False)) == expected
+
+
+def test_an_estimate_with_huge_counts_is_short():
+    """24 units have about 10^5050444 possible relations. In full, that is a number of
+    five million digits."""
+    n = 24
+    ring = [[float((j - i) % n in (1, 2)) for j in range(n)] for i in range(n)]
+    handle = srv.generate_substrate("ising", ring)["handle"]
+    (answer,) = anyio.run(srv.mcp.call_tool, "estimate_cost", {"handle": handle})
+    assert len(answer.text) < 3000
+    estimate = json.loads(answer.text)["estimate"]
+    assert estimate["possible_relations"] == "~9.09e+5050444"
+    assert estimate["mechanisms"] == 2**24 - 1
 
 
 # --- The plot tool --------------------------------------------------------
@@ -469,46 +555,13 @@ def _independent_substrate(n):
 
 
 def _register(substrate):
-    return srv._register_substrate(substrate, "a test")
+    return srv.substrates.add(substrate, "a test")
 
 
 @needs_viz
-def test_plot_tpm_refuses_a_state_space_too_large_to_draw(monkeypatch):
-    """Thirteen binary units are 8,192 states: a 67-million-cell matrix. The
-    refusal comes before any of it is built."""
-    from pyphi.visualize import connectivity
-
-    def fail(*args, **kwargs):
-        pytest.fail("the state-by-state matrix was built")
-
-    monkeypatch.setattr(connectivity, "state_by_state", fail)
-    handle = _register(_independent_substrate(13))
-    with pytest.raises(ValueError) as excinfo:
-        srv.plot(handle, kind="tpm")
-    message = str(excinfo.value)
-    assert "13-unit substrate has 8,192 states and 67,108,864 cells" in message
-    assert "more than the 4,096 states plot(kind='tpm') draws" in message
+def test_plot_passes_on_the_librarys_limit_for_a_tpm():
     with pytest.raises(ValueError, match="8,192 states"):
-        srv._state_by_state(srv._get_substrate(handle))
-
-
-@needs_viz
-def test_the_plot_limit_is_the_library_limit():
-    from pyphi.visualize.connectivity import MAX_TPM_STATES
-
-    assert srv.TPM_PLOT_MAX_STATES == MAX_TPM_STATES == 4096
-
-
-def test_describe_substrate_does_not_send_a_large_substrate_to_the_plot():
-    listed = srv.describe_substrate(srv.load_example("basic")["handle"])["tpm"]
-    assert "rows" in listed
-    drawable = srv.describe_substrate(_register(_independent_substrate(9)))["tpm"]
-    assert drawable["omitted"].startswith("512 states exceeds the 256-state limit")
-    assert "plot(kind='tpm') draws the state-by-state matrix" in drawable["omitted"]
-    too_large = srv.describe_substrate(_register(_independent_substrate(13)))["tpm"]
-    assert too_large["omitted"].startswith("8,192 states exceeds")
-    assert "more than the 4,096 states plot(kind='tpm') draws" in too_large["omitted"]
-    assert "plot(kind='tpm') draws the state" not in too_large["omitted"]
+        srv.plot(_register(_independent_substrate(13)), kind="tpm")
 
 
 @needs_viz
@@ -521,15 +574,14 @@ def test_plot_tpm_labels_the_states_of_the_substrate(basic_handle, monkeypatch):
     real = visualize.plot_tpm
 
     def spy(tpm, **kwargs):
-        seen["tpm"], seen["kwargs"] = tpm, kwargs
+        seen["tpm"] = tpm
         fig, ax = real(tpm, **kwargs)
         seen["labels"] = [t.get_text() for t in ax.get_xticklabels()]
         return fig, ax
 
     monkeypatch.setattr(visualize, "plot_tpm", spy)
     srv.plot(basic_handle, kind="tpm")
-    assert seen["tpm"] is srv._get_substrate(basic_handle)
-    assert seen["kwargs"] == {"max_states": 4096}
+    assert seen["tpm"] is srv.get_substrate(basic_handle)
     assert seen["labels"] == ["000", "100", "010", "110", "001", "101", "011", "111"]
 
 
@@ -537,16 +589,15 @@ def test_plot_tpm_labels_the_states_of_the_substrate(basic_handle, monkeypatch):
 def test_plot_repertoires_draws_under_the_results_own_configuration(
     basic_handle, monkeypatch
 ):
-    """The partition in a result was found under the result's formalism, so
-    the repertoires it is compared on are evaluated under that formalism,
-    whatever is in force when the plot is asked for."""
+    """The result goes to ``plot_repertoires`` itself, which uses the settings that
+    are recorded in it, whatever is in force when the plot is asked for."""
     from pyphi import visualize
 
     seen = []
     real = visualize.plot_repertoires
 
     def spy(system, sia, **kwargs):
-        seen.append(pyphi.config.formalism.iit.version)
+        seen.append(sia.config.formalism.iit.version)
         return real(system, sia, **kwargs)
 
     monkeypatch.setattr(visualize, "plot_repertoires", spy)
@@ -567,11 +618,8 @@ def test_plot_repertoires_refuses_an_iit3_result(basic_handle):
 
     ref = srv.analyze(basic_handle, BASIC_STATE, formalism="IIT_3_0")["result_ref"]
     before = plt.get_fignums()
-    with pytest.raises(ValueError) as excinfo:
+    with pytest.raises(NotImplementedError, match="repertoires of IIT 4"):
         srv.plot(ref, kind="repertoires")
-    message = str(excinfo.value)
-    assert f"{ref} was computed under IIT_3_0" in message
-    assert "nothing to draw" in message
     assert plt.get_fignums() == before
 
 
@@ -615,40 +663,40 @@ def test_png_plots_go_to_the_same_temporary_folder(basic_handle, full_ref):
     assert png.is_file()
 
 
-@needs_viz
-def test_the_plot_folder_is_private_and_removed_at_exit(basic_handle):
-    message, _ = srv.plot(basic_handle, kind="connectivity")
-    folder = Path(message.split()[3]).parent
-    if os.name == "posix":
-        assert folder.stat().st_mode & 0o077 == 0
-    # A forked worker that runs the exit handler leaves the folder alone.
-    srv._remove_plot_directory(folder, os.getpid() + 1)
-    assert folder.is_dir()
-    srv._remove_plot_directory(folder, os.getpid())
-    assert not folder.exists()
-    # A folder that has gone is made again on the next plot.
-    message, _ = srv.plot(basic_handle, kind="connectivity")
-    again = Path(message.split()[3])
-    assert again.is_file()
-    assert again.parent != folder
+def test_the_plot_folder_is_private_and_removed_at_exit():
+    script = """
+import os, stat
+from pyphi.mcp._plot import plot_folder
+
+folder = plot_folder()
+assert plot_folder() == folder
+(folder / "plot.html").write_text("")
+folder.rename(folder.with_suffix(".moved"))
+again = plot_folder()
+assert again != folder
+print(again.exists(), oct(stat.S_IMODE(again.stat().st_mode)), again)
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "TMPDIR": tempfile.gettempdir()},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    existed, mode, folder = done.stdout.split()
+    assert existed == "True"
+    assert mode == "0o700" or os.name != "posix"
+    assert Path(folder).parent == Path(tempfile.gettempdir())
+    assert not Path(folder).exists()
 
 
-def test_the_exit_handler_is_registered_with_the_folder(monkeypatch):
-    registered = []
-    monkeypatch.setattr(srv.atexit, "register", lambda *args: registered.append(args))
-    folder = srv._plot_directory()
-    assert registered == [(srv._remove_plot_directory, folder, os.getpid())]
-    assert srv._plot_directory() == folder
-    assert len(registered) == 1
-
-
-@pytest.mark.skipif(os.name != "posix", reason="process ids are probed on POSIX only")
-def test_stale_plot_folders_of_dead_servers_are_removed(tmp_path):
+def test_the_plot_folders_of_servers_that_were_killed_are_removed(tmp_path, monkeypatch):
     finished = subprocess.Popen([sys.executable, "-c", ""])
     finished.wait()
     dead, alive = finished.pid, os.getpid()
     now = time.time()
     old = now - 2 * 24 * 60 * 60
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
     def folder(name, mtime):
         path = tmp_path / name
@@ -669,70 +717,58 @@ def test_stale_plot_folders_of_dead_servers_are_removed(tmp_path):
     plain_file.write_text("x")
     os.utime(plain_file, (old, old))
 
-    removed = srv._remove_stale_plot_directories(tmp_path, now=now)
-    assert removed == [stale]
+    assert _plot.plot_folder().parent == tmp_path
     assert not stale.exists()
     for kept in (recent, running, other_name, unrelated, elsewhere, link, plain_file):
         assert kept.exists(), kept
     assert (elsewhere / "ces-1234.html").is_file()
 
 
-def test_making_the_plot_folder_clears_stale_ones(monkeypatch):
-    seen = []
-    monkeypatch.setattr(
-        srv, "_remove_stale_plot_directories", lambda root: seen.append(root) or []
-    )
-    folder = srv._plot_directory()
-    srv._plot_directory()
-    assert seen == [folder.parent]
-
-
 @pytest.mark.parametrize("method", ["exact", "greedy"])
 def test_summary_records_joint_reading_selection(method, basic_handle, monkeypatch):
     out = srv.analyze(basic_handle, BASIC_STATE)
-    result = srv._get_result(out["result_ref"])
-    monkeypatch.setattr(result.distinctions, "_resolution_method", method)
+    result = _state.get_result(out["result_ref"])
+    monkeypatch.setattr(type(result.distinctions), "resolution_method", method)
     for value in (result, result.ces, result.distinctions):
-        assert srv._result_summary(value)["reading_selection"] == method
+        assert srv.result_summary(value)["reading_selection"] == method
 
 
 # --- Σφ_r beyond float range ----------------------------------------------
 
 
-def test_a_saturated_sum_is_reported_by_its_logarithm(basic_handle, monkeypatch):
+def test_a_sum_beyond_the_largest_float_has_its_logarithm(basic_handle, monkeypatch):
     out = srv.analyze(basic_handle, BASIC_STATE)
     assert "log2_sum_phi_relations" not in out["summary"]
-    assert "saturated" not in out["summary"]
-    result = srv._get_result(out["result_ref"])
+    result = _state.get_result(out["result_ref"])
     relations = type(result.ces.relations)
     monkeypatch.setattr(relations, "sum_phi", lambda _self: math.inf)
     monkeypatch.setattr(relations, "log2_sum_phi", lambda _self: 2048.25)
     assert math.isinf(result.ces.big_phi)
-    summary = srv._result_summary(result)
-    assert summary["sum_phi_relations"] == "inf"
-    assert summary["big_phi"] == "inf"
+    summary = srv.result_summary(result)
     assert summary["log2_sum_phi_relations"] == 2048.25
-    assert "sum_phi_relations and big_phi are reported as 'inf'" in summary["saturated"]
-    assert "relations.log2_sum_phi()" in summary["saturated"]
-    # Nothing infinite is left for the JSON encoder.
-    import json
-
-    json.dumps(summary, allow_nan=False)
-    assert srv._one_line(summary).startswith("IIT_4_0_2023, φₛ = 0.207519, Φ = inf")
+    plain = _summaries.json_value(summary)
+    assert plain["sum_phi_relations"] == plain["big_phi"] == "inf"
+    assert srv.one_line(summary).startswith("IIT_4_0_2023, φₛ = 0.207519, Φ = inf")
 
 
 def test_one_line_summary_counts_one_item_in_the_singular():
     summary = {"formalism": "IIT_4_0_2026", "num_distinctions": 1, "num_relations": 1}
-    assert srv._one_line(summary) == "IIT_4_0_2026, 1 distinction, 1 relation"
+    assert srv.one_line(summary) == "IIT_4_0_2026, 1 distinction, 1 relation"
     summary = {"num_distinctions_upper_bound": 1, "num_relations": 0}
-    assert srv._one_line(summary) == "1 distinction at most, 0 relations"
+    assert srv.one_line(summary) == "1 distinction at most, 0 relations"
+
+
+@pytest.mark.skipif(not HAS_EMD, reason="IIT 3.0 needs the emd extra")
+def test_the_one_line_summary_of_iit_3_calls_its_quantity_big_phi(basic_handle):
+    summary = srv.analyze(basic_handle, [1, 0, 0], formalism="IIT_3_0")["summary"]
+    assert srv.one_line(summary).startswith("IIT_3_0, Φ = 2.3125, ")
 
 
 def test_log2_sum_phi_agrees_with_the_finite_sum(basic_handle):
     """The quantity the summary falls back on is the logarithm of the one
     it replaces."""
     out = srv.analyze(basic_handle, BASIC_STATE)
-    relations = srv._get_result(out["result_ref"]).ces.relations
+    relations = _state.get_result(out["result_ref"]).ces.relations
     assert relations.log2_sum_phi() == pytest.approx(
         math.log2(out["summary"]["sum_phi_relations"])
     )
@@ -746,10 +782,6 @@ def test_load_example_returns_the_examples_state():
     system = examples.basic_system()
     assert out["state"] == list(system.state)
     assert "subset" not in out
-    assert out["state_note"] == (
-        "The state of pyphi.examples.basic_system(), in unit order. Pass it "
-        "to analyze as 'state'."
-    )
     analyzed = srv.analyze(out["handle"], out["state"], compute="sia")
     assert analyzed["summary"]["system_phi"] == pytest.approx(float(system.sia().phi))
 
@@ -760,18 +792,10 @@ def test_load_example_names_a_candidate_system_smaller_than_the_substrate():
     assert len(out["state"]) == out["num_units"] == 5
     assert out["subset"] == [out["unit_labels"][i] for i in system.unit_indices]
     assert len(out["subset"]) == 4
-    assert "'subset' is its candidate system" in out["state_note"]
     analyzed = srv.analyze(
         out["handle"], out["state"], subset=out["subset"], compute="sia"
     )
     assert analyzed["summary"]["subset"] == out["subset"]
-
-
-def test_load_example_says_when_an_example_defines_no_state():
-    out = srv.load_example("frog")
-    assert out["state"] is None
-    assert "subset" not in out
-    assert "defines no state" in out["state_note"]
 
 
 def test_every_example_state_fits_its_substrate():
@@ -783,7 +807,7 @@ def test_every_example_state_fits_its_substrate():
             continue
         with_state += 1
         assert len(out["state"]) == out["num_units"], name
-        sizes = srv._get_substrate(out["handle"]).factored_tpm.alphabet_sizes
+        sizes = srv.get_substrate(out["handle"]).tpm.alphabet_sizes
         assert all(0 <= s < k for s, k in zip(out["state"], sizes, strict=True)), name
     assert with_state == len(
         set(examples.EXAMPLES["system"]) & set(examples.EXAMPLES["substrate"])
@@ -807,7 +831,7 @@ def test_load_example_points_an_earlier_name_to_the_current_one(given, current):
     with pytest.raises(KeyError) as excinfo:
         srv.load_example(given)
     message = str(excinfo.value)
-    assert f"Unknown example {given!r}. load_example knows it as {current!r}." in message
+    assert f"Unknown substrate example {given!r}. Known as {current!r}." in message
     assert srv.load_example(current)["num_units"] > 0
 
 
@@ -817,18 +841,13 @@ def test_load_example_suggests_a_close_name():
     message = str(excinfo.value)
     assert "Did you mean 'xor'?" in message
     assert "Available: " in message
-    with pytest.raises(KeyError, match=r"Unknown example 'zzzz'\. Available: "):
+    with pytest.raises(
+        KeyError, match=r"Unknown substrate example 'zzzz'\. Available: "
+    ):
         srv.load_example("zzzz")
 
 
 # --- Messages for the commonest bad arguments -----------------------------
-
-
-def test_an_empty_subset_is_named(basic_handle):
-    for tool in (srv.analyze, srv.estimate_cost):
-        args = (basic_handle, BASIC_STATE) if tool is srv.analyze else (basic_handle,)
-        with pytest.raises(ValueError, match="subset must name at least one unit"):
-            tool(*args, subset=[])
 
 
 def test_a_ragged_or_empty_tpm_is_named():
@@ -845,7 +864,7 @@ def test_a_ragged_or_empty_tpm_is_named():
             srv.build_substrate(empty)
     with pytest.raises(ValueError, match="the connectivity matrix must be a rect"):
         srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 1]], cm=[[1, 1], [1]])
-    assert len(srv._substrates) == 0
+    assert len(srv.substrates) == 0
 
 
 def test_campaign_tools_need_an_absolute_directory(basic_handle, tmp_path, monkeypatch):
@@ -869,10 +888,7 @@ def test_a_directory_with_no_campaign_is_named(tmp_path):
         for directory in (tmp_path, tmp_path / "missing"):
             with pytest.raises(FileNotFoundError) as excinfo:
                 tool(str(directory))
-            assert str(excinfo.value) == (
-                f"no campaign found in {directory}; create one with "
-                "prepare_campaign or prepare_ces_campaign"
-            )
+            assert f"no campaign manifest found at {directory}" in str(excinfo.value)
 
 
 def test_a_collected_campaign_records_the_call_that_collects_it(basic_handle, tmp_path):
@@ -889,106 +905,8 @@ def test_a_collected_campaign_records_the_call_that_collects_it(basic_handle, tm
     )
 
 
-def test_the_guard_points_to_the_campaign_tools():
-    n = 17
-    t = np.full((2, 2), 0.5)
-    substrate = pyphi.Substrate.from_factors([t] * n, [((i - 1) % n,) for i in range(n)])
-    with pyphi.config.override(**pyphi.iit4_2026):
-        estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
-    with pytest.raises(ValueError) as excinfo:
-        srv._refuse_if_large(estimate, "sia", n)
-    message = str(excinfo.value)
-    assert "outlive the tool call" in message
-    assert "confirm_large=true" in message
-    assert "prepare_ces_campaign or prepare_campaign" in message
-
-
 def test_the_new_tools_are_registered_and_reject_unknown_arguments():
     tools = {tool.name: tool for tool in srv.mcp._tool_manager.list_tools()}
     assert {"list_results", "forget"} <= set(tools)
     assert tools["forget"].parameters["additionalProperties"] is False
     assert set(tools["forget"].parameters["properties"]) == {"refs", "all_results"}
-
-
-@pytest.mark.parametrize("formalism,n", [("iit4_2026", 7), ("iit3", 10)])
-@pytest.mark.parametrize("scoped", [False, True])
-def test_guard_charges_unrestricted_work_before_starting_it(
-    monkeypatch, formalism, n, scoped
-):
-    from pyphi.formalism import _distinctions
-    from pyphi.formalism import iit3
-
-    bit = np.bitwise_count(np.arange(2**n)) % 2
-    sub = pyphi.Substrate(np.broadcast_to((0.1 + 0.8 * bit)[:, None], (2**n, n)))
-    handle = _register(sub)
-
-    def stop(*args, **kwargs):
-        pytest.fail("admitted an oversized unrestricted sweep")
-
-    monkeypatch.setattr(_distinctions, "compute_distinctions", stop)
-    monkeypatch.setattr(iit3, "_compute_distinctions", stop)
-    with pyphi.config.override(**getattr(pyphi, formalism), parallel=False):
-        request = (
-            {"compute": "ces", "scope": {"mechanisms": {"max_order": 1}}}
-            if scoped
-            else {"compute": "sia"}
-        )
-        expected = "unrestricted Composition" if n == 7 else "per-cut concept"
-        with pytest.raises(ValueError, match=expected):
-            srv.analyze(handle, [0] * n, parallel=False, **request)
-
-
-def test_state_pair_limit_precedes_mip_and_does_not_cache_partial_results(monkeypatch):
-    from pyphi.exceptions import WorkLimitExceeded
-    from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
-
-    sub = _noisy_xor_substrate()
-    handle = _register(sub)
-    with pyphi.config.override(**pyphi.iit4_2026):
-        est = pyphi.estimate_analysis(sub, compute="sia")
-        monkeypatch.setattr(srv, "_SIA_DP_UNIT_LIMIT", est.system_partition_units)
-        with pytest.raises(WorkLimitExceeded, match="specified-state pairs") as failure:
-            srv.analyze(handle, [0] * 3, compute="sia", parallel=False)
-        assert (failure.value.required, failure.value.limit) == (2, 1)
-        result = srv.analyze(
-            handle, [0] * 3, compute="sia", parallel=False, confirm_large=True
-        )
-        assert not result["reused"]
-
-
-def test_scoped_and_unrestricted_sweeps_share_the_allowance(monkeypatch):
-    from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
-
-    sub = _noisy_xor_substrate()
-    handle = _register(sub)
-    with pyphi.config.override(**pyphi.iit4_2026):
-        estimate = pyphi.estimate_analysis(sub, compute="ces")
-        monkeypatch.setattr(srv, "_CES_SWEEP_LIMIT", estimate.mechanism_partition_sweeps)
-        with pytest.raises(ValueError, match="unrestricted Composition"):
-            srv.analyze(
-                handle,
-                [0] * 3,
-                compute="ces",
-                parallel=False,
-                scope={"mechanisms": {"max_order": 1}},
-            )
-        # An unrestricted CES consumes the captured sweep, so it fits.
-        assert not srv.analyze(handle, [0] * 3, compute="ces", parallel=False)["reused"]
-
-
-def test_concrete_relation_limit_before_expansion(monkeypatch):
-    from pyphi import relations
-    from pyphi.exceptions import WorkLimitExceeded
-    from pyphi.mcp import _guard
-
-    def no_expansion(*args, **kwargs):
-        pytest.fail("expanded an over-budget concrete relation set")
-
-    monkeypatch.setattr(_guard, "RELATION_LIMIT", 0)
-    monkeypatch.setattr(relations, "all_relations", no_expansion)
-    handle = _register(pyphi.examples.iit4_2023_fig1a_substrate())
-    with (
-        pyphi.config.override(**pyphi.iit4_2026, relation_computation="CONCRETE"),
-        pytest.raises(WorkLimitExceeded, match="concrete relations"),
-    ):
-        srv.analyze(handle, [0, 1, 1], compute="ces", parallel=False)

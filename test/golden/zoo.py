@@ -222,11 +222,23 @@ def _make_fixtures() -> list[GoldenFixture]:
         GoldenFixture(
             name="nor_nand_ties_iit4_2023",
             description="NOR/NAND in state (0, 1). The two tied cause states "
-            "have different system phi. Exhaust the mechanism partitions to "
-            "retain all co-optimal zero-phi cuts.",
+            "have different system phi. Each reducible mechanism has one "
+            "partition, although every partition is evaluated.",
             config_overrides={**IIT_4_2023_CONFIG, "shortcircuit_sia": False},
             substrate_factory=_nor_nand_substrate,
             state=(0, 1),
+            capture_ties=True,
+        )
+    )
+
+    fixtures.append(
+        GoldenFixture(
+            name="nor_nand_tied_partitions_iit4_2023",
+            description="NOR/NAND in state (0, 0). Two partitions tie for the "
+            "effect of both units on both units, with positive phi.",
+            config_overrides=IIT_4_2023_CONFIG,
+            substrate_factory=_nor_nand_substrate,
+            state=(0, 0),
             capture_ties=True,
         )
     )

@@ -17,6 +17,10 @@ from __future__ import annotations
 
 import pytest
 
+from pyphi.direction import Direction
+from pyphi.models.partitions import JointPartition
+from pyphi.models.partitions import Part
+from pyphi.system import System
 from test.golden import ALL_FIXTURES
 from test.golden import GoldenFixture
 from test.golden.compare import assert_matches_golden
@@ -95,14 +99,27 @@ def _load_fixture(name: str) -> dict:
 
 def test_goldens_exercise_ties_and_nontrivial_system_normalization():
     names = {fixture.name for fixture in ALL_FIXTURES}
-    assert {"nor_nand_ties_iit4_2023", "logistic3_k8_iit4_2026"} <= names
+    assert names >= {
+        "nor_nand_ties_iit4_2023",
+        "nor_nand_tied_partitions_iit4_2023",
+        "logistic3_k8_iit4_2026",
+    }
     tied = _load_fixture("nor_nand_ties_iit4_2023")
     assert tied["sia"]["system_state"]["cause"] == [[0, 1], [1, 0]]
     assert tied["sia"]["selected_state"]["cause"] == [0, 1]
     assert tied["sia"]["phi"] == 1.0
-    state_sets = [mip["state_ties"] for mip in tied["mechanism_mips"]]
-    assert any(len(states) > 1 for states in state_sets)
-    assert any(len(s["partition_ties"]) > 1 for states in state_sets for s in states)
+    assert any(len(mip["state_ties"]) > 1 for mip in tied["mechanism_mips"])
+
+    # Partitions tie only if φ > 0. If φ is 0, one of them is reported.
+    for name in ("nor_nand_ties_iit4_2023", "nor_nand_tied_partitions_iit4_2023"):
+        counts = {
+            (mip["phi"] > 0, len(state["partition_ties"]))
+            for mip in _load_fixture(name)["mechanism_mips"]
+            for state in mip["state_ties"]
+        }
+        assert (False, 1) in counts
+        assert ((True, 2) in counts) == (name != "nor_nand_ties_iit4_2023")
+        assert all(positive or number == 1 for positive, number in counts)
 
     # The Eq. 23 requirement binds on this fixture and its MIP cuts two
     # connections. Multiplying and dividing by the normalization must differ.
@@ -168,44 +185,37 @@ def test_iit3_emd_sia_phi_matches_pyphi_1x_reference(
     )
 
 
-def test_basic_iit3_emd_mechanism_mip_partitions_match_canonical_reference() -> None:
-    """basic_iit3_emd's MIC mechanism-MIP partitions match the canonical reference.
+def test_basic_iit3_emd_causes_and_effects_match_canonical_reference() -> None:
+    """The cause and the effect of each mechanism have the φ of the reference.
 
-    Detects mechanism-MIP regressions that don't propagate to sia.phi.
+    An error in them does not always change Φ. Several partitions can have the
+    smallest φ, and the canonical order of the units decides which one is
+    reported. The partition in the reference must have the same φ.
     """
-    fixture = _load_fixture("basic_iit3_emd")
-    canonical = _load_canonical("basic_sia_phi_canonical")
-    if "mechanism_mip_partitions" not in canonical["canonical_target"]:
-        import pytest
+    (fixture,) = (f for f in ALL_FIXTURES if f.name == "basic_iit3_emd")
+    canonical = _load_canonical("basic_sia_phi_canonical")["canonical_target"]
+    reference = canonical["mechanism_mip_partitions"]
+    del reference["comment"]
+    largest: dict[str, dict] = {}
+    for mip in _load_fixture(fixture.name)["mechanism_mips"]:
+        key = f"({','.join(map(str, mip['mechanism']))},)|{mip['direction']}"
+        if key not in largest or mip["phi"] > largest[key]["phi"]:
+            largest[key] = mip
+    assert largest.keys() >= reference.keys()
 
-        pytest.skip("canonical reference does not pin mechanism_mip_partitions")
-    expected = canonical["canonical_target"]["mechanism_mip_partitions"]
-    expected_keys = {k for k in expected if k != "comment"}
-
-    # Build the actual MIC map from the fixture's mechanism_mips list
-    by_md: dict = {}
-    for m in fixture["mechanism_mips"]:
-        key = (tuple(m["mechanism"]), m["direction"])
-        if key not in by_md or m["phi"] > by_md[key]["phi"]:
-            by_md[key] = m
-
-    actual = {}
-    for (mech, direction), mip in by_md.items():
-        canonical_key = f"({','.join(str(i) for i in mech)},)|{direction}"
-        actual[canonical_key] = {
-            "purview": list(mip["purview"]),
-            "phi": mip["phi"],
-            "partition": mip["partition"],
-        }
-
-    missing = expected_keys - actual.keys()
-    assert not missing, f"Canonical keys missing from fixture: {missing}"
-    for key in sorted(expected_keys):
-        assert actual[key]["partition"] == expected[key]["partition"], (
-            f"Mechanism-MIP partition mismatch at {key}:\n"
-            f"  fixture:   {actual[key]['partition']}\n"
-            f"  canonical: {expected[key]['partition']}"
-        )
+    with fixture.config_context():
+        system = System(fixture.build_substrate(), fixture.state)
+        for key, expected in reference.items():
+            mip = largest[key]
+            assert mip["purview"] == expected["purview"], key
+            for parts in (mip["partition"], expected["partition"]):
+                phi = system.evaluate_partition(
+                    Direction[mip["direction"]],
+                    mip["mechanism"],
+                    mip["purview"],
+                    JointPartition(*(Part(tuple(m), tuple(p)) for m, p in parts)),
+                ).phi
+                assert phi == pytest.approx(expected["phi"], abs=1e-5), (key, parts)
 
 
 def _current_commit_hash() -> str:

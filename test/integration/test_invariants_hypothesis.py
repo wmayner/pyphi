@@ -120,7 +120,7 @@ class TestUnconstrainedInvariants:
         s = data.draw(small_system())
         purview = data.draw(unit_subset(s.unit_indices))
         empty = s.cause_repertoire((), purview)
-        unconstrained = s.unconstrained_cause_repertoire(purview)
+        unconstrained = s.unconstrained_repertoire(Direction.CAUSE, purview)
         np.testing.assert_allclose(
             np.asarray(empty), np.asarray(unconstrained), atol=1e-12
         )
@@ -131,7 +131,7 @@ class TestUnconstrainedInvariants:
         s = data.draw(small_system())
         purview = data.draw(unit_subset(s.unit_indices))
         empty = s.effect_repertoire((), purview)
-        unconstrained = s.unconstrained_effect_repertoire(purview)
+        unconstrained = s.unconstrained_repertoire(Direction.EFFECT, purview)
         np.testing.assert_allclose(
             np.asarray(empty), np.asarray(unconstrained), atol=1e-12
         )
@@ -173,10 +173,7 @@ class TestMetricInvariants:
 
         with IIT_3_CONFIG:
             d = repertoire_distance(
-                rep1,
-                rep2,
-                direction=Direction.CAUSE,
-                repertoire_distance=distribution_measures["EMD"],
+                rep1, rep2, Direction.CAUSE, distribution_measures["EMD"]
             )
 
         assert float(d) >= -1e-10, (
@@ -204,10 +201,7 @@ class TestMetricInvariants:
 
         with IIT_3_CONFIG:
             d = repertoire_distance(
-                rep,
-                rep,
-                direction=Direction.CAUSE,
-                repertoire_distance=distribution_measures["EMD"],
+                rep, rep, Direction.CAUSE, distribution_measures["EMD"]
             )
 
         assert abs(float(d)) < 1e-10
@@ -284,9 +278,8 @@ class TestPartitionCounts:
     def test_directed_bipartition_count(self, n):
         """|directed bipartitions of N| = 2^N for N ≥ 1.
 
-        PyPhi's ``directed_bipartition_indices`` returns ``[]`` for N=0 by
-        convention (see ``partition.py:90``); the mathematical convention
-        ``{(∅, ∅)}`` would give count 1. The N ≥ 1 case is unambiguous.
+        For N=0, ``directed_bipartition`` returns ``[]``; the mathematical
+        convention ``{(∅, ∅)}`` would give count 1. The N ≥ 1 case is unambiguous.
         """
         seq = tuple(range(n))
         count = len(directed_bipartition(seq))
@@ -411,4 +404,3 @@ class TestStateSpace:
     def test_system_state_matches_substrate_size(self, data):
         system = data.draw(small_system(fully_connected=False))
         assert len(system.state) == system.substrate.size
-        assert system.tpm_size == system.substrate.size

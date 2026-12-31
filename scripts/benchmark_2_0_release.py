@@ -21,8 +21,8 @@ Method
   worker refuses to run when the ``pyphi`` it imported is not the tree's.
 - Times are wall-clock seconds from :func:`time.perf_counter`. ``cold`` is the
   first call in the process. ``warm`` calls repeat it on a newly built object
-  after :func:`pyphi.core.repertoire_algebra.clear_caches`, so they keep the
-  process-wide tables (partition tables, imports) and recompute the rest.
+  without the repertoires of earlier calls, so they keep the process-wide
+  tables (partition tables, imports) and recompute the rest.
   Every repeat is saved, not only the summary.
 - Each run is made in ``--replicates`` fresh processes (three by default),
   one round of all the runs after another, so a workload's processes are
@@ -279,9 +279,9 @@ def _timed(function: Any) -> tuple[float, Any]:
 def _cold_then_warm(make: Any, run: Any, repeats: int) -> tuple[dict[str, Any], Any]:
     """Time ``run(make())`` once cold, then ``repeats`` times warm.
 
-    Only ``run`` is timed. Before each warm call the repertoire caches are
-    cleared and the subject rebuilt, so a warm call recomputes everything
-    about the subject and reuses only process-wide tables.
+    Only ``run`` is timed. Each warm call gets a new subject without the
+    repertoires of earlier ones, so it recomputes everything about the subject
+    and reuses only process-wide tables.
     """
     from pyphi.core import repertoire_algebra
 
@@ -289,7 +289,9 @@ def _cold_then_warm(make: Any, run: Any, repeats: int) -> tuple[dict[str, Any], 
     cold, value = _timed(lambda: run(subject))
     warm = []
     for _ in range(repeats):
-        repertoire_algebra.clear_caches()
+        # The baseline shares repertoires between equal systems.
+        if hasattr(repertoire_algebra, "clear_caches"):
+            repertoire_algebra.clear_caches()
         subject = make()
         seconds, value = _timed(lambda subject=subject: run(subject))
         warm.append(seconds)
@@ -619,7 +621,8 @@ def work_state_reachable(params: dict[str, Any]) -> dict[str, Any]:
     # those attributes isolates the check from the System constructor, which
     # runs the same check.
     system: Any = SimpleNamespace(
-        substrate=SimpleNamespace(factored_tpm=tpm),
+        # The second name is the one of earlier versions, for the baseline.
+        substrate=SimpleNamespace(tpm=tpm, factored_tpm=tpm),
         state=(0,) * n,
         _resolved_background_conditioning=lambda: "CAUSAL_MARGINALIZATION",
     )
@@ -708,16 +711,19 @@ def work_richness(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def work_analytical_differentiation(params: dict[str, Any]) -> dict[str, Any]:
-    """``Differentiation.analytical_differentiation`` of K structures."""
-    from types import SimpleNamespace
+    """``Differentiation.differentiation`` of K structures, by the closed form."""
+    import dataclasses
 
     import numpy as np
 
     from pyphi.matching import Differentiation
+    from pyphi.matching.perception import Perception
 
     substrate, sensory, system = _matching_substrate(params["seed"], 2, 4)
-    structures, _ = _matching_structures(substrate, sensory, system)
-    base = list(structures[(0, 0)].distinctions)
+    structures, triggered = _matching_structures(substrate, sensory, system)
+    stimulus = (0, 0)
+    ces = structures[stimulus]
+    base = list(ces.distinctions)
     # K overlapping structures: each is the base structure with three of its
     # distinctions dropped at random.
     rng = np.random.default_rng(params["subset_seed"])
@@ -729,12 +735,17 @@ def work_analytical_differentiation(params: dict[str, Any]) -> dict[str, Any]:
             members.append(subset)
     values = []
 
+    def structure(subset: frozenset[Any]) -> Any:
+        distinctions = type(ces.distinctions)(subset)
+        relations = type(ces.relations)(distinctions)
+        return dataclasses.replace(ces, distinctions=distinctions, relations=relations)
+
     def run() -> None:
-        perceptions: Any = tuple(
-            SimpleNamespace(ces=SimpleNamespace(distinctions=tuple(subset)))
+        perceptions = tuple(
+            Perception(ces=structure(subset), triggered_tpm=triggered, stimulus=stimulus)
             for subset in members
         )
-        values.append(float(Differentiation(perceptions).analytical_differentiation))
+        values.append(float(Differentiation(perceptions).differentiation))
 
     timings = _repeat(run, params["repeats"])
     return {
@@ -793,23 +804,25 @@ def work_exact_matching(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def work_macro_sequences(params: dict[str, Any]) -> dict[str, Any]:
-    """Distribution of a macro unit's micro-state sequences."""
+    """Cause and effect TPMs of one macro unit in a dense random substrate."""
     import tracemalloc
 
     import numpy as np
 
+    import pyphi
     from pyphi.macro import MacroUnit
-    from pyphi.macro import tpm as macro_tpm
+    from pyphi.macro.tpm import macro_tpms
 
     n, constituents, tau = params["n"], tuple(params["constituents"]), params["tau"]
     rng = np.random.default_rng(params["seed"])
-    transition = rng.random((2**n, 2**n))
-    transition /= transition.sum(axis=1, keepdims=True)
+    substrate = pyphi.Substrate(rng.random((2**n, n)))
     mapping = (*([0] * (2 ** (len(constituents) * tau) - 1)), 1)
     unit = MacroUnit(constituents, tau, mapping)
+    history = ((0,) * n,) * tau
 
     def run() -> Any:
-        return macro_tpm._unit_sequence_distributions(transition, unit)
+        pyphi.cache.clear_all()
+        return macro_tpms(substrate, (unit,), history)
 
     timings = _repeat(run, params["repeats"])
     tracemalloc.start()
@@ -823,8 +836,7 @@ def work_macro_sequences(params: dict[str, Any]) -> dict[str, Any]:
             "constituents": list(constituents),
             "micro_grain": tau,
             "peak_mib": peak / 2**20,
-            "output_shape": list(out.shape),
-            "output_sum": float(out.sum()),
+            "probabilities_of_on": [tpm.factor(0)[:, 1].tolist() for tpm in out],
         },
     }
 
@@ -1027,9 +1039,6 @@ def work_inventory(params: dict[str, Any]) -> dict[str, Any]:
         "apis": {name: resolves(name) for name in params["apis"]},
         "examples": {name: hasattr(pyphi.examples, name) for name in params["examples"]},
         "formalisms": list(formalism.FORMALISM_REGISTRY),
-        "actual_causation_formalisms": list(
-            formalism.ACTUAL_CAUSATION_FORMALISM_REGISTRY
-        ),
         "default_formalism": str(pyphi.config.formalism.iit.version),
     }
 
@@ -1275,8 +1284,8 @@ WORKLOADS: list[dict[str, Any]] = [
         "worker": "analytical_differentiation",
         "category": "extensions",
         "title": "Differentiation of 16 cause-effect structures",
-        "detail": "analytical_differentiation of 16 overlapping structures",
-        "api": "pyphi.matching.Differentiation(perceptions).analytical_differentiation",
+        "detail": "differentiation of 16 overlapping structures",
+        "api": "pyphi.matching.Differentiation(perceptions).differentiation",
         "candidate": {
             "seed": SEEDS["matching_substrate"],
             "subset_seed": SEEDS["differentiation_subsets"],
@@ -1348,9 +1357,9 @@ WORKLOADS: list[dict[str, Any]] = [
         "id": "macro_sequences",
         "worker": "macro_sequences",
         "category": "extensions",
-        "title": "Macro unit sequence distribution, 10 micro units",
+        "title": "TPMs of a macro unit, 10 micro units",
         "detail": "5 constituents updated over 2 micro steps",
-        "api": "pyphi.macro (macro TPM construction)",
+        "api": "pyphi.macro.macro_tpms(substrate, units, micro_history)",
         "candidate": {
             "n": 10,
             "constituents": [0, 1, 2, 3, 4],
@@ -1366,11 +1375,10 @@ WORKLOADS: list[dict[str, Any]] = [
             "repeats": 0,
         },
         "why_exact": (
-            "The distribution over a macro unit's sequences of micro "
-            "states is contracted one micro step at a time, keeping only "
-            "the states that the next step reads. The same sums are taken "
-            "in a different order, so results agree to rounding (largest "
-            "difference seen in the test suite: 5.3e-16)."
+            "The probabilities of a macro unit's sequences of micro states "
+            "are added up one micro step at a time, so the sequences are "
+            "never listed. The sums use exact integers, and each "
+            "probability is rounded once at the end."
         ),
     },
     {
@@ -2161,10 +2169,9 @@ PAPERS: list[dict[str, Any]] = [
         "year": 2019,
         "venue": "Entropy 21(5): 459",
         "link": "https://doi.org/10.3390/e21050459",
-        "scope": "formalism AC_2019, module pyphi.actual",
+        "scope": "module pyphi.actual",
         "role": "Defines the actual-causation formalism (what caused what in an "
-        "observed transition) that pyphi.actual computes; it is the only "
-        "registered actual-causation version, AC_2019.",
+        "observed transition) that pyphi.actual computes.",
         "implemented": [
             (
                 "Transition between two occurrences of a dynamical causal "
@@ -2182,7 +2189,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Partitioned effect and cause repertoires: the product of "
                 "the repertoires of the parts",
                 "Eq. 8; Eq. 10",
-                "pyphi.actual.TransitionSystem.partitioned_repertoire",
+                "pyphi.actual.Transition.partitioned_repertoire",
             ),
             (
                 "Partitions ψ of an occurrence and its candidate cause or effect",
@@ -2199,7 +2206,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Choice among candidate causes or effects with equal α: "
                 "maximal α, then the minimality condition",
                 "Definition 1",
-                "pyphi.resolve_ties.resolve_ac_causal_link_tie",
+                "pyphi.actual.Transition.find_causal_link",
             ),
             (
                 "Causal account: the set of all causal links (actual causes "
@@ -2212,7 +2219,7 @@ PAPERS: list[dict[str, Any]] = [
                 "transition: the partition of minimum 𝒜 (the quantity "
                 "pyphi.actual.sia returns)",
                 "Eq. 20",
-                "pyphi.resolve_ties.resolve_ac_sia_tie",
+                "pyphi.actual.sia",
             ),
         ],
         "examples": [
@@ -2311,7 +2318,7 @@ PAPERS: list[dict[str, Any]] = [
             (
                 "Mechanism integrated information φ of a mechanism over a purview",
                 "",
-                "pyphi.models.ria.RepertoireIrreducibilityAnalysis.phi",
+                "pyphi.models.ria.RepertoireIrreducibilityAnalysis",
             ),
             (
                 "Maximally irreducible cause or effect of a mechanism",
@@ -2366,7 +2373,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Normalization of φₛ by the maximum possible φ over a "
                 "partition, used to find the minimum partition",
                 "Eq. 23",
-                "pyphi.formalism.iit4.normalization_factor",
+                "pyphi.models.partitions.EdgeCut.normalization_factor",
             ),
             (
                 "Integrated information φ of a mechanism over a purview: "
@@ -2390,7 +2397,7 @@ PAPERS: list[dict[str, Any]] = [
                 "Resolving ties between specified states by the later "
                 "postulates: larger φₛ, then larger Φ (S1 Text)",
                 "",
-                "pyphi.resolve_ties.resolve_state_tie",
+                "pyphi.formalism.iit4.SystemIrreducibilityAnalysis.state_tie",
             ),
             (
                 "Analytical computation of Σφ_r and of the number of "
@@ -2436,6 +2443,11 @@ PAPERS: list[dict[str, Any]] = [
                 "test/integration/test_paper_reproduction.py::test_iit4_2023_fig6a_bottleneck",
                 "Fig 6A: the bottleneck complex Ab with φₛ = 0.05 and Φ = 0.48",
             ),
+            (
+                "test/integration/test_iit4_reference.py::test_structures",
+                "The distinctions and Φ of small networks equal an independent "
+                "implementation of the equations, to 1e-12",
+            ),
         ],
         "note": "For Fig. 6D and Fig. 7B, system integrated information and the "
         "number of distinctions match the figures, and Φ is larger than "
@@ -2466,7 +2478,7 @@ PAPERS: list[dict[str, Any]] = [
             (
                 "Normalization factor of a system partition: one over that maximum",
                 "Theorem 1",
-                "pyphi.formalism.iit4.normalization_factor",
+                "pyphi.models.partitions.EdgeCut.normalization_factor",
             ),
             (
                 "Sigmoid (logistic) unit whose slope k sets its determinism",
@@ -2498,8 +2510,8 @@ PAPERS: list[dict[str, Any]] = [
             ),
             (
                 "test/integration/test_paper_reproduction.py::test_marshall_2023_fig2_fault_lines",
-                "Fig 2: φₛ = 0.3393, 0.0628, 0.1477 and the integrated fractions "
-                "48.1 %, 10.0 %, 21.2 %",
+                "Fig 2: φₛ = 0.3393, 0.0628, 0.1477, and φ and ii of each direction, "
+                "whose ratios are 48.1 %, 10.0 %, 21.2 %",
             ),
             (
                 "test/integration/test_paper_reproduction.py::test_marshall_2023_fig2a_two_equivalent_mips",
@@ -2539,11 +2551,6 @@ PAPERS: list[dict[str, Any]] = [
                 "Macro cause and effect TPMs by the four-step construction",
                 "Eqs. 26-42",
                 "pyphi.macro.macro_tpms",
-            ),
-            (
-                "Integrated information φₛ(v^J) of the system of a unit's constituents",
-                "Eq. 16",
-                "pyphi.macro.unit_integration",
             ),
             (
                 "Criteria for an intrinsic unit: its constituent system is "
@@ -2648,7 +2655,7 @@ PAPERS: list[dict[str, Any]] = [
             (
                 "Matching M, computed exactly for independent stimuli",
                 "Eq. 21",
-                "pyphi.matching.exact_matching",
+                "pyphi.matching.MatchingAnalysis.exact_matching",
             ),
         ],
         "examples": [],
@@ -2736,8 +2743,9 @@ PAPERS: list[dict[str, Any]] = [
                 "min{p·log₂(2p), −log₂ p} at p = 0.6, 0.744, 0.9",
             ),
             (
-                "test/integration/test_eq23_cap_oracle.py::test_monad_phi_matches_paper_formulas",
-                "The monad's φₛ equals an independent evaluation of Eqs. 4-14, to 1e-10",
+                "test/integration/test_iit4_reference.py::test_systems",
+                "φₛ, its minimum partition and both terms of intrinsic information "
+                "equal an independent implementation of the equations, to 1e-12",
             ),
             (
                 "test/integration/test_paper_reproduction.py::test_mayner_2026_fig4_macro_micro_crossover",
@@ -2871,7 +2879,7 @@ def verify_papers(trees: dict[str, dict[str, Any]], scratch: Path) -> dict[str, 
         },
         "formalisms": {
             key: found[key]
-            for key in ("formalisms", "actual_causation_formalisms", "default_formalism")
+            for key in ("formalisms", "default_formalism")
             if key in found
         },
         "entries": entries,
@@ -3396,8 +3404,8 @@ def main(argv: list[str] | None = None) -> int:
             "timer": "time.perf_counter",
             "cold": "the first call in a fresh process",
             "warm": (
-                "a repeat on a newly built object after clearing the "
-                "repertoire caches; process-wide tables stay"
+                "a repeat on a newly built object without the repertoires "
+                "of earlier calls; process-wide tables stay"
             ),
             "steady": "the median of the warm repeats",
             "processes_per_run": max(len(runs) for runs in processes.values()),

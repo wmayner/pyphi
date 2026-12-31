@@ -1,0 +1,37 @@
+{
+ "meta": {
+  "beta": 4.0,
+  "trials": 3,
+  "family": "random",
+  "construction": "fully connected, uniformly random probabilities (seed = trial)",
+  "platform": "Linux-6.8.0-155-generic-x86_64-with-glibc2.39",
+  "processor": "x86_64",
+  "cpu": "Intel(R) Xeon(R) Gold 6138 CPU @ 2.00GHz",
+  "python": "3.13.18",
+  "pyphi_version": "2.0.0rc5.dev1267+g22e44452e"
+ },
+ "trials": [
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 2, "trial": 0, "seconds": 0.01771206222474575, "n_distinctions": 1, "n_relations": 1, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 117.76},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 2, "trial": 1, "seconds": 0.017554847057908773, "n_distinctions": 2, "n_relations": 2, "phi": null, "family": "random", "seed": 1, "peak_rss_mb": 117.76},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 2, "trial": 2, "seconds": 0.017480923095718026, "n_distinctions": 1, "n_relations": 1, "phi": null, "family": "random", "seed": 2, "peak_rss_mb": 117.76},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 3, "trial": 0, "seconds": 0.054190900875255466, "n_distinctions": 1, "n_relations": 1, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 119.04},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 3, "trial": 1, "seconds": 0.05358216492459178, "n_distinctions": 2, "n_relations": 2, "phi": null, "family": "random", "seed": 1, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 3, "trial": 2, "seconds": 0.05532750999554992, "n_distinctions": 5, "n_relations": 16, "phi": null, "family": "random", "seed": 2, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 4, "trial": 0, "seconds": 0.18477589078247547, "n_distinctions": 9, "n_relations": 269, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 4, "trial": 1, "seconds": 0.18488249112851918, "n_distinctions": 8, "n_relations": 254, "phi": null, "family": "random", "seed": 1, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 4, "trial": 2, "seconds": 0.18155842390842736, "n_distinctions": 6, "n_relations": 60, "phi": null, "family": "random", "seed": 2, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 5, "trial": 0, "seconds": 0.7726640121545643, "n_distinctions": 13, "n_relations": 4662, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 5, "trial": 1, "seconds": 0.7625938968267292, "n_distinctions": 5, "n_relations": 30, "phi": null, "family": "random", "seed": 1, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 5, "trial": 2, "seconds": 0.7751146960072219, "n_distinctions": 3, "n_relations": 5, "phi": null, "family": "random", "seed": 2, "peak_rss_mb": 120.32},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 6, "trial": 0, "seconds": 3.0858249419834465, "n_distinctions": 10, "n_relations": 1017, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 122.88},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 6, "trial": 1, "seconds": 2.9759260120335966, "n_distinctions": 11, "n_relations": 2038, "phi": null, "family": "random", "seed": 1, "peak_rss_mb": 122.88},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 6, "trial": 2, "seconds": 3.2164666128810495, "n_distinctions": 10, "n_relations": 1017, "phi": null, "family": "random", "seed": 2, "peak_rss_mb": 124.16},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 7, "trial": 0, "seconds": 14.199492017971352, "n_distinctions": 24, "n_relations": 3474764, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 139.68},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 7, "trial": 1, "seconds": 14.481726211030036, "n_distinctions": 9, "n_relations": 510, "phi": null, "family": "random", "seed": 1, "peak_rss_mb": 142.24},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 7, "trial": 2, "seconds": 13.952683647861704, "n_distinctions": 26, "n_relations": 2797929, "phi": null, "family": "random", "seed": 2, "peak_rss_mb": 144.8},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 8, "trial": 0, "seconds": 64.71381962113082, "n_distinctions": 15, "n_relations": 16500, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 184.48},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 8, "trial": 1, "seconds": 65.3218636221718, "n_distinctions": 7, "n_relations": 124, "phi": null, "family": "random", "seed": 1, "peak_rss_mb": 193.732},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 8, "trial": 2, "seconds": 66.97319098492153, "n_distinctions": 21, "n_relations": 150763, "phi": null, "family": "random", "seed": 2, "peak_rss_mb": 209.16},
+{"formalism": "IIT_4_0_2026", "stage": "ces", "n": 9, "trial": 0, "seconds": 294.55303025990725, "n_distinctions": 64, "n_relations": 18446744073709551595, "phi": null, "family": "random", "seed": 0, "peak_rss_mb": 298.044}
+]
+}

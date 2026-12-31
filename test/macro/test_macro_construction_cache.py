@@ -1,18 +1,20 @@
 """Tests for the macro-construction intermediate cache."""
 
-import gc
+import functools
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from itertools import product
 
 import numpy as np
 import pytest
 
-import pyphi
 from pyphi import config
 from pyphi.conf import presets
-from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.macro import tpm as macro_tpm_module
+from pyphi.macro.search import complexes
 from pyphi.macro.tpm import macro_tpms
 from pyphi.macro.units import MacroUnit
+from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.substrate import Substrate
 from test.macro.test_macro_goldens import BBX_UNITS
@@ -32,128 +34,50 @@ CG_VARIANT_UNITS = tuple(
 
 @pytest.fixture(autouse=True)
 def _fresh_cache():
-    macro_tpm_module._CONSTRUCTION_CACHE.clear()
+    macro_tpm_module._CONSTRUCTION_CACHE.cache_clear()
     yield
-    macro_tpm_module._CONSTRUCTION_CACHE.clear()
+    macro_tpm_module._CONSTRUCTION_CACHE.cache_clear()
 
 
-class TestConfigOption:
-    def test_default_on(self):
-        assert InfrastructureConfig().cache_macro_construction is True
-        assert pyphi.config.infrastructure.cache_macro_construction is True
+@pytest.fixture
+def computed(monkeypatch):
+    """The units whose transition probabilities are computed, one after the other."""
+    units = []
+    original = macro_tpm_module._from_micro_states
 
-    def test_validation_rejects_non_bool(self):
-        with pytest.raises(ValueError):
-            InfrastructureConfig(cache_macro_construction="yes")
+    @functools.wraps(original)
+    def recorded(substrate, unit, *args):
+        units.append(unit)
+        return original(substrate, unit, *args)
 
-    def test_top_level_override_routes(self):
-        with pyphi.config.override(cache_macro_construction=False):
-            assert pyphi.config.infrastructure.cache_macro_construction is False
-        assert pyphi.config.infrastructure.cache_macro_construction is True
+    monkeypatch.setattr(macro_tpm_module, "_from_micro_states", recorded)
+    return units
 
 
 class TestReuse:
-    def test_mapped_variants_share_the_prefix(self):
-        cache = macro_tpm_module._CONSTRUCTION_CACHE
+    def test_systems_share_what_is_computed_for_a_common_unit(self, computed):
         substrate = Substrate(CG_TPM)
+        first, second = CG_UNITS
+        changed = CG_VARIANT_UNITS[1]
         with config.override(**presets.iit4_2023):
-            macro_tpms(substrate, CG_UNITS, (CG_STATE,))
-            # At tau = 1, the (2**n, 2**n) transition matrix is bypassed:
-            # 2 units, each caches its sequence distribution directly.
-            assert (cache.misses, cache.hits) == (2, 0)
-            assert cache.size == 2
-            macro_tpms(substrate, CG_VARIANT_UNITS, (CG_STATE,))
-            # Same footprints and grain: both sequence lookups hit.
-            assert (cache.misses, cache.hits) == (2, 2)
+            macro_tpms(substrate, (first, second), (CG_STATE,))
+            macro_tpms(substrate, (first, changed), (CG_STATE,))
+        assert computed == [first, second, changed]
 
-    def test_tau_gt_1_mapped_variants_share_transition_and_sequence(self):
-        cache = macro_tpm_module._CONSTRUCTION_CACHE
-        substrate = Substrate(_bbx_micro_tpm())
-        flipped = tuple(
-            MacroUnit(
-                unit.constituents,
-                unit.update_grain,
-                tuple(1 - v for v in unit.mapping),
-            )
-            for unit in BBX_UNITS
-        )
-        with config.override(**presets.iit4_2023):
-            macro_tpms(substrate, BBX_UNITS, (BBX_ONES, BBX_ONES))
-            # 2 units at tau = 2, each: sequence miss + transition miss.
-            assert (cache.misses, cache.hits) == (4, 0)
-            assert cache.size == 4
-            macro_tpms(substrate, flipped, (BBX_ONES, BBX_ONES))
-            # Same footprints and grain: both sequence lookups hit;
-            # Step 1 never reruns.
-            assert (cache.misses, cache.hits) == (4, 2)
-
-    def test_apportionment_separates_keys(self):
-        cache = macro_tpm_module._CONSTRUCTION_CACHE
-        substrate = Substrate(_bbx_micro_tpm())
-        plain = BBX_UNITS[0]
-        apportioned = MacroUnit(
-            plain.constituents,
-            plain.update_grain,
-            plain.mapping,
-            background_apportionment=(4, 5, 6, 7),
-        )
-        with config.override(**presets.iit4_2023):
-            macro_tpms(substrate, (plain,), (BBX_ONES, BBX_ONES))
-            misses_after_plain = cache.misses
-            macro_tpms(substrate, (apportioned,), (BBX_ONES, BBX_ONES))
-        # Same footprint and grain, different patron structure: the
-        # apportioned construction must NOT reuse the plain entries.
-        assert cache.misses == misses_after_plain + 2
-        assert cache.hits == 0
-
-    def test_flag_off_bypasses_cache_entirely(self):
-        cache = macro_tpm_module._CONSTRUCTION_CACHE
-        substrate = Substrate(CG_TPM)
-        with config.override(**presets.iit4_2023, cache_macro_construction=False):
-            macro_tpms(substrate, CG_UNITS, (CG_STATE,))
-            macro_tpms(substrate, CG_VARIANT_UNITS, (CG_STATE,))
-        assert cache.size == 0
-        assert (cache.misses, cache.hits) == (0, 0)
-
-
-class TestSweepReuse:
-    def test_default_sweep_shares_across_variants(self, monkeypatch):
-        """Mirrors the measured redundancy: the default complexes() sweep on
-        the Example 2 substrate performs ~162 per-unit constructions over 6
-        distinct (footprint, grain) keys."""
-        from pyphi.macro.search import SearchBounds
-        from pyphi.macro.search import complexes
-
-        calls = {"n": 0}
-        real = macro_tpm_module._class_transition_from_factors
-
-        def counting(*args, **kwargs):
-            calls["n"] += 1
-            return real(*args, **kwargs)
-
-        monkeypatch.setattr(macro_tpm_module, "_class_transition_from_factors", counting)
-        with config.override(**presets.iit4_2023, progress_bars=False):
-            with config.override(cache_macro_construction=False):
-                result_off = complexes(
-                    Substrate(CG_TPM), CG_STATE, bounds=SearchBounds()
-                )
-            off_calls = calls["n"]
-            calls["n"] = 0
-            macro_tpm_module._CONSTRUCTION_CACHE.clear()
-            result_on = complexes(Substrate(CG_TPM), CG_STATE, bounds=SearchBounds())
-            on_calls = calls["n"]
-        # Step 1 runs once per distinct key instead of once per construction.
-        assert 0 < on_calls < off_calls
-        assert off_calls >= 5 * on_calls
-        # And the sweep outcome is identical, exactly.
-        assert len(result_on.records) == len(result_off.records)
-        for on_record, off_record in zip(
-            result_on.records, result_off.records, strict=True
-        ):
-            assert on_record.system == off_record.system
-            assert on_record.phi == off_record.phi
-        assert result_on.complexes == result_off.complexes
-        assert result_on.ties == result_off.ties
+    def test_a_search_computes_each_unit_once(self, computed):
+        with config.override(**presets.iit4_2023, progress_bars=False, parallel=False):
+            shared = complexes(Substrate(CG_TPM), CG_STATE)
+            assert len(computed) == len(set(computed))
+            units = len(computed)
+            computed.clear()
+            with config.override(memory_ceiling_percentage=0):
+                fresh = complexes(Substrate(CG_TPM), CG_STATE)
+            assert len(computed) > 10 * units
+        assert [(r.system, r.phi) for r in shared.records] == [
+            (r.system, r.phi) for r in fresh.records
+        ]
+        assert shared.complexes == fresh.complexes
+        assert shared.ties == fresh.ties
 
 
 def _factor_bytes(factored_pair):
@@ -193,13 +117,14 @@ class TestByteIdentity:
         make_substrate, units, history = CONSTRUCTION_CASES[name]
         cache = macro_tpm_module._CONSTRUCTION_CACHE
         with config.override(**presets.iit4_2023):
-            with config.override(cache_macro_construction=False):
+            with config.override(memory_ceiling_percentage=0):
                 off = _factor_bytes(macro_tpms(make_substrate(), units, history))
+            assert cache.cache_info().currsize == 0
             substrate = make_substrate()
             cold = _factor_bytes(macro_tpms(substrate, units, history))
-            hits_before = cache.hits
+            hits_before = cache.cache_info().hits
             warm = _factor_bytes(macro_tpms(substrate, units, history))
-            assert cache.hits > hits_before  # the second build hit the cache
+            assert cache.cache_info().hits > hits_before  # found in the cache
         assert cold == off
         assert warm == off
 
@@ -211,6 +136,29 @@ def _perturbed_cg_tpm(value):
 
 
 class TestIsolation:
+    def test_shared_units_in_different_systems_and_states(self):
+        """The background and the other units also bear on a unit's probabilities."""
+        tpm = np.random.default_rng(5).random((32, 5))
+        substrate = Substrate(tpm)
+        pair, single = (
+            MacroUnit(sites, 2, blackbox(len(sites), 2, (0,)))
+            for sites in ((0, 1), (2,))
+        )
+        systems = [
+            (pair,),
+            (replace(pair, background_apportionment=(3,)),),
+            (replace(pair, background_apportionment=(3, 4)),),
+            (pair, single),
+            (pair, replace(single, background_apportionment=(3,))),
+        ]
+        histories = [((x,) * 5, (y,) * 5) for x, y in ((1, 1), (0, 1), (1, 0))]
+        cases = list(product(systems, histories))
+        with config.override(**presets.iit4_2023):
+            shared = [_factor_bytes(macro_tpms(substrate, *case)) for case in cases]
+            fresh = [_factor_bytes(macro_tpms(Substrate(tpm), *case)) for case in cases]
+        assert shared == fresh
+        assert len(set(fresh)) == len(cases)
+
     def test_substrates_with_identical_unit_keys_never_share(self):
         """Two substrates, same units/footprint/grain/apportionment — the
         only key difference is the substrate fingerprint."""
@@ -220,40 +168,19 @@ class TestIsolation:
         with config.override(**presets.iit4_2023):
             macro_tpms(a, CG_UNITS, (CG_STATE,))
             b_cached = _factor_bytes(macro_tpms(b, CG_UNITS, (CG_STATE,)))
-            with config.override(cache_macro_construction=False):
-                b_fresh = _factor_bytes(
-                    macro_tpms(
-                        Substrate(_perturbed_cg_tpm(0.123)), CG_UNITS, (CG_STATE,)
-                    )
-                )
-                a_fresh = _factor_bytes(
-                    macro_tpms(Substrate(CG_TPM), CG_UNITS, (CG_STATE,))
-                )
+            b_fresh = _factor_bytes(
+                macro_tpms(Substrate(_perturbed_cg_tpm(0.123)), CG_UNITS, (CG_STATE,))
+            )
+            a_fresh = _factor_bytes(macro_tpms(Substrate(CG_TPM), CG_UNITS, (CG_STATE,)))
         assert b_cached == b_fresh  # b never picked up a's entries
         assert b_cached != a_fresh  # the perturbation is visible through it
-
-
-class TestLifetime:
-    def test_entries_evicted_when_substrate_dies(self):
-        cache = macro_tpm_module._CONSTRUCTION_CACHE
-        # A fingerprint unique to this test, so no fixture keeps it alive.
-        substrate = Substrate(_perturbed_cg_tpm(0.321))
-        with config.override(**presets.iit4_2023):
-            macro_tpms(substrate, CG_UNITS, (CG_STATE,))
-        assert cache.size > 0
-        del substrate
-        for _ in range(5):
-            gc.collect()
-            if cache.size == 0:
-                break
-        assert cache.size == 0
 
 
 class TestConcurrency:
     def test_concurrent_variant_construction_is_consistent(self):
         """Concurrent constructions sharing cache keys produce the same
-        bytes as a cache-off build (exercised under the free-threaded CI
-        lane; a benign double-compute is allowed, corruption is not)."""
+        bytes as those of another substrate (exercised under the free-threaded
+        CI lane; a benign double-compute is allowed, corruption is not)."""
         substrate = Substrate(CG_TPM)
         variant_sets = [CG_UNITS, CG_VARIANT_UNITS] * 4
         with config.override(**presets.iit4_2023):
@@ -266,10 +193,11 @@ class TestConcurrency:
                         variant_sets,
                     )
                 )
-            with config.override(cache_macro_construction=False):
-                expected = {
-                    id(units): _factor_bytes(macro_tpms(substrate, units, (CG_STATE,)))
-                    for units in (CG_UNITS, CG_VARIANT_UNITS)
-                }
+            expected = {
+                id(units): _factor_bytes(
+                    macro_tpms(Substrate(CG_TPM), units, (CG_STATE,))
+                )
+                for units in (CG_UNITS, CG_VARIANT_UNITS)
+            }
         for units, result in zip(variant_sets, results, strict=True):
             assert result == expected[id(units)]

@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import actual
 from pyphi import automorphism
 from pyphi import examples
-from pyphi import formalism as F
 from pyphi.campaign.collector import _assemble_without_sia
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -33,32 +33,26 @@ def _fig1a_system():
 
 
 @pytest.mark.parametrize("formalism", FORMALISMS_4)
-def test_free_functions_do_not_depend_on_mechanism_order(formalism):
+def test_queries_do_not_depend_on_mechanism_order(formalism):
     with config.override(**presets.by_name[formalism]):
         system = _fig1a_system()
-        assert F.distinction(system, (0, 1)).phi > 0
+        assert system.distinction((0, 1)).phi > 0
         for mechanism in [(0, 1), (0, 2), (1, 2), (0, 1, 2)]:
             for shuffled in itertools.permutations(mechanism):
-                assert F.distinction(system, shuffled).phi == pytest.approx(
-                    F.distinction(system, mechanism).phi
-                )
-                mic, ref = F.mic(system, shuffled), F.mic(system, mechanism)
-                assert (mic.purview, mic.phi) == (ref.purview, pytest.approx(ref.phi))
+                assert system.distinction(shuffled) == system.distinction(mechanism)
+                assert system.mic(shuffled) == system.mic(mechanism)
+                expected = system.find_mip(Direction.CAUSE, mechanism, (0, 1, 2))
                 for purview in [(0, 1, 2), (2, 1, 0)]:
-                    assert F.find_mip(
-                        system, Direction.CAUSE, shuffled, purview
-                    ).phi == pytest.approx(
-                        F.find_mip(system, Direction.CAUSE, mechanism, (0, 1, 2)).phi
-                    )
+                    mip = system.find_mip(Direction.CAUSE, shuffled, purview)
+                    assert mip == expected
 
 
 def test_unsorted_mechanism_on_a_kary_substrate():
     with config.override(**presets.iit4_2026):
         system = pyphi.System(examples.gomez_p53_mdm2_substrate(), (2, 0, 1))
         for direction in Direction.both():
-            assert F.find_mip(system, direction, (1, 0), (0,)).phi == pytest.approx(
-                F.find_mip(system, direction, (0, 1), (0,)).phi
-            )
+            mip = system.find_mip(direction, (1, 0), (0,))
+            assert mip == system.find_mip(direction, (0, 1), (0,))
 
 
 def test_forward_cause_probability_follows_the_given_order():
@@ -67,17 +61,23 @@ def test_forward_cause_probability_follows_the_given_order():
         system = _fig1a_system()
         mechanism, purview, purview_state = (0, 2), (0, 1, 2), (1, 0, 1)
         mechanism_state = (FIG1A_STATE[0], FIG1A_STATE[2])
-        ref = system.forward_cause_probability(mechanism, purview, purview_state)
+        ref = system.forward_probability(
+            Direction.CAUSE, mechanism, purview, purview_state
+        )
         assert ref > 0
-        assert system.forward_cause_probability(
-            (2, 0), purview, purview_state
+        assert system.forward_probability(
+            Direction.CAUSE, (2, 0), purview, purview_state
         ) == pytest.approx(ref)
-        assert system.forward_cause_probability(
-            (2, 0), (2, 1, 0), purview_state[::-1], mechanism_state[::-1]
+        assert system.forward_probability(
+            Direction.CAUSE,
+            (2, 0),
+            (2, 1, 0),
+            purview_state[::-1],
+            mechanism_state=mechanism_state[::-1],
         ) == pytest.approx(ref)
         assert np.allclose(
-            system.forward_cause_repertoire((2, 0), purview),
-            system.forward_cause_repertoire(mechanism, purview),
+            system.forward_repertoire(Direction.CAUSE, (2, 0), purview),
+            system.forward_repertoire(Direction.CAUSE, mechanism, purview),
         )
 
 
@@ -98,7 +98,7 @@ def test_intrinsic_specification_pairs_the_state_with_its_units(direction):
 
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
-def test_shared_iterator_preserves_both_unit_orders(direction):
+def test_the_same_units_can_be_mechanism_and_purview(direction):
     with config.override(**presets.iit4_2026):
         system = _fig1a_system()
         units = (0, 2)
@@ -109,17 +109,15 @@ def test_shared_iterator_preserves_both_unit_orders(direction):
             system.repertoire,
             system.unconstrained_forward_repertoire,
         ):
-            shared = iter(labels)
             np.testing.assert_array_equal(
-                query(direction, shared, shared), query(direction, units, units)
+                query(direction, labels, labels), query(direction, units, units)
             )
         for query in (system.forward_repertoire, system.forward_probability):
-            shared = iter(labels)
             expected = query(direction, units, units, outcome, mechanism_state=present)
             actual = query(
                 direction,
-                shared,
-                shared,
+                labels,
+                labels,
                 outcome[::-1],
                 mechanism_state=present[::-1],
             )
@@ -127,7 +125,7 @@ def test_shared_iterator_preserves_both_unit_orders(direction):
 
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
-def test_restricted_specification_pairs_states_with_a_shared_iterator(direction):
+def test_restricted_specification_pairs_the_states_with_their_units(direction):
     with config.override(**presets.iit4_2026):
         system = _fig1a_system()
         units = (0, 2)
@@ -135,12 +133,12 @@ def test_restricted_specification_pairs_states_with_a_shared_iterator(direction)
             direction, units, units, states=[(1, 0), (0, 1)], specification_measure=GID
         )
         assert expected.intrinsic_specification > 0
-        for shared, states in (
-            (iter(("C", "A")), [(0, 1), (1, 0)]),
+        for given, states in (
+            (("C", "A"), [(0, 1), (1, 0)]),
             (units, [np.array([True, False]), [False, True]]),
         ):
             actual = system.intrinsic_specification(
-                direction, shared, shared, states=iter(states), specification_measure=GID
+                direction, given, given, states=iter(states), specification_measure=GID
             )
             assert actual.purview == expected.purview
             assert actual.state == expected.state
@@ -151,55 +149,34 @@ def test_restricted_specification_pairs_states_with_a_shared_iterator(direction)
 
 @pytest.mark.parametrize("formalism", FORMALISMS_4)
 @pytest.mark.parametrize("direction", list(Direction.both()))
-def test_mechanism_can_also_supply_one_of_its_purviews(formalism, direction):
+def test_a_named_purview_is_given_in_any_order_by_label(formalism, direction):
     with config.override(**presets.by_name[formalism], parallel=False):
         system = _fig1a_system()
         units = (0, 2)
         for query in (
             system.mic if direction == Direction.CAUSE else system.mie,
             lambda m, **kw: system.find_mice(direction, m, **kw),
-            lambda m, **kw: F.find_mice(system, direction, m, **kw),
             lambda m, **kw: system.potential_purviews(direction, m, **kw),
         ):
             expected = query(units, purviews=[units])
-            shared = iter(("C", "A"))
-            assert query(shared, purviews=[shared]) == expected
+            assert query(("C", "A"), purviews=[("C", "A")]) == expected
 
 
-def test_distinction_accepts_one_iterator_in_separate_purview_lists():
+def test_distinction_accepts_separate_purviews_in_any_order():
     with config.override(**presets.iit4_2026, parallel=False):
         system = _fig1a_system()
         units = (0, 2)
-        expected = F.distinction(system, units, purviews=[units])
-        for mechanism in (units, np.array([2, 0]), iter(("C", "A"))):
-            shared = iter(("C", "A")) if mechanism is units else mechanism
-            got = F.distinction(
-                system,
-                mechanism,
-                cause_purviews=[shared],
-                effect_purviews=iter([shared]),
+        expected = system.distinction(units, purviews=[units])
+        for given in (np.array([2, 0]), ("C", "A")):
+            got = system.distinction(
+                given, cause_purviews=[given], effect_purviews=(given,)
             )
             assert got == expected
             assert got.cause.purview == expected.cause.purview
             assert got.effect.purview == expected.effect.purview
 
 
-def test_distinct_short_lived_iterators_keep_their_own_units():
-    with config.override(**presets.iit4_2026):
-        system = _fig1a_system()
-        views = [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)]
-        for direction in Direction.both():
-            reference = system.potential_purviews(direction, (0,), purviews=views)
-            assert len(reference) > 2
-            assert (
-                system.potential_purviews(
-                    direction, (0,), purviews=(iter(v) for v in views)
-                )
-                == reference
-            )
-
-
-def test_shared_iterator_preserves_the_evaluated_partition():
+def test_an_evaluated_partition_accepts_labels_in_any_order():
     with config.override(**presets.iit4_2026):
         system = _fig1a_system()
         units = (0, 2)
@@ -215,16 +192,47 @@ def test_shared_iterator_preserves_the_evaluated_partition():
                 state=mip.specified_state,
             )
 
-        assert evaluate(iter(("C", "A"))) == evaluate(units)
+        assert evaluate(("C", "A")) == evaluate(units)
 
 
-def test_shared_iterator_preserves_the_information_query():
-    with config.override(**presets.iit3):
-        system = _fig1a_system()
-        units = (0, 2)
-        for query in (system.cause_info, system.effect_info, system.cause_effect_info):
-            shared = iter(units)
-            assert query(shared, shared) == query(units, units)
+def _units_arguments():
+    """Every kind of argument that takes units, with an iterator in its place."""
+    system = _fig1a_system()
+    substrate = system.substrate
+    state = system.state
+    transition = actual.Transition(substrate, state, state, (0, 1), (0, 1))
+    units = (0, 1)
+    cause = Direction.CAUSE
+    return {
+        "labels": lambda it: substrate.unit_labels.coerce_to_indices(it),
+        "subset": lambda it: pyphi.System(substrate, state, subset=it),
+        "mechanism": lambda it: system.cause_repertoire(it, units),
+        "purview": lambda it: system.effect_repertoire(units, it),
+        "mechanism with a state": lambda it: system.effect_repertoire(
+            it, units, mechanism_state=(1, 0)
+        ),
+        "distinction": lambda it: system.distinction(it),
+        "purviews": lambda it: system.mic(units, purviews=it),
+        "one of the purviews": lambda it: system.mic(units, purviews=[units, it]),
+        "cause purviews": lambda it: system.distinction(units, cause_purviews=it),
+        "candidates": lambda it: substrate.complexes(state, candidates=[units, it]),
+        "transition": lambda it: actual.Transition(substrate, state, state, it, units),
+        "probability": lambda it: transition.probability(cause, units, it),
+        "links": lambda it: actual.account(transition, mechanisms=it),
+        "one of the links": lambda it: actual.account(transition, purviews=[it]),
+        "events": lambda it: actual.events(substrate, state, state, state, subset=it),
+    }
+
+
+@pytest.mark.parametrize("argument", sorted(_units_arguments()))
+def test_an_iterator_is_refused_where_units_are_expected(argument):
+    """An iterator can be read only once, and units are often read more than once."""
+    call = _units_arguments()[argument]
+    with (
+        config.override(**presets.iit4_2023, parallel=False),
+        pytest.raises(TypeError, match="expected a list or tuple of"),
+    ):
+        call(iter((0, 1)))
 
 
 SPELLINGS = [
@@ -243,17 +251,22 @@ def test_repertoire_methods_accept_any_spelling(spell):
         system = _fig1a_system()
         mechanism, purview = (0, 1), (0, 2)
         assert system.cause_repertoire(mechanism, purview).size == 4
-        for method in ("cause_repertoire", "effect_repertoire", "cause_info"):
+        for method in (
+            "cause_repertoire",
+            "effect_repertoire",
+            "cause_info",
+            "effect_info",
+            "cause_effect_info",
+        ):
             query = getattr(system, method)
             np.testing.assert_allclose(
                 query(spell(mechanism), spell(purview)), query(mechanism, purview)
             )
-        for method in (
-            "unconstrained_cause_repertoire",
-            "unconstrained_effect_repertoire",
-        ):
-            query = getattr(system, method)
-            np.testing.assert_allclose(query(spell(purview)), query(purview))
+        for direction in Direction.both():
+            np.testing.assert_allclose(
+                system.unconstrained_repertoire(direction, spell(purview)),
+                system.unconstrained_repertoire(direction, purview),
+            )
         np.testing.assert_allclose(
             system.repertoire(Direction.CAUSE, spell(mechanism), spell(purview)),
             system.repertoire(Direction.CAUSE, mechanism, purview),
@@ -268,9 +281,9 @@ def test_a_state_of_the_wrong_length_is_rejected_in_any_spelling():
                 system.effect_repertoire(mechanism, (1,), mechanism_state=(1, 0, 1))
         for purview in [(1, 2), (2, 1)]:
             with pytest.raises(ValueError, match="one entry per unit"):
-                system.forward_cause_probability((0,), purview, (1, 0, 1))
+                system.forward_probability(Direction.CAUSE, (0,), purview, (1, 0, 1))
         assert np.allclose(
-            system.effect_repertoire(iter((2, 0)), (1,), mechanism_state=(1, 0)),
+            system.effect_repertoire([2, 0], (1,), mechanism_state=(1, 0)),
             system.effect_repertoire((0, 2), (1,), mechanism_state=(0, 1)),
         )
 
@@ -397,7 +410,7 @@ def test_null_sia_and_assemble_without_sia_share_the_diagnostic_state(formalism)
             substrate, state = _reordered(tpm, cm, (0, 1, 0), order)
             analysis = pyphi.analyze(substrate, state)
             system = pyphi.System(substrate, state)
-            assembled = _assemble_without_sia(system, system.distinctions(), None)
+            assembled = _assemble_without_sia(system, system.all_distinctions(), None)
             assert NullResultReason.NO_STRONG_CONNECTIVITY in analysis.sia.reasons
             assert analysis.phi == 0
             assert float(analysis.big_phi) == pytest.approx(0.75)
@@ -416,6 +429,8 @@ def test_null_sia_and_assemble_without_sia_share_the_diagnostic_state(formalism)
                 _spec_candidates(spec.cause)[0],
                 _spec_candidates(spec.effect)[0],
             )
-            preserved = _assemble_without_sia(system, system.distinctions(), explicit)
+            preserved = _assemble_without_sia(
+                system, system.all_distinctions(), explicit
+            )
             assert preserved.sia.system_state == explicit
             assert preserved.distinctions.resolution_state == _resolution_state(explicit)

@@ -1,23 +1,35 @@
 # graph.py
-"""Bridge between PyPhi value types and graph representations.
+"""The connections of a substrate, as a graph.
 
-Exports static structure (directed graphs over the TPM-inferred causal
-connectivity, ``FactoredTPM.infer_cm``; pass ``connectivity="declared"`` to
-use the substrate's declared connectivity matrix verbatim) and dynamics (the
-two-timeslice dynamic Bayesian network export, which carries each unit's
-conditional probability distribution over its inferred parents).
+In the graph each unit is a node and each connection is an edge. Some functions convert
+the graph to other formats: a `NetworkX <https://networkx.org>`_ graph, a GraphML file
+or a pandas table. Others tell whether it is strongly connected, and which parts of it
+are. For any other question, such as which cycles it has, use the functions of NetworkX.
+:func:`substrate_to_dbn` also exports the transition probabilities, as a dynamic
+Bayesian network.
+
+There is an edge from unit ``i`` to unit ``j`` if the probabilities of unit ``j``'s next
+state depend on the state of unit ``i``, as in :attr:`Substrate.cm
+<pyphi.substrate.Substrate.cm>`.
+
+The functions that convert to or from NetworkX and :func:`to_graphml` need NetworkX,
+which ``pip install "pyphi[visualize]"`` installs.
+:class:`~pyphi.substrate.Substrate` has methods for the conversions, such as
+:meth:`~pyphi.substrate.Substrate.to_networkx`.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
 
 from pyphi import connectivity as _connectivity
-from pyphi.deferred.deferred_import import networkx as nx
+from pyphi._optional import nx
 
 if TYPE_CHECKING:
     import networkx
@@ -27,45 +39,35 @@ if TYPE_CHECKING:
     from pyphi.system import System
 
 
-def _edge_matrix(substrate: Substrate, connectivity: str = "inferred") -> np.ndarray:
-    """Return the chosen connectivity matrix as an integer ndarray.
+def _digraph(network: Substrate | System, nodes: Sequence[Any]) -> networkx.DiGraph:
+    """Return the connections of a substrate or a system as a graph.
 
-    ``"inferred"`` (default) returns the true causal edges
-    (:meth:`FactoredTPM.infer_cm`); ``"declared"`` returns ``substrate.cm``.
+    ``nodes`` has the node for each unit of the substrate.
     """
-    if connectivity == "inferred":
-        return np.asarray(substrate.factored_tpm.infer_cm(), dtype=int)
-    if connectivity == "declared":
-        return np.asarray(substrate.cm, dtype=int)
-    raise ValueError(
-        f"connectivity must be 'inferred' or 'declared'; got {connectivity!r}"
-    )
-
-
-def _index_digraph(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> networkx.DiGraph:
-    """Integer-node DiGraph (nodes 0..n-1) over the chosen connectivity."""
-    matrix = _edge_matrix(substrate, connectivity)
-    g = nx.from_numpy_array(matrix, create_using=nx.DiGraph)
-    # cm is binary, so from_numpy_array's weight=1 attributes carry no
-    # information; drop them so the graph is genuinely unweighted.
-    for _, _, data in g.edges(data=True):
-        data.pop("weight", None)
+    g = nx.DiGraph()
+    g.add_nodes_from(nodes)
+    edges = np.argwhere(network.cm).tolist()
+    g.add_edges_from((nodes[i], nodes[j]) for i, j in edges)
     return g
 
 
-def substrate_to_networkx(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> networkx.DiGraph:
-    """Return a node-labeled directed graph over the substrate's connectivity."""
-    g = _index_digraph(substrate, connectivity)
-    nx.relabel_nodes(
-        g,
-        dict(zip(range(substrate.size), substrate.unit_labels, strict=False)),
-        copy=False,
-    )
-    return g
+def substrate_to_networkx(substrate: Substrate) -> networkx.DiGraph:
+    """Return the connections of a substrate as a NetworkX graph.
+
+    :meth:`Substrate.to_networkx <pyphi.substrate.Substrate.to_networkx>` calls this
+    function.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+
+    Returns
+    -------
+    networkx.DiGraph
+        A directed graph with the unit labels as nodes.
+    """
+    return _digraph(substrate, tuple(substrate.unit_labels))
 
 
 def substrate_from_networkx(
@@ -74,199 +76,169 @@ def substrate_from_networkx(
     *,
     unit_labels=None,
 ) -> Substrate:
-    """Build a :class:`Substrate` from a DiGraph topology plus a TPM.
+    """Create a substrate from a NetworkX graph of its connections and a TPM.
 
-    The graph supplies the connectivity (its adjacency, self-loops kept) and the node
-    order (``unit_labels`` if given, else ``list(graph.nodes())``). ``tpm`` is required
-    and must accept the forms ``Substrate(tpm=...)`` accepts, with a unit order matching
-    the node order. Construction validates connectivity, so a topology that omits a real
-    TPM edge is rejected.
+    :meth:`Substrate.from_networkx <pyphi.substrate.Substrate.from_networkx>` calls this
+    function.
 
-    Notes
-    -----
-    Only the presence of an edge is read. Edge attributes, including ``weight``, are
-    ignored: an edge of any weight, 0 included, is a connection, and parallel edges of a
-    multigraph count as one.
+    Parameters
+    ----------
+    graph : networkx.DiGraph
+        The connections, with one node for each unit. The attributes of the edges are
+        ignored, so an edge with ``weight`` 0 is a connection too.
+    tpm : array_like or FactoredTPM
+        The TPM, in any form that :class:`~pyphi.substrate.Substrate` accepts.
+    unit_labels : sequence, optional
+        The nodes of the graph, in the order of the TPM's units. By default this is the
+        order in which the graph lists them.
+
+    Returns
+    -------
+    Substrate
+        The substrate. Its unit labels are the graph's nodes, as strings.
+
+    Raises
+    ------
+    ValueError
+        If the graph has more or fewer nodes than the TPM has units, or if it lacks a
+        connection that the TPM implies.
     """
-    from pyphi.core.tpm.factored import FactoredTPM
     from pyphi.substrate import Substrate
 
     nodes = list(unit_labels) if unit_labels is not None else list(graph.nodes())
-    n = len(nodes)
-    # Build the FactoredTPM once to determine the TPM's true unit count
-    # across all accepted forms (state-by-unit, multidimensional, explicit-
-    # alphabet joint, or FactoredTPM) without constructing a throwaway Substrate.
-    ftpm = (
-        tpm
-        if isinstance(tpm, FactoredTPM)
-        else FactoredTPM.from_joint(Substrate._coerce_joint_array(tpm))
-    )
-    n_units = ftpm.n_units
-    if n != n_units:
-        raise ValueError(
-            f"graph has {n} node(s) but the TPM implies {n_units} unit(s); "
-            "node count and TPM unit count must match"
-        )
     # ``weight=None`` reads the adjacency: every edge contributes 1 whatever its
     # ``weight`` attribute (parallel edges of a multigraph add up, hence ``!= 0``).
-    cm = (nx.to_numpy_array(graph, nodelist=nodes, weight=None) != 0).astype(int)
-    return Substrate(ftpm, cm=cm, unit_labels=[str(node) for node in nodes])
+    # NetworkX accepts ``None`` here, although its type stubs don't say so.
+    entries = nx.to_numpy_array(graph, nodelist=nodes, weight=None)  # pyright: ignore[reportArgumentType]
+    cm = (entries != 0).astype(int)
+    return Substrate(tpm, cm=cm, unit_labels=[str(node) for node in nodes])
 
 
-def system_to_networkx(
-    system: System, connectivity: str = "inferred"
-) -> networkx.DiGraph:
-    """Return the substrate graph with per-node state and membership attributes.
+def system_to_networkx(system: System) -> networkx.DiGraph:
+    """Return a system's substrate as a NetworkX graph, with the states of the units.
 
-    Each node gains ``state`` (its current value) and ``in_system`` (whether the
-    node is in ``system.unit_indices`` vs the background).
+    :meth:`System.to_networkx <pyphi.system.System.to_networkx>` calls this function.
+
+    Parameters
+    ----------
+    system : System
+        The system.
+
+    Returns
+    -------
+    networkx.DiGraph
+        The graph of the whole substrate, without the connections that the system's
+        partition cuts. Each node has the attribute ``state``, the unit's current
+        state, and ``in_system``, which is ``False`` for a background unit.
     """
-    g = substrate_to_networkx(system.substrate, connectivity)
-    in_system = set(system.unit_indices)
-    for index, label in enumerate(system.substrate.unit_labels):
+    labels = tuple(system.substrate.unit_labels)
+    g = _digraph(system, labels)
+    for index, label in enumerate(labels):
         g.nodes[label]["state"] = int(system.state[index])
-        g.nodes[label]["in_system"] = index in in_system
+        g.nodes[label]["in_system"] = index in system.unit_indices
     return g
 
 
 def to_graphml(
     substrate: Substrate,
     path: str | os.PathLike[str],
-    connectivity: str = "inferred",
 ) -> None:
-    """Write the substrate graph to a GraphML file."""
-    nx.write_graphml(substrate_to_networkx(substrate, connectivity), os.fspath(path))
+    """Write the connections of a substrate to a GraphML file.
+
+    GraphML is an XML format for graphs that many other programs can read.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+    path : str or os.PathLike
+        The file to write.
+    """
+    nx.write_graphml(substrate_to_networkx(substrate), os.fspath(path))
 
 
-def to_adjacency(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> pandas.DataFrame:
-    """Return the chosen connectivity matrix as a node-labeled DataFrame."""
+def to_adjacency(substrate: Substrate) -> pandas.DataFrame:
+    """Return the connections of a substrate as a table with unit labels.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The connectivity matrix. The entry in row ``A`` and column ``B`` is 1 if there is
+        a connection from unit ``A`` to unit ``B``, and 0 if not.
+    """
     import pandas as pd
 
     labels = pd.Index(list(substrate.unit_labels))
-    return pd.DataFrame(
-        _edge_matrix(substrate, connectivity), index=labels, columns=labels
-    )
+    return pd.DataFrame(substrate.cm.copy(), index=labels, columns=labels)
 
 
-def _tarjan_scc(matrix: np.ndarray) -> list[tuple[int, ...]]:
-    """Iterative Tarjan strongly connected components over adjacency ``matrix``."""
-    n = int(matrix.shape[0])
-    adj = [tuple(int(j) for j in np.flatnonzero(matrix[i])) for i in range(n)]
-    index = [-1] * n
-    lowlink = [0] * n
-    on_stack = [False] * n
-    tarjan_stack: list[int] = []
-    components: list[tuple[int, ...]] = []
-    next_index = 0
+def _components(matrix: np.ndarray, connection: str) -> list[tuple[int, ...]]:
+    """Return the weakly or strongly connected components of a graph.
 
-    for start in range(n):
-        if index[start] != -1:
-            continue
-        index[start] = lowlink[start] = next_index
-        next_index += 1
-        tarjan_stack.append(start)
-        on_stack[start] = True
-        call_stack: list[tuple[int, int]] = [(start, 0)]
-        while call_stack:
-            v, nbr_pos = call_stack[-1]
-            nbrs = adj[v]
-            if nbr_pos < len(nbrs):
-                call_stack[-1] = (v, nbr_pos + 1)
-                w = nbrs[nbr_pos]
-                if index[w] == -1:
-                    index[w] = lowlink[w] = next_index
-                    next_index += 1
-                    tarjan_stack.append(w)
-                    on_stack[w] = True
-                    call_stack.append((w, 0))
-                elif on_stack[w]:
-                    lowlink[v] = min(lowlink[v], index[w])
-            else:
-                call_stack.pop()
-                if call_stack:
-                    parent = call_stack[-1][0]
-                    lowlink[parent] = min(lowlink[parent], lowlink[v])
-                if lowlink[v] == index[v]:
-                    comp: list[int] = []
-                    while True:
-                        w = tarjan_stack.pop()
-                        on_stack[w] = False
-                        comp.append(w)
-                        if w == v:
-                            break
-                    components.append(tuple(sorted(comp)))
-    return components
-
-
-def is_strongly_connected(substrate: Substrate, connectivity: str = "inferred") -> bool:
-    """Whether the substrate graph is strongly connected (a complex must be)."""
-    return _connectivity.is_strong(_edge_matrix(substrate, connectivity))
-
-
-def strongly_connected_components(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> list[tuple[int, ...]]:
-    """Strongly connected components as tuples of node indices."""
-    return _tarjan_scc(_edge_matrix(substrate, connectivity))
-
-
-def is_dag(substrate: Substrate, connectivity: str = "inferred") -> bool:
-    """Whether the substrate graph is acyclic."""
-    matrix = _edge_matrix(substrate, connectivity)
-    n = int(matrix.shape[0])
-    adj = [tuple(int(j) for j in np.flatnonzero(matrix[i])) for i in range(n)]
-    in_deg = [int(d) for d in matrix.sum(axis=0)]
-    queue = [i for i in range(n) if in_deg[i] == 0]
-    visited = 0
-    while queue:
-        u = queue.pop()
-        visited += 1
-        for v in adj[u]:
-            in_deg[v] -= 1
-            if in_deg[v] == 0:
-                queue.append(v)
-    return visited == n
-
-
-def simple_cycles(
-    substrate: Substrate, connectivity: str = "inferred"
-) -> list[list[int]]:
-    """All simple cycles as lists of node indices.
-
-    Requires the ``visualize`` extra (``networkx``).
+    ``matrix`` has a nonzero entry for every edge, and ``connection`` is ``"weak"`` or
+    ``"strong"``. The nodes of each component are in ascending order.
     """
-    return [
-        list(cycle)
-        for cycle in nx.simple_cycles(_index_digraph(substrate, connectivity))
-    ]
+    from scipy.sparse.csgraph import connected_components
+
+    count, component = connected_components(matrix, connection=connection)
+    return [tuple(np.flatnonzero(component == i).tolist()) for i in range(count)]
 
 
-def in_degree(substrate: Substrate, connectivity: str = "inferred") -> dict[int, int]:
-    """In-degree per node index."""
-    matrix = _edge_matrix(substrate, connectivity)
-    return {i: int(d) for i, d in enumerate(matrix.sum(axis=0))}
+def is_strongly_connected(substrate: Substrate) -> bool:
+    """Return whether every unit of a substrate can affect every other unit.
+
+    The effect can be through other units.
+
+    Only then can the whole substrate be a complex, because φₛ is 0 for a system that is
+    not strongly connected (Albantakis et al. 2023).
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+
+    Returns
+    -------
+    bool
+        Whether there is a path of connections from every unit to every other unit.
+    """
+    return _connectivity.is_strong(substrate.cm)
 
 
-def out_degree(substrate: Substrate, connectivity: str = "inferred") -> dict[int, int]:
-    """Out-degree per node index."""
-    matrix = _edge_matrix(substrate, connectivity)
-    return {i: int(d) for i, d in enumerate(matrix.sum(axis=1))}
+def strongly_connected_components(substrate: Substrate) -> list[tuple[int, ...]]:
+    """Return the largest groups of units that can all affect each other.
+
+    Within a group there is a path of connections from every unit to every other. A unit
+    that shares no cycle with another unit is a group of its own.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate.
+
+    Returns
+    -------
+    list of tuple of int
+        The unit indices of each group. A group comes after all groups that it has
+        connections to.
+    """
+    return _components(substrate.cm, "strong")
 
 
 def _dbn_factors(
     substrate: Substrate,
 ) -> Iterator[tuple[str, list[str], np.ndarray]]:
-    """Yield ``(child_label, parent_labels, cpd_table)`` per node, index order.
+    """Yield each unit's label, its inputs' labels, and its transition probabilities.
 
-    ``parent_labels`` are the node's TPM-inferred in-neighbours in ascending
-    index order. ``cpd_table`` is ``factor(i)`` reduced to its parent axes
-    (index ``0`` along every non-parent input axis, exact because the factor is
-    constant there), leaving the parent axes in that order followed by the
-    child's own distribution axis last.
+    The inputs are those that the TPM implies, in index order. The table has one axis for
+    the state of each input, in that order, and a last axis for the unit's next state.
     """
-    ftpm = substrate.factored_tpm
+    ftpm = substrate.tpm
     labels = list(substrate.unit_labels)
     n = substrate.size
     cm = np.asarray(ftpm.infer_cm(), dtype=int)
@@ -279,14 +251,28 @@ def _dbn_factors(
 
 
 def substrate_to_dbn_dict(substrate: Substrate) -> dict:
-    """Return the substrate's 2-timeslice DBN as a plain dict.
+    """Return a substrate's dynamics as a dynamic Bayesian network, in a dictionary.
 
-    Keys: ``"variables"`` (label -> alphabet size), ``"edges"`` (inter-slice
-    ``(parent, child)`` pairs, implicitly ``t -> t+1``), and ``"cpds"``
-    (label -> ``{"parents": [...], "table": ndarray}``). Pure numpy/dict; does
-    not import networkx.
+    The network has variables for every unit at two times, ``t`` and ``t + 1``. A unit at
+    ``t + 1`` depends only on its inputs at ``t``. This function does not need NetworkX.
+    :meth:`Substrate.to_dbn_dict <pyphi.substrate.Substrate.to_dbn_dict>` calls it.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate. The inputs of a unit are those that the TPM implies.
+
+    Returns
+    -------
+    dict
+        ``"variables"`` gives the number of states of each unit, by label. ``"edges"`` is
+        a list of pairs of labels, an input at ``t`` and a unit that it affects at
+        ``t + 1``. ``"cpds"`` gives each unit's conditional probability distribution, by
+        label, as a dictionary: ``"parents"`` lists the labels of its inputs, and
+        ``"table"`` is an array with one axis for the state of each input, in that order,
+        and a last axis for the unit's own state at ``t + 1``.
     """
-    alphabets = substrate.factored_tpm.alphabet_sizes
+    alphabets = substrate.tpm.alphabet_sizes
     labels = list(substrate.unit_labels)
     variables = {labels[i]: int(alphabets[i]) for i in range(substrate.size)}
     edges: list[tuple[str, str]] = []
@@ -298,14 +284,25 @@ def substrate_to_dbn_dict(substrate: Substrate) -> dict:
 
 
 def substrate_to_dbn(substrate: Substrate) -> networkx.DiGraph:
-    """Return the substrate's 2-timeslice DBN as a ``networkx.DiGraph``.
+    """Return a substrate's dynamics as a dynamic Bayesian network, in a NetworkX graph.
 
-    Each node label ``X`` becomes two variables, ``(X, 0)`` at time ``t`` and
-    ``(X, 1)`` at ``t+1``. The only edges are inter-slice ``(parent, 0) ->
-    (child, 1)`` over the node's inferred parents, so the graph is acyclic even
-    when the substrate is cyclic. Each ``(X, 1)`` node carries ``cpd`` (the CPD
-    ndarray) and ``parents`` (ordered parent labels); every node carries
-    ``time``. Requires the ``visualize`` extra (networkx).
+    The graph has two nodes for every unit, one for each of the times ``t`` and
+    ``t + 1``. It therefore has no cycles, even if the substrate does.
+    :meth:`Substrate.to_dbn <pyphi.substrate.Substrate.to_dbn>` calls this function.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate. The inputs of a unit are those that the TPM implies.
+
+    Returns
+    -------
+    networkx.DiGraph
+        The unit with label ``X`` has a node ``(X, 0)`` for time ``t`` and a node
+        ``(X, 1)`` for time ``t + 1``, each with this number as the attribute ``time``.
+        There is an edge to ``(X, 1)`` from the node ``(Y, 0)`` of each input ``Y``. The
+        nodes for ``t + 1`` also have the attributes ``parents`` and ``cpd``, which are
+        ``"parents"`` and ``"table"`` in :func:`substrate_to_dbn_dict`.
     """
     g = nx.DiGraph()
     for label in substrate.unit_labels:

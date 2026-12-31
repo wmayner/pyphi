@@ -1,8 +1,10 @@
 from dataclasses import replace
+from itertools import product
 
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
@@ -10,8 +12,10 @@ from pyphi import actual
 from pyphi import config
 from pyphi import examples
 from pyphi import models
+from pyphi.measures import distribution
 from pyphi.models import JointPartition
 from pyphi.models import Part
+from pyphi.models.explanation import NullResultReason
 
 from .conftest import IIT_3_CONFIG
 from .conftest import IIT_4_CONFIG
@@ -22,150 +26,6 @@ def test_actual_partitioned_repertoire_schemes_registry():
 
     assert "PRODUCT" in partitioned_repertoire_schemes
     assert "FORWARD_PROBABILITY" not in partitioned_repertoire_schemes
-
-
-def test_transition_system_top_level_export():
-    import pyphi
-
-    assert hasattr(pyphi, "TransitionSystem")
-    from pyphi.actual import TransitionSystem
-
-    assert pyphi.TransitionSystem is TransitionSystem
-
-
-def _ts_substrate():
-    """Helper: build the OR/AND-style 3-node substrate used in TransitionSystem tests."""
-    import numpy as np
-
-    from pyphi import Substrate
-
-    tpm = np.array(
-        [
-            [0, 0.5, 0.5],
-            [0, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-            [1, 0.5, 0.5],
-        ]
-    )
-    cm = np.array([[0, 0, 0], [1, 0, 0], [1, 0, 0]])
-    return Substrate(tpm, cm)
-
-
-def test_transition_system_is_frozen():
-    import dataclasses
-
-    import pytest as _pt
-
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    with _pt.raises(dataclasses.FrozenInstanceError):
-        ts.before_state = (1, 1, 1)
-
-
-def test_transition_system_satisfies_protocol():
-    """TransitionSystem exposes every member of the System public surface.
-
-    Uses ``hasattr`` rather than ``isinstance(_, SystemPublicInterface)``
-    because Python's ``@runtime_checkable`` Protocol uses
-    ``inspect.getattr_static``, which bypasses ``__getattr__`` and
-    therefore doesn't see TransitionSystem's delegation through
-    ``_underlying_system``. ``hasattr`` reflects the actual semantics:
-    every protocol member is reachable on a TransitionSystem instance.
-    """
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-    from pyphi.protocols import PUBLIC_SYSTEM_ATTRS
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    for attr in PUBLIC_SYSTEM_ATTRS:
-        assert hasattr(ts, attr), f"TransitionSystem missing attribute: {attr}"
-
-
-def test_transition_system_cause_uses_after_state():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    assert ts.state == (1, 0, 0)
-
-
-def test_transition_system_effect_uses_before_state():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.EFFECT,
-    )
-    assert ts.state == (0, 1, 1)
-
-
-def test_transition_system_external_indices_excludes_cause_indices():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    assert ts.external_indices == (0,)
-
-
-def test_transition_system_apply_partition_returns_new_instance():
-    from pyphi import Direction
-    from pyphi.actual import TransitionSystem
-    from pyphi.models.partitions import DirectedBipartition
-    from pyphi.models.partitions import NullCut
-
-    substrate = _ts_substrate()
-    ts = TransitionSystem(
-        substrate=substrate,
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    new_cut = DirectedBipartition(Direction.CAUSE, (0, 1), (2,), substrate.unit_labels)
-    ts2 = ts.apply_partition(new_cut)
-    assert ts2 is not ts
-    assert ts2.partition == new_cut
-    assert isinstance(ts.partition, NullCut)
 
 
 # Fixtures
@@ -346,14 +206,14 @@ def test_potential_purviews(background_3_node):
     transition = actual.Transition(
         background_3_node, (1, 1, 1), (1, 1, 1), (0, 1), (0, 2)
     )
+    # C copies A. So B alone can't be the cause of A and C, nor C alone the effect of
+    # A and B.
     assert set(transition.potential_purviews(Direction.CAUSE, (0, 2))) == {
         (0,),
-        (1,),
         (0, 1),
     }
     assert set(transition.potential_purviews(Direction.EFFECT, (0, 1))) == {
         (0,),
-        (2,),
         (0, 2),
     }
 
@@ -391,6 +251,18 @@ def test_purview_indices(transition):
 def test_system_dict(transition):
     assert transition.system[Direction.CAUSE] == transition.cause_system
     assert transition.system[Direction.EFFECT] == transition.effect_system
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+def test_systems_hold_the_background_at_the_earlier_state(transition, direction):
+    """Every unit that is not considered as a cause is in the background."""
+    system = transition.system[direction]
+    assert system.unit_indices == (0, 1, 2)
+    assert system.external_indices == (0,)
+    assert system.background_state == transition.before_state
+    noised = replace(transition, noise_background=True)
+    assert noised.system[direction].external_indices == ()
+    assert noised.system[direction] != system
 
 
 def test_transition_len(transition, empty_transition):
@@ -491,10 +363,6 @@ def test_acria_ordering():
     assert acria(purview=(1,)) > acria(purview=(0, 2))
 
 
-def test_acria_hash():
-    hash(acria())
-
-
 def test_acria_phi_alias():
     assert acria(alpha=3.3).phi == 3.3
 
@@ -530,11 +398,6 @@ def test_account_irreducible_causes_and_effects():
     assert account.irreducible_effects == (effect,)
 
 
-def test_account_repr_and_str():
-    str(account())
-    repr(account())
-
-
 def test_account_addition():
     a1 = account([causal_link(direction=Direction.CAUSE)])
     a2 = account([causal_link(direction=Direction.EFFECT)])
@@ -542,12 +405,6 @@ def test_account_addition():
 
     with pytest.raises(TypeError):
         a1 + [causal_link()]  # noqa: RUF005
-
-
-def test_ac_sia_repr_and_str(transition):
-    bm = ac_sia(transition=transition)
-    str(bm)
-    repr(bm)
 
 
 def test_ac_sia_ordering(transition, empty_transition):
@@ -773,9 +630,6 @@ def test_null_ac_sia(transition):
     assert sia.partitioned_account == models.Account(())
     assert len(sia.account) == 0
     assert sia.alpha == 0.0
-
-    sia = actual._null_ac_sia(transition, Direction.CAUSE, alpha=float("inf"))
-    assert sia.alpha == float("inf")
 
 
 # IIT 3.0 Regression Tests
@@ -1367,45 +1221,6 @@ def test_paper_fig12_probabilistic_alpha(probabilistic_substrate):
     assert effect.alpha == pytest.approx(0.848, abs=1e-2)
 
 
-# __getattr__ delegation tests
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-def test_transition_system_delegates_protocol_surface() -> None:
-    """Every PUBLIC_SYSTEM_ATTRS attribute is accessible on TransitionSystem,
-    either locally or via __getattr__ delegation."""
-    from pyphi.actual import TransitionSystem
-    from pyphi.protocols import PUBLIC_SYSTEM_ATTRS
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    for attr in PUBLIC_SYSTEM_ATTRS:
-        assert hasattr(ts, attr), f"TransitionSystem missing attribute: {attr}"
-
-
-def test_transition_system_delegated_repertoire_matches_underlying() -> None:
-    """Delegated methods return the same values as the underlying System."""
-    from pyphi.actual import TransitionSystem
-
-    ts = TransitionSystem(
-        substrate=_ts_substrate(),
-        before_state=(0, 1, 1),
-        after_state=(1, 0, 0),
-        cause_indices=(1, 2),
-        effect_indices=(0,),
-        direction=Direction.CAUSE,
-    )
-    rep_ts = ts.cause_repertoire((1,), (1,))
-    rep_us = ts._underlying_system.cause_repertoire((1,), (1,))
-    assert np.array_equal(np.asarray(rep_ts), np.asarray(rep_us))
-
-
 class TestACMechanismPartitionScheme:
     """AC partition enumeration is governed by the AC config field, not IIT."""
 
@@ -1418,27 +1233,23 @@ class TestACMechanismPartitionScheme:
         # Even with the IIT field pinned to the paper-forbidden bipartition
         # family, AC uses its own default JOINT_PARTITION_ALL and returns rho.
         t = self._witness()
-        from pyphi.formalism.actual_causation.compute import _find_mip
-
         with config.override(
             iit=replace(
                 config.formalism.iit, mechanism_partition_scheme="JOINT_BIPARTITION"
             )
         ):
-            ria = _find_mip(t, Direction.CAUSE, (0,), (0, 1))
+            ria = t.find_mip(Direction.CAUSE, (0,), (0, 1))
         assert np.isclose(ria.alpha, np.log2(4 / 3))
 
     def test_iit_field_does_not_affect_ac_but_ac_field_does(self):
         t = self._witness()
-        from pyphi.formalism.actual_causation.compute import _find_mip
-
         # IIT field varies; AC field fixed at the default -> α is constant.
         vals = []
         for iit_scheme in ("JOINT_PARTITION_ALL", "JOINT_BIPARTITION"):
             with config.override(
                 iit=replace(config.formalism.iit, mechanism_partition_scheme=iit_scheme)
             ):
-                vals.append(_find_mip(t, Direction.CAUSE, (0,), (0, 1)).alpha)
+                vals.append(t.find_mip(Direction.CAUSE, (0,), (0, 1)).alpha)
         assert np.isclose(vals[0], vals[1])
 
         # AC field drives the result: bipartition on the AC field gives 0.
@@ -1448,7 +1259,7 @@ class TestACMechanismPartitionScheme:
                 mechanism_partition_scheme="JOINT_BIPARTITION",
             )
         ):
-            assert _find_mip(t, Direction.CAUSE, (0,), (0, 1)).alpha == 0.0
+            assert t.find_mip(Direction.CAUSE, (0,), (0, 1)).alpha == 0.0
 
 
 def test_transition_validates_states_at_construction():
@@ -1478,30 +1289,13 @@ def test_find_actual_cause_returns_null_link_when_no_positive_alpha():
 
     substrate = examples.actual_causation_substrate()
     transition = actual.Transition(substrate, (1, 0), (1, 0), (1,), (0,))
-    link = transition.find_actual_cause((1,), purviews=((),))
+    link = transition.find_actual_cause((0,), purviews=((),))
     other = transition.find_actual_effect((1,), purviews=((),))
     assert isinstance(link, models.CausalLink)
     assert link.alpha == 0.0
     assert link.to_pandas().iloc[0]["extended_purview"] is None
     # Comparison works on null links.
     assert isinstance(link == other, bool)
-
-
-def test_transition_system_equality_includes_noise_background():
-    from pyphi.actual import TransitionSystem
-
-    kwargs = {
-        "substrate": _ts_substrate(),
-        "before_state": (0, 1, 1),
-        "after_state": (1, 0, 0),
-        "cause_indices": (1, 2),
-        "effect_indices": (0,),
-        "direction": Direction.CAUSE,
-    }
-    frozen = TransitionSystem(**kwargs)
-    noised = TransitionSystem(**kwargs, noise_background=True)
-    assert frozen != noised
-    assert hash(frozen) != hash(noised)
 
 
 def test_account_equality_is_order_insensitive():
@@ -1542,10 +1336,9 @@ def test_account_honors_allow_neg():
         return sum(float(link.alpha) for link in account)
 
     assert sum_alpha(base) != sum_alpha(neg)
-    directed = actual.directed_account(
-        transition, Direction.CAUSE, allow_neg=True
-    ) + actual.directed_account(transition, Direction.EFFECT, allow_neg=True)
-    assert neg == models.Account(tuple(directed))
+    causes = actual.account(transition, Direction.CAUSE, allow_neg=True)
+    effects = actual.account(transition, Direction.EFFECT, allow_neg=True)
+    assert neg == causes + effects
 
 
 def test_find_mip_resolves_equal_edge_cut_partition_ties():
@@ -1557,8 +1350,6 @@ def test_find_mip_resolves_equal_edge_cut_partition_ties():
     silently dropped the purview from the causal-link search, reporting a
     non-minimal purview).
     """
-    from pyphi.formalism.actual_causation import compute as ac_compute
-
     tpm = np.array(
         [
             [0, 0, 1],
@@ -1575,19 +1366,17 @@ def test_find_mip_resolves_equal_edge_cut_partition_ties():
     transition = actual.Transition(
         Substrate(tpm), (1, 0, 0), (1, 1, 1), (0, 1, 2), (0, 1, 2)
     )
-    ria = ac_compute._find_mip(transition, Direction.EFFECT, (1, 2), (0,))
-    assert ria is not None
-    assert float(ria.alpha) == pytest.approx(0.4150374992788)
+    ria = transition.find_mip(Direction.EFFECT, (1, 2), (0,))
+    assert ria.alpha == pytest.approx(0.4150374992788)
     # The causal link reports the minimal purview, not a larger tied one.
-    link = ac_compute._find_causal_link(transition, Direction.EFFECT, (1, 2))
-    assert tuple(link.purview) == (0,)
+    link = transition.find_causal_link(Direction.EFFECT, (1, 2))
+    assert link.purview == (0,)
 
 
 def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
     """Even if a partition scheme yields the same edge cut twice, the tie
     cascade must resolve to one of the identical-cut survivors instead of
     returning None."""
-    from pyphi.formalism.actual_causation import compute as ac_compute
     from pyphi.partition import all_joint_partitions
     from pyphi.partition import partition_types
 
@@ -1619,7 +1408,7 @@ def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
     )
     try:
         with config.override(**{"actual_causation.mechanism_partition_scheme": name}):
-            ria = ac_compute._find_mip(transition, Direction.EFFECT, (1, 2), (0,))
+            ria = transition.find_mip(Direction.EFFECT, (1, 2), (0,))
     finally:
         del partition_types.store[name]
     assert ria is not None
@@ -1627,19 +1416,15 @@ def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
 
 @pytest.mark.parametrize("parallel", [False, True])
 def test_account_takes_parallel_and_progress(parallel):
-    """account and directed_account take the parallel and progress options
-    sia takes, and give the same links."""
+    """account takes the parallel and progress options sia takes, and gives the
+    same links."""
     forced = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
     transition = examples.prevention_transition()
     reference = actual.account(transition)
     assert len(reference) > 0
     with config.override(parallel_distinction_evaluation=forced):
         got = actual.account(transition, parallel=parallel, progress=False)
-        directed = actual.directed_account(
-            transition, Direction.CAUSE, parallel=parallel, progress=False
-        )
     assert got == reference
-    assert directed == actual.directed_account(transition, Direction.CAUSE)
 
 
 def test_sia_shows_no_progress_bars_for_its_inner_accounts(monkeypatch, capsys):
@@ -1661,9 +1446,9 @@ def test_bidirectional_account_accepts_labeled_restrictions(
     transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
     keys = ("mechanisms", "purviews") if restriction == "both" else (restriction,)
     indexed = {key: [(0,)] for key in keys}
-    cause = actual.directed_account(transition, Direction.CAUSE, **indexed)
-    effect = actual.directed_account(transition, Direction.EFFECT, **indexed)
-    labeled = {key: iter(["OR"]) for key in keys}
+    cause = actual.account(transition, Direction.CAUSE, **indexed)
+    effect = actual.account(transition, Direction.EFFECT, **indexed)
+    labeled = {key: ["OR"] for key in keys}
 
     account = actual.account(transition, **labeled)
 
@@ -1689,16 +1474,115 @@ def test_preventive_link_reaches_both_directed_accounts_and_full_account():
         assert mip.alpha == pytest.approx(np.log2(0.1 / 0.5))
         link = transition.find_causal_link(direction, (0,), allow_neg=True)
         assert link.alpha == pytest.approx(mip.alpha)
-        assert list(actual.directed_account(transition, direction, allow_neg=True)) == [
-            link
-        ]
+        assert list(actual.account(transition, direction, allow_neg=True)) == [link]
         assert transition.find_causal_link(direction, (0,)).alpha == 0
-        assert list(actual.directed_account(transition, direction)) == []
+        assert list(actual.account(transition, direction)) == []
 
     assert [link.alpha for link in actual.account(transition, allow_neg=True)] == (
         pytest.approx([np.log2(0.1 / 0.5)] * 2)
     )
     assert list(actual.account(transition)) == []
+
+
+@pytest.mark.parametrize("purviews", [None, [(0,), (1,), (0, 1)]])
+@pytest.mark.parametrize("direction", Direction.both())
+def test_preventive_link_of_a_mechanism_with_an_unconnected_unit(direction, purviews):
+    """A partition that cuts no connection gives 0, but another can give less."""
+    # Each unit copies the other with probability 0.9. Only A copied B's state.
+    substrate = Substrate([[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]])
+    transition = actual.Transition(substrate, (0, 1), (1, 1), (0, 1), (0, 1))
+    alphas = {
+        purview: transition.find_mip(direction, (0, 1), purview, allow_neg=True).alpha
+        for purview in [(0,), (1,), (0, 1)]
+    }
+    copied = (1,) if direction is Direction.CAUSE else (0,)
+    prevented = (0,) if direction is Direction.CAUSE else (1,)
+    assert alphas == pytest.approx(
+        {copied: 0, prevented: np.log2(0.1 / 0.5), (0, 1): np.log2(0.1 / 0.5)}
+    )
+    link = transition.find_causal_link(direction, (0, 1), purviews, allow_neg=True)
+    assert link.purview == prevented
+    assert link.alpha == alphas[prevented]
+    assert transition.find_causal_link(direction, (0, 1), purviews).alpha == 0
+
+
+@pytest.mark.parametrize(
+    ("direction", "causes", "effects", "alpha"),
+    [
+        (Direction.EFFECT, "AB", "A", 2),
+        (Direction.EFFECT, "AB", "AN", 2),
+        (Direction.CAUSE, "AB", "AB", 1),
+        (Direction.CAUSE, "ABN", "AB", 1),
+        # N is one of the units whose effects or causes are partitioned.
+        (Direction.EFFECT, "ABN", "AB", 0),
+        (Direction.CAUSE, "AB", "AN", 0),
+        (Direction.BIDIRECTIONAL, "ABN", "AB", 0),
+        (Direction.BIDIRECTIONAL, "AB", "AN", 0),
+    ],
+)
+@pytest.mark.parametrize("cm", [None, [[1, 0, 0], [1, 1, 0], [0, 0, 0]]])
+def test_sia_with_an_unconnected_unit(direction, causes, effects, alpha, cm):
+    """The partitions of one direction don't separate the units of the purviews."""
+    # A' = A AND B, B' = B, and N is noise.
+    tpm = [(a and b, b, 0.5) for _, b, a in product((0, 1), repeat=3)]
+    substrate = Substrate(tpm, cm, unit_labels="ABN")
+    transition = actual.Transition(
+        substrate, (1, 1, 1), (1, 1, 1), tuple(causes), tuple(effects)
+    )
+    with IIT_4_CONFIG:
+        assert actual.sia(transition, direction).alpha == pytest.approx(alpha)
+
+
+def test_sia_of_an_unconnected_transition_has_its_account():
+    """𝒜 is 0, but the transition has causes and effects."""
+    # Two units that each copy themselves.
+    substrate = Substrate([[0, 0], [1, 0], [0, 1], [1, 1]])
+    transition = actual.Transition(substrate, (1, 1), (1, 1), (0, 1), (0, 1))
+    with IIT_4_CONFIG:
+        account = actual.account(transition)
+        sia = actual.sia(transition)
+    assert [link.alpha for link in account] == [1] * 4
+    assert sia.alpha == 0
+    assert sia.reasons == [NullResultReason.NO_WEAK_CONNECTIVITY]
+    assert sia.account == account
+    assert sia.partitioned_account == account
+
+
+def test_sia_of_a_partitioned_transition_is_refused():
+    """𝒜 compares the intact transition with its partitions."""
+    transition = actual.Transition(
+        examples.actual_causation_substrate(), (1, 0), (1, 0), (0, 1), (0, 1)
+    )
+    # OR has no effect.
+    partition = ac_cut(Direction.EFFECT, Part((0,), ()), Part((1,), (0, 1)))
+    partitioned = transition.apply_partition(partition)
+    with pytest.raises(ValueError, match="already partitioned"):
+        actual.sia(partitioned)
+    with IIT_4_CONFIG:
+        assert actual.sia(partitioned.apply_partition(None)) == actual.sia(transition)
+
+
+def test_mechanisms_outside_the_transition_are_refused():
+    """An empty account would say that they have no cause and no effect."""
+    substrate, state = examples.basic_substrate(), (1, 0, 0)
+    transition = actual.Transition(substrate, state, (0, 0, 1), ("A", "B"), ("C",))
+    with IIT_4_CONFIG:
+        with pytest.raises(ValueError, match="A is not one of the CAUSE mechanisms"):
+            actual.account(transition, Direction.CAUSE, mechanisms=["A"])
+        with pytest.raises(ValueError, match="AC is not one of the mechanisms"):
+            actual.account(transition, mechanisms=["A", ("A", "C")])
+        with pytest.raises(ValueError, match="C is not one of the CAUSE mechanisms"):
+            actual.events(
+                substrate,
+                state,
+                (0, 0, 1),
+                (1, 1, 0),
+                subset=("A", "B"),
+                mechanisms=["C"],
+            )
+        # Each of these is on one side.
+        account = actual.account(transition, mechanisms=["A", "C"])
+        assert {link.mechanism for link in account} <= {(0,), (2,)}
 
 
 def test_signed_account_excludes_zero_alpha():
@@ -1735,16 +1619,25 @@ def test_signed_mip_probability_boundaries(monkeypatch, p, q, measure, expected)
     assert default.alpha == 0
 
 
+def test_a_registered_measure_of_causal_strength_can_be_selected(monkeypatch):
+    measures = distribution.actual_causation_measures
+    transition = examples.prevention_transition()
+    usual = actual.account(transition)
+    monkeypatch.setitem(measures.store, "TWICE", lambda p, q: 2 * measures["PMI"](p, q))
+    with config.override(alpha_measure="TWICE"):
+        doubled = actual.account(transition)
+    assert [link.alpha for link in doubled] == [2 * link.alpha for link in usual] != []
+
+
 def test_signed_partition_minimum_checks_partitions_after_zero(
     monkeypatch, or_and_substrate
 ):
-    from pyphi.formalism.actual_causation.compute import _ac_mechanism_partitions
+    from pyphi.partition import partition_types
 
     transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
     mechanism, purview = (0, 1), (0,)
-    partitions = list(
-        _ac_mechanism_partitions(mechanism, purview, transition.unit_labels)
-    )
+    name = "JOINT_PARTITION_ALL"
+    partitions = list(partition_types[name](mechanism, purview, transition.unit_labels))
     probabilities = iter([0.5, 1.0, 1.0, 0.25])
     partitioned = {id(part): next(probabilities) for part in partitions}
     monkeypatch.setattr(actual.Transition, "probability", lambda *_a: 0.5)
@@ -1753,10 +1646,7 @@ def test_signed_partition_minimum_checks_partitions_after_zero(
         "partitioned_probability",
         lambda _t, _d, partition, **_kw: partitioned[id(partition)],
     )
-    monkeypatch.setattr(
-        "pyphi.formalism.actual_causation.compute._ac_mechanism_partitions",
-        lambda *_a: partitions,
-    )
+    monkeypatch.setitem(partition_types.store, name, lambda *_a: partitions)
 
     default = transition.find_mip(Direction.EFFECT, mechanism, purview)
     signed = transition.find_mip(Direction.EFFECT, mechanism, purview, allow_neg=True)
@@ -1829,17 +1719,15 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
         np.stack([a, b, a | b], axis=-1).astype(float), unit_labels=(*inputs, "C")
     )
     # Hold numerical precision fixed across the two IIT presets.
-    with (
-        iit_config,
-        config.override({"actual_causation.version": "AC_2019", "precision": 13}),
-    ):
+    with iit_config, config.override(precision=13):
         transition = actual.Transition(substrate, (1, 1, 0), (1, 1, 1), (0, 1), (2,))
         account = actual.account(transition, parallel=False, progress=False)
     (cause,) = account.irreducible_causes
     assert cause.purview == (0,)
     assert set(cause.extended_purview) == {(0,), (1,)}
     assert cause.alpha == pytest.approx(np.log2(4 / 3))
-    alternatives = f"[{inputs[0]}] or [{inputs[1]}]"
+    alternatives = f"{inputs[0]} or {inputs[1]}"
+    assert cause.purview_label == alternatives
     for result in (cause, account):
         assert alternatives in repr(result)
         assert alternatives in result._repr_html_()
@@ -1848,8 +1736,8 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert {
         f.label for f in cause.explain().findings if f.kind == "winning_partition"
     } == {
-        "Partition for [A]",
-        "Partition for [B]",
+        "Partition for A",
+        "Partition for B",
     }
     frame = account.to_pandas()
     assert len(frame) == len(account) == 3
@@ -1863,6 +1751,29 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     assert list(account[:0].to_pandas()) == list(frame)
 
 
+@pytest.mark.parametrize("off, on", [(0.31, 0.45), (0.62, 0.9)])
+def test_a_noisy_or_gate_has_an_indeterminate_cause(off, on):
+    """Each input alone has the same α as both, so the pair is not a cause.
+
+    A set is excluded if a part of it has the same α (Albantakis et al. 2019,
+    Definition 1). The three values are equal, but computed on different paths, so
+    they can differ in the last bit.
+    """
+    a, b = np.indices((2, 2))
+    gate = np.where(a | b, on, off)
+    substrate = Substrate(
+        np.stack([np.full((2, 2), 0.5)] * 2 + [gate], axis=-1)[:, :, None, :].repeat(
+            2, axis=2
+        )
+    )
+    with IIT_4_CONFIG:
+        transition = actual.Transition(substrate, (1, 1, 0), (0, 0, 1), (0, 1), (2,))
+        cause = transition.find_causal_link(Direction.CAUSE, (2,))
+    assert cause.extended_purview == ((0,), (1,))
+    mean = (off + 3 * on) / 4
+    assert cause.alpha == pytest.approx(np.log2(on / mean))
+
+
 def _or_gate_indeterminate_cause():
     """The OR-gate cause link of Albantakis et al. (2019), Fig. 7A.
 
@@ -1873,10 +1784,7 @@ def _or_gate_indeterminate_cause():
     substrate = Substrate(
         np.stack([a, b, a | b], axis=-1).astype(float), unit_labels=("A", "B", "C")
     )
-    with (
-        IIT_4_CONFIG,
-        config.override({"actual_causation.version": "AC_2019", "precision": 13}),
-    ):
+    with IIT_4_CONFIG, config.override(precision=13):
         transition = actual.Transition(substrate, (1, 1, 0), (1, 1, 1), (0, 1), (2,))
         account = actual.account(transition, parallel=False, progress=False)
     (cause,) = account.irreducible_causes
@@ -1915,9 +1823,9 @@ def test_indeterminate_link_explain_without_stored_ties():
     cause = _or_gate_indeterminate_cause()
     link = models.CausalLink(cause.ria, cause.extended_purview)
     findings = {f.label: f.value for f in link.explain().findings}
-    assert findings["Purviews"] == "[A] or [B]"
+    assert findings["Purviews"] == "A or B"
     assert [label for label in findings if label.startswith("Partition")] == [
-        "Partition for [A]"
+        "Partition for A"
     ]
 
 
@@ -1958,3 +1866,162 @@ def test_account_diff_keys_links_by_tied_purviews():
     unique = models.CausalLink(cause.ria, (cause.purview,))
     changes = models.Account([cause]).diff(models.Account([unique])).changes
     assert sorted(c.kind for c in changes) == ["link_gained", "link_lost"]
+
+
+@pytest.mark.parametrize("allow_neg", [False, True])
+def test_mip_of_an_empty_mechanism_is_null(allow_neg):
+    """An empty mechanism has no partition, so there is nothing to compare."""
+    transition = examples.prevention_transition()
+    ria = transition.find_mip(Direction.EFFECT, (), (2,), allow_neg=allow_neg)
+    assert ria.alpha == 0
+    assert ria.reasons == [models.NullResultReason.NO_PARTITIONS]
+
+
+def test_true_ces_without_events_is_empty():
+    noise = Substrate(np.full((4, 2), 0.5))
+    assert actual.true_ces(System(noise, (0, 0)), (0, 0), (0, 0)) == ()
+
+
+@pytest.mark.parametrize("method", ["find_causal_link", "potential_purviews"])
+@pytest.mark.parametrize("direction, unit", [("CAUSE", "A"), ("EFFECT", "F")])
+def test_mechanism_on_the_wrong_side_raises(method, direction, unit):
+    """A null result would say that the mechanism has no cause or effect."""
+    transition = examples.prevention_transition()
+    with pytest.raises(ValueError, match=rf"{unit} is not one of the {direction}"):
+        getattr(transition, method)(Direction[direction], (unit,))
+
+
+class TestTransitionUnitLabels:
+    """Transition repertoire/probability/ratio methods coerce unit labels cleanly."""
+
+    @pytest.fixture
+    def transition(self):
+        sub = examples.basic_substrate()
+        s0 = (1, 0, 0)
+        s1 = sub.simulate(s0, 2, seed=0)[1]
+        return pyphi.Transition(sub, s0, s1, (0, 1, 2), (0, 1, 2))
+
+    def test_size_matches_len(self, transition):
+        assert transition.size == len(transition) == 3
+
+    def test_repertoire_methods_accept_labels(self, transition):
+        assert np.allclose(
+            transition.cause_repertoire(("C",), ("A", "B")),
+            transition.cause_repertoire((2,), (0, 1)),
+        )
+        assert np.allclose(
+            transition.effect_repertoire(("A",), ("B", "C")),
+            transition.effect_repertoire((0,), (1, 2)),
+        )
+        assert np.allclose(
+            transition.repertoire(Direction.CAUSE, ("C",), ("A",)),
+            transition.repertoire(Direction.CAUSE, (2,), (0,)),
+        )
+        assert np.allclose(
+            transition.unconstrained_cause_repertoire(("A", "B")),
+            transition.unconstrained_cause_repertoire((0, 1)),
+        )
+        assert np.allclose(
+            transition.unconstrained_effect_repertoire(("B", "C")),
+            transition.unconstrained_effect_repertoire((1, 2)),
+        )
+
+    def test_state_probability_coerces_labels_without_silent_wrong_answer(
+        self, transition
+    ):
+        # Asymmetric repertoire: (1, 0) has p=0.5, (0, 0) has p=0.0.
+        # Labels that were used as indices would give the probability of (0, 0).
+        rep = transition.cause_repertoire((2,), (0, 1))
+        expected = transition.state_probability(Direction.CAUSE, rep, (0, 1))
+        got = transition.state_probability(Direction.CAUSE, rep, ("A", "B"))
+        assert expected == pytest.approx(0.5)
+        assert got == pytest.approx(expected)
+
+    def test_probability_and_ratio_accept_labels(self, transition):
+        assert transition.probability(
+            Direction.CAUSE, ("C",), ("A", "B")
+        ) == pytest.approx(transition.probability(Direction.CAUSE, (2,), (0, 1)))
+        assert transition.unconstrained_probability(
+            Direction.CAUSE, ("A", "B")
+        ) == pytest.approx(transition.unconstrained_probability(Direction.CAUSE, (0, 1)))
+        assert transition.cause_ratio(("C",), ("A", "B")) == pytest.approx(
+            transition.cause_ratio((2,), (0, 1))
+        )
+        assert transition.effect_ratio(("A",), ("B", "C")) == pytest.approx(
+            transition.effect_ratio((0,), (1, 2))
+        )
+
+    @pytest.mark.parametrize("index", [-1, 99])
+    @pytest.mark.parametrize("as_units", [tuple, list])
+    def test_state_probability_rejects_invalid_units(self, transition, index, as_units):
+        rep = transition.cause_repertoire((2,), (0, 1))
+        with pytest.raises(ValueError, match="out of range"):
+            transition.state_probability(Direction.CAUSE, rep, as_units([index]))
+
+
+class TestAccountLookup:
+    """Links by mechanism in an account, and the labels of a link."""
+
+    @pytest.fixture
+    def accounts(self):
+        sub = examples.basic_substrate()
+        s0 = (1, 0, 0)
+        s1 = sub.simulate(s0, 2, seed=0)[1]
+        t = pyphi.Transition(sub, s0, s1, (0, 1, 2), (0, 1, 2))
+        acc = actual.account(t)
+        cause_acc = actual.account(t, Direction.CAUSE)
+        effect_acc = actual.account(t, Direction.EFFECT)
+        return acc, cause_acc, effect_acc
+
+    def test_directed_account_mechanism_lookup(self, accounts):
+        _, cause_acc, _ = accounts
+        assert len(cause_acc) >= 2
+        link_c = cause_acc["C"]
+        assert link_c == cause_acc[(2,)]
+        assert link_c == cause_acc[("C",)]
+        assert cause_acc.get("C") == link_c
+        assert cause_acc.get(("A", "B", "C")) is None
+        assert cause_acc.get("Z", "missing") == "missing"
+        assert "C" in cause_acc
+        assert (2,) in cause_acc
+        assert link_c in cause_acc
+        assert "Z" not in cause_acc
+        assert isinstance(cause_acc[:1], models.DirectedAccount)
+        with pytest.raises(KeyError, match="directed account"):
+            _ = cause_acc["Z"]
+
+    def test_account_directed_pair_lookup(self, accounts):
+        acc, cause_acc, effect_acc = accounts
+        assert acc[Direction.CAUSE, "C"] == cause_acc["C"]
+        assert acc[Direction.EFFECT, "C"] == effect_acc["C"]
+        assert acc.get((Direction.CAUSE, "C")) == cause_acc["C"]
+        assert acc.get((Direction.CAUSE, "Z")) is None
+        assert (Direction.CAUSE, "C") in acc
+        assert (Direction.CAUSE, "Z") not in acc
+        assert isinstance(acc[:1], models.Account)
+        with pytest.raises(KeyError, match="account"):
+            _ = acc[Direction.CAUSE, "Z"]
+
+    def test_causal_link_labels_and_diff(self, accounts):
+        _, cause_acc, _ = accounts
+        link_a = cause_acc["A"]
+        link_c = cause_acc["C"]
+        assert link_a.mechanism_label == "A"
+        assert link_a.purview_label == "BC"
+        assert link_a.ria.mechanism_label == "A"
+        assert link_a.ria.purview_label == "BC"
+        delta = link_a.diff(link_c)
+        assert delta.delta_phi_label == "Δα"
+        assert delta.delta_phi == pytest.approx(
+            float(link_c.alpha) - float(link_a.alpha)
+        )
+
+
+def test_filter_keeps_the_links_that_meet_a_condition():
+    t = actual.Transition(
+        examples.actual_causation_substrate(), (1, 0), (1, 0), (0, 1), (0, 1)
+    )
+    account = actual.account(t)
+    causes = account.filter(lambda link: link.direction is Direction.CAUSE)
+    assert tuple(causes) == account.irreducible_causes
+    assert 0 < len(causes) < len(account)

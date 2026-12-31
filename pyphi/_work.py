@@ -1,4 +1,9 @@
-"""Optional per-request reservations before shared searches and expansions."""
+"""Limits on the amount of work that one call may do.
+
+PyPhi's MCP server uses these to refuse a request that would take too long or need
+too much memory. Without a :class:`Budget`, as in ordinary use from Python, these
+limits do not apply.
+"""
 
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -8,27 +13,47 @@ from dataclasses import dataclass
 from dataclasses import field
 from typing import Literal
 
-type Axis = Literal[
-    "specified-state pairs", "Composition work units", "concrete relations"
-]
+from pyphi.exceptions import WorkLimitExceeded
+
+type Axis = Literal["specified-state pairs", "concrete relations"]
 
 
 @dataclass
 class Budget:
-    """Totals charged by the coordinating process before dispatching work."""
+    """How much work a call may do, and how much it has done so far.
+
+    Attributes
+    ----------
+    limits : Mapping[str, int]
+        The largest amount of each kind of work: ``"specified-state pairs"`` or
+        ``"concrete relations"``. A kind that is not in it has no limit.
+    used : dict[str, int]
+        The amount of each kind that has been counted so far.
+    """
 
     limits: Mapping[Axis, int]
     used: dict[Axis, int] = field(default_factory=dict)
 
     def charge(self, axis: Axis, amount: int) -> None:
-        """Reserve work on one axis. Unlisted axes are unrestricted."""
+        """Count work that is about to be done, and check that it is within the limit.
+
+        Parameters
+        ----------
+        axis : str
+            The kind of work, as in ``limits``.
+        amount : int
+            How much of it.
+
+        Raises
+        ------
+        WorkLimitExceeded
+            If the total would exceed the limit. The work is then not counted.
+        """
         if axis not in self.limits:
             return
         total = self.used.get(axis, 0) + amount
         limit = self.limits[axis]
         if total > limit:
-            from pyphi.exceptions import WorkLimitExceeded
-
             raise WorkLimitExceeded(axis, total, limit)
         self.used[axis] = total
 
@@ -38,7 +63,15 @@ _active: ContextVar[Budget | None] = ContextVar("pyphi_work_budget", default=Non
 
 @contextmanager
 def using(budget: Budget | None) -> Iterator[None]:
-    """Share one allowance across a request and restore the caller's allowance."""
+    """Apply a budget to all work done in a ``with`` block.
+
+    The budget that applied before is restored at the end of the block.
+
+    Parameters
+    ----------
+    budget : Budget or None
+        The budget. None for no limit.
+    """
     token = _active.set(budget)
     try:
         yield
@@ -47,11 +80,24 @@ def using(budget: Budget | None) -> Iterator[None]:
 
 
 def current() -> Budget | None:
-    """Return the active caller's allowance, if any."""
+    """Return the :class:`Budget` that applies, or None if there is no limit."""
     return _active.get()
 
 
 def charge(axis: Axis, amount: int) -> None:
-    """Reserve the next batch before materializing it."""
+    """Count work against the current budget, if there is one.
+
+    Parameters
+    ----------
+    axis : str
+        The kind of work, as in the ``limits`` of a :class:`Budget`.
+    amount : int
+        How much of it.
+
+    Raises
+    ------
+    WorkLimitExceeded
+        If the total would exceed the limit.
+    """
     if budget := current():
         budget.charge(axis, amount)

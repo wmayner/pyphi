@@ -37,12 +37,12 @@ classifiers = [
 # extra, installed at exactly its floor; the `lowest-direct` CI job
 # (.github/workflows/test.yml) keeps that true. Where a comment gives a reason,
 # older versions are known to fail; the other floors are the oldest versions
-# tested, and older ones may or may not work. joblib 1.4.2 and older crash when
-# a worker starts workers of its own, and tqdm before 4.66.2 calls a `datetime`
-# function that Python 3.12 deprecated.
+# tested, and older ones may or may not work. loky before 3.5.6 prints an error
+# for each of its locks under Python 3.13.7 and newer, and tqdm before 4.66.2
+# calls a `datetime` function that Python 3.12 deprecated.
 dependencies = [
-    "joblib>=1.5.0",
-    "more_itertools>=8.13.0",
+    "cloudpickle>=3.0",
+    "loky>=3.5.6",
     "msgspec>=0.19",
     "numpy>=2.1",
     "pandas>=2.2.3",
@@ -57,8 +57,9 @@ dependencies = [
 # Distributed execution on a Dask cluster (dask-jobqueue covers HTCondor/Slurm
 # deployments):
 # dask-jobqueue before 0.9.0 imports the `distutils` module that Python 3.12
-# removed.
-cluster = ["dask[distributed]>=2024.1.0", "dask-jobqueue>=0.9.0"]
+# removed. With Dask before 2024.6.1, a campaign never ends if a worker dies while
+# other tasks are waiting.
+cluster = ["dask[distributed]>=2024.6.1", "dask-jobqueue>=0.9.0"]
 # matplotlib before 3.10.7 emits a deprecation warning at import under
 # pyparsing 3.3, and networkx before 3.2 draws edges with a function that
 # NumPy 2.0 removed.
@@ -74,9 +75,9 @@ visualize = [
 emd = ["pot>=0.9.6"]
 # xarray 2024.1.0 emits a NumPy deprecation warning at import under NumPy 2.1.
 xarray = ["xarray>=2024.2"]
-# Parquet files: `save_dataframe`, and saving or loading sweep and optimization
-# results, whose tables are stored as parquet.
-parquet = ["pyarrow>=25.0"]
+# Parquet files, for `pyphi.provenance.save_data`. With pyarrow 25.0.0, Python
+# crashes if one thread imports it and ends, and another reads a table.
+parquet = ["pyarrow>=18.1,!=25.0.0"]
 # Model Context Protocol server exposing PyPhi to AI agents (`pyphi-mcp`).
 # Capped below 2.0, which removes the `mcp.server.fastmcp` module the server
 # is built on. mcp before 1.22 fails to import with pydantic 2.14, and before
@@ -91,7 +92,7 @@ pyphi-mcp = "pyphi.mcp:main"
 [dependency-groups]
 test = [
     "asv",
-    "dask[distributed]>=2024.1.0",
+    "dask[distributed]>=2024.6.1",
     "hypothesis",
     "ipykernel",
     "ipython",
@@ -99,7 +100,6 @@ test = [
     "nbformat",
     "pytest>=9.0.3",
     "pytest-cov",
-    "pytest-timeout>=2.4",
     "pytest-xdist>=3.9.0",
 ]
 graph = ["graphifyy>=0.9.70"]
@@ -173,34 +173,19 @@ include = [
     "/README.md",
     "/LICENSE.md",
     "/CHANGELOG.md",
-    "/pyphi_config.yml",
     "/pyphi/**",
 ]
 
 [tool.hatch.build.targets.wheel]
-# No `include` here: an allowlist would filter the package contents (an
-# `include` of only pyphi/data/** ships a wheel with zero .py files).
+# No `include` here: an allowlist would filter the package contents.
 # `packages` alone picks up the whole package, data files included.
 packages = ["pyphi"]
 
 [tool.ruff]
 line-length = 89
-target-version = "py313"
-exclude = [
-    "__pycache__",
-    "__pyphi_cache__",
-    ".cache",
-    ".git",
-    ".coverage",
-    "build",
-    "dist",
-    "docs",
-    "htmlcov",
+extend-exclude = [
     "benchmarks",
-    # One-off research experiment scripts with committed seeded outputs.
-    "experiments",
-    # Vendored third-party tool (gprof2dot); not maintained here.
-    "profiling",
+    "docs",
     # Pre-2.0 oracle reproducer: deliberately imports pre-refactor API that
     # does not exist on this branch; only runs against the oracle worktree.
     "scripts/gen_iit4_2023_byte_match_oracle.py",
@@ -230,19 +215,17 @@ select = [
 ignore = [
     # Relax some rules for scientific computing
     "PLR0913", # Too many arguments - common in scientific functions
-    "PLR0912", # Too many branches - common in complex algorithms
+    "PLR0912", # Too many branches - max-complexity limits them
     "PLR2004", # Magic value comparisons - common with thresholds
-    "PLW1641", # Missing __hash__ - not needed for all Orderable classes
-    "RET504",  # Unnecessary variable assignment before return
     "SIM108",  # Use ternary operator - sometimes less readable
     "PTH123",  # open() instead of Path.open() - open() is fine
-    "ERA001",  # Commented-out code - allow for scientific exploration
-    "PLC0415", # Import outside top-level - needed for optional dependencies
+    "PLC0415", # Import outside top-level - avoids import cycles, and loads
+               # optional packages only when they are needed
 ]
 # Mathematical symbols used deliberately in docstrings (Greek measures, set and
 # arithmetic operators). Whitelisted so the ambiguous-character rules
 # (RUF001/RUF002/RUF003) still catch genuine homoglyph typos elsewhere.
-allowed-confusables = ["α", "𝒜", "σ", "×", "−", "∖", "′"]
+allowed-confusables = ["α", "𝒜", "σ", "×", "−", "′"]
 
 [tool.ruff.lint.mccabe]
 # The most complex functions in the package sit at 25; new code may not exceed
@@ -250,21 +233,19 @@ allowed-confusables = ["α", "𝒜", "σ", "×", "−", "∖", "′"]
 max-complexity = 25
 
 [tool.ruff.lint.isort]
-known-first-party = ["pyphi"]
 force-single-line = true
 
 [tool.ruff.lint.pylint]
-# Increased limits for scientific computing
-max-args = 10
-max-branches = 20
 max-statements = 100
 
 [tool.ruff.lint.per-file-ignores]
 # Allow certain rules in test files
 "test/**/*.py" = [
-    "ARG001", # Unused function arguments (fixtures)
-    "E501",   # Line too long (allow generous test data lines)
-    "T201",   # Print statements (debugging)
+    "ARG001",  # Unused function arguments (fixtures)
+    "E501",    # Line too long (allow generous test data lines)
+    "ERA001",  # Commented-out code (formulas in comments look like it)
+    "PLW1641", # Missing __hash__ (small classes that only test equality)
+    "T201",    # Print statements (debugging)
 ]
 # Allow print statements in main init (welcome message), the install command
 # line, and scripts
@@ -272,8 +253,6 @@ max-statements = 100
 "pyphi/mcp/install.py" = ["T201"]
 "pyphi/mcp/agents.py" = ["T201"]
 "scripts/**/*.py" = ["T201"]
-# Allow sentinel object() in cache_utils (standard pattern from functools)
-"pyphi/cache/cache_utils.py" = ["B008"]
 # Allow unused kwargs in substrate generator (interface requirement)
 "pyphi/substrate_generator/unit_functions.py" = ["ARG001"]
 "pyphi/substrate_generator/ising.py" = ["ARG001"]
@@ -288,23 +267,24 @@ max-statements = 100
 source_paths = ["pyphi"]
 only_mutate = [
     "pyphi/numerics.py",
-    "pyphi/formalism/iit4/_kernels.py",
-    "pyphi/formalism/iit4/_lagrangian_mip.py",
-    "pyphi/formalism/iit4/_product_bounds.py",
+    "pyphi/core/tpm/_unit_ops.py",
+    "pyphi/formalism/_ranking.py",
+    "pyphi/formalism/iit4/_minimum.py",
+    "pyphi/formalism/iit4/_phi_terms.py",
+    "pyphi/formalism/iit4/_search.py",
     "pyphi/distribution.py",
     "pyphi/relations.py",
     "pyphi/resolve_ties.py",
 ]
-also_copy = [".gitignore", "conftest.py", "pyphi_config.yml"]
+also_copy = [".gitignore", "conftest.py"]
 pytest_add_cli_args = ["-o", "addopts=", "--hypothesis-profile=ci"]
 pytest_add_cli_args_test_selection = [
     "test/test_numerics.py",
-    "test/test_resolve_ties_precision.py::TestMixedIntegerAndFloatKeys",
-    "test/formalism/test_exact_kernels_parity.py::test_margin_stops_on_exact_zero",
-    "test/formalism/test_exact_kernels_parity.py::test_margin_retains_a_positive_gap_smaller_than_tie_tolerance",
-    "test/formalism/test_exact_kernels_parity.py::test_cut_weights_agree_for_severed_and_retained_inputs",
-    "test/formalism/test_partition_kernels.py",
+    "test/test_resolve_ties.py",
+    "test/formalism/test_phi_terms.py",
+    "test/formalism/test_ranking.py",
     "test/formalism/test_scientific_mutations.py",
+    "test/formalism/test_search.py",
     "test/integration/test_golden_regression.py::test_golden_regression[basic_iit4_2026]",
     "test/integration/test_golden_regression.py::test_golden_regression[multivalued_k3_tiny_iit4_2023]",
 ]
@@ -314,33 +294,19 @@ on_dependency_change = "rerun"
 [tool.pytest.ini_options]
 testpaths = ["pyphi", "test"]
 addopts = [
-    "--log-level=INFO",
     "--strict-markers",
     "--durations=5",
     "--color=yes",
-    "--tb=auto",
-    "--doctest-glob=*.rst",
     "--doctest-modules",
-    "--ignore=./profiling",
-    "--ignore=./benchmarks",
-    "--ignore=./scripts",
-    "-vv",
 ]
-norecursedirs = [
-    "*.egg",
-    ".*",
-    "_darcs",
-    "build",
-    "CVS",
-    "dist",
-    "node_modules",
-    "venv",
-    "{arch}",
-    "docs/_*",
-]
+# Show the whole difference when an assertion fails.
+verbosity_assertions = 2
+# If a test takes more than five minutes, print what each thread is doing.
+faulthandler_timeout = 300
 markers = [
-    "emd: marks tests that require the POT package (deselect with '-m \"not emd\"')",
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "emd: needs the POT package (deselect with '-m \"not emd\"')",
+    "golden: compares a whole result with a stored one",
+    "slow: takes long and runs only with --slow",
 ]
 filterwarnings = [
     "error",
@@ -348,6 +314,9 @@ filterwarnings = [
     # PyPhi's own informational runtime notices. Tests that assert one fires
     # still catch it via `pytest.warns`.
     "ignore::pyphi.warnings.PyPhiWarning",
+    # Except the warning that a value in a saved file has another type than its class
+    # declares. In a file written by PyPhi, the declared type is wrong.
+    "error:In this file, the:pyphi.warnings.PyPhiWarning",
     # loky's ExecutorManagerThread emits this when a worker's idle timeout
     # coincides with pending work. Escalating it to an error kills the manager
     # thread without marking the executor broken, so the reusable executor is
@@ -355,49 +324,32 @@ filterwarnings = [
     # `future.result()`. Keep it a visible warning, never an error.
     "default:A worker stopped while some jobs were given to the executor:UserWarning",
     # Emitted by the compiler, so escalating it turns any dependency's stale
-    # escape sequence into a SyntaxError the first time its source is compiled
-    # (POT 0.9.6 under Python 3.14 aborts conftest this way). PyPhi's own
-    # sources are covered by ruff's W605.
+    # escape sequence into a SyntaxError the first time its source is compiled,
+    # as in POT 0.9.6. PyPhi's own sources are covered by ruff's W605.
     "default::SyntaxWarning",
 ]
 
 [tool.coverage.run]
 branch = true
 source = ["pyphi"]
+# Measure the workers of pytest-xdist and PyPhi's own worker processes too. Each process
+# writes a file, and `coverage combine` puts them together.
+patch = ["subprocess"]
 
 [tool.coverage.report]
-exclude_lines = [
-    "coverage: disable",
-    "pragma: no cover",
-    "def __repr__",
-    "def __str__",
-    "def __ne__",
-    "if self\\.DEBUG",
-    "if DEBUG",
-    "def print_",
-    "def dprint",
+exclude_also = [
     "raise AssertionError",
     "raise NotImplementedError",
-    "if 0:",
     "if __name__ == .__main__.:",
 ]
-ignore_errors = true
-
-[tool.coverage.html]
-directory = "htmlcov"
 
 [tool.pyright]
-include = ["pyphi"]
-exclude = ["**/__pycache__", "test", "docs", "benchmarks", "experiments", "profiling"]
+# The benchmarks too, because no test notices if one uses a name that is gone.
+include = ["pyphi", "benchmarks/benchmarks"]
 pythonVersion = "3.13"
 # Standard mode for the package as a whole. Modules that already pass strict
 # mode opt in with a `# pyright: strict` first line, so they cannot regress.
 typeCheckingMode = "standard"
-reportMissingImports = false
-reportMissingTypeStubs = false
-reportGeneralTypeIssues = true
-reportOptionalMemberAccess = true
-reportOptionalSubscript = true
 # Opt-in rules that the package satisfies. A suppression comment that no longer
 # suppresses anything is an error, so stale ones cannot accumulate; write
 # suppressions as `# pyright: ignore[rule]`, never `# type: ignore`, which

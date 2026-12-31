@@ -1,33 +1,36 @@
 # pyright: strict
 # distribution.py
-"""Functions for manipulating probability distributions."""
+"""Basic operations on probability distributions over the states of units.
+
+A *repertoire* is an array with one axis for each unit of a substrate. The axis of a
+unit that the distribution is over (a unit of the *purview*) has one entry for each of
+the unit's states. The axis of any other unit has size 1.
+"""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 
 import numpy as np
 
-from .cache import cache
 from .types import Purview
 from .types import Repertoire
 from .types import UnitIndices
-from .utils import np_immutable
 
 
 def normalize(a: Repertoire) -> Repertoire:
-    """Normalize a distribution.
+    """Return a distribution divided by its sum, so that it sums to 1.
 
     Parameters
     ----------
-    a : np.ndarray
-        The array to normalize.
+    a : numpy.ndarray
+        The distribution.
 
     Returns
     -------
-    np.ndarray
-        ``a`` normalized so that the sum of its entries is 1. If the entries
-        sum to 0, ``a`` is returned unchanged.
+    numpy.ndarray
+        The normalized distribution, or ``a`` itself if its sum is 0.
     """
     sum_a = a.sum()
     if sum_a == 0:
@@ -35,63 +38,60 @@ def normalize(a: Repertoire) -> Repertoire:
     return a / sum_a
 
 
-def uniform_distribution(number_of_nodes: int) -> Repertoire:
-    """Return the uniform distribution over a set of binary nodes.
-
-    The distribution is indexed by state, with one dimension per node of size 2
-    (the number of states of a binary node).
+def marginal_zero(repertoire: Repertoire, unit: int) -> np.floating:
+    """Return the probability that a unit is in state 0.
 
     Parameters
     ----------
-    number_of_nodes : int
-        The number of binary nodes.
+    repertoire : numpy.ndarray
+        The distribution.
+    unit : int
+        The index of the unit.
 
     Returns
     -------
-    np.ndarray
-        The uniform distribution over the ``2 ** number_of_nodes`` states,
-        shaped with one length-2 dimension per node.
+    float
+        The sum of the probabilities of all states in which the unit is in state 0.
     """
-    if number_of_nodes < 0:
-        raise ValueError(f"number_of_nodes must be non-negative; got {number_of_nodes}")
-    # The size of the state space for binary nodes is 2^(number of nodes).
-    number_of_states = 1 << number_of_nodes
-    return np.full((2,) * number_of_nodes, 1.0 / number_of_states)
-
-
-def marginal_zero(repertoire: Repertoire, node_index: int) -> np.floating:
-    """Return the marginal probability that the node is OFF."""
     index: list[slice | int] = [slice(None)] * repertoire.ndim
-    index[node_index] = 0
+    index[unit] = 0
 
     return repertoire[tuple(index)].sum()
 
 
-def marginal(repertoire: Repertoire, node_index: int) -> Repertoire:
-    """Get the marginal distribution for a node."""
-    index = tuple(i for i in range(repertoire.ndim) if i != node_index)
+def marginal(repertoire: Repertoire, unit: int) -> Repertoire:
+    """Return the distribution over the states of a single unit.
+
+    Parameters
+    ----------
+    repertoire : numpy.ndarray
+        The distribution over the states of several units.
+    unit : int
+        The index of the unit.
+
+    Returns
+    -------
+    numpy.ndarray
+        The distribution summed over the states of all other units. It has the same
+        number of axes, of which only the unit's own is larger than 1.
+    """
+    index = tuple(i for i in range(repertoire.ndim) if i != unit)
 
     return repertoire.sum(index, keepdims=True)
 
 
 def purview(repertoire: Repertoire | None) -> Purview | None:
-    """Return the purview over which a repertoire is distributed.
-
-    Purview nodes are identified as those with a non-unitary axis: a purview
-    node carries its full alphabet along its dimension (size ≥ 2), while a
-    node outside the purview is collapsed to a unitary (size-1) dimension. This
-    holds for k-ary as well as binary nodes.
+    """Return the units that a repertoire is a distribution over.
 
     Parameters
     ----------
-    repertoire : np.ndarray or None
-        A repertoire, or ``None``.
+    repertoire : numpy.ndarray or None
+        The repertoire. ``None`` gives ``None``.
 
     Returns
     -------
-    tuple[int] or None
-        The indices of the purview nodes, or ``None`` if ``repertoire`` is
-        ``None``.
+    tuple of int or None
+        The indices of the units whose axes are larger than 1.
     """
     if repertoire is None:
         return None
@@ -99,79 +99,69 @@ def purview(repertoire: Repertoire | None) -> Purview | None:
     return tuple(i for i, dim in enumerate(repertoire.shape) if dim > 1)
 
 
-def purview_size(repertoire: Repertoire | None) -> int:
-    """Return the size of a repertoire's purview.
-
-    Parameters
-    ----------
-    repertoire : np.ndarray or None
-        A repertoire, or ``None``.
-
-    Returns
-    -------
-    int
-        The number of purview nodes, or 0 if ``repertoire`` is ``None``.
-    """
-    p = purview(repertoire)
-    if p is None:
-        return 0
-    return len(p)
-
-
 def repertoire_shape(
-    all_node_indices: UnitIndices | Iterable[int],
+    unit_indices: UnitIndices | Iterable[int],
     purview: Purview | Iterable[int],
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> list[int]:
-    """Return the shape of a repertoire.
+    """Return the shape of a repertoire over a given purview.
 
     Parameters
     ----------
-    all_node_indices : tuple[int]
-        The node indices of the substrate.
-    purview : tuple[int]
-        The indices of nodes in the repertoire.
-    alphabet_sizes : tuple[int, ...] or None, optional
-        Per-node alphabet sizes indexed by node index. When ``None`` (the
-        default), all purview nodes are treated as binary (alphabet size 2).
+    unit_indices : iterable of int
+        The indices of all units of the substrate.
+    purview : iterable of int
+        The indices of the purview's units.
+    alphabet_sizes : tuple of int, optional
+        The number of states of each unit, in unit order. By default every unit is
+        binary.
 
     Returns
     -------
-    list[int]
-        The shape of the repertoire. Purview nodes take their alphabet size (or
-        2 when binary) and non-purview nodes are collapsed to a unitary
-        dimension.
+    list of int
+        The size of each unit's axis: its number of states if it is in the purview,
+        and 1 if not.
 
     Examples
     --------
-    >>> purview = (0, 2)
-    >>> repertoire_shape(range(3), purview)
+    >>> repertoire_shape(range(3), purview=(0, 2))
     [2, 1, 2]
     """
     purview_set = set(purview)
     if alphabet_sizes is None:
-        return [2 if i in purview_set else 1 for i in all_node_indices]
-    return [alphabet_sizes[i] if i in purview_set else 1 for i in all_node_indices]
+        return [2 if i in purview_set else 1 for i in unit_indices]
+    return [alphabet_sizes[i] if i in purview_set else 1 for i in unit_indices]
 
 
 def flatten(
     repertoire: Repertoire | None, big_endian: bool = False
 ) -> Repertoire | None:
-    """Flatten a repertoire, removing empty dimensions.
-
-    By default, the flattened repertoire is returned in little-endian order.
+    """Return a repertoire as a one-dimensional array.
 
     Parameters
     ----------
-    repertoire : np.ndarray or None
-        A repertoire.
+    repertoire : numpy.ndarray or None
+        The repertoire. ``None`` gives ``None``.
     big_endian : bool, optional
-        If ``True``, flatten the repertoire in big-endian order.
+        The order of the states. By default it is little-endian: from one entry to the
+        next, the state of the first purview unit changes fastest. If ``True``, the
+        state of the last unit does.
 
     Returns
     -------
-    np.ndarray or None
-        The flattened repertoire, or ``None`` if ``repertoire`` is ``None``.
+    numpy.ndarray or None
+        The probability of each state of the purview. It can share memory with
+        ``repertoire``.
+
+    Examples
+    --------
+    The states of two units come in the order (0, 0), (1, 0), (0, 1), (1, 1):
+
+    >>> repertoire = np.array([[0.1, 0.3], [0.2, 0.4]])
+    >>> repertoire[1, 0]
+    np.float64(0.2)
+    >>> flatten(repertoire)
+    array([0.1, 0.2, 0.3, 0.4])
     """
     if repertoire is None:
         return None
@@ -182,74 +172,29 @@ def flatten(
     return repertoire.squeeze().ravel(order=order)
 
 
-def unflatten(
-    repertoire: Repertoire,
-    purview: Purview,
-    N: int,
-    big_endian: bool = False,
-    alphabet_sizes: tuple[int, ...] | None = None,
-) -> Repertoire:
-    """Unflatten a repertoire.
-
-    By default, the input is assumed to be in little-endian order.
-
-    Parameters
-    ----------
-    repertoire : np.ndarray
-        A probability distribution.
-    purview : Iterable[int]
-        The indices of the nodes whose states the probability is distributed
-        over.
-    N : int
-        The size of the substrate.
-    big_endian : bool, optional
-        If ``True``, assume the flat repertoire is in big-endian order.
-    alphabet_sizes : tuple[int, ...] or None, optional
-        Per-node alphabet sizes indexed by node index. When ``None`` (the
-        default), all purview nodes are treated as binary (alphabet size 2).
-
-    Returns
-    -------
-    np.ndarray
-        The unflattened repertoire, shaped with one dimension per substrate
-        node.
-    """
-    order = "C" if big_endian else "F"
-    return repertoire.reshape(
-        repertoire_shape(range(N), purview, alphabet_sizes=alphabet_sizes),
-        order=order,
-    )
-
-
-@cache()
 def max_entropy_distribution(
-    all_node_indices: UnitIndices,
+    unit_indices: UnitIndices,
     purview: Purview,
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> Repertoire:
-    """Return the maximum entropy distribution over a purview.
+    """Return the uniform distribution over the states of a purview.
 
-    This differs from the substrate's uniform distribution in that nodes outside
-    ``purview`` are held fixed and treated as if they have only one state (a
-    collapsed dimension).
+    It is the distribution with the largest entropy.
 
     Parameters
     ----------
-    all_node_indices : tuple[int]
-        The node indices of the substrate.
-    purview : tuple[int]
-        The indices of nodes the distribution is over.
-    alphabet_sizes : tuple[int, ...] or None, optional
-        Per-node alphabet sizes indexed by node index. When ``None``, all nodes
-        are treated as binary.
+    unit_indices : tuple of int
+        The indices of all units of the substrate.
+    purview : tuple of int
+        The indices of the purview's units.
+    alphabet_sizes : tuple of int, optional
+        The number of states of each unit, in unit order. By default every unit is
+        binary.
 
     Returns
     -------
-    np.ndarray
-        The maximum entropy distribution, uniform over the states of the purview
-        nodes. The array is cached and read-only.
+    numpy.ndarray
+        The repertoire.
     """
-    distribution = np.ones(
-        repertoire_shape(all_node_indices, purview, alphabet_sizes=alphabet_sizes)
-    )
-    return np_immutable(distribution / distribution.size)
+    shape = repertoire_shape(unit_indices, purview, alphabet_sizes=alphabet_sizes)
+    return np.full(shape, 1 / math.prod(shape))

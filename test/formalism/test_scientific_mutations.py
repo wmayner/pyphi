@@ -2,7 +2,6 @@
 
 from itertools import combinations
 from itertools import permutations
-from itertools import product
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,9 +11,6 @@ from pyphi import convert
 from pyphi import distribution
 from pyphi import relations
 from pyphi import resolve_ties
-from pyphi.formalism.iit4 import _kernels
-from pyphi.formalism.iit4 import _lagrangian_mip
-from pyphi.formalism.iit4 import _product_bounds
 from test.conftest import IIT_4_CONFIG
 
 
@@ -46,33 +42,6 @@ def test_first_unit_varies_fastest():
     assert distribution.flatten(None) is None
     assert convert.state2le_index((1, 0, 0)) == 1
     assert convert.state2le_index((0, 1, 1)) == 6
-
-
-def test_signed_losses_before_clipping():
-    with IIT_4_CONFIG:
-        result = _kernels.integrated_information(0.25, 0.5, np.array([1.0, 0.5, 0.125]))
-        np.testing.assert_array_equal(result, [-0.25, 0.0, 0.5])
-
-
-def test_assignment_must_split_the_mechanism():
-    # Each positive slot denotes a distinct source block. A single nonempty
-    # block receiving all targets leaves the cause mechanism intact.
-    for size in range(1, 4):
-        for slots in product(range(3), repeat=size):
-            assert _lagrangian_mip._legal_assignment(slots, cause=False)
-            valid = len(set(slots)) > 1 or 0 in slots
-            assert _lagrangian_mip._legal_assignment(slots, cause=True) == valid
-
-
-def test_exact_product_requires_every_significand_bit():
-    exact = _product_bounds._exact_intact_product
-    # Integer numerators of the reduced products have 53 and 54 bits.
-    a = (2**53 - 1) / 2**53
-    b = (2**52 - 1) / 2**52
-    assert exact(np.array([0.5, a]), a / 2)
-    assert not exact(np.array([0.5, a]), 0.5)
-    assert not exact(np.array([0.75, b]), 0.75 * b)
-    assert not exact(np.array([0.0, 0.25]), 0.0)
 
 
 def test_relation_maximum_from_intersections():

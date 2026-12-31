@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from pyphi import config
-from pyphi.core.repertoire_algebra import compact_cause_repertoire_bundle
+from pyphi.conf import presets
+from pyphi.substrate import Substrate
 from pyphi.system import System
 
 from . import example_substrates
@@ -61,27 +62,73 @@ class TestCauseRepertoireConventions:
             conditioned = System(substrate, STATE).cause_repertoire((0,), (1,))
         assert np.array_equal(baseline, conditioned)
 
-    def test_compact_subset_with_no_fixed_external_inputs(self, substrate):
+    def test_subset_with_no_fixed_external_inputs(self, substrate):
         # With no external inputs fixed, uniform averaging gives likelihoods
-        # (0.5, 0.9). Causal marginalization still uses the observed state.
+        # (0.5, 0.9).
         s = _system(substrate, external_indices=())
-        for convention, expected in [
-            ("CONDITION_CURRENT_STATE", [5 / 14, 9 / 14]),
-            ("CAUSAL_MARGINALIZATION", CAUSE_REP_MARGINALIZED),
-        ]:
-            with config.override(background_conditioning=convention):
-                _, compact, _ = compact_cause_repertoire_bundle(s, (0,), (1,))
-                rep = s.cause_repertoire((0,), (1,)).squeeze()
-            assert compact == pytest.approx(expected)
-            assert rep == pytest.approx(expected)
+        with config.override(background_conditioning="CONDITION_CURRENT_STATE"):
+            rep = s.cause_repertoire((0,), (1,)).squeeze()
+        assert rep == pytest.approx([5 / 14, 9 / 14])
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+class TestOtherBackgrounds:
+    """In IIT 4.0, the background is every unit outside the system in its current state.
+
+    ``external_indices`` and ``background_state`` can describe others.
+    """
+
+    @pytest.mark.parametrize(
+        "background",
+        [
+            pytest.param({"external_indices": ()}, id="a unit in neither"),
+            pytest.param({"external_indices": (1, 2)}, id="a unit in both"),
+            pytest.param({"background_state": (1, 0, 1)}, id="another state"),
+        ],
+    )
+    def test_causes_are_undefined(self, substrate, preset, background):
+        system = _system(substrate, **background)
+        with config.override(**preset, parallel=False):
+            for compute in (
+                System.sia,
+                System.ces,
+                lambda s: s.distinction((0,)),
+                lambda s: s.cause_repertoire((0,), (1,)),
+            ):
+                with pytest.raises(ValueError, match="every unit outside the system"):
+                    compute(system)
+            assert "undefined for this background" in str(system)
+            assert system.effect_repertoire((0,), (1,)).sum() == pytest.approx(1)
+
+    def test_the_usual_background_can_be_given(self, substrate, preset):
+        given = _system(substrate, external_indices=(2,), background_state=STATE)
+        with config.override(**preset, parallel=False):
+            assert given.ces().big_phi == _system(substrate).ces().big_phi
+
+    def test_a_unit_in_neither_is_averaged_over(self, preset):
+        settings = {**preset, "background_conditioning": "CONDITION_CURRENT_STATE"}
+        rng = np.random.default_rng(0)
+        values = []
+        with config.override(**settings, parallel=False):
+            for _ in range(5):
+                tpm = rng.uniform(0.05, 0.95, size=(2, 2, 2, 3))
+                state = tuple(rng.integers(0, 2, size=3))
+                system = System(
+                    Substrate(tpm), state, subset=(0, 1), external_indices=()
+                )
+                without = System(Substrate(tpm.mean(axis=2)[..., :2]), state[:2])
+                values.append((without.sia().phi, without.ces().big_phi))
+                assert (system.sia().phi, system.ces().big_phi) == pytest.approx(
+                    values[-1], abs=1e-12
+                )
+        assert np.all(np.max(values, axis=0) > 0.01)
 
 
 class TestCacheFreshness:
     def test_same_system_object_respects_config_flip(self, substrate):
-        # The option is read at compute time: a System built (and computed
-        # on) under one convention must produce the other convention's
-        # values inside an override — through both the System-level caches
-        # and the kernel memo cache.
+        # The option is read when a repertoire is computed. A System that has
+        # already computed one under one convention must give the values of
+        # the other inside an override, in spite of its caches.
         s = _system(substrate)
         before = s.cause_repertoire((0,), (1,)).squeeze()
         assert before == pytest.approx(CAUSE_REP_MARGINALIZED)
@@ -109,29 +156,24 @@ class TestCacheFreshness:
         ]
         if reverse:
             cases.reverse()
-        # Reuse the same cut through both switches, including the compact
-        # representation used when the substrate exceeds NumPy's axis limit.
+        # Reuse the same cut through both switches.
         for convention, expected in [*cases, cases[0]]:
             with config.override(background_conditioning=convention):
-                _, compact, _ = compact_cause_repertoire_bundle(cut, (0,), (1,))
                 rep = cut.cause_repertoire((0,), (1,)).squeeze()
-            assert compact == pytest.approx(expected)
             assert rep == pytest.approx(expected)
 
 
-class TestKernelOperation:
+class TestCauseTPM:
     def test_conditioned_factors_match_eq4_on_conditioned_tpm(self, substrate):
         # The direct construction equals the Eq. 4 machinery run on the
         # background-conditioned TPM (the weight degenerates to exactly 1).
-        from pyphi.core.tpm.marginalization import _cause_marginal_factored
         from pyphi.core.tpm.marginalization import cause_conditioned
+        from pyphi.core.tpm.marginalization import cause_marginal
 
-        tpm = substrate.factored_tpm
+        tpm = substrate.tpm
         background = {2: STATE[2]}
         direct = cause_conditioned(tpm, SYSTEM_NODES, background)
-        via_eq4 = _cause_marginal_factored(
-            tpm.condition(background), STATE, SYSTEM_NODES
-        )
+        via_eq4 = cause_marginal(tpm.condition(background), STATE, SYSTEM_NODES)
         for i in SYSTEM_NODES:
             assert np.array_equal(direct.factor(i), via_eq4.factor(i))
 

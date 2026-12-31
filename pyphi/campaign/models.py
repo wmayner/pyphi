@@ -1,16 +1,18 @@
-"""Typed data models for batch and sharded PyPhi campaigns.
+"""The task files, output files, manifest and reports of campaigns.
 
-Every task file, output document, stride summary, manifest, and inspection
-report is represented by an immutable dataclass or :class:`msgspec.Struct`
-so planning, execution, storage, backends, and collection share one explicit
-contract.
+A user receives :class:`CampaignManifest`, :class:`CampaignStatus`,
+:class:`ScopeReport`, :class:`TaskError` and :class:`CalibrationResult` from a
+:class:`~pyphi.campaign.Campaign`. The other classes describe what the files in its
+directory contain.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
+from typing import ClassVar
 from typing import Literal
 
 import msgspec
@@ -19,6 +21,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display.numbers import format_duration
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.scope import CESScope
 
@@ -31,139 +34,95 @@ __all__ = [
     "CalibrationResult",
     "CampaignManifest",
     "CampaignStatus",
-    "CampaignTask",
     "CampaignTaskOutput",
+    "Cell",
     "CellOutput",
+    "Label",
     "MapSharedPayload",
     "MapTask",
     "MechanismsShardSpec",
-    "PartitionStrideShardSpec",
+    "PartitionRangeShardSpec",
     "PurviewRangeShardSpec",
-    "RunnerCandidate",
     "SIAShardSpec",
-    "SIAShardTask",
     "ScopeReport",
-    "ShardSpec",
-    "StrideSummary",
     "SweepTask",
     "TaskError",
     "TaskRecord",
 ]
 
+Label = str | bool | int | float
+"""The label of a substrate."""
 
-# ---- discriminated shard specifications ----
+Cell = tuple[Label, str | None, tuple[int, ...], tuple[int, ...]]
+"""One row of a table: the label of the substrate, the version of IIT or None for the
+active configuration, the candidate system and the state, as indices."""
+
+# ---- the parts of a cause-effect structure that one task can compute ----
 
 
 @dataclass(frozen=True)
 class MechanismsShardSpec:
-    """Whole-mechanism shard: evaluate a batch of mechanisms end to end."""
+    """A task that evaluates a group of whole mechanisms."""
+
+    kind: ClassVar = "mechanisms"
 
     mechanisms: tuple[tuple[int, ...], ...]
-    units: float = 0.0
+    seconds: float = 0.0
     memory_bytes: int = 0
-
-    @property
-    def payload_kind(self) -> Literal["mechanisms"]:
-        return "mechanisms"
 
 
 @dataclass(frozen=True)
 class PurviewRangeShardSpec:
-    """Purview-range shard: evaluate a slice of purviews for one mechanism."""
+    """A task that finds the best of some of the purviews of one mechanism."""
+
+    kind: ClassVar = "purview_range"
 
     mechanism: tuple[int, ...]
     direction: str
     purviews: tuple[tuple[int, ...], ...]
-    units: float = 0.0
+    seconds: float = 0.0
     memory_bytes: int = 0
-
-    @property
-    def payload_kind(self) -> Literal["purview_range"]:
-        return "purview_range"
 
 
 @dataclass(frozen=True)
-class PartitionStrideShardSpec:
-    """Mechanism partition-stride shard: evaluate stride ``i`` of ``k``."""
+class PartitionRangeShardSpec:
+    """A task that evaluates some of the partitions of one mechanism and purview.
+
+    ``partitions`` has the number of the first one, counted from 0, and that of the
+    first one after them. The latter is None in the task that goes to the end.
+    """
+
+    kind: ClassVar = "partition_range"
 
     mechanism: tuple[int, ...]
     direction: str
     purview: tuple[int, ...]
-    stride: tuple[int, int]
-    units: float = 0.0
+    partitions: tuple[int, int | None]
+    seconds: float = 0.0
     memory_bytes: int = 0
-
-    @property
-    def payload_kind(self) -> Literal["partition_stride"]:
-        return "partition_stride"
 
 
 @dataclass(frozen=True)
 class SIAShardSpec:
-    """System irreducibility shard: either a whole-SIA solver run or a stride."""
+    """A task that finds φₛ, or evaluates some of the partitions of the system.
 
-    mode: Literal["whole", "stride"] = "stride"
-    stride: tuple[int, int] | None = None
-    units: float = 0.0
+    ``partitions`` is None if the task finds φₛ by itself. Otherwise it is given as
+    for :class:`PartitionRangeShardSpec`.
+    """
+
+    partitions: tuple[int, int | None] | None = None
+    seconds: float = 0.0
     memory_bytes: int = 0
 
-    def __post_init__(self) -> None:
-        if self.mode == "stride" and self.stride is None:
-            raise ValueError("SIAShardSpec with mode='stride' requires a stride tuple")
-        if self.mode == "whole" and self.stride is not None:
-            raise ValueError("SIAShardSpec with mode='whole' cannot carry a stride")
-
     @property
-    def payload_kind(self) -> Literal["whole_sia", "sia_stride"]:
-        return "whole_sia" if self.mode == "whole" else "sia_stride"
+    def kind(self) -> Literal["whole_sia", "sia_range"]:
+        """The kind of work, as counted by :meth:`.CampaignPlan.task_kinds`."""
+        return "whole_sia" if self.partitions is None else "sia_range"
 
 
 type CESShardSpec = (
-    MechanismsShardSpec | PurviewRangeShardSpec | PartitionStrideShardSpec
+    MechanismsShardSpec | PurviewRangeShardSpec | PartitionRangeShardSpec | SIAShardSpec
 )
-type ShardSpec = CESShardSpec | SIAShardSpec
-
-
-# ---- Stride summaries ----
-
-
-@dataclass(frozen=True)
-class RunnerCandidate:
-    """Compact candidate retained by an SIA stride for exact runner-up merging."""
-
-    index: int
-    phi: float
-    normalized_phi: float
-    partition: Any
-
-
-@dataclass(frozen=True)
-class StrideSummary:
-    """Cross-stride merge metadata for one partition sweep.
-
-    Captures exact stride identity, local tie indices, selectable tie/prefix
-    contenders, the two lowest normalized-φ scores (sufficient for exact
-    cross-stride ``partition_margin``), optional earliest zero-φ ``stop_index``,
-    and ``runner_candidates`` for exact SIA ``runner_up`` selection. The score
-    pair has fixed size. Ties and prefix contenders can grow with the number
-    of partitions evaluated.
-    """
-
-    stride: tuple[int, int]
-    partition_count: int
-    evaluated_count: int
-    tie_indices: tuple[int, ...] = ()
-    extra_candidates: tuple[tuple[int, Any], ...] = ()
-    min_scores: tuple[tuple[int, float], ...] = ()
-    all_scores_present: bool = True
-    stop_index: int | None = None
-    runner_candidates: tuple[RunnerCandidate, ...] = ()
-    scheme: str = ""
-    pin_key: str | None = None
-    pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None
-    short_circuit: bool = False
-    whole_sia: bool = False
-    winner_tie_index: int | None = None
 
 
 # ---- task payloads ----
@@ -171,82 +130,67 @@ class StrideSummary:
 
 @dataclass(frozen=True)
 class SweepTask:
-    """One batch job of sweep cells sharing a campaign's configuration.
+    """A task that computes some of the cells of a sweep.
 
-    ``config_overrides`` is the preparing session's configuration in override
-    form (JSON-compatible); the runner installs it beneath each cell's
-    formalism preset. ``compute`` names a built-in computation (``"full"``
-    for the full analysis); ``compute_ref`` is a ``"module:qualname"``
-    reference used when the computation is a callable.
+    ``config_overrides`` is the configuration that was active when the campaign
+    was planned. The preset of each cell's version of IIT is applied on top of
+    it. ``compute`` is the name of a computation (``"full"`` for the full
+    analysis), and ``compute_ref`` is ``"module:name"`` for a callable.
     """
 
+    kind: ClassVar = "sweep_cells"
+
     task_id: int
+    pyphi_version: str
     compute: str | None
     compute_ref: str | None
     config_overrides: dict[str, Any]
-    cells: tuple[tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...]
+    cells: tuple[Cell, ...]
     skip_uncomputable: bool
     scope: CESScope | None = None
-    congruent: bool = True
-    kind: Literal["sweep_cells"] = "sweep_cells"
-
-
-# Familiar alias for sweep tasks.
-CampaignTask = SweepTask
 
 
 @dataclass(frozen=True)
 class MapSharedPayload:
-    """Shared keyword arguments serialized once for a :class:`MapTask` campaign."""
+    """The keyword arguments that every call in a map campaign shares."""
 
     kwargs: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class MapTask:
-    """One batch job applying an importable callable to serialized items."""
+    """A task that calls the function of a map campaign on some of the items."""
+
+    kind: ClassVar = "map_items"
 
     task_id: int
+    pyphi_version: str
     fn_ref: str
     config_overrides: dict[str, Any]
     item_indices: tuple[int, ...]
     items: tuple[Any, ...]
     has_shared: bool = False
-    kind: Literal["map_items"] = "map_items"
 
 
 @dataclass(frozen=True)
 class CESShardTask:
-    """One shard of a scoped cause-effect or distinctions computation."""
+    """A task that computes a part of one cause-effect structure.
+
+    ``spec`` says which part.
+    """
 
     task_id: int
-    substrate_label: str | int
+    pyphi_version: str
+    substrate_label: Label
     state: tuple[int, ...]
     subset: tuple[int, ...] | None
     scope: CESScope
     config_overrides: dict[str, Any]
     formalism: str | None
     spec: CESShardSpec
-    ordering: str | None = None
-    kind: Literal["ces_shard"] = "ces_shard"
 
 
-@dataclass(frozen=True)
-class SIAShardTask:
-    """One system irreducibility task: a whole solver call or partition stride."""
-
-    task_id: int
-    substrate_label: str | int
-    state: tuple[int, ...]
-    subset: tuple[int, ...] | None
-    config_overrides: dict[str, Any]
-    formalism: str | None
-    mode: Literal["whole", "stride"] = "stride"
-    stride: tuple[int, int] | None = None
-    kind: Literal["sia_shard"] = "sia_shard"
-
-
-type AnyCampaignTask = SweepTask | MapTask | CESShardTask | SIAShardTask
+type AnyCampaignTask = SweepTask | MapTask | CESShardTask
 
 
 # ---- task outputs ----
@@ -254,123 +198,204 @@ type AnyCampaignTask = SweepTask | MapTask | CESShardTask | SIAShardTask
 
 @dataclass(frozen=True)
 class CellOutput:
-    """One item's outcome: ``ok`` (with result), ``skipped``, or ``error``."""
+    """The outcome of one cell, item or part of a search.
+
+    ``status`` is ``"ok"``, ``"skipped"`` (an unreachable state) or ``"error"``,
+    in which case ``traceback`` says what happened.
+    """
 
     status: Literal["ok", "skipped", "error"]
     result: Any | None = None
     traceback: str | None = None
-    summary: StrideSummary | None = None
 
 
 @dataclass(frozen=True)
 class CampaignTaskOutput:
-    """A task's per-item outcomes, aligned 1:1 with the task's inputs.
+    """The contents of a task's output file: one outcome for each of its inputs.
 
-    ``metrics`` records observed execution cost (``wall_s``, ``cpu_s``,
-    ``cache_hits``, ``cache_misses``, ``cache_evictions``, digests, and
-    planned ``units`` / ``memory_bytes`` / ``payload_kind``) so a campaign's
-    outputs recalibrate :data:`pyphi.cost.SECONDS_PER_UNIT` for the hardware
-    it ran on.
+    ``metrics`` has the running time and cache use, for :meth:`.Campaign.metrics`,
+    and checksums of what the task was run with.
     """
 
     task_id: int
-    pyphi_version: str
     entries: tuple[CellOutput, ...]
     metrics: dict[str, Any] | None = None
 
+    @property
+    def succeeded(self) -> bool:
+        """Whether no part of the task had an error."""
+        return all(entry.status != "error" for entry in self.entries)
+
+    @classmethod
+    def from_error(cls, task_id: int, reason: str) -> CampaignTaskOutput:
+        """Return the output of a task that failed as a whole.
+
+        Parameters
+        ----------
+        task_id : int
+            The number of the task.
+        reason : str
+            What went wrong. It takes the place of a traceback.
+        """
+        return cls(task_id, (CellOutput("error", traceback=reason),))
+
 
 class MissingResult(Enum):
-    """Placeholder for an unavailable item in a partial map result."""
+    """The type of ``pyphi.campaign.MISSING``."""
 
     MISSING = "missing"
 
 
 MISSING = MissingResult.MISSING
+"""Stands for an item whose task has not been completed.
+
+:meth:`.Campaign.collect` puts it in the list for a map when ``partial`` is
+True. Test for it with ``value is MISSING``, since a completed call may return
+None."""
 
 # ---- versioned manifest structs (msgspec) ----
 
-MANIFEST_VERSION = 2
+MANIFEST_VERSION = 7
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
-    """Per-task entry in ``manifest.json`` across all campaign kinds."""
+    """The entry of one task in ``manifest.json``.
+
+    ``kind`` is one of those that :meth:`.CampaignPlan.task_kinds` lists, and
+    ``digest`` the checksum of the task's input files. ``estimated_seconds`` is None if
+    the time is unknown.
+    """
 
     task_id: int
     kind: str
-    units: float
+    estimated_seconds: float | None
     memory_bytes: int
-    digest: str
-    substrates: tuple[str, ...] = ()
+    digest: str = ""
     cell_indices: tuple[int, ...] = ()
     item_indices: tuple[int, ...] = ()
-    formalisms: tuple[str | None, ...] = ()
 
 
 class CESGroupRecord(msgspec.Struct, frozen=True):
-    """Per-(substrate, formalism, subset) planning metadata for a CES campaign."""
+    """What planning found for one substrate, version of IIT and candidate system."""
 
-    label: str | int
+    label: Label
     formalism: str | None
     subset: tuple[int, ...]
-    partition_scheme: str
-    mechanism_partition_scheme: str
     mechanisms_admitted: int
     mechanisms_connected: int
-    system_solver: str | None = None
-    units: float = 0.0
 
 
 class CampaignManifest(msgspec.Struct, frozen=True):
-    """Typed, versioned ``manifest.json`` schema for every campaign kind."""
+    """The contents of ``manifest.json``: the tasks, axes and settings of a campaign.
+
+    Read it from :attr:`.Campaign.manifest`.
+
+    Attributes
+    ----------
+    kind : {"sweep", "ces", "map"}
+        The kind of campaign.
+    pyphi_version : str
+        The version of PyPhi that planned the campaign. Every task has to run
+        under the same version.
+    created : str
+        When the directory was written, in ISO 8601 format (UTC).
+    active_version : str
+        The version of IIT in the configuration that was active at planning.
+    config_overrides : dict
+        That configuration.
+    tasks : tuple of TaskRecord
+        The tasks, in order of their number.
+    cells : tuple
+        The ``(label, formalism, subset, state)`` cells of a sweep or ``ces``
+        campaign. The formalism is None for the active configuration.
+    skipped_cells : tuple
+        The cells of a ``ces`` campaign that were left out because the substrate
+        cannot reach their state.
+    n_items : int
+        The number of items of a map.
+    """
 
     kind: Literal["sweep", "ces", "map"]
     pyphi_version: str
-    created: str
     active_version: str
     config_overrides: dict[str, Any]
     config_digests: dict[str, str]
     tasks: tuple[TaskRecord, ...]
     manifest_version: int = MANIFEST_VERSION
-    substrate_labels: tuple[str | int, ...] = ()
-    substrate_digests: dict[str, str] = msgspec.field(default_factory=dict)
-    has_resolution_states: bool = False
-    collection_digests: dict[str, str] = msgspec.field(default_factory=dict)
+    # Set when the directory is written
+    created: str = ""
+    substrate_digests: dict[str, str] = {}
+    unit_labels: dict[str, tuple[str, ...]] = {}
+    file_digests: dict[str, str] = {}
     # Sweep / CES cell metadata
-    cells: tuple[
-        tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...
-    ] = ()
-    skipped_cells: tuple[
-        tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...
-    ] = ()
+    cells: tuple[Cell, ...] = ()
+    skipped_cells: tuple[Cell, ...] = ()
     compute: str | None = None
     compute_ref: str | None = None
-    congruent: bool = True
-    has_scope: bool = False
-    skip_uncomputable: bool = False
-    weights: tuple[float, ...] = ()
-    capped: tuple[bool, ...] = ()
     # CES sharding metadata
-    ces_compute: str = "ces"
-    sia_mode: str | None = None
-    ordering: str | None = None
+    sia_mode: str = "none"
     groups: tuple[CESGroupRecord, ...] = ()
     # Map metadata
     fn_ref: str | None = None
     n_items: int = 0
-    shared_digest: str | None = None
-    # Packing & resource defaults
-    jobs: int | None = None
-    units_per_job: float | None = None
-    infeasible_threshold: float = 1e9
+    # The least memory to request for a task
     request_memory: str = "4GB"
+
+    @property
+    def n_cells(self) -> int:
+        """The number of cells, or of items if the campaign is a map."""
+        return self.n_items if self.kind == "map" else len(self.cells)
+
+    @property
+    def estimated_seconds(self) -> float | None:
+        """The estimated CPU time of all the tasks together, or None if it is unknown."""
+        times = [record.estimated_seconds for record in self.tasks]
+        known = [time for time in times if time is not None]
+        return math.fsum(known) if len(known) == len(times) else None
+
+    def task_cells(self, record: TaskRecord) -> list[Cell]:
+        """Return the cells that a task computes, or helps to compute."""
+        return [self.cells[index] for index in record.cell_indices]
 
 
 # ---- inspection & report models ----
 
 
+def format_estimate(seconds: float | None) -> str:
+    """Return an estimated time as text, such as ``"about 2.5 hours"``."""
+    return "unknown" if seconds is None else f"about {format_duration(seconds)}"
+
+
 @dataclass(frozen=True)
 class CampaignStatus(Displayable, ToPandasMixin):
-    """Read-only snapshot of a campaign's task states."""
+    """Which tasks of a campaign are done, failed or pending.
+
+    Returned by :meth:`.Campaign.status`, :meth:`.Campaign.sync` and
+    :meth:`.Campaign.run`. It describes the directory at that moment and doesn't
+    change afterwards.
+
+    Attributes
+    ----------
+    directory : str
+        The campaign directory.
+    n_tasks : int
+        The number of tasks.
+    n_cells : int
+        The number of cells, or of items if the campaign is a map.
+    done : tuple of int
+        The tasks that have been completed. A cell that was skipped because its
+        state is unreachable counts as completed.
+    failed : tuple of int
+        The tasks with an error in at least one cell or item. This includes
+        tasks whose output file is damaged or doesn't belong to the campaign,
+        for example because the task ran with other inputs.
+    pending : tuple of int
+        The tasks without a complete output. If an output file was cut off, for
+        example because the disk was full, its task is pending too.
+    estimated_seconds : float or None
+        The estimated CPU time of all the tasks together, including those that are done.
+        None if it is unknown (see :attr:`.CampaignPlan.estimated_seconds`).
+    """
 
     directory: str
     n_tasks: int
@@ -378,12 +403,11 @@ class CampaignStatus(Displayable, ToPandasMixin):
     done: tuple[int, ...]
     failed: tuple[int, ...]
     pending: tuple[int, ...]
-    total_units: float
-    incoming: tuple[int, ...] = ()
+    estimated_seconds: float | None
 
     @property
     def complete(self) -> bool:
-        """Whether every task has finished without error."""
+        """Whether every task has been completed without an error."""
         return len(self.done) == self.n_tasks and not self.failed and not self.pending
 
     def _pandas_record(self) -> dict[str, Any]:
@@ -394,8 +418,7 @@ class CampaignStatus(Displayable, ToPandasMixin):
             "done": len(self.done),
             "failed": len(self.failed),
             "pending": len(self.pending),
-            "incoming": len(self.incoming),
-            "total_units": self.total_units,
+            "estimated_seconds": self.estimated_seconds,
         }
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
@@ -406,10 +429,8 @@ class CampaignStatus(Displayable, ToPandasMixin):
             Row("Done", str(len(self.done))),
             Row("Failed", str(len(self.failed))),
             Row("Pending", str(len(self.pending))),
+            Row("Estimated CPU time", format_estimate(self.estimated_seconds)),
         ]
-        if self.incoming:
-            rows.append(Row("Incoming (unsynced)", str(len(self.incoming))))
-        rows.append(Row("Total work units", f"{self.total_units:.3g}"))
         return Description(
             title="CampaignStatus",
             subtitle=f"{len(self.done)}/{self.n_tasks} tasks done",
@@ -423,20 +444,45 @@ class CampaignStatus(Displayable, ToPandasMixin):
 
 @dataclass(frozen=True)
 class ScopeReport(Displayable, ToPandasMixin):
-    """What a scoped CES campaign computed, excluded, and certifies.
+    """What a cause-effect campaign covered, and which bounds follow from it.
 
-    ``mechanisms_admitted`` is the exact combinatorial count of mechanisms
-    matching the scope; ``mechanisms_connected`` is the subset with
-    non-empty connectivity-pruned candidate purviews scheduled into shards.
-    Disconnected mechanisms are mathematically proven reducible (φ = 0), so
-    a complete campaign resolves all ``mechanisms_admitted`` mechanisms
-    (``mechanisms_computed == mechanisms_admitted``).
+    Returned by :meth:`.Campaign.scope_report` after the campaign is collected.
 
-    ``sum_phi_r_observed`` is the sum of the collected relations.
-    ``sum_phi_r_lower`` is present only when it also bounds the full
-    result for the same system and specified state.
-    ``sum_phi_r_upper`` and ``big_phi_upper`` apply only to the measured
-    distinctions.
+    Attributes
+    ----------
+    mechanisms_computed : int
+        The mechanisms whose distinctions are settled, including those that are
+        not connected and therefore have φ = 0.
+    mechanisms_admitted : int
+        The mechanisms that the scope allows. When the campaign is complete,
+        this equals ``mechanisms_computed``.
+    mechanisms_connected : int
+        Those of them that have candidate purviews and were given to tasks.
+    mechanisms_possible : int
+        All the mechanisms of the system, 2ⁿ − 1 for *n* units.
+    missing_groups : tuple of str
+        What was not completed: ``"mechanism:(0, 1)"`` for the mechanism of units
+        0 and 1, and ``"sia"`` for φₛ. Empty unless the collection was partial.
+    sum_phi_r_lower : float or None
+        A lower bound on Σφ_r of the full structure in the same specified state.
+        None if what was computed doesn't establish one.
+    sum_phi_r_upper : float or None
+        An upper bound on Σφ_r of the distinctions that were computed, not of
+        the full structure.
+    big_phi_upper : float or None
+        An upper bound on Φ of the distinctions that were computed, not of the
+        full structure.
+    sia_mode : str
+        Where φₛ came from: ``"whole"`` (one task), ``"shards"`` (several
+        tasks), ``"precomputed"`` (given by the user), or ``"none"`` (not
+        computed).
+    sum_phi_r_observed : float or None
+        Σφ_r of the relations in the collected structure. None if only
+        distinctions were computed.
+    resolved_distinctions : int or None
+        The number of distinctions in the result.
+    upper_target : str
+        What the upper bounds are about. Always ``"computed_distinctions"``.
     """
 
     mechanisms_computed: int
@@ -508,7 +554,23 @@ class ScopeReport(Displayable, ToPandasMixin):
 
 @dataclass(frozen=True)
 class TaskError(Displayable, ToPandasMixin):
-    """Structured failure record for one errored task entry."""
+    """The error that stopped a task, or one cell or item of it.
+
+    Returned by :meth:`.Campaign.errors`.
+
+    Attributes
+    ----------
+    task_id : int
+        The number of the task.
+    entry_index : int
+        The position of the cell or item within the task. It is 0 if the whole
+        task failed.
+    kind : str
+        The kind of task.
+    traceback : str
+        The full traceback, as text. If an output file can't be used, a
+        sentence says why.
+    """
 
     task_id: int
     entry_index: int
@@ -517,7 +579,7 @@ class TaskError(Displayable, ToPandasMixin):
 
     @property
     def summary_line(self) -> str:
-        """Last non-empty line of the traceback (typically the exception)."""
+        """The last line of the traceback, which usually names the exception."""
         lines = [line.strip() for line in self.traceback.splitlines() if line.strip()]
         return lines[-1] if lines else "(empty traceback)"
 
@@ -550,50 +612,56 @@ class TaskError(Displayable, ToPandasMixin):
 
 @dataclass(frozen=True)
 class CalibrationResult(Displayable, ToPandasMixin):
-    """Empirical CPU-seconds-per-work-unit calibration derived from task outputs."""
+    """How the CPU time of a campaign's completed tasks compares with the estimate.
 
-    seconds_per_unit: float
-    reference_seconds_per_unit: float
-    ratio_to_reference: float
+    Returned by :meth:`.Campaign.calibrate`.
+
+    Attributes
+    ----------
+    ratio : float
+        How many times as long as estimated the tasks took together. For tasks of about
+        an hour on the same machines, plan the next campaign with
+        ``seconds_per_job=3600 / ratio``.
+    by_kind : dict
+        The median of this ratio over the tasks of each kind.
+    n_tasks : int
+        The number of tasks that were compared.
+    cpu_seconds : float
+        Their CPU time.
+    estimated_seconds : float
+        Their estimated CPU time.
+    """
+
+    ratio: float
+    by_kind: dict[str, float]
     n_tasks: int
-    total_cpu_s: float
-    total_units: float
-    by_payload_kind: dict[str, float]
-
-    def units_for_runtime(self, seconds: float) -> float:
-        """Return a ``units_per_job`` budget calibrated to ``seconds`` on this host."""
-        return seconds / self.seconds_per_unit
+    cpu_seconds: float
+    estimated_seconds: float
 
     def _pandas_record(self) -> dict[str, Any]:
         return {
-            "seconds_per_unit": self.seconds_per_unit,
-            "reference_seconds_per_unit": self.reference_seconds_per_unit,
-            "ratio_to_reference": self.ratio_to_reference,
+            "ratio": self.ratio,
             "n_tasks": self.n_tasks,
-            "total_cpu_s": self.total_cpu_s,
-            "total_units": self.total_units,
+            "cpu_seconds": self.cpu_seconds,
+            "estimated_seconds": self.estimated_seconds,
         }
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        rows = [
-            Row("Empirical s / unit", f"{self.seconds_per_unit:.4g}"),
-            Row("Reference s / unit", f"{self.reference_seconds_per_unit:.4g}"),
-            Row("Ratio to reference", f"{self.ratio_to_reference:.2f}×"),
-            Row("Calibrated tasks", str(self.n_tasks)),
-            Row("Total CPU time", f"{self.total_cpu_s:.3g} s"),
-            Row("Total work units", f"{self.total_units:.3g}"),
-        ]
-        for kind, rate in sorted(self.by_payload_kind.items()):
-            rows.append(Row(f"  {kind} s / unit", f"{rate:.4g}"))
+        rows = (
+            Row("Tasks", str(self.n_tasks)),
+            Row("CPU time", format_duration(self.cpu_seconds)),
+            Row("Estimated CPU time", format_duration(self.estimated_seconds)),
+        )
+        kinds = sorted(self.by_kind.items())
         return Description(
             title="CalibrationResult",
-            subtitle=(
-                f"{self.seconds_per_unit:.3g} s/unit "
-                f"({self.ratio_to_reference:.2f}× ref)"
+            subtitle=f"{self.ratio:.3g} times as long as estimated",
+            sections=(
+                Section(rows=rows),
+                Section(
+                    label="CPU time / estimate, by kind of task (median)",
+                    rows=tuple(Row(kind, f"{ratio:.3g}") for kind, ratio in kinds),
+                ),
             ),
-            sections=(Section(rows=tuple(rows)),),
-            compact=(
-                f"CalibrationResult(seconds_per_unit={self.seconds_per_unit:.3g}, "
-                f"n_tasks={self.n_tasks})"
-            ),
+            compact=f"CalibrationResult(ratio={self.ratio:.3g}, n_tasks={self.n_tasks})",
         )

@@ -1,0 +1,1 @@
+Labels can come from a NumPy array. Results with such labels could not be saved. `System.potential_purviews` accepts labels in `purviews=`, where it used to find no purview. An empty string is not accepted as a label, and neither are labels that differ only in their case, such as `"a"` and `"A"`, because PyPhi shows the state of a unit by the case of its label.

@@ -1,235 +1,221 @@
 # Glossary
 
-Terms as PyPhi and the IIT 4.0 papers use them. Each entry points to the
-page that treats it. Where the [IIT wiki](https://www.iit.wiki/glossary) uses
-a different word for the same thing, the entry says so.
+The words that PyPhi and the IIT 4.0 papers use, with links to the pages that explain them.
+Where earlier papers or the [IIT wiki](https://www.iit.wiki/glossary) use another word for
+the same thing, the entry gives it. For how the quantities are written, see
+{doc}`symbols`.
 
 ```{glossary}
-substrate
-  A set of units and the probability of each unit's next state given the
-  current state of all of them: a causal model. The wiki calls the full set
-  of units under analysis the *network* and uses *substrate* for any
-  candidate subset of it. {class}`~pyphi.substrate.Substrate`;
-  {doc}`../theory/substrate-and-system`; {doc}`../howto/build-substrate`.
+:sorted:
 
-system
-  A candidate subset of a substrate's units in a definite state, analyzed
-  from its own perspective; the rest of the substrate supplies its
-  {term}`background conditions`. {class}`~pyphi.system.System`;
-  {doc}`../theory/substrate-and-system`.
+actual causation
+  The analysis of what caused what in one observed transition between two states. The
+  strength of a cause or an effect is α, in bits. It is separate from φ and Φ.
+  {doc}`../tutorials/actual-causation`.
 
+background units
 background conditions
-background
-  The units outside a system. They contribute no cause–effect power of
-  their own. They are causally marginalized conditional on the current
-  state: held at their current state for effects, with their past states
-  weighted by their probability given the current state for causes.
+  The units of a substrate that are not part of the system being analyzed. They influence
+  the system, but its cause-effect power doesn't include theirs. For effects they keep
+  their current state, and for causes their past states are averaged.
+  {doc}`../theory/conditional-independence`.
+
+candidate system
+  A set of units that is considered as a possible complex.
   {doc}`../theory/substrate-and-system`.
 
-transition probability matrix (TPM)
-  The substrate's probabilities of next states given current states, in
-  state-by-unit form: one row per current state (first unit changing
-  fastest), one column per unit. {doc}`../howto/build-substrate`;
-  {ref}`tpm-conventions`.
-
-little-endian
-  PyPhi's state order: the first unit is the least significant bit, so the
-  state `(1, 0, 0)` is row 1 of the matrix and `(0, 0, 1)` is row 4.
-  {ref}`tpm-conventions`.
-
-unit
-  A constituent of a substrate at the grain it is observed and manipulated
-  in. PyPhi units may have any finite number of states; the wiki's units
-  are binary. {doc}`../conventions`.
-
-repertoire
-  A probability distribution over the states of a purview, as constrained
-  by a mechanism or a system in its current state: the cause repertoire
-  over past states, the effect repertoire over future states. Also the set
-  of those states itself, as in a system's repertoire of alternatives.
-  {doc}`../theory/distinctions-and-relations`.
-
-mechanism
-  A subset of the system's units, in their current state, considered for
-  the cause–effect state it specifies. The wiki calls this a *candidate
-  mechanism* and reserves *mechanism* for one that specifies a
-  {term}`distinction`. {doc}`../theory/distinctions-and-relations`.
-
-purview
-  The subset of units over which a mechanism's cause or effect is assessed;
-  for a relation, the units of its congruent overlap. In result cards a
-  purview is written in the state it is specified in: uppercase ON,
-  lowercase OFF. {doc}`../howto/read-result`.
-
-order
-  The number of units in a mechanism or purview: a first-order mechanism
-  is a single unit. {doc}`../theory/distinctions-and-relations`.
-
-cause–effect state
+cause-effect state
 specified state
-  The cause state and effect state that maximize intrinsic specification:
-  what a mechanism selects over a purview, or a system selects over itself.
-  Only distinctions whose specified states are {term}`congruent` with the
-  system's cause–effect state belong to its Φ-structure.
-  {doc}`../theory/system-integration`;
-  {doc}`../theory/distinctions-and-relations`.
+  The cause state and the effect state that a system or a mechanism selects: those for
+  which its {term}`intrinsic specification` is largest. {doc}`../theory/intrinsic-information`.
+
+cause-effect structure (CES)
+Φ-structure
+  The distinctions that a system specifies and the relations among them. It is called a
+  Φ-structure if the system is a {term}`complex`. IIT 3.0 called it a *conceptual
+  structure*. {doc}`../theory/phi-structure`.
+
+complex
+  A system that exists as one whole according to IIT. The candidate with the highest φₛ is
+  a complex. Every candidate that overlaps it is excluded, and the best of those that
+  remain is the next complex, until none is left. A complex can therefore overlap a system
+  with a higher φₛ, if another complex has excluded that system.
+  {doc}`../tutorials/recursive-exclusion`.
+
+condensation
+  A name for this procedure, which divides a substrate into complexes that don't overlap.
+  The wiki calls the first complex the *major complex*, and the others *minor complexes*.
+  {mod}`pyphi.condensation`.
 
 congruent
-  Two specified states agree on every unit they share. A distinction must
-  be congruent with the system's cause–effect state, and a relation exists
-  only where purviews overlap congruently.
+  Specifying the same state for the units they have in common. Only distinctions that are
+  congruent with the {term}`specified state` of the system belong to its structure, and
+  relations bind only purviews that are congruent.
   {doc}`../theory/distinctions-and-relations`.
 
-intrinsic information
-  The system's intrinsic information ii(s): the smaller of its
-  {term}`intrinsic specification` and {term}`intrinsic differentiation`,
-  taken over both directions (Mayner et al. 2026, Eq. 13).
+connectivity matrix
+  The table of which units are inputs to which: rows are the sources, columns the targets.
+  {ref}`cm-conventions`.
+
+degree
+  The number of distinctions that a relation binds. {doc}`../howto/query-relations`.
+
+distinction
+  A mechanism with its cause and its effect, if both are irreducible. Its integrated
+  information is φ{sub}`d`. IIT 3.0 called it a *concept*.
+  {doc}`../theory/distinctions-and-relations`.
+
+Φ-fold
+  A part of a Φ-structure: some of its distinctions, and all relations that involve them.
+  {doc}`../howto/query-relations`.
+
+formalism
+  The definitions of one version of IIT, or of {term}`actual causation`. The settings and
+  function arguments of this name choose the version. {doc}`../howto/earlier-versions`.
+
+grain
+  The level of detail at which a system is described: which smaller parts count as one
+  unit, and how many time steps count as one. {doc}`../theory/macro-units`.
+
+integrated information (φ)
+  How much of what a system or a mechanism specifies is lost when it is divided into
+  parts, over the partition that loses the least. φₛ is that of a system, φ{sub}`d` that of
+  a distinction and φ{sub}`r` that of a relation. {doc}`../theory/overview`.
+
+ibit
+  Short for *intrinsic bit*: the unit of φ, Φ and intrinsic information in IIT 4.0. It is a
+  number of bits weighted by a probability. The name distinguishes these values from those
+  of standard information theory, which typically can be added up (Albantakis et al. 2023).
+
+intrinsic differentiation
+  How improbable the specified state is, in {term}`ibits <ibit>`: −log₂ of its probability.
+  In a deterministic system it is zero for the effect, because the next state has no
+  alternative.
+  {doc}`../theory/intrinsic-information`.
+
+intrinsic information (ii)
+  The smallest of four values: the {term}`intrinsic specification` and the
+  {term}`intrinsic differentiation` of a system's cause and of its effect. ii(s) is the
+  largest value that φₛ can have, which is the
+  *intrinsic-information requirement* (Mayner et al. 2026, Eqs. 13 and 23).
   {doc}`../theory/intrinsic-information`.
 
 intrinsic specification
-  The selectivity times informativeness of a state (Mayner et al. 2026,
-  Eqs. 7 and 9). The {term}`specified state` is the one that maximizes it
-  (Eq. 12). Albantakis et al. (2023) call the same quantity intrinsic
-  information.
+  How strongly a system or a mechanism selects one cause or effect state, in
+  {term}`ibits <ibit>`: the probability of the state, times the logarithm of how much that
+  probability is raised.
+  Albantakis et al. (2023) call this quantity intrinsic information.
   {doc}`../theory/intrinsic-information`.
 
-intrinsic differentiation
-  The surprisal of the specified state: how much of a repertoire of
-  alternatives the system provides itself. Zero for a deterministic
-  transition. {doc}`../theory/intrinsic-information`.
-
-intrinsic-information requirement
-  φₛ = min{φ_c, φ_e, ii(s)}: the system's integrated
-  information cannot exceed its intrinsic information (Mayner et al. 2026,
-  Eq. 23). {doc}`../theory/intrinsic-information`.
-
-partition
-  A set of cuts that severs the connections between parts of a system,
-  between a mechanism and its purview, or among the distinctions of a
-  relation, to test irreducibility. {doc}`../theory/system-integration`.
-
-minimum partition (MIP)
-  The partition that makes the least difference, judged on normalized φ:
-  the system's weakest link. Earlier papers call it the minimum information
-  partition. Reported on every system irreducibility analysis.
-  {doc}`../theory/system-integration`.
-
-normalized φ
-  A partition's φ divided by the number of directed connections it severs,
-  counting every possible connection between its parts whether or not the
-  substrate has it. The minimum partition is chosen on this value; the
-  reported φ is the unnormalized value at the winning partition.
-  {doc}`../theory/system-integration`.
-
-partition scheme
-  The family of partitions a search ranges over: one setting for system
-  partitions and one for mechanism partitions, fixed by the theory. {doc}`../theory/computational-complexity`.
-
-integrated information (φ)
-  How much a partition changes what is specified. φ_d for a distinction,
-  φ_r for a relation, φₛ for a system. {doc}`../theory/overview`.
-
-system integrated information (φₛ)
-  The irreducibility of a system's specified cause–effect state over its
-  minimum partition; whether the system exists as one whole.
-  `analysis.phi`. {doc}`../theory/system-integration`.
-
-system irreducibility analysis (SIA)
-  The record of one system's integration test: its specified cause–effect
-  state, intrinsic information, minimum partition, φ_c, φ_e, and φₛ.
-  `analysis.sia`; {doc}`../howto/read-result`.
-
-structure integrated information (Φ)
-  The sum of φ over every distinction and relation of a Φ-structure; how
-  much structure the system specifies. `analysis.big_phi`; not defined
-  under IIT 3.0, whose Φ is the system-level value.
-  {doc}`../theory/phi-structure`.
-
-distinction
-  A mechanism together with the cause and effect states it irreducibly
-  specifies over its maximally irreducible purviews, with its φ_d.
-  IIT 3.0's name is *concept*. {doc}`../theory/distinctions-and-relations`.
-
-relation
-  A congruent overlap among the purviews of one or more distinctions (the
-  same units specified in the same states), with its φ_r. A single
-  distinction whose cause and effect purviews overlap congruently has a
-  self-relation. {doc}`../theory/distinctions-and-relations`;
-  {doc}`../howto/query-relations`.
-
-relation face
-  The congruent overlap of a subset of a relation's purviews; a component
-  of the relation. {doc}`../howto/query-relations`.
-
-degree
-  Of a relation, the number of distinctions it binds; a self-relation has
-  degree 1. Of a relation face, the number of purviews that overlap.
-  {doc}`../howto/query-relations`.
-
-Φ-structure
-cause–effect structure (CES)
-  The distinctions a complex specifies and the relations among them.
-  IIT 3.0's name is *conceptual structure*.
-  {class}`~pyphi.models.ces.CauseEffectStructure`; {doc}`../theory/phi-structure`.
-
-unfolding
-  Computing the Φ-structure a complex specifies: its distinctions and the
-  relations among them. {doc}`../theory/phi-structure`.
-
-complex
-  A set of units accepted by the recursive exclusion rule, which is the
-  exclusion postulate's answer to which units exist as one whole. Accept the
-  candidate with the highest φₛ, exclude every candidate that overlaps it,
-  and repeat on the candidates that remain. A complex can therefore overlap
-  a candidate with higher φₛ if another complex excluded that candidate.
-  {meth}`~pyphi.substrate.Substrate.complexes`; {doc}`../tutorials/recursive-exclusion`.
-
-condensation
-  The recursive exclusion cascade that splits a substrate into disjoint
-  complexes: take the system with maximal φₛ, set its units aside, and
-  repeat on the rest. The wiki calls the first the major complex and the
-  others minor complexes. {mod}`pyphi.condensation`;
-  {doc}`../tutorials/recursive-exclusion`.
-
-maximally irreducible cause and effect (MICE)
-  For a mechanism: the cause purview and effect purview with the highest
-  φ, the search a distinction's computation performs.
-  {doc}`../theory/distinctions-and-relations`.
-
-selection margin
-  How far the winning partition (or state) was from its nearest competitor;
-  zero means an effective tie. {doc}`../howto/tie-breaking`.
-
-tie
-  Two candidates (states, purviews, partitions, or systems) whose values
-  agree at the configured precision. Ties are resolved by the papers'
-  cascades and reported with a zero margin. {doc}`../howto/tie-breaking`.
-
-formalism
-  The set of rules that turns a system into results. PyPhi computes IIT;
-  it also implements the earlier IIT 3.0 and IIT 4.0 as published in 2023,
-  for reproducing published results, and actual causation, which is a
-  separate analysis. {doc}`../howto/earlier-versions`.
-
-preset
-  The complete configuration of an earlier version of IIT: `iit3` or
-  `iit4_2023` in `pyphi.conf.presets`, applied with
-  `config.override(**preset)`; `analyze(..., formalism="IIT_4_0_2023")`
-  selects one for a single run. {doc}`../howto/earlier-versions`.
-
-actual causation
-  The analysis of what caused what in one observed transition, measured in
-  α (bits); a separate formalism from φ and Φ.
-  {doc}`../tutorials/actual-causation`.
-
-grain
-  The scale at which units are defined: the constituent grain (which
-  smaller units make up a unit) and the update grain (how many of their
-  updates one step of the unit spans). The exclusion postulate picks the
-  grain that maximizes φₛ. {doc}`../theory/macro-units`.
+little-endian
+  The order in which PyPhi numbers states: the first unit changes fastest. Counted from 0,
+  state (1, 0, 0) is row 1 of a transition probability matrix, and (0, 0, 1) is row 4.
+  {ref}`little-endian-convention`.
 
 macro unit
-  A unit defined over several micro units, by coarse-graining at update
-  grain 1 or by blackboxing over a window of updates, admitted when it is
-  maximally irreducible within. {doc}`../theory/macro-units`.
+  A unit made of smaller units, or of several time steps of one or more units.
+  {doc}`../theory/macro-units`.
+
+margin
+  How far a choice was from going the other way: the difference between the best candidate
+  and the next one. {doc}`../howto/tie-breaking`.
+
+mechanism
+  A set of units of the system, in their current state. The wiki uses *candidate
+  mechanism* for this, and *mechanism* only for one that has a {term}`distinction`.
+  {doc}`../theory/distinctions-and-relations`.
+
+mechanism reading
+  One of several causes or effects that a mechanism specifies equally well. Results use
+  this word when such candidates tie. {doc}`../theory/ties`.
+
+minimum partition (MIP)
+  The way of dividing a system or a mechanism that makes the least difference, relative to
+  the number of connections that it cuts. Its φ is measured over this partition. Earlier
+  papers call it the *minimum information partition*. {doc}`../theory/system-integration`.
+
+normalized φ
+  φ over a partition, divided by the largest value it could have for the connections that
+  the partition cuts. It is used to compare partitions of different sizes. The reported φₛ
+  is not normalized. {ref}`partition-capacity`.
+
+order
+  The number of units in a mechanism or a purview.
+
+partition
+  A way of dividing a system, or a mechanism and its purview, into parts by replacing the
+  influences between them with noise. {doc}`../theory/system-integration`.
+
+preset
+  A set of options that together define one version of IIT: `pyphi.iit4_2026`,
+  `pyphi.iit4_2023` or `pyphi.iit3`. {doc}`../howto/earlier-versions`.
+
+purview
+  The units that a cause or an effect is about. In results, a purview is written in the
+  state that is specified: `Ab` means that A is ON and B is OFF.
+  {doc}`../howto/read-result`.
+
+relation
+  An overlap between the causes and effects of distinctions: units that they specify in the
+  same state. Its integrated information is φ{sub}`r`. One distinction whose cause and effect
+  overlap has a *self-relation*. {doc}`../theory/distinctions-and-relations`.
+
+relation face
+  The overlap of some of the purviews that a relation binds. A relation has one or more
+  faces. {doc}`../howto/query-relations`.
+
+repertoire
+  A probability distribution over the states of a purview, given the state of a mechanism:
+  the *cause repertoire* over past states, or the *effect repertoire* over future ones.
+  {doc}`../theory/distinctions-and-relations`.
+
+specify
+  To single out one state as a cause or an effect. The current state of a system or a
+  mechanism makes some past and next states more likely than they are by chance. It
+  specifies the one for which its {term}`intrinsic specification` is largest. This need
+  not be the state that really came before or that comes next.
+  {doc}`../theory/intrinsic-information`.
+
+structure integrated information (Φ)
+  The sum of φ over all distinctions and relations of a structure, `analysis.big_phi`. It
+  measures how much structure a system specifies. According to IIT, the Φ of a complex
+  corresponds to the quantity of its experience. In IIT 3.0, Φ was a property of the
+  system and is closer to φₛ. {doc}`../theory/phi-structure`.
+
+substrate
+  A network of units and the probability of each unit's next state, given the current state
+  of the network. {class}`pyphi.Substrate`; {doc}`../theory/substrate-and-system`.
+
+system
+  Some or all units of a substrate, in a given state. Everything that PyPhi computes is
+  about a system. {class}`pyphi.System`; {doc}`../theory/substrate-and-system`.
+
+system integrated information (φₛ)
+  How strong a candidate a system is for existing as one whole, rather than as separate
+  parts: `analysis.phi`. It is the smallest of the integration of its cause, the integration
+  of its effect, and its
+  {term}`intrinsic information <intrinsic information (ii)>`.
+  {doc}`../theory/system-integration`.
+
+system irreducibility analysis (SIA)
+  The result of finding φₛ: the specified state, the minimum partition and the quantities
+  that they are based on. `analysis.sia`; {doc}`../howto/read-result`.
+
+tie
+  Two or more candidates that are equally good at some step of the calculation.
+  {doc}`../theory/ties`.
+
+transition probability matrix (TPM)
+  The table that describes a substrate: one row for each state of the network, one column
+  for each unit, with the probability that the unit is ON in the next step.
+  {ref}`tpm-conventions`.
+
+unfolding
+  Computing the structure of a complex: its distinctions and the relations among them.
+  {doc}`../theory/phi-structure`.
+
+unit
+  A part of a network that has at least two states, such as a neuron that is ON or OFF.
+  Earlier papers say *element* or *node*. Units in PyPhi can have more than two states.
+  {doc}`../theory/substrate-and-system`.
 ```

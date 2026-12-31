@@ -15,6 +15,7 @@ concurrency:
 jobs:
   wheel:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,9 +57,9 @@ jobs:
           PYTHONUTF8: "1"
         run: |
           wheel=(dist/*.whl)
-          uv run --no-project --isolated --no-build --with "${wheel[0]}" python -I scripts/check_install.py
+          uv run --no-project --isolated --no-build --with "${wheel[0]}" python -I -X utf8 scripts/check_install.py
           if [[ "$RUNNER_OS" != Windows && "$UV_PYTHON" != 3.15 ]]; then
-            uv run --no-project --isolated --no-build --with "${wheel[0]}[cluster,visualize,emd,xarray,parquet,mcp]" python -I scripts/check_install.py
+            uv run --no-project --isolated --no-build --with "${wheel[0]}[cluster,visualize,emd,xarray,parquet,mcp]" python -I -X utf8 scripts/check_install.py
           fi
 
   documentation-links:

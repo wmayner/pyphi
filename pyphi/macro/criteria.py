@@ -1,17 +1,17 @@
-"""Intrinsic-unit criteria (Marshall et al. 2026, Eqs. 16-17).
+"""The requirements that a macro unit must meet to be a unit of a complex.
 
-A candidate macro unit J with direct constituents ``V^J`` exists as one
-unit only if its constituent system -- the system of the elements of
-``V^J`` over the full universe, with everything else as background --
-is integrated (Eq. 16) and strictly more irreducible than every
-competing system that can be built within the unit's footprint from
-units whose update grain, in micro updates, is at most the candidate's
-own τ_J (Eq. 17). The candidate's mapping enters neither criterion, so
-mapped variants of one decomposition at one update grain share a
-verdict.
+Take the system whose units are the constituents of a macro unit. Its φₛ must be
+positive (Marshall et al. 2026, Eq. 16). It must also be higher than the φₛ of
+every other system that can be built from the same micro units and the same
+apportioned background units, out of units whose micro grain is no longer than
+that of the macro unit (Eq. 17). The paper calls such a unit *maximally
+irreducible within*. If some of the constituents are macro units, they must meet
+the same requirements (Fig. 3).
 
-This module holds the pure criteria logic. The competitor set
-``f(U^J, W^J, τ_J)`` is materialized by :mod:`pyphi.macro.search`.
+The mapping of the macro unit does not matter, and micro units are exempt.
+
+:func:`~pyphi.macro.search.is_intrinsic_unit` checks all of this for one macro
+unit. The functions in this module do parts of it.
 """
 
 from __future__ import annotations
@@ -20,16 +20,28 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 
-from pyphi import exceptions
 from pyphi import numerics
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import micro_unit
-from pyphi.substrate import Substrate
 
 
 class Reason(Enum):
-    """Why a candidate unit is valid or invalid."""
+    """Why a macro unit meets the requirements for a unit of a complex, or does not.
+
+    Attributes
+    ----------
+    VALID
+        It meets them.
+    NOT_INTEGRATED
+        φₛ of the system of its constituents is 0 (Marshall et al. 2026, Eq. 16).
+    NOT_MAXIMAL
+        A competing system has a higher φₛ (Eq. 17).
+    TIED
+        No competing system has a higher φₛ, but at least one has the same φₛ (Eq. 17).
+    INVALID_CONSTITUENT
+        One of its constituents is a macro unit that does not meet them.
+    """
 
     VALID = "VALID"
     NOT_INTEGRATED = "NOT_INTEGRATED"
@@ -40,28 +52,28 @@ class Reason(Enum):
 
 @dataclass(frozen=True)
 class UnitVerdict:
-    """The outcome of checking Eqs. 16-17 for one candidate decomposition.
+    """Whether a macro unit meets the requirements for a unit of a complex, and why.
+
+    :func:`~pyphi.macro.search.is_intrinsic_unit` returns one.
 
     Attributes
     ----------
     valid : bool
-        Whether the candidate passed the checks performed.
+        Whether it meets all the requirements that were checked.
     reason : Reason
-        ``VALID``, or which criterion failed: ``NOT_INTEGRATED``
-        (Eq. 16), ``NOT_MAXIMAL`` or ``TIED`` (Eq. 17). A candidate
-        that passes locally can still have an ``INVALID_CONSTITUENT``.
+        The first requirement that it fails, or ``Reason.VALID``.
     phi : float
-        φₛ(v^J), the constituent system's integrated information.
+        φₛ of the system of its constituents.
     witness : MacroSystem or None
-        The competitor that beat or tied the candidate, if any.
+        If the reason is ``NOT_MAXIMAL`` or ``TIED``, the competing system with the
+        highest φₛ.
     witness_phi : float or None
-        The witness's φₛ.
+        φₛ of ``witness``.
     num_competitors : int
-        Size of the competitor set ``f(U^J, W^J, τ_J)``.
+        The number of competing systems.
     failed_constituent : tuple[MacroUnit, UnitVerdict] or None
-        For ``INVALID_CONSTITUENT``, the first rejected direct constituent
-        in canonical order and its own verdict. The other fields describe
-        the candidate's local comparison.
+        If the reason is ``INVALID_CONSTITUENT``, the first constituent that does not
+        meet the requirements, and its own verdict.
     """
 
     valid: bool
@@ -74,72 +86,48 @@ class UnitVerdict:
 
 
 def judge_candidate(
-    phi: float,
-    competitors: Iterable[tuple[MacroSystem, float]],
-    *,
-    num_gated: int = 0,
+    phi: float, competitors: Iterable[tuple[MacroSystem, float]]
 ) -> UnitVerdict:
-    """Eqs. 16-17 given φₛ(v^J) and the evaluated competitor set.
+    """Compare the φₛ of a macro unit's constituents with that of its competitors.
 
-    The caller supplies the competitors and checks the eligibility of
-    the constituents separately. A positive φₛ satisfies integration.
-    Compare positive competitors at ``config.numerics.precision``.
-    A candidate that ties its strongest
-    competitor is invalid with reason ``TIED``.
+    This applies Marshall et al. (2026), Eqs. 16 and 17, to values that have already
+    been computed. :func:`~pyphi.macro.search.is_intrinsic_unit` computes them, and also
+    checks the constituents.
 
     Parameters
     ----------
     phi : float
-        The candidate's φₛ(v^J).
-    competitors : Iterable[tuple[MacroSystem, float]]
-        ``(system, φₛ)`` pairs for ``f(U^J, W^J, τ_J)``.
-    num_gated : int
-        Competitors certified — by a φₛ upper bound
-        strictly below ``phi`` — unable to beat or tie the candidate;
-        counted in ``num_competitors`` but never evaluated.
+        φₛ of the system of the macro unit's constituents.
+    competitors : iterable of tuple[MacroSystem, float]
+        The competing systems, each with its φₛ. If ``phi`` is 0, their φₛ does not
+        matter and can be NaN.
+
+    Returns
+    -------
+    UnitVerdict
+        Valid if ``phi`` is positive and higher than that of every competitor. A value
+        that is equal at ``config.numerics.precision`` is a tie, which is not valid.
     """
     competitors = tuple(competitors)
+    reason, witness, witness_phi = Reason.VALID, None, None
     if not numerics.strictly_positive(phi):
-        return UnitVerdict(
-            valid=False,
-            reason=Reason.NOT_INTEGRATED,
-            phi=phi,
-            witness=None,
-            witness_phi=None,
-            num_competitors=len(competitors) + num_gated,
-        )
-    best_system: MacroSystem | None = None
-    best_phi = float("-inf")
-    for system, competitor_phi in competitors:
-        if best_system is None or competitor_phi > best_phi:
-            best_system = system
-            best_phi = competitor_phi
-    if best_system is not None:
-        if numerics.strictly_positive(best_phi) and numerics.eq(phi, best_phi):
-            return UnitVerdict(
-                valid=False,
-                reason=Reason.TIED,
-                phi=phi,
-                witness=best_system,
-                witness_phi=best_phi,
-                num_competitors=len(competitors) + num_gated,
-            )
+        reason = Reason.NOT_INTEGRATED
+    elif competitors:
+        # The first of those with the highest φₛ.
+        best, best_phi = max(competitors, key=lambda competitor: competitor[1])
         if numerics.lt(phi, best_phi):
-            return UnitVerdict(
-                valid=False,
-                reason=Reason.NOT_MAXIMAL,
-                phi=phi,
-                witness=best_system,
-                witness_phi=best_phi,
-                num_competitors=len(competitors) + num_gated,
-            )
+            reason = Reason.NOT_MAXIMAL
+        elif numerics.eq(phi, best_phi) and numerics.strictly_positive(best_phi):
+            reason = Reason.TIED
+        if reason is not Reason.VALID:
+            witness, witness_phi = best, best_phi
     return UnitVerdict(
-        valid=True,
-        reason=Reason.VALID,
+        valid=reason is Reason.VALID,
+        reason=reason,
         phi=phi,
-        witness=None,
-        witness_phi=None,
-        num_competitors=len(competitors) + num_gated,
+        witness=witness,
+        witness_phi=witness_phi,
+        num_competitors=len(competitors),
     )
 
 
@@ -151,10 +139,20 @@ def _as_unit(constituent: MacroUnit | int) -> MacroUnit:
 
 
 def canonical_units(units: Iterable[MacroUnit]) -> tuple[MacroUnit, ...]:
-    """The units of a system in canonical order.
+    """Sort the units of a system, so that their order does not matter.
 
-    Sorting makes systems that differ only in unit order compare and
-    hash equal, so memoized evaluations are shared.
+    Systems with the same units then compare equal and have the same hash.
+
+    Parameters
+    ----------
+    units : iterable of MacroUnit
+        The units of the system.
+
+    Returns
+    -------
+    tuple[MacroUnit, ...]
+        The units in order of their micro constituents, then of their micro grain,
+        mapping and background apportionment.
     """
     return tuple(
         sorted(
@@ -167,47 +165,3 @@ def canonical_units(units: Iterable[MacroUnit]) -> tuple[MacroUnit, ...]:
             ),
         )
     )
-
-
-def constituent_system(
-    substrate: Substrate,
-    constituents: Iterable[MacroUnit | int],
-    micro_history,
-) -> MacroSystem:
-    """The system of a unit's direct constituents (Eq. 16).
-
-    Each element of ``V^J`` participates with its full definition: a
-    micro index becomes an identity micro unit; a meso constituent
-    keeps its mapping, grain, and apportionment. The system spans the
-    full universe, with all remaining micro units as background.
-
-    ``micro_history`` (oldest first; a bare state is accepted when the
-    constituents have micro grain 1) may be longer than the
-    constituents require; only the trailing window is used.
-    """
-    units = canonical_units(_as_unit(c) for c in constituents)
-    return MacroSystem.from_micro(substrate, units, micro_history)
-
-
-def unit_integration(
-    substrate: Substrate,
-    constituents: Iterable[MacroUnit | int],
-    micro_history,
-) -> float:
-    """φₛ(v^J): the constituent system's integrated information (Eq. 16).
-
-    A constituent system whose state is unreachable specifies no cause
-    and cannot exist; its integration is zero.
-
-    Raises
-    ------
-    pyphi.exceptions.TransitionUnreachableError
-        If consecutive micro states have zero transition probability.
-    """
-    try:
-        system = constituent_system(substrate, constituents, micro_history)
-    except exceptions.TransitionUnreachableError:
-        raise
-    except exceptions.StateUnreachableError:
-        return 0.0
-    return float(system.sia().phi)

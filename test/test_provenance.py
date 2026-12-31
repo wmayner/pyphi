@@ -130,6 +130,19 @@ def test_provenance_shown_only_at_level_4():
         assert sia.provenance.pyphi_version in text
 
 
+def test_the_card_of_every_result_with_a_provenance_shows_it_once():
+    from pyphi import analyze
+    from pyphi import config
+    from pyphi import examples
+
+    analysis = analyze(examples.basic_substrate(), (1, 0, 0))
+    fold = analysis.ces.fold(analysis.distinctions[:1])
+    for result in (analysis, analysis.sia, analysis.ces, fold):
+        with config.override(repr_verbosity=4):
+            assert repr(result).count("├─ Provenance ") == 1
+            assert result._repr_html_().count(">Provenance<") == 1
+
+
 def test_repr_verbosity_4_is_valid_and_5_is_rejected():
     import pytest
 
@@ -236,6 +249,33 @@ def test_git_info_ignores_unrelated_enclosing_repository(tmp_path):
         provenance._git_info.cache_clear()
 
 
+def test_only_changes_to_the_package_count_as_changes(tmp_path):
+    import subprocess
+
+    from pyphi import provenance
+
+    package = tmp_path / "pyphi"
+    package.mkdir()
+    module = package / "__init__.py"
+    module.write_text("")
+    identity = ["-c", "user.email=t@t", "-c", "user.name=t"]
+    for command in (["init", "-q"], ["add", "."], [*identity, "commit", "-qm", "init"]):
+        subprocess.run(["git", "-C", str(tmp_path), *command], check=True)
+
+    def changed():
+        provenance._git_info.cache_clear()
+        with mock.patch.object(provenance, "_PACKAGE_ROOT", package):
+            return provenance._git_info()[1]
+
+    try:
+        (tmp_path / "analysis.ipynb").write_text("{}")
+        assert changed() is False
+        module.write_text("changed = True")
+        assert changed() is True
+    finally:
+        provenance._git_info.cache_clear()
+
+
 def test_capture_reads_static_metadata_once(monkeypatch):
     from pyphi import provenance
 
@@ -245,13 +285,16 @@ def test_capture_reads_static_metadata_once(monkeypatch):
         reads.append(name)
         return "test-version"
 
-    provenance._pyphi_version.cache_clear()
+    cached = (provenance._pyphi_version, provenance._environment)
+    for function in cached:
+        function.cache_clear()
     monkeypatch.setattr(provenance.importlib.metadata, "version", version)
     try:
         first = Provenance.capture(seed=12)
         second = Provenance.capture(wall_time=3)
-        assert reads == ["pyphi"]
-        assert first.pyphi_version == second.pyphi_version == "test-version"
+        assert sorted(reads) == ["pyphi", "scipy"]
+        assert first.pyphi_version == second.scipy_version == "test-version"
         assert (first.seed, second.seed, second.wall_time) == (12, None, 3)
     finally:
-        provenance._pyphi_version.cache_clear()
+        for function in cached:
+            function.cache_clear()

@@ -1,19 +1,33 @@
+import copy
+import pickle
+
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import config
+from pyphi import examples
 from pyphi import exceptions
+from pyphi import validate
+from pyphi.conf import presets
+from pyphi.exceptions import StateUnreachableForwardsError
+from pyphi.macro.system import MacroSystem
+from pyphi.macro.units import micro_unit
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
 from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import RepertoireIrreducibilityAnalysis
+from pyphi.models.partitions import NullCut
+from pyphi.partition import mechanism_partitions
 from pyphi.system import System
 
 from . import example_substrates
+from .conftest import IIT_3_CONFIG
+from .conftest import IIT_4_CONFIG
 from .conftest import skip_if_no_emd_backend
 
 
@@ -65,17 +79,6 @@ def test_eq(subsys_n0n2, subsys_n1n2):
     assert subsys_n1n2 is not None
 
 
-def test_cmp(subsys_n0n2, subsys_n1n2, s):
-    assert s > subsys_n0n2
-    assert s > subsys_n1n2
-    assert subsys_n0n2 >= subsys_n1n2
-    assert s >= subsys_n0n2
-    assert subsys_n0n2 < s
-    assert subsys_n1n2 < s
-    assert subsys_n0n2 <= s
-    assert subsys_n0n2 <= subsys_n1n2
-
-
 def test_len(s, big_subsys_0_thru_3, big_subsys_all):
     assert len(s) == 3
     assert len(big_subsys_0_thru_3) == 4
@@ -86,10 +89,6 @@ def test_size(s, big_subsys_0_thru_3, big_subsys_all):
     assert s.size == 3
     assert big_subsys_0_thru_3.size == 4
     assert big_subsys_all.size == 5
-
-
-def test_hash(s):
-    print(hash(s))
 
 
 def test_indices2units(s):
@@ -164,30 +163,44 @@ def test_apply_partition_partition_dependent_state_still_differs(s):
     # Genuine difference: the two cuts sever different edges.
     assert not np.array_equal(sys_a.cm, sys_b.cm)
     assert not np.array_equal(
-        sys_a._index2unit[2].effect_marginal, sys_b._index2unit[2].effect_marginal
+        sys_a.effect_repertoire((0, 1), (2,)), sys_b.effect_repertoire((0, 1), (2,))
     )
 
 
-def test_partition_indices(s, subsys_n1n2):
-    assert s.partition_indices == (0, 1, 2)
-    assert subsys_n1n2.partition_indices == (1, 2)
-
-
 def test_partitioned_mechanisms(s):
-    assert list(s.partitioned_mechanisms) == []
-    assert list(
-        s.apply_partition(
-            DirectedBipartition(Direction.EFFECT, (0, 1), (2,))
-        ).partitioned_mechanisms
-    ) == [
-        (0, 2),
-        (1, 2),
-        (0, 1, 2),
-    ]
+    assert s.partitioned_mechanisms == ()
+    partitioned = s.apply_partition(DirectedBipartition(Direction.EFFECT, (0, 1), (2,)))
+    assert partitioned.partitioned_mechanisms == ((0, 2), (1, 2), (0, 1, 2))
 
 
-def test_partition_node_labels(s):
-    assert s.partition_unit_labels == s.unit_labels
+@pytest.mark.parametrize(
+    "copied", [lambda x: x, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))]
+)
+def test_the_arrays_of_a_system_are_read_only(copied):
+    """An edited one would change φ of a system that still equals the original."""
+    substrate, state = examples.iit4_2023_fig1a_substrate(), (0, 1, 1)
+    units = (micro_unit(0), micro_unit(1))
+    for system in (
+        System(substrate, state, subset=(0, 1)),
+        MacroSystem.from_micro(substrate, units, (state,)),
+    ):
+        connections = [system.cm.tolist(), system.proper_cm.tolist()]
+        other = copied(system)
+        assert [other.cm.tolist(), other.proper_cm.tolist()] == connections
+        tables = map(other.cause_marginal.compact_factor, other.unit_indices)
+        for array in (other.cm, other.proper_cm, *tables):
+            assert not array.flags.writeable
+
+
+def test_purview_units_can_be_labels(standard):
+    system = System(standard, (1, 0, 0))
+    expected = system.potential_purviews(Direction.CAUSE, (2,), purview_indices=(0, 1))
+    assert expected == ((0,), (1,), (0, 1))
+    labels = system.unit_labels.coerce_to_labels((0, 1))
+    found = system.potential_purviews(Direction.CAUSE, (2,), purview_indices=labels)
+    assert found == expected
+    with pytest.raises(ValueError, match="out of range"):
+        system.potential_purviews(Direction.CAUSE, (2,), purview_indices=(7,))
 
 
 def test_specify_elements_with_labels(standard):
@@ -196,14 +209,14 @@ def test_specify_elements_with_labels(standard):
     assert system.unit_indices == (1, 2)
     assert tuple(unit.label for unit in system.units) == ("B", "C")
     with config.override(repr_verbosity=0):
-        assert str(system) == "System(B, C)"
+        assert str(system) == "System(BC)"
 
 
 def test_null_concept(s):
-    cause = MaximallyIrreducibleCause(
+    cause = MaximallyIrreducibleCause.from_analysis(
         RepertoireIrreducibilityAnalysis(
-            repertoire=s.unconstrained_cause_repertoire(()),
-            phi=0,
+            repertoire=s.unconstrained_repertoire(Direction.CAUSE, ()),
+            signed_phi=0,
             direction=Direction.CAUSE,
             mechanism=(),
             purview=(),
@@ -211,10 +224,10 @@ def test_null_concept(s):
             partitioned_repertoire=None,
         )
     )
-    effect = MaximallyIrreducibleEffect(
+    effect = MaximallyIrreducibleEffect.from_analysis(
         RepertoireIrreducibilityAnalysis(
-            repertoire=s.unconstrained_effect_repertoire(()),
-            phi=0,
+            repertoire=s.unconstrained_repertoire(Direction.EFFECT, ()),
+            signed_phi=0,
             direction=Direction.EFFECT,
             mechanism=(),
             purview=(),
@@ -237,6 +250,29 @@ def test_distinction_nonexistent(s):
     assert not s.distinction((0, 2))
 
 
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+@pytest.mark.parametrize(
+    "measure", ["GENERALIZED_INTRINSIC_DIFFERENCE", "INTRINSIC_INFORMATION"]
+)
+def test_intrinsic_specification_uses_the_configured_measure(s, preset, measure):
+    units = (Direction.EFFECT, s.unit_indices, s.unit_indices)
+    with config.override(**preset, specification_measure=measure):
+        found = s.intrinsic_specification(*units)
+        assert found == s.intrinsic_specification(*units, specification_measure=measure)
+    # The next state is certain, so its intrinsic information is zero.
+    assert (found.intrinsic_specification > 0) == (measure != "INTRINSIC_INFORMATION")
+
+
+def test_iit_3_has_no_configured_measure_for_a_specified_state(s):
+    units = (Direction.EFFECT, s.unit_indices, s.unit_indices)
+    with IIT_3_CONFIG:
+        with pytest.raises(TypeError, match="pass specification_measure="):
+            s.intrinsic_specification(*units)
+        measure = "GENERALIZED_INTRINSIC_DIFFERENCE"
+        found = s.intrinsic_specification(*units, specification_measure=measure)
+    assert found.state == (0, 0, 1)
+
+
 class TestIntrinsicInformationTies:
     """Test that intrinsic_specification() correctly tracks tied states."""
 
@@ -248,14 +284,7 @@ class TestIntrinsicInformationTies:
         """
         net = example_substrates.and_xor_substrate()
         sub = System(net, (0, 1))
-        spec = sub.intrinsic_specification(
-            Direction.CAUSE,
-            (0, 1),
-            (0, 1),
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
+        spec = sub.intrinsic_specification(Direction.CAUSE, (0, 1), (0, 1))
         assert len(spec.ties) == 2
         tied_states = {t.state for t in spec.ties}
         assert tied_states == {(0, 1), (1, 0)}
@@ -264,14 +293,7 @@ class TestIntrinsicInformationTies:
         """All tied StateSpecifications must have the same intrinsic information."""
         net = example_substrates.and_xor_substrate()
         sub = System(net, (0, 1))
-        spec = sub.intrinsic_specification(
-            Direction.CAUSE,
-            (0, 1),
-            (0, 1),
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
+        spec = sub.intrinsic_specification(Direction.CAUSE, (0, 1), (0, 1))
         ii_values = {float(t.intrinsic_specification) for t in spec.ties}
         assert len(ii_values) == 1, f"Tied states have different II: {ii_values}"
 
@@ -279,23 +301,17 @@ class TestIntrinsicInformationTies:
         """When a single state uniquely maximizes II, ties should have length 1."""
         net = example_substrates.and_xor_substrate()
         sub = System(net, (0, 1))
-        spec = sub.intrinsic_specification(
-            Direction.EFFECT,
-            (0, 1),
-            (0, 1),
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
+        spec = sub.intrinsic_specification(Direction.EFFECT, (0, 1), (0, 1))
         # Effect direction should have a unique max (no tie)
         assert len(spec.ties) == 1
 
-    def test_null_sia_resolve_system_state_safe(self):
-        """resolve_system_state should be a no-op for NullSIA."""
-        from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+    def test_null_sia_has_no_system_state_to_resolve(self):
+        from pyphi.models import NullSystemIrreducibilityAnalysis
 
         null_sia = NullSystemIrreducibilityAnalysis()
-        null_sia.resolve_system_state()  # Should not raise
+        before = dict(vars(null_sia))
+        null_sia.resolve_system_state()
+        assert vars(null_sia) == before
 
 
 def test_proper_cause_marginal_kary_returns_factored_view() -> None:
@@ -366,7 +382,7 @@ def test_proper_effect_marginal_binary_matches_legacy_on_probability(s) -> None:
     proper = s.proper_effect_marginal
     assert isinstance(proper, FactoredTPM)
     assert proper.n_units == len(s.unit_indices)
-    forward = s.substrate.factored_tpm
+    forward = s.substrate.tpm
     for slot, node in enumerate(s.unit_indices):
         proper_on = np.squeeze(proper.factor(slot)[..., 1])
         forward_on = np.squeeze(forward.factor(node)[..., 1])
@@ -380,11 +396,9 @@ def _asymmetric_substrate() -> Substrate:
 
 
 def test_proper_marginals_condition_on_external_indices_overlap() -> None:
-    """When external_indices overlaps unit_indices (the TransitionSystem
-    pattern), the proper marginals condition on the external units — not the
+    """When external_indices overlaps unit_indices (as in the systems of a
+    transition), the proper marginals condition on the external units — not the
     complement of the system — and drop only non-system external input dims."""
-    from pyphi.core.tpm.marginalization import _effect_marginal_factored
-
     substrate = _asymmetric_substrate()
     state = (1, 0, 1)
     with config.override(validate_system_states=False):
@@ -399,7 +413,7 @@ def test_proper_marginals_condition_on_external_indices_overlap() -> None:
     proper = sys_.proper_effect_marginal
     # Expected: condition on the external units {1: 0, 2: 1}, then drop only
     # the non-system external axis {2}.
-    expected = _effect_marginal_factored(substrate.factored_tpm, {1: 0, 2: 1})
+    expected = substrate.tpm.condition({1: 0, 2: 1})
     for slot, node in enumerate(sys_.unit_indices):
         e = np.squeeze(expected.factor(node), axis=(2,))
         assert proper.factor(slot).shape == e.shape
@@ -439,7 +453,7 @@ def test_proper_marginals_empty_external_no_crash() -> None:
             assert factored.factor(slot).shape == (2, 2, 2)
     # With no external conditioning, the non-system unit is marginalized
     # uniformly — not clamped at its observed state.
-    forward = substrate.factored_tpm
+    forward = substrate.tpm
     for slot, node in enumerate(sys_.unit_indices):
         expected = forward.factor(node).mean(axis=2)
         assert np.allclose(proper_effect.factor(slot), expected)
@@ -490,48 +504,15 @@ def test_system_external_indices_explicit_override_accepted(s) -> None:
     assert overridden.external_indices == ()
 
 
-def test_system_external_indices_rejects_out_of_range(s) -> None:
-    """Indices must be in range(substrate.size)."""
-    with pytest.raises(ValueError, match="out of range"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0, 1),
-            external_indices=(99,),
-        )
-
-
-def test_system_external_indices_rejects_negative(s) -> None:
-    """Negative indices are out of range."""
-    with pytest.raises(ValueError, match="out of range"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0, 1),
-            external_indices=(-1,),
-        )
-
-
-def test_system_external_indices_rejects_unsorted(s) -> None:
-    """Override must be sorted."""
-    with pytest.raises(ValueError, match="sorted"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0,),
-            external_indices=(2, 1),
-        )
-
-
-def test_system_external_indices_rejects_duplicates(s) -> None:
-    """Override must have unique entries."""
-    with pytest.raises(ValueError, match="duplicate"):
-        System(
-            substrate=s.substrate,
-            state=s.state,
-            subset=(0,),
-            external_indices=(1, 1),
-        )
+def test_external_units_are_given_like_other_units(s) -> None:
+    b, c = s.unit_labels[1:]
+    for units in ((1, 2), (2, 1), [2, 1], (c, b), np.array([1, 2])):
+        system = System(s.substrate, s.state, subset=(0,), external_indices=units)
+        assert system.external_indices == (1, 2)
+        assert all(type(i) is int for i in system.external_indices)
+    for units, message in ((99,), "range"), ((-1,), "range"), ((1, 1), "more than once"):
+        with pytest.raises(ValueError, match=message):
+            System(s.substrate, s.state, subset=(0,), external_indices=units)
 
 
 def test_system_external_indices_included_in_eq(s) -> None:
@@ -656,6 +637,31 @@ def test_formalism_argument_checks_the_state_under_that_formalism(method):
         getattr(system, method)(formalism="IIT_3_0")
 
 
+@pytest.mark.parametrize("version", ["iit4_2026", "iit4_2023"])
+def test_distinctions_are_those_of_the_structure(version):
+    """A distinction that does not agree with the state that the system specifies is
+    not part of its structure (Albantakis et al. 2023, Eq. 48)."""
+    import pyphi
+    from pyphi import examples
+    from pyphi.conf import presets
+
+    substrate, state = examples.iit4_2023_fig1a_substrate(), (0, 1, 1)
+    with config.override(**getattr(presets, version)):
+        system = System(substrate, state)
+        structure = system.ces()
+        distinctions, every = system.distinctions(), system.all_distinctions()
+        assert distinctions == structure.distinctions
+        assert (len(distinctions), len(every)) == (6, 7)
+        (other,) = (d for d in every if d.mechanism not in distinctions.mechanisms)
+        specified = structure.sia.system_state
+        assert not (
+            other.cause.is_congruent(specified.cause)
+            and other.effect.is_congruent(specified.effect)
+        )
+        assert pyphi.analyze(substrate, state, compute="distinctions") == distinctions
+        assert pyphi.analyze(substrate, state, compute="all_distinctions") == every
+
+
 def test_ces_rejects_results_computed_for_another_system():
     """A precomputed analysis or distinctions of other units or another state
     would silently change the cause-effect structure."""
@@ -713,23 +719,63 @@ def test_mic_rejects_unknown_units_with_a_clear_message(mechanism, purviews, mat
         system.mic(mechanism, purviews=purviews)
 
 
+def test_distinction_considers_only_the_given_purviews():
+    with config.override(**presets.iit4_2023):
+        system = examples.basic_system()
+        assert system.distinction(("C",)).phi == 0.5
+        both = system.distinction(("C",), purviews=[("A", "B")])
+        assert (both.cause.purview, both.effect.purview) == ((0, 1), (0, 1))
+        # A list for one direction applies in place of the common one.
+        for options in ({}, {"purviews": [("A", "B")]}):
+            one = system.distinction(("C",), effect_purviews=[("A",)], **options)
+            assert (one.cause.purview, one.effect.purview) == ((0, 1), (0,))
+            one = system.distinction(("C",), cause_purviews=[("A",)], **options)
+            assert one.cause.phi == one.phi == 0
+
+
 def test_mip_queries_accept_a_measure_name():
     import pyphi
     from pyphi import examples
 
     with config.override(**pyphi.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
-        named = system.cause_mip(
-            (0,), (1,), mechanism_measure="GENERALIZED_INTRINSIC_DIFFERENCE"
+        named = system.find_mip(
+            Direction.CAUSE,
+            (0,),
+            (1,),
+            mechanism_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
         )
-        assert named.phi == system.cause_mip((0,), (1,)).phi
+        assert named.phi == system.find_mip(Direction.CAUSE, (0,), (1,)).phi
+
+
+def test_a_given_measure_replaces_the_configured_one_under_iit3():
+    import pyphi
+    from pyphi import examples
+
+    units = (0, 1, 2)
+    with config.override(**pyphi.iit3):
+        system = System(examples.basic_noisy_selfloop_substrate(), (1, 0, 0))
+        configured = system.find_mip(Direction.CAUSE, units, units)
+        mip = system.find_mip(Direction.CAUSE, units, units, mechanism_measure="L1")
+        partition = system.evaluate_partition(
+            Direction.CAUSE,
+            units,
+            units,
+            mip.partition,
+            mechanism_measure=resolve_mechanism_measure("L1"),
+        )
+        with pytest.raises(ValueError, match="specification_measure"):
+            system.find_mip(Direction.CAUSE, units, units, specification_measure="L1")
+        with config.override(mechanism_phi_measure="L1"):
+            expected = system.find_mip(Direction.CAUSE, units, units)
+    assert mip.phi == partition.phi == expected.phi != configured.phi
 
 
 @pytest.mark.parametrize(
     ("query", "error", "match"),
     [
         (
-            lambda s: s.cause_mip((0,), (1,), mechanism_measure="KLD"),
+            lambda s: s.find_mip(Direction.CAUSE, (0,), (1,), mechanism_measure="KLD"),
             "MeasureNotCompatibleError",
             "not compatible",
         ),
@@ -760,6 +806,88 @@ def test_mip_query_options_are_checked(query, error, match):
         with pytest.raises(Exception, match=match) as raised:
             query(system)
     assert type(raised.value).__name__ == error
+
+
+@pytest.mark.parametrize(
+    ("options", "error", "match"),
+    [
+        ({"partitions": []}, "TypeError", "unexpected keyword argument 'partitions'"),
+        ({"state": None}, "TypeError", "IIT 4.0 needs `state`"),
+        ({"state": (0,)}, "TypeError", "StateSpecification"),
+        ({"mechanism_measure": "KLD"}, "MeasureNotCompatibleError", "not compatible"),
+        ({"mechanism_measure": "NOPE"}, "ValueError", "Unknown mechanism measure"),
+        ({"direction": "cause"}, "ValueError", "Direction.CAUSE or Direction.EFFECT"),
+    ],
+)
+def test_the_options_for_one_partition_are_checked(options, error, match):
+    with config.override(**presets.iit4_2026):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        mip = system.find_mip(Direction.CAUSE, (0,), (1,))
+        arguments = {
+            "direction": Direction.CAUSE,
+            "mechanism": (0,),
+            "purview": (1,),
+            "partition": mip.partition,
+            "state": mip.specified_state,
+        }
+        with pytest.raises(Exception, match=match) as raised:
+            system.evaluate_partition(**{**arguments, **options})
+        assert type(raised.value).__name__ == error
+
+
+@pytest.mark.parametrize("preset", ["iit3", "iit4_2023"])
+@pytest.mark.parametrize(
+    ("mechanism", "purview"), [((0,), (0, 2)), ((0, 1), (0,)), ((0, 1, 2), (0, 2))]
+)
+def test_partitions_of_other_units_are_refused(preset, mechanism, purview):
+    """φ over a partition is about the mechanism and the purview that it divides."""
+    pair = Direction.EFFECT, (0, 1), (0, 2)
+    partitions = list(mechanism_partitions(mechanism, purview))
+    with config.override(**getattr(presets, preset)):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        state = system.find_mip(*pair).specified_state
+        with pytest.raises(ValueError, match=r"mechanism A,?B and purview A,?C"):
+            system.find_mip(*pair, partitions=partitions)
+        with pytest.raises(ValueError, match=r"mechanism A,?B and purview A,?C"):
+            system.evaluate_partition(*pair, partitions[0], state=state)
+
+
+@pytest.mark.parametrize(
+    ("direction", "purview"), [(Direction.EFFECT, (2,)), (Direction.CAUSE, (0,))]
+)
+def test_a_state_of_another_purview_is_refused(direction, purview):
+    with config.override(**presets.iit4_2023):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        state = system.find_mip(Direction.EFFECT, (0, 1), (0,)).specified_state
+        mip = system.find_mip(direction, (0, 1), purview)
+        with pytest.raises(ValueError, match="EFFECT purview A"):
+            system.find_mip(direction, (0, 1), purview, state=state)
+        with pytest.raises(ValueError, match="EFFECT purview A"):
+            system.evaluate_partition(
+                direction, (0, 1), purview, mip.partition, state=state
+            )
+
+
+@pytest.mark.parametrize(
+    ("preset", "measure"),
+    [("iit4_2026", "GENERALIZED_INTRINSIC_DIFFERENCE"), ("iit3", "L1")],
+)
+def test_one_partition_can_be_evaluated_with_a_named_measure(preset, measure):
+    pair = Direction.CAUSE, (0,), (1,)
+    with config.override(**getattr(presets, preset)):
+        system = System(examples.basic_substrate(), (1, 0, 0))
+        mip = system.find_mip(*pair, mechanism_measure=measure)
+        by_name, by_object = (
+            system.evaluate_partition(
+                *pair,
+                mip.partition,
+                state=mip.specified_state,
+                mechanism_measure=given,
+            )
+            for given in (measure, resolve_mechanism_measure(measure))
+        )
+    assert by_name.phi == by_object.phi == pytest.approx(mip.phi)
+    assert mip.phi > 0
 
 
 @pytest.mark.parametrize("value", [0, 1, np.int64(1)])
@@ -826,6 +954,31 @@ def test_a_system_built_without_state_validation_is_not_rechecked():
         assert system.sia().phi == 0
 
 
+def test_the_partitions_of_a_system_built_without_state_validation_are_not_checked():
+    """The background unit A is always OFF, but the system is analyzed with A ON."""
+    import pyphi
+
+    substrate = Substrate(
+        np.array(
+            [
+                (0.0, 0.1 + 0.4 * a + 0.4 * c, 0.1 + 0.8 * b)
+                for c, b, a in np.ndindex(2, 2, 2)
+            ]
+        )
+    )
+    # With the background held in its state, its past is not needed.
+    settings = {
+        **pyphi.iit4_2026,
+        "background_conditioning": "CONDITION_CURRENT_STATE",
+    }
+    with config.override(**settings, validate_system_states=False):
+        system = System(substrate, (1, 1, 1), subset=(1, 2))
+        phi = system.sia().phi
+    assert phi > 0
+    with config.override(**settings):
+        assert system.sia().phi == phi
+
+
 @pytest.mark.parametrize(
     ("name", "kwargs", "state", "subset"),
     [
@@ -858,14 +1011,14 @@ def test_ces_from_its_own_precomputed_parts_equals_the_full_computation(
         for parts in (
             {"sia": sia},
             {"distinctions": distinctions},
+            {"distinctions": system.all_distinctions()},
             {"sia": sia, "distinctions": distinctions},
         ):
             assert system.ces(**parts) == full
     assert full.sia.phi > 0 and full.distinctions
 
 
-@pytest.mark.parametrize("alphabet", [(1, 2), (-1, 1), (1, 0), (0, 1), ("off", "on")])
-def test_state_labels_decoded_once_including_background_and_partition(alphabet):
+def test_named_states_of_the_system_and_the_background():
     from dataclasses import replace
 
     from pyphi import analyze
@@ -873,10 +1026,10 @@ def test_state_labels_decoded_once_including_background_and_partition(alphabet):
 
     sub = Substrate(
         np.array([[0.1, 0.2], [0.3, 0.4], [0.6, 0.7], [0.8, 0.9]]),
-        state_space=alphabet,
+        state_space=("off", "on"),
         unit_labels="AB",
     )
-    state, bg = alphabet, alphabet[::-1]
+    state, bg = ("off", "on"), ("on", "off")
     sys = System(sub, state, background_state=bg)
     assert sys.state == (0, 1)
     assert sys.background_state == (1, 0)
@@ -884,58 +1037,50 @@ def test_state_labels_decoded_once_including_background_and_partition(alphabet):
     partitioned = sys.apply_partition(DirectedBipartition(Direction.EFFECT, (0,), (1,)))
     assert partitioned.state == sys.state
     assert partitioned.background_state == sys.background_state
-    assert System.from_indices(sub, (0, 1), background_state=(1, 0)) == sys
+    assert System(sub, (0, 1), background_state=(1, 0)) == sys
     assert analyze(sub, state, compute=lambda system: system.state) == (0, 1)
     cells = sweep(
         sub, states=[state, bg], compute=lambda system: system.state, parallel=False
     )
     assert cells.results == list(cells.df.state) == [(0, 1), (1, 0)]
-    assert sys.inactivate({"B": alphabet[0]}).substrate == sub.inactivate(
-        {1: alphabet[0]}
-    )
+    assert sub.inactivate({"B": "off"}) == sub.inactivate({1: 0})
     np.testing.assert_allclose(
-        sub.inactivate({"A": alphabet[1]}).tpm.row((0, 0)), sub.tpm.row((1, 0))
+        sub.inactivate({"A": "on"}).tpm.row((0, 0))[1], sub.tpm.row((1, 0))[1]
     )
-    if 0 not in alphabet and isinstance(alphabet[0], int):
-        for bad in [(0, 1), (1, 0)]:
-            with pytest.raises(ValueError, match=r"unit .* state labels"):
-                System(sub, bad)
-        with pytest.raises(ValueError, match="state labels"):
-            sub.inactivate({"B": 0})
-    if isinstance(alphabet[0], str):
-        assert System(sub, (0, 1)).state == sys.state
 
 
-def test_index_state_validated_on_the_receiving_substrate():
-    small = Substrate(np.array([[0.1], [0.8]]), state_space=(1, 2))
-    large = Substrate(marginals=[np.ones((3, 3)) / 3], state_space=(3, 1, 2))
-    with pytest.raises(ValueError, match="Invalid state"):
-        System(small, large.state_from_indices((2,)))
-    with pytest.raises(ValueError, match="integers"):
-        System.from_indices(small, (0.5,))  # pyright: ignore[reportArgumentType]
+CAUSE, EFFECT = Direction.CAUSE, Direction.EFFECT
 
 
-def test_heterogeneous_integer_alphabets_match_the_indexed_reference():
-    from itertools import product
-
-    from pyphi import analyze_trajectory
-
-    binary, ternary = (1, 0), (2, -1, 0)
-    sub = Substrate(
-        marginals=[np.eye(2)[:, None, :], np.eye(3)[None, :, :]],
-        state_space=(binary, ternary),
-    )
-    labels = list(product(binary, ternary))
-    indexed = list(product(range(2), range(3)))
-    result = analyze_trajectory(
-        sub, labels + labels[::-1], compute=lambda system: system.state, parallel=False
-    )
-    assert result.states == tuple(indexed + indexed[::-1])
-    assert dict(result.unique_results) == {state: state for state in indexed}
-    for state, indices in zip(labels, indexed, strict=True):
-        assert System(sub, state) == System.from_indices(sub, indices)
-    with pytest.raises(ValueError, match="unit 1"):
-        System(sub, (1, 1))
+@pytest.mark.parametrize("units", [(2,), ("A", "C")])
+@pytest.mark.parametrize(
+    "query",
+    [
+        lambda s, units: s.cause_repertoire(units, (0,)),
+        lambda s, units: s.cause_repertoire((0,), units),
+        lambda s, units: s.effect_repertoire(units, (0,)),
+        lambda s, units: s.effect_repertoire((0,), units),
+        lambda s, units: s.unconstrained_repertoire(CAUSE, units),
+        lambda s, units: s.forward_repertoire(CAUSE, (0,), units),
+        lambda s, units: s.forward_probability(CAUSE, (0,), units, (0,) * len(units)),
+        lambda s, units: s.unconstrained_forward_repertoire(EFFECT, units, (0,)),
+        lambda s, units: s.potential_purviews(CAUSE, units),
+        lambda s, units: s.potential_purviews(CAUSE, (0,), purviews=[units]),
+        lambda s, units: s.find_mip(CAUSE, units, (0,)),
+        lambda s, units: s.find_mip(CAUSE, (0,), units),
+        lambda s, units: s.evaluate_partition(CAUSE, (0,), units, None),
+        lambda s, units: s.mic(units),
+        lambda s, units: s.mie((0,), purviews=[(0,), units]),
+        lambda s, units: s.distinction(units),
+        lambda s, units: s.distinction((0,), cause_purviews=[units]),
+    ],
+)
+def test_units_outside_the_system_are_rejected(query, units):
+    """They belong to the background, so a mechanism or purview cannot have them."""
+    with config.override(**presets.iit4_2026):
+        system = System(examples.basic_substrate(), (1, 0, 0), subset=(0, 1))
+        with pytest.raises(ValueError, match=r"\['C'\] are outside the system"):
+            query(system, units)
 
 
 def test_mixed_units_across_system_queries():
@@ -965,3 +1110,122 @@ def test_mixed_units_across_system_queries():
         assert system.find_mice(direction, mixed) == system.find_mice(direction, direct)
         assert system.distinction(mixed) == system.distinction(direct)
         assert system.indices2units(mixed) == system.indices2units((1, 0))
+
+
+def test_proper_marginals_preserve_state_space_and_cache_per_convention():
+    sub = Substrate(
+        np.array([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]]),
+        state_space=(("off", "on"), ("lo", "hi")),
+    )
+    sys = System(sub, ("off", "hi"))
+    assert sys.proper_effect_marginal.state_space == (("off", "on"), ("lo", "hi"))
+    assert sys.proper_cause_marginal.state_space == (("off", "on"), ("lo", "hi"))
+    with config.override(background_conditioning="CAUSAL_MARGINALIZATION"):
+        cm_a = sys.proper_cause_marginal
+        assert sys.proper_cause_marginal is cm_a
+    with config.override(background_conditioning="CONDITION_CURRENT_STATE"):
+        cm_b = sys.proper_cause_marginal
+        assert cm_b.state_space == (("off", "on"), ("lo", "hi"))
+        assert sys.proper_cause_marginal is cm_b
+
+
+def test_apply_partition_skips_redundant_reachability_and_isolates_caches(monkeypatch):
+    with IIT_4_CONFIG:
+        sub = examples.basic_substrate()
+        sys = System(sub, (1, 1, 0))
+        _ = hash(sys)
+        _ = sys._fingerprint
+        _ = sys.cm
+
+        calls = 0
+        orig = validate.state_reachable
+
+        def spy(s):
+            nonlocal calls
+            calls += 1
+            return orig(s)
+
+        monkeypatch.setattr(validate, "state_reachable", spy)
+        part = DirectedBipartition(Direction.CAUSE, (0,), (1, 2))
+        cut_sys = sys.apply_partition(part)
+        assert calls == 0
+        assert cut_sys.partition == part
+        assert cut_sys.is_partitioned is True
+        assert cut_sys != sys
+        assert hash(cut_sys) != hash(sys)
+        assert cut_sys._fingerprint != sys._fingerprint
+        assert not np.array_equal(cut_sys.cm, sys.cm)
+        assert cut_sys.effect_marginal is sys.effect_marginal
+        assert cut_sys.cause_marginal is sys.cause_marginal
+
+        # Applying None restores a NullCut equal to the unpartitioned system.
+        uncut = cut_sys.apply_partition(None)  # type: ignore[arg-type]
+        assert isinstance(uncut.partition, NullCut)
+        assert uncut == sys
+        assert hash(uncut) == hash(sys)
+
+        # Mismatched partition indices are still rejected.
+        bad = DirectedBipartition(Direction.CAUSE, (0,), (1,))
+        with pytest.raises(ValueError, match="not equal to"):
+            sys.apply_partition(bad)
+
+
+def test_apply_partition_rechecks_reachability_when_conditioning_changes():
+    sub = examples.basic_substrate()
+    part = DirectedBipartition(Direction.CAUSE, (0,), (1,))
+    with IIT_4_CONFIG:
+        # (1, 1, 0) on subset (0, 1) is reachable under CAUSAL_MARGINALIZATION
+        # but unreachable when holding background C=0 fixed; apply_partition
+        # must recheck reachability under the new conditioning.
+        sys_unreach = System(sub, (1, 1, 0), subset=(0, 1))
+        with (
+            config.override(background_conditioning="CONDITION_CURRENT_STATE"),
+            pytest.raises(StateUnreachableForwardsError),
+        ):
+            sys_unreach.apply_partition(part)
+
+        # (1, 0, 0) on subset (0, 1) is reachable under both conventions;
+        # switching conditioning rechecks and updates _checked_conditioning.
+        sys_reach = System(sub, (1, 0, 0), subset=(0, 1))
+        with config.override(background_conditioning="CONDITION_CURRENT_STATE"):
+            cut_sys = sys_reach.apply_partition(part)
+            assert cut_sys._checked_conditioning == "CONDITION_CURRENT_STATE"
+
+
+def test_equal_substrates_and_systems_have_the_same_hash():
+    sub1 = examples.basic_substrate()
+    sub2 = examples.basic_substrate()
+    assert sub1 == sub2
+    assert hash(sub1) == hash(sub2)
+
+    with IIT_4_CONFIG:
+        s1 = System(sub1, (1, 1, 0))
+        s2 = System(sub2, (1, 1, 0))
+        assert s1 == s2
+        assert hash(s1) == hash(s2)
+
+
+def test_system_and_substrate_ces_distinctions_options():
+    sub = examples.basic_substrate()
+    scope = pyphi.CESScope.up_to_order(1)
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        sys = pyphi.System(sub, (1, 0, 0))
+        ces_seq = sys.ces(parallel=False, progress=False)
+        ces_sub = sub.ces((1, 0, 0), parallel=False, progress=False)
+        assert ces_seq == ces_sub
+
+        d_congruent = sys.distinctions(scope=scope, parallel=False, progress=False)
+        d_all = sys.all_distinctions(scope=scope, parallel=False, progress=False)
+        assert len(d_congruent) <= len(d_all)
+
+        # Positional new_purview on expand_repertoire
+        rep_c = sys.cause_repertoire((0,), (1,))
+        rep_e = sys.effect_repertoire((0,), (1,))
+        assert np.allclose(
+            sys.expand_repertoire(Direction.CAUSE, rep_c, (1, 2)),
+            sys.expand_repertoire(Direction.CAUSE, rep_c, new_purview=(1, 2)),
+        )
+        assert np.allclose(
+            sys.expand_repertoire(Direction.EFFECT, rep_e, (1, 2)),
+            sys.expand_repertoire(Direction.EFFECT, rep_e, new_purview=(1, 2)),
+        )

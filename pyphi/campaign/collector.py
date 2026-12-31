@@ -1,135 +1,130 @@
-"""Single-pass campaign collection, scope reports, error inspection, and calibration.
+"""Collect the results, errors and running times of a campaign.
 
-:func:`collect` syncs incoming transfers and loads each output file once,
-returning consistent types:
-
-- ``SweepResult`` for ``sweep`` and ``ces`` campaigns.
-- ``list[Any]`` (in original item order) for ``map`` campaigns.
-
-:func:`collect_one` unwraps a single-cell / single-item campaign directly.
-:func:`scope_reports` always returns ``dict[CellKey, ScopeReport]``;
-:func:`scope_report` unwraps a single-cell campaign's :class:`ScopeReport`.
+These functions do the work of the methods of :class:`~pyphi.campaign.Campaign`,
+which describe the results.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import json
-import statistics
+import math
 import warnings
+from collections.abc import Iterable
+from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from pyphi import serialize
+from pyphi._files import write_text
 from pyphi.campaign.integrity import active_config_digest
 from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import execution_overrides
 from pyphi.campaign.integrity import load_artifact
-from pyphi.campaign.merge import build_distinction
-from pyphi.campaign.merge import merge_purview_rias
-from pyphi.campaign.merge import merge_sia_strides
-from pyphi.campaign.merge import merge_stride_rias
 from pyphi.campaign.models import MISSING
 from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
+from pyphi.campaign.models import Cell
+from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import CESGroupRecord
 from pyphi.campaign.models import MechanismsShardSpec
-from pyphi.campaign.models import PartitionStrideShardSpec
 from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import ScopeReport
-from pyphi.campaign.models import StrideSummary
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
-from pyphi.campaign.plan import normalize_resolution_states
-from pyphi.campaign.store import atomic_write_text
-from pyphi.campaign.store import load_manifest
+from pyphi.campaign.plan import given_states
+from pyphi.campaign.store import inspect_status
+from pyphi.campaign.store import read_outputs
+from pyphi.campaign.store import resolution_state_filename
 from pyphi.campaign.store import substrate_filename
-from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
-from pyphi.cost import SECONDS_PER_UNIT
+from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.direction import Direction
+from pyphi.formalism import _queries
+from pyphi.formalism._partition_search import combine_ranges
+from pyphi.formalism.iit3 import ces as iit3_ces
+from pyphi.formalism.iit4 import bounds
+from pyphi.formalism.iit4 import diagnostic_system_state
+from pyphi.formalism.iit4 import resolve_intrinsic_congruence
+from pyphi.formalism.iit4 import system_intrinsic_specification
+from pyphi.labels import UnitLabels
+from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.models import Distinction
+from pyphi.models import _null_sia
+from pyphi.models.ces import CauseEffectStructure
+from pyphi.models.distinctions import ResolvedDistinctions
+from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.models.explanation import NullResultReason
+from pyphi.models.sia import NullSystemIrreducibilityAnalysis
+from pyphi.provenance import _pyphi_version
+from pyphi.relations import NullRelations
+from pyphi.relations import relations as compute_relations
 from pyphi.scope import AxisScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import _build_df
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _extract_row
+from pyphi.sweeps import _named
+from pyphi.sweeps import _sweep_settings
+from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 
 __all__ = [
     "calibrate_metrics",
-    "collect",
     "collect_errors",
     "collect_metrics",
-    "collect_one",
-    "scope_report",
-    "scope_reports",
+    "collect_results",
+    "load_scope_reports",
 ]
 
 _RESOLUTION_STATE_WARN_UNITS = 12
+_SIA_KINDS = ("whole_sia", "sia_range")  # the tasks that search for φₛ
 
 
-def _label_formalism(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, ...]]:
-    """Replace the ambient-config ``None`` sentinel with the active IIT version."""
-    version = manifest.active_version
+def _named_cells(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, ...]]:
+    """Return cells as the table of :func:`pyphi.sweep` shows them."""
+    labels = {
+        name: UnitLabels(names, range(len(names)))
+        for name, names in manifest.unit_labels.items()
+    }
     return [
-        (label, version if formalism is None else formalism, subset, state)
-        for label, formalism, subset, state in cells
+        _named(cell, labels[str(cell[0])], manifest.active_version) for cell in cells
     ]
 
 
-def _manifest_cells(manifest: CampaignManifest) -> list[tuple[Any, ...]]:
-    return [_cell_key(cell) for cell in manifest.cells]
+def _settings(manifest: CampaignManifest) -> ConfigSnapshot:
+    """Return the configuration of the analyses, as :func:`pyphi.sweep` records it."""
+    with config.override(**execution_overrides(manifest.config_overrides, None)):
+        return _sweep_settings(formalism for _, formalism, *_ in manifest.cells)
 
 
-def _group_name(task: Any) -> str:
-    if getattr(task, "kind", None) == "sia_shard":
-        return "sia"
-    spec = task.spec
-    if isinstance(spec, MechanismsShardSpec):
-        return f"mechanisms:{spec.mechanisms}"
-    if isinstance(spec, PurviewRangeShardSpec):
-        return f"range:{tuple(spec.mechanism)}:{spec.direction}"
-    if isinstance(spec, PartitionStrideShardSpec):
-        return f"stride:{tuple(spec.mechanism)}:{spec.direction}:{tuple(spec.purview)}"
-    return f"shard:{spec.payload_kind}"
+def _results(
+    output: CampaignTaskOutput | None, parts: Iterable[Any]
+) -> Iterator[tuple[Any, CellOutput]]:
+    """Yield the parts of a task that have a result, each with its outcome."""
+    # A task that failed as a whole has a single error for all its parts.
+    for part, outcome in zip(parts, output.entries if output else (), strict=False):
+        if outcome.status != "error":
+            yield part, outcome
 
 
 def _load_verified_task(
     directory: Path, manifest: CampaignManifest, record: TaskRecord
 ) -> Any:
-    """Load one task file and verify its execution digest against the manifest."""
-    task_path = directory / "tasks" / task_filename(record.task_id)
-    input_digests: dict[str, str] = {}
-    if record.kind in ("ces_shard", "sia_shard"):
-        label = str(manifest.cells[record.cell_indices[0]][0])
-        input_digests[label] = manifest.substrate_digests[label]
-    task, task_hash = load_artifact(task_path)
-    if combine_digests(task_hash, input_digests) != record.digest:
+    """Load a task file and check that it is the one the manifest records."""
+    task, digest = load_artifact(directory / "tasks" / task_filename(record.task_id))
+    labels = {str(cell[0]) for cell in manifest.task_cells(record)}
+    inputs = {label: manifest.substrate_digests[label] for label in labels}
+    if combine_digests(digest, inputs) != record.digest:
         raise RuntimeError(f"task file digest mismatch for task {record.task_id}")
     return task
-
-
-def _check_entry_schemes(
-    output: CampaignTaskOutput,
-    record: TaskRecord,
-    expected_schemes: dict[str, str],
-) -> None:
-    """Raise if a stride summary ran under a partition scheme other than planned."""
-    for entry in output.entries:
-        if entry.summary is not None and entry.summary.scheme:
-            expected = expected_schemes[record.kind]
-            if entry.summary.scheme != expected:
-                raise RuntimeError(
-                    f"task {record.task_id} ran under partition scheme "
-                    f"{entry.summary.scheme!r} but the manifest "
-                    f"records {expected!r}; re-run the task"
-                )
 
 
 def _warn_missing_resolution_state(system: Any) -> None:
@@ -147,14 +142,10 @@ def _warn_missing_resolution_state(system: Any) -> None:
 
 
 def _specification_measure() -> Any:
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
     return resolve_mechanism_measure(config.formalism.iit.specification_measure)
 
 
 def _intrinsic_specification(system: Any) -> Any:
-    from pyphi.formalism.iit4 import system_intrinsic_specification
-
     _warn_missing_resolution_state(system)
     return system_intrinsic_specification(
         system,
@@ -163,9 +154,7 @@ def _intrinsic_specification(system: Any) -> Any:
 
 
 def _diagnostic_resolution_state(system: Any) -> Any:
-    """Canonical diagnostic state shared with the null-SIA analysis path."""
-    from pyphi.formalism.iit4 import diagnostic_system_state
-
+    """Find the specified state when neither the caller nor an SIA supplies it."""
     _warn_missing_resolution_state(system)
     return diagnostic_system_state(
         system,
@@ -174,16 +163,15 @@ def _diagnostic_resolution_state(system: Any) -> Any:
 
 
 def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any) -> Any:
-    """Assemble a structure whose congruence state comes without any φₛ."""
+    """Build a structure from a specified state. Its φₛ is NaN, for not computed."""
+    not_computed: dict[str, Any] = {
+        "phi": math.nan,
+        "reasons": [NullResultReason.NOT_COMPUTED],
+    }
     if config.formalism.iit.version == "IIT_3_0":
-        from pyphi.formalism.iit3 import ces as iit3_ces
-        from pyphi.models import _null_sia
-
-        return iit3_ces(system, sia=_null_sia(system), distinctions=distinctions)
-
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-    from pyphi.models.ces import CauseEffectStructure
-    from pyphi.relations import relations as compute_relations
+        return iit3_ces(
+            system, sia=_null_sia(system, **not_computed), distinctions=distinctions
+        )
 
     if resolution_state is None:
         resolution_state = _diagnostic_resolution_state(system)
@@ -191,8 +179,10 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
     return CauseEffectStructure(
         sia=NullSystemIrreducibilityAnalysis(
             system_state=resolution_state,
+            current_state=system.proper_state,
             unit_indices=system.unit_indices,
             unit_labels=system.unit_labels,
+            **not_computed,
         ),
         distinctions=resolved,
         relations=compute_relations(resolved),
@@ -207,10 +197,6 @@ def _build_scope_report(
     sia_mode: str,
     connected_computed: int,
 ) -> ScopeReport:
-    from pyphi.formalism.iit4 import bounds
-    from pyphi.models.ces import CauseEffectStructure
-    from pyphi.relations import NullRelations
-
     n = len(system.unit_indices)
     is_ces = isinstance(result, CauseEffectStructure)
     resolved = result.distinctions if is_ces else result
@@ -233,18 +219,12 @@ def _build_scope_report(
     pruned = max(0, group.mechanisms_admitted - group.mechanisms_connected)
     mechanisms_computed = min(group.mechanisms_admitted, pruned + connected_computed)
 
-    # Check BOTH the campaign's mechanism mip_search AND the SIA's own mip_search
-    # so overriding with an UPPER_BOUND SIA can never falsely certify a bound.
-    sia_cfg = getattr(getattr(result, "sia", None), "config", None)
-    sia_exact = sia_cfg is None or sia_cfg.formalism.iit.mip_search == "EXACT"
     can_bound = (
         is_ces
         and not isinstance(result.relations, NullRelations)
         and resolved.resolution_method != "greedy"
         and not missing_groups
         and sia_mode in ("shards", "whole")
-        and sia_exact
-        and result.config.formalism.iit.mip_search == "EXACT"
         and (result.scope is None or result.big_phi_is_lower_bound)
     )
     return ScopeReport(
@@ -262,93 +242,102 @@ def _build_scope_report(
     )
 
 
-def _collect_cell_shard_entries(
-    directory: Path,
-    manifest: CampaignManifest,
-    group: CESGroupRecord,
-    records: list[TaskRecord],
-    outputs_by_id: dict[int, CampaignTaskOutput],
-    incomplete: set[int],
-    *,
-    sia_superseded: bool,
-) -> tuple[
-    dict[tuple[int, ...], Any],
-    dict[tuple[tuple[int, ...], str], dict[tuple[int, ...], Any]],
-    dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[tuple[Any, StrideSummary]]],
-    list[tuple[Any, StrideSummary]],
-    int,
-    set[str],
-    float,
-]:
-    """Bucket one cell's shard outputs by level (mechanisms, purviews, strides, SIA)."""
-    whole_distinctions: dict[tuple[int, ...], Any] = {}
-    purview_rias: dict[tuple[tuple[int, ...], str], dict[tuple[int, ...], Any]] = {}
-    stride_entries: dict[
-        tuple[tuple[int, ...], str, tuple[int, ...]], list[tuple[Any, StrideSummary]]
-    ] = {}
-    sia_entries: list[tuple[Any, StrideSummary]] = []
-    n_sia_outputs = 0
-    missing_groups: set[str] = set()
-    total_wall_s = 0.0
-    expected_schemes = {
-        "sia_shard": group.partition_scheme,
-        "ces_shard": group.mechanism_partition_scheme,
-    }
-
-    for record in records:
-        task_id = record.task_id
-        if record.kind == "sia_shard" and sia_superseded:
-            continue
-        task = _load_verified_task(directory, manifest, record)
-        if task_id in incomplete:
-            missing_groups.add(_group_name(task))
-            continue
-        output = outputs_by_id[task_id]
-        _check_entry_schemes(output, record, expected_schemes)
-        if output.metrics and output.metrics.get("wall_s") is not None:
-            total_wall_s += float(output.metrics["wall_s"])
-        if record.kind == "sia_shard":
-            n_sia_outputs += 1
-            for entry in output.entries:
-                assert entry.summary is not None
-                sia_entries.append((entry.result, entry.summary))
-            continue
-        spec = task.spec
-        if isinstance(spec, MechanismsShardSpec):
-            for mechanism, entry in zip(spec.mechanisms, output.entries, strict=True):
-                whole_distinctions[tuple(mechanism)] = entry.result
-        elif isinstance(spec, PurviewRangeShardSpec):
-            bucket = purview_rias.setdefault((tuple(spec.mechanism), spec.direction), {})
-            for purview, entry in zip(spec.purviews, output.entries, strict=True):
-                bucket[tuple(purview)] = entry.result
-        elif isinstance(spec, PartitionStrideShardSpec):
-            bucket_s = stride_entries.setdefault(
-                (tuple(spec.mechanism), spec.direction, tuple(spec.purview)), []
-            )
-            for entry in output.entries:
-                assert entry.summary is not None
-                bucket_s.append((entry.result, entry.summary))
-
-    return (
-        whole_distinctions,
-        purview_rias,
-        stride_entries,
-        sia_entries,
-        n_sia_outputs,
-        missing_groups,
-        total_wall_s,
-    )
-
-
 def _load_collection_input(
     directory: Path, manifest: CampaignManifest, name: str
 ) -> Any:
     path = directory / name
-    expected = manifest.collection_digests.get(name)
+    expected = manifest.file_digests.get(name)
     if expected is None:
         raise RuntimeError(f"missing collection input digest for {name}")
     value, _ = load_artifact(path, expected=expected)
     return value
+
+
+def _merge_distinctions(
+    tasks: Iterable[tuple[Any, CampaignTaskOutput | None]], system: Any, scope: Any
+) -> tuple[dict[tuple[int, ...], Any], set[tuple[int, ...]]]:
+    """Put the distinctions of a cell together from what its tasks computed.
+
+    Parameters
+    ----------
+    tasks : iterable of (CESShardSpec, CampaignTaskOutput or None)
+        What each task had to compute, and its output if it has one.
+    system : System
+        The candidate system.
+    scope : CESScope
+        The mechanisms and purviews that the campaign covers.
+
+    Returns
+    -------
+    tuple of (dict, set)
+        The distinctions by mechanism, with None for a reducible mechanism, and
+        the mechanisms that were not completely evaluated.
+    """
+    computed: dict[tuple[int, ...], Any] = {}
+    # For each mechanism and direction, what was found in each group of purviews
+    found: dict[tuple[tuple[int, ...], str], dict[tuple[Any, ...], Any]] = {}
+    ranges: dict[tuple[tuple[int, ...], str, tuple[int, ...]], list[Any]] = {}
+    missing: set[tuple[int, ...]] = set()
+    for spec, output in tasks:
+        if isinstance(spec, MechanismsShardSpec):
+            results = _results(output, spec.mechanisms)
+            done = {mechanism: entry.result for mechanism, entry in results}
+            computed.update(done)
+            missing.update(set(spec.mechanisms) - set(done))
+            continue
+        if output is None or not output.succeeded:
+            missing.add(spec.mechanism)
+        elif isinstance(spec, PurviewRangeShardSpec):
+            parts = found.setdefault((spec.mechanism, spec.direction), {})
+            parts[spec.purviews] = output.entries[0].result
+        else:
+            key = spec.mechanism, spec.direction, spec.purview
+            ranges.setdefault(key, []).append(output.entries[0].result)
+
+    for (mechanism, direction, purview), outcomes in ranges.items():
+        if mechanism not in missing:
+            query = partial(
+                _queries.search_purviews,
+                system,
+                Direction[direction],
+                mechanism,
+                [purview],
+            )
+            parts = found.setdefault((mechanism, direction), {})
+            parts[(purview,)] = combine_ranges(query, "mechanism", outcomes)
+
+    for mechanism in dict.fromkeys(mechanism for mechanism, _ in found):
+        if mechanism in missing:
+            continue
+        maxima = []
+        for direction in Direction.both():
+            axis = scope.purview_axis(direction, mechanism)
+            purviews = axis.potential_purviews(system, direction, mechanism)
+            if purviews:
+                parts = found.get((mechanism, direction.name), {})
+                if missed := set(purviews).difference(*parts):
+                    raise RuntimeError(
+                        f"the purviews {sorted(missed)} for the {direction} of "
+                        f"mechanism {mechanism} are in no task"
+                    )
+                maxima.append(
+                    _queries.find_mice(
+                        system, direction, mechanism, purviews, parts=parts.values()
+                    )
+                )
+        computed[mechanism] = (
+            Distinction(mechanism, *maxima) if len(maxima) == 2 else None
+        )
+    return computed, missing
+
+
+def _wall_time(outputs: Iterable[CampaignTaskOutput | None]) -> float:
+    """Return how many seconds the tasks took together."""
+    return sum(
+        output.metrics.get("wall_s") or 0.0
+        for output in outputs
+        if output is not None and output.metrics is not None
+    )
 
 
 def _merge_cell(
@@ -357,74 +346,25 @@ def _merge_cell(
     group: CESGroupRecord,
     records: list[TaskRecord],
     outputs_by_id: dict[int, CampaignTaskOutput],
-    incomplete: set[int],
     system: Any,
     scope: Any,
     sia_override: Any,
     resolution_state_override: Any,
 ) -> tuple[Any, ScopeReport, float]:
-    """Merge one cell's shard outputs into its structure/distinctions and report."""
-    from pyphi.direction import Direction
-    from pyphi.models.distinctions import UnresolvedDistinctions
-
-    sia_superseded = sia_override is not None or resolution_state_override is not None
-    (
-        whole_distinctions,
-        purview_rias,
-        stride_entries,
-        sia_entries,
-        n_sia_outputs,
-        missing_groups,
-        total_wall_s,
-    ) = _collect_cell_shard_entries(
-        directory,
-        manifest,
-        group,
-        records,
-        outputs_by_id,
-        incomplete,
-        sia_superseded=sia_superseded,
+    """Combine one cell's outputs into its structure or distinctions, with a report."""
+    if sia_override is not None or resolution_state_override is not None:
+        records = [record for record in records if record.kind not in _SIA_KINDS]
+    outputs = [outputs_by_id.get(record.task_id) for record in records]
+    computed, missing = _merge_distinctions(
+        [
+            (_load_verified_task(directory, manifest, record).spec, output)
+            for record, output in zip(records, outputs, strict=True)
+            if record.kind not in _SIA_KINDS
+        ],
+        system,
+        scope,
     )
-
-    # Bottom-up: strides -> per-purview RIAs.
-    for (mechanism, direction, purview), entries in stride_entries.items():
-        if f"stride:{mechanism}:{direction}:{purview}" in missing_groups:
-            continue
-        merged = merge_stride_rias(entries, system=system)
-        purview_rias.setdefault((mechanism, direction), {})[purview] = merged
-
-    # Per-purview RIAs -> MICE -> distinctions for split mechanisms.
-    split_mechanisms: dict[tuple[int, ...], dict[str, Any]] = {}
-    for (mechanism, direction), by_purview in purview_rias.items():
-        if f"range:{mechanism}:{direction}" in missing_groups:
-            continue
-        dir_ = Direction[direction]
-        axis = scope.purview_axis(dir_, tuple(mechanism))
-        canonical = list(axis.potential_purviews(system, dir_, mechanism))
-        if set(map(tuple, canonical)) - set(by_purview):
-            missing_groups.add(f"range:{mechanism}:{direction}")
-            continue
-        mice = merge_purview_rias(
-            dir_,
-            [by_purview[tuple(p)] for p in canonical],
-            canonical,
-            system=system,
-            mechanism=mechanism,
-        )
-        split_mechanisms.setdefault(mechanism, {})[direction] = mice
-
-    for mechanism, mice_by_dir in split_mechanisms.items():
-        if "CAUSE" in mice_by_dir and "EFFECT" in mice_by_dir:
-            whole_distinctions[mechanism] = build_distinction(
-                mechanism, mice_by_dir["CAUSE"], mice_by_dir["EFFECT"]
-            )
-        else:
-            absent = Direction.EFFECT if "CAUSE" in mice_by_dir else Direction.CAUSE
-            axis = scope.purview_axis(absent, mechanism)
-            if not axis.potential_purviews(system, absent, mechanism):
-                whole_distinctions[mechanism] = None
-            else:
-                missing_groups.add(f"mechanism:{mechanism}")
+    missing_groups = {f"mechanism:{mechanism}" for mechanism in missing}
 
     # Effective SIA mode accounting for collect-time overrides.
     if sia_override is not None:
@@ -432,7 +372,7 @@ def _merge_cell(
     elif resolution_state_override is not None:
         effective_sia_mode = "none"
     else:
-        effective_sia_mode = manifest.sia_mode or "none"
+        effective_sia_mode = manifest.sia_mode
 
     sia = sia_override
     if sia is None and effective_sia_mode == "precomputed":
@@ -440,34 +380,42 @@ def _merge_cell(
     system._check_precomputed(sia=sia)
 
     resolution_state = resolution_state_override
-    if sia is None and effective_sia_mode in ("shards", "whole"):
-        n_sia_tasks = sum(1 for r in records if r.kind == "sia_shard")
-        if sia_entries and n_sia_outputs == n_sia_tasks:
-            sia = merge_sia_strides(sia_entries, system=system)
-        else:
+    sia_outputs = [
+        output
+        for record, output in zip(records, outputs, strict=True)
+        if record.kind in _SIA_KINDS
+    ]
+    if sia_outputs:
+        found: list[Any] = [
+            output.entries[0].result
+            for output in sia_outputs
+            if output is not None and output.succeeded
+        ]
+        if len(found) < len(sia_outputs):
             missing_groups.add("sia")
+        elif len(found) == 1:
+            sia = found[0]
+        else:
+            sia = combine_ranges(partial(_queries.sia, system), "system", found)
 
     effective_scope = scope
     if missing_groups:
-        completed = tuple(sorted(whole_distinctions, key=lambda m: (len(m), m)))
+        completed = tuple(sorted(computed, key=lambda m: (len(m), m)))
         effective_scope = dataclasses.replace(
             scope, mechanisms=AxisScope(explicit=completed)
         )
 
     distinctions = UnresolvedDistinctions(
-        (d for d in whole_distinctions.values() if d),
+        (d for d in computed.values() if d),
         scope=effective_scope,
         system_fingerprint=system.fingerprint,
         config=config.snapshot(),
     )
 
-    if manifest.ces_compute == "distinctions":
-        from pyphi.formalism.iit4 import resolve_intrinsic_congruence
-        from pyphi.models.distinctions import ResolvedDistinctions
-
-        if not manifest.congruent:
-            result: Any = distinctions
-        elif config.formalism.iit.version == "IIT_3_0":
+    if manifest.compute == "all_distinctions":
+        result: Any = distinctions
+    elif manifest.compute == "distinctions":
+        if config.formalism.iit.version == "IIT_3_0":
             result = ResolvedDistinctions(distinctions, scope=effective_scope)
         elif resolution_state is not None:
             result = distinctions.resolve_congruence(resolution_state)
@@ -477,14 +425,12 @@ def _merge_cell(
             result = resolve_intrinsic_congruence(
                 distinctions, _intrinsic_specification(system)
             )
-    elif sia is not None:
-        result = system.ces(sia=sia, distinctions=distinctions)
-        if not effective_scope.is_unconstrained:
-            result = dataclasses.replace(
-                result, scope=effective_scope, _scope_inherited=False
-            )
     else:
-        result = _assemble_without_sia(system, distinctions, resolution_state)
+        result = (
+            _assemble_without_sia(system, distinctions, resolution_state)
+            if sia is None
+            else system.ces(sia=sia, distinctions=distinctions)
+        )
         if not effective_scope.is_unconstrained:
             result = dataclasses.replace(
                 result, scope=effective_scope, _scope_inherited=False
@@ -496,9 +442,9 @@ def _merge_cell(
         result,
         missing_groups,
         effective_sia_mode,
-        len(whole_distinctions),
+        len(computed),
     )
-    return result, report, total_wall_s
+    return result, report, _wall_time(outputs)
 
 
 def _warn_or_raise_incomplete(
@@ -506,12 +452,11 @@ def _warn_or_raise_incomplete(
 ) -> None:
     if not incomplete:
         return
-    failed = sorted(set(st.failed) & set(incomplete))
-    pending = sorted(set(st.pending) & set(incomplete))
+    failed = len(set(st.failed) & set(incomplete))
     summary = (
-        f"{len(incomplete)} of {st.n_tasks} tasks incomplete "
-        f"(failed: {failed}, pending: {pending}); "
-        "run remaining tasks or resubmit"
+        f"{len(incomplete)} of {st.n_tasks} tasks incomplete ({failed} failed, "
+        f"{len(incomplete) - failed} pending); run or resubmit them. status() has "
+        "their numbers, and errors() says why tasks failed"
     )
     if not partial:
         raise RuntimeError(summary)
@@ -524,40 +469,36 @@ def _collect_sweep(
     outputs_by_id: dict[int, CampaignTaskOutput],
     partial: bool,
 ) -> SweepResult:
-    incomplete = sorted(set(st.failed) | set(st.pending))
-    _warn_or_raise_incomplete(st, incomplete, partial)
-    incomplete_set = set(incomplete)
+    _warn_or_raise_incomplete(st, sorted({*st.failed, *st.pending}), partial)
 
-    cells = _manifest_cells(manifest)
     compute = (
         compute_arg(manifest.compute) if manifest.compute is not None else "callable"
     )
-    by_index: dict[int, tuple[str, Any]] = {}
-    for record in manifest.tasks:
-        if record.task_id in incomplete_set:
-            continue
-        output = outputs_by_id[record.task_id]
-        for cell_index, entry in zip(record.cell_indices, output.entries, strict=True):
-            by_index[cell_index] = (entry.status, entry.result)
-
+    outcomes = {
+        cell_index: outcome
+        for record in manifest.tasks
+        for cell_index, outcome in _results(
+            outputs_by_id.get(record.task_id), record.cell_indices
+        )
+    }
     keys: list[tuple[Any, ...]] = []
     raw: list[Any] = []
     skipped: list[tuple[Any, ...]] = []
-    for cell_index in sorted(by_index):
-        cell = cells[cell_index]
-        entry_status, result = by_index[cell_index]
-        if entry_status == "skipped":
-            skipped.append(cell)
+    for cell_index, outcome in sorted(outcomes.items()):
+        if outcome.status == "skipped":
+            skipped.append(manifest.cells[cell_index])
         else:
-            keys.append(cell)
-            raw.append(result)
+            keys.append(manifest.cells[cell_index])
+            raw.append(outcome.result)
 
-    rows = []
-    for cell, result in zip(keys, raw, strict=True):
-        with config.override(**execution_overrides(manifest.config_overrides, cell[1])):
-            rows.append(_extract_row(result, compute))
-    df = _build_df(_label_formalism(keys, manifest), rows)
-    return SweepResult(df=df, results=raw, skipped=_label_formalism(skipped, manifest))
+    rows = [_extract_row(result, compute) for result in raw]
+    df = _build_df(_named_cells(keys, manifest), rows, compute)
+    return SweepResult(
+        df=df,
+        results=raw,
+        skipped=_named_cells(skipped, manifest),
+        config=_settings(manifest),
+    )
 
 
 def _collect_map(
@@ -566,19 +507,15 @@ def _collect_map(
     outputs_by_id: dict[int, CampaignTaskOutput],
     partial: bool,
 ) -> list[Any]:
-    incomplete = sorted(set(st.failed) | set(st.pending))
-    _warn_or_raise_incomplete(st, incomplete, partial)
-    incomplete_set = set(incomplete)
-
-    by_index: dict[int, Any] = {}
-    for record in manifest.tasks:
-        if record.task_id in incomplete_set:
-            continue
-        output = outputs_by_id[record.task_id]
-        for item_index, entry in zip(record.item_indices, output.entries, strict=True):
-            by_index[item_index] = entry.result
-
-    return [by_index.get(idx, MISSING) for idx in range(manifest.n_items)]
+    _warn_or_raise_incomplete(st, sorted({*st.failed, *st.pending}), partial)
+    results = {
+        item_index: outcome.result
+        for record in manifest.tasks
+        for item_index, outcome in _results(
+            outputs_by_id.get(record.task_id), record.item_indices
+        )
+    }
+    return [results.get(index, MISSING) for index in range(manifest.n_items)]
 
 
 def _collect_ces(
@@ -590,46 +527,42 @@ def _collect_ces(
     sia_override: Any,
     resolution_state_override: Any,
 ) -> SweepResult:
-    from pyphi.system import System
-
-    cells = _manifest_cells(manifest)
-    if len(cells) > 1 and sia_override is not None:
-        raise ValueError("sia applies only to single-cell campaigns")
-    if resolution_state_override is not None and sia_override is not None:
-        raise ValueError("pass either sia or resolution_state, not both")
-    if not manifest.congruent and (
-        resolution_state_override is not None or sia_override is not None
-    ):
-        raise ValueError(
-            "sia and resolution_state cannot be combined with congruent=False"
-        )
+    cells = manifest.cells
     with config.override(**execution_overrides(manifest.config_overrides, None)):
-        resolution_states = normalize_resolution_states(resolution_state_override, cells)
+        resolution_states = given_states(
+            sia_override, resolution_state_override, manifest.compute, cells
+        )
+    if manifest.pyphi_version != _pyphi_version():
+        warnings.warn(
+            f"the tasks of this campaign ran with PyPhi {manifest.pyphi_version}, but "
+            f"PyPhi {_pyphi_version()} combines their results. Collect with the version "
+            "of the tasks to compute everything with one version",
+            PyPhiWarning,
+            stacklevel=4,
+        )
+    given = {resolution_state_filename(i): cell for i, cell in enumerate(cells)}
     if (
         resolution_states is None
         and sia_override is None
-        and manifest.has_resolution_states
+        and given.keys() <= manifest.file_digests.keys()
     ):
         resolution_states = {
-            _cell_key(cell): _load_collection_input(
-                directory, manifest, f"resolution_state-{cell_index:04d}.json.gz"
-            )
-            for cell_index, cell in enumerate(cells)
+            cell: _load_collection_input(directory, manifest, name)
+            for name, cell in given.items()
         }
 
     # Ignore superseded SIA shards when caller provides an explicit SIA or
     # resolution_state override.
     sia_superseded = sia_override is not None or resolution_state_override is not None
     superseded_ids = (
-        {r.task_id for r in manifest.tasks if r.kind == "sia_shard"}
+        {r.task_id for r in manifest.tasks if r.kind in _SIA_KINDS}
         if sia_superseded
         else set()
     )
     incomplete = sorted((set(st.failed) | set(st.pending)) - superseded_ids)
     _warn_or_raise_incomplete(st, incomplete, partial)
-    incomplete_set = set(incomplete)
 
-    groups = {(g.label, g.formalism, tuple(g.subset)): g for g in manifest.groups}
+    groups = {(g.label, g.formalism, g.subset): g for g in manifest.groups}
     records_by_cell: dict[int, list[TaskRecord]] = {}
     for record in manifest.tasks:
         for cell_idx in record.cell_indices:
@@ -647,7 +580,7 @@ def _collect_ces(
     for cell_index, cell in enumerate(cells):
         label, formalism_, subset, state = cell
         substrate = substrates[str(label)]
-        group = groups[(label, formalism_, tuple(subset))]
+        group = groups[label, formalism_, subset]
         cell_records = records_by_cell.get(cell_index, [])
         with config.override(
             **execution_overrides(manifest.config_overrides, formalism_)
@@ -657,25 +590,20 @@ def _collect_ces(
                 raise RuntimeError(
                     f"manifest config digest mismatch for cell {cell_index}"
                 )
-            system = System.from_indices(substrate, tuple(state), subset=tuple(subset))
-            scope = resolve_scope(user_scope, system.unit_labels)
+            system = System(substrate, state, subset=subset)
+            scope = resolve_scope(user_scope, substrate.unit_labels)
             structure, report, cell_wall_s = _merge_cell(
                 directory,
                 manifest,
                 group,
                 cell_records,
                 outputs_by_id,
-                incomplete_set,
                 system,
                 scope,
                 sia_override,
-                (
-                    resolution_states.get(_cell_key(cell))
-                    if resolution_states is not None
-                    else None
-                ),
+                (resolution_states.get(cell) if resolution_states is not None else None),
             )
-            rows.append(_extract_row(structure, manifest.ces_compute))
+            rows.append(_extract_row(structure, manifest.compute))
         results.append(structure)
         reports.append((cell, report))
         with_provenance = getattr(structure, "with_provenance", None)
@@ -683,99 +611,75 @@ def _collect_ces(
             note = json.dumps(
                 {
                     "campaign": str(directory),
+                    "pyphi_version": manifest.pyphi_version,
                     "cell": [label, formalism_, list(subset), list(state)],
                     "scope_report": dataclasses.asdict(report),
                 }
             )
             with_provenance(note=note, wall_time=cell_wall_s)
 
-    report_payload = {
-        "cells": [
-            {
-                "cell": [cell[0], cell[1], list(cell[2]), list(cell[3])],
-                "report": dataclasses.asdict(report),
-            }
-            for cell, report in reports
-        ]
-    }
-    atomic_write_text(
-        directory / "scope_report.json",
-        json.dumps(report_payload, indent=2) + "\n",
+    _save_scope_reports(directory, reports)
+    labeled_cells = _named_cells(cells, manifest)
+    df = _build_df(labeled_cells, rows, manifest.compute)
+    skipped = _named_cells(manifest.skipped_cells, manifest)
+    return SweepResult(
+        df=df, results=results, skipped=skipped, config=_settings(manifest)
     )
 
-    labeled_cells = _label_formalism(cells, manifest)
-    df = _build_df(labeled_cells, rows)
-    skipped = _label_formalism(
-        [_cell_key(cell) for cell in manifest.skipped_cells], manifest
-    )
-    return SweepResult(df=df, results=results, skipped=skipped)
 
-
-def collect(
-    directory: Path | str,
-    *,
-    partial: bool = False,
-    sia: Any = None,
-    resolution_state: Any = None,
-) -> SweepResult | list[Any]:
-    """Reassemble a campaign's outputs in a single deserialization pass.
-
-    Returns :class:`~pyphi.sweeps.SweepResult` for ``sweep`` and ``ces``
-    campaigns, and ``list[Any]`` (in original item order) for ``map``
-    campaigns. Use :func:`collect_one` to unwrap a single-cell / single-item
-    result directly. For a partial map, unavailable items are marked with
-    :data:`pyphi.campaign.MISSING` so that valid ``None`` values remain distinct.
-    """
-    directory = Path(directory)
-    return _collect(directory, load_manifest(directory), partial, sia, resolution_state)
-
-
-def _collect(
+def collect_results(
     directory: Path,
     manifest: CampaignManifest,
+    *,
     partial: bool,
     sia: Any,
     resolution_state: Any,
 ) -> SweepResult | list[Any]:
+    """Put the results of the tasks together. See :meth:`.Campaign.collect`."""
     if manifest.kind != "ces" and (sia is not None or resolution_state is not None):
         raise ValueError("sia/resolution_state apply only to CES campaigns")
-    synced = sync_directory(directory, manifest=manifest, return_outputs=True)
-    assert isinstance(synced, tuple)
-    st, outputs_by_id = synced
-    if manifest.kind == "sweep":
-        return _collect_sweep(manifest, st, outputs_by_id, partial)
+    outputs = list(read_outputs(directory, manifest))
+    st = inspect_status(directory, manifest, outputs)
+    outputs_by_id = {
+        record.task_id: output for record, output in outputs if output is not None
+    }
     if manifest.kind == "map":
         return _collect_map(manifest, st, outputs_by_id, partial)
-    return _collect_ces(
-        directory,
-        manifest,
-        st,
-        outputs_by_id,
-        partial,
-        sia,
-        resolution_state,
-    )
-
-
-def collect_one(
-    directory: Path | str,
-    *,
-    partial: bool = False,
-    sia: Any = None,
-    resolution_state: Any = None,
-) -> Any:
-    """Collect a single-cell / single-item campaign and unwrap its sole result."""
-    manifest = load_manifest(Path(directory))
-    size = manifest.n_items if manifest.kind == "map" else len(manifest.cells)
-    if size != 1:
-        raise ValueError(f"collect_one requires exactly 1 planned result; got {size}")
-    collected = _collect(Path(directory), manifest, partial, sia, resolution_state)
-    items = collected.results if isinstance(collected, SweepResult) else collected
-    if len(items) != 1:
-        raise ValueError(
-            f"collect_one requires exactly 1 collected result; got {len(items)}"
+    if manifest.kind == "sweep":
+        result = _collect_sweep(manifest, st, outputs_by_id, partial)
+    else:
+        result = _collect_ces(
+            directory,
+            manifest,
+            st,
+            outputs_by_id,
+            partial,
+            sia,
+            resolution_state,
         )
-    return items[0]
+    result.with_provenance(wall_time=_wall_time(outputs_by_id.values()))
+    return result
+
+
+def _save_scope_reports(
+    directory: Path, reports: Iterable[tuple[Cell, ScopeReport]]
+) -> None:
+    """Write what each cell covered, for :func:`load_scope_reports`."""
+    cells = [
+        {"cell": cell, "report": dataclasses.asdict(report)} for cell, report in reports
+    ]
+    try:
+        write_text(
+            directory / "scope_report.json",
+            json.dumps({"cells": cells}, indent=2) + "\n",
+        )
+    except OSError as exc:
+        warnings.warn(
+            f"scope_report.json could not be written, so scope_report() may not have "
+            f"the results of this collection: {exc}",
+            PyPhiWarning,
+            stacklevel=5,
+        )
 
 
 def _decode_scope_report(data: dict[str, Any]) -> ScopeReport:
@@ -784,9 +688,9 @@ def _decode_scope_report(data: dict[str, Any]) -> ScopeReport:
     return ScopeReport(**fields)
 
 
-def scope_reports(directory: Path | str) -> dict[tuple[Any, ...], ScopeReport]:
-    """Read all per-cell :class:`ScopeReport` records written by :func:`collect`."""
-    path = Path(directory) / "scope_report.json"
+def load_scope_reports(directory: Path) -> dict[tuple[Any, ...], ScopeReport]:
+    """Return what each cell covered. See :meth:`.Campaign.scope_reports`."""
+    path = directory / "scope_report.json"
     if not path.is_file():
         raise FileNotFoundError(f"{path} does not exist; collect the campaign first")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -796,132 +700,81 @@ def scope_reports(directory: Path | str) -> dict[tuple[Any, ...], ScopeReport]:
     }
 
 
-def scope_report(directory: Path | str) -> ScopeReport:
-    """Read the sole :class:`ScopeReport` of a single-cell CES campaign."""
-    reports = scope_reports(directory)
-    if len(reports) != 1:
-        raise ValueError(
-            f"scope_report requires a single-cell campaign (got {len(reports)} cells); "
-            "use scope_reports() for multi-cell campaigns"
+def collect_errors(directory: Path, manifest: CampaignManifest) -> list[TaskError]:
+    """Return why tasks failed. See :meth:`.Campaign.errors`."""
+    return [
+        TaskError(
+            task_id=record.task_id,
+            entry_index=index,
+            kind=record.kind,
+            traceback=entry.traceback or "(no traceback recorded)",
         )
-    return next(iter(reports.values()))
+        for record, output in read_outputs(directory, manifest)
+        if output is not None
+        for index, entry in enumerate(output.entries)
+        if entry.status == "error"
+    ]
 
 
-def collect_errors(directory: Path | str) -> list[TaskError]:
-    """Return structured :class:`TaskError` records for every failed task entry."""
-    directory = Path(directory)
-    manifest = load_manifest(directory)
-    outputs_dir = directory / "outputs"
-    errors: list[TaskError] = []
-    for record in manifest.tasks:
-        path = outputs_dir / task_filename(record.task_id)
-        if not path.is_file():
-            continue
-        try:
-            output = serialize.load(path)
-        except Exception as exc:
-            errors.append(
-                TaskError(
-                    task_id=record.task_id,
-                    entry_index=0,
-                    kind=record.kind,
-                    traceback=f"Failed to load {path.name}: {type(exc).__name__}: {exc}",
-                )
-            )
-            continue
-        for idx, entry in enumerate(output.entries):
-            if entry.status == "error":
-                errors.append(
-                    TaskError(
-                        task_id=record.task_id,
-                        entry_index=idx,
-                        kind=record.kind,
-                        traceback=entry.traceback or "(no traceback recorded)",
-                    )
-                )
-    return errors
-
-
-def collect_metrics(directory: Path | str) -> pd.DataFrame:
-    """Aggregate observed runtime and cache metrics from all task outputs."""
-    directory = Path(directory)
-    manifest = load_manifest(directory)
-    outputs_dir = directory / "outputs"
+def collect_metrics(directory: Path, manifest: CampaignManifest) -> pd.DataFrame:
+    """Return the time of each task and its estimate. See :meth:`.Campaign.metrics`."""
     rows: list[dict[str, Any]] = []
-    for record in manifest.tasks:
-        path = outputs_dir / task_filename(record.task_id)
-        if not path.is_file():
-            continue
-        try:
-            output = serialize.load(path)
-        except Exception:
+    for record, output in read_outputs(directory, manifest):
+        if output is None:
             continue
         metrics = output.metrics or {}
-        cpu_s = metrics.get("cpu_s")
-        wall_s = metrics.get("wall_s")
-        units = float(metrics.get("units", record.units))
-        status_str = (
-            "error" if any(e.status == "error" for e in output.entries) else "ok"
-        )
         rows.append(
             {
                 "task_id": record.task_id,
                 "kind": record.kind,
-                "payload_kind": metrics.get("payload_kind", record.kind),
-                "status": status_str,
-                "units": units,
-                "memory_bytes": int(metrics.get("memory_bytes", record.memory_bytes)),
-                "wall_s": None if wall_s is None else float(wall_s),
-                "cpu_s": None if cpu_s is None else float(cpu_s),
-                "seconds_per_unit": (
-                    float(cpu_s) / units if cpu_s is not None and units > 0 else None
-                ),
+                "status": "ok" if output.succeeded else "error",
+                "memory_bytes": record.memory_bytes,
+                "wall_s": metrics.get("wall_s"),
+                "cpu_s": metrics.get("cpu_s"),
+                "estimated_s": record.estimated_seconds,
                 "cache_hits": metrics.get("cache_hits"),
                 "cache_misses": metrics.get("cache_misses"),
-                "cache_evictions": metrics.get("cache_evictions"),
             }
         )
     columns = pd.Index(
         [
             "task_id",
             "kind",
-            "payload_kind",
             "status",
-            "units",
             "memory_bytes",
             "wall_s",
             "cpu_s",
-            "seconds_per_unit",
+            "estimated_s",
+            "ratio",
             "cache_hits",
             "cache_misses",
-            "cache_evictions",
         ]
     )
-    return pd.DataFrame(rows, columns=columns)
+    frame = pd.DataFrame(rows, columns=columns)
+    # A missing time is NaN, also if none is known.
+    times = {
+        name: frame[name].astype(float) for name in ("wall_s", "cpu_s", "estimated_s")
+    }
+    ratio = times["cpu_s"] / times["estimated_s"].where(times["estimated_s"] > 0)
+    return frame.assign(**times, ratio=ratio)
 
 
-def calibrate_metrics(directory: Path | str) -> CalibrationResult:
-    """Derive empirical ``seconds_per_unit`` from a campaign's completed outputs."""
-    df = collect_metrics(directory)
-    valid = df[(df["status"] == "ok") & (df["units"] > 0) & df["cpu_s"].notna()]
-    if valid.empty:
+def calibrate_metrics(df: pd.DataFrame) -> CalibrationResult:
+    """Compare times with their estimates in the table of :func:`collect_metrics`."""
+    tasks = df[(df["status"] == "ok") & df["ratio"].notna()]
+    if tasks.empty:
         raise ValueError(
-            "no completed tasks with positive units and recorded cpu_s to calibrate from"
+            "no completed task has both a measured CPU time and an estimate"
         )
-    total_cpu = float(valid["cpu_s"].sum())
-    total_units = float(valid["units"].sum())
-    rate = total_cpu / total_units
-    by_kind: dict[str, float] = {}
-    for payload_kind, group in valid.groupby("payload_kind"):
-        rates = [float(v) for v in group["seconds_per_unit"] if pd.notna(v)]
-        if rates:
-            by_kind[str(payload_kind)] = statistics.median(rates)
+    cpu_seconds = float(tasks["cpu_s"].sum())
+    estimated_seconds = float(tasks["estimated_s"].sum())
     return CalibrationResult(
-        seconds_per_unit=rate,
-        reference_seconds_per_unit=SECONDS_PER_UNIT,
-        ratio_to_reference=rate / SECONDS_PER_UNIT,
-        n_tasks=len(valid),
-        total_cpu_s=total_cpu,
-        total_units=total_units,
-        by_payload_kind=by_kind,
+        ratio=cpu_seconds / estimated_seconds,
+        by_kind={
+            str(kind): float(group.median())
+            for kind, group in tasks.groupby("kind")["ratio"]
+        },
+        n_tasks=len(tasks),
+        cpu_seconds=cpu_seconds,
+        estimated_seconds=estimated_seconds,
     )

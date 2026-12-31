@@ -1,7 +1,9 @@
 # substrate_generator/weights.py
-"""Generate different weight matrices."""
+"""Weight matrices for common patterns of connections, and operations on them.
 
-import functools
+In every matrix ``W``, ``W[i, j]`` is the weight from unit ``i`` to unit ``j``, as
+:func:`~pyphi.substrate_generator.build_substrate` takes it.
+"""
 
 import numpy as np
 
@@ -33,7 +35,7 @@ def normalize_inputs(W):
     Parameters
     ----------
     W : numpy.ndarray
-        Weight matrix; ``W[i, j]`` couples input ``i`` to unit ``j``.
+        Weight matrix; ``W[i, j]`` is the weight from unit ``i`` to unit ``j``.
 
     Returns
     -------
@@ -58,40 +60,83 @@ def normalize_inputs(W):
 def normalize_outputs(W):
     """Scale each unit's output weights (a row of ``W``) to sum to 1.
 
-    The counterpart of :func:`normalize_inputs` for rows: a row of zeros
-    stays zero, a row of nonzero weights that sum to zero raises
-    ``ValueError``, and a row with a negative sum has its signs reversed.
+    Parameters
+    ----------
+    W : numpy.ndarray
+        Weight matrix; ``W[i, j]`` is the weight from unit ``i`` to unit ``j``.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``W`` with every row divided by its sum. A row of zeros stays zero, and a row
+        whose sum is negative has the sign of every weight reversed.
+
+    Raises
+    ------
+    ValueError
+        If a row has nonzero weights that sum to zero.
     """
     return _normalize(W, axis=1)
 
 
-def _optionally_normalize_inputs(func):
-    @functools.wraps(func)
-    def wrapper(*args, normalize_input_weights=False, **kwargs):
-        W = func(*args, **kwargs)
-        if normalize_input_weights:
-            W = normalize_inputs(W)
-        return W
-
-    return wrapper
-
-
 def pareto_distribution(n, alpha=1.0):
-    """Power-law decay ``1 / d^α`` for distances ``d = 1, ..., n``."""
+    """Return the weights ``1 / dᵅ`` for the distances ``d = 1, …, n``.
+
+    Parameters
+    ----------
+    n : int
+        The largest distance, at least 1.
+    alpha : float, optional
+        The exponent ``α``. The larger it is, the faster the weights fall off.
+        Default 1.
+
+    Returns
+    -------
+    numpy.ndarray
+        The ``n`` weights, nearest first.
+
+    Raises
+    ------
+    ValueError
+        If ``n`` is less than 1.
+    """
     if n < 1:
         raise ValueError(f"n must be >= 1; got {n}")
     return np.ones(n) / np.arange(1, n + 1) ** alpha
 
 
-@_optionally_normalize_inputs
 def nearest_neighbor(
-    size,
-    weights,
-    k=1,
-    periodic=False,
-    **kwargs,
+    size, weights, k=1, periodic=False, *, normalize_input_weights=False
 ):
-    """Build a ``size × size`` weight matrix coupling neighbors up to distance ``k``."""
+    """Return a weight matrix that connects units up to a distance ``k`` apart.
+
+    The units are arranged in a line, or in a ring if ``periodic`` is True.
+
+    Parameters
+    ----------
+    size : int
+        Number of units, at least 1.
+    weights : float or Sequence[float]
+        The weight at each distance from 0 (from a unit to itself) to ``k``: a
+        sequence of ``k + 1`` numbers, or one number for all of them.
+    k : int, optional
+        The largest distance that is connected. Default 1, only adjacent units. It
+        must be less than ``size``, or than ``(size + 1) / 2`` for a ring.
+    periodic : bool, optional
+        If True, the last unit is next to the first. Default False.
+    normalize_input_weights : bool, optional
+        If True, scale the result with :func:`normalize_inputs`. Default False.
+
+    Returns
+    -------
+    numpy.ndarray
+        The ``size × size`` weight matrix.
+
+    Raises
+    ------
+    ValueError
+        If ``size`` or ``k`` is out of range.
+    """
     if size < 1:
         raise ValueError(f"size must be >= 1; got {size}")
     if k < 0:
@@ -113,11 +158,34 @@ def nearest_neighbor(
             # Don't double-weight farthest laterals if periodic
             if periodic and i < (size / 2):
                 W += weights[i] * np.eye(size, k=j * (size - i))
-    return W
+    return normalize_inputs(W) if normalize_input_weights else W
 
 
-@_optionally_normalize_inputs
-def pareto(size, alpha=1.0, periodic=False):
+def pareto(size, alpha=1.0, periodic=False, *, normalize_input_weights=False):
+    """Return a weight matrix that connects all units, more weakly with distance.
+
+    The weight between units a distance ``d`` apart is ``1 / (1 + d)ᵅ``, so the weight
+    from a unit to itself is 1. The units are arranged in a line, or in a ring if
+    ``periodic`` is True.
+
+    Parameters
+    ----------
+    size : int
+        Number of units, at least 1.
+    alpha : float, optional
+        The exponent ``α``. The larger it is, the faster the weights fall off.
+        Default 1.
+    periodic : bool, optional
+        If True, the last unit is next to the first, and distance is measured the
+        shorter way around the ring. Default False.
+    normalize_input_weights : bool, optional
+        If True, scale the result with :func:`normalize_inputs`. Default False.
+
+    Returns
+    -------
+    numpy.ndarray
+        The ``size × size`` weight matrix.
+    """
     W = np.zeros([size, size])
     p = pareto_distribution(size, alpha=alpha)
     if periodic:
@@ -132,71 +200,136 @@ def pareto(size, alpha=1.0, periodic=False):
         W += np.eye(size, k=k) * w
         if k:
             W += np.eye(size, k=-k) * w
-    return W
+    return normalize_inputs(W) if normalize_input_weights else W
 
 
-def potentiate_self(W, node_indicator, amount=0.0):
-    """Add ``amount`` to self-loop weights for units selected by ``node_indicator``."""
-    potentiation = np.eye(len(W)) * node_indicator * amount
-    return W + potentiation
+def potentiate_laterals(W, unit_indicator, amount=0.0):
+    """Return ``W`` with ``amount`` added to every weight between two groups of units.
 
+    Weights in both directions change, including those that are 0, which adds
+    connections. Weights within a group do not change.
 
-def potentiate_laterals(W, node_indicator, amount=0.0):
-    """Add ``amount`` to weights between units with differing ``node_indicator``."""
+    Parameters
+    ----------
+    W : numpy.ndarray
+        Weight matrix, with floating-point entries.
+    unit_indicator : Sequence[int]
+        The group of each unit; units with the same entry are in the same group.
+    amount : float, optional
+        What to add. Default 0.
+    """
     W = np.array(W, copy=True)
-    ind = np.asarray(node_indicator)
+    ind = np.asarray(unit_indicator)
     mask = ind[:, None] != ind[None, :]
     W[mask] += amount
     return W
 
 
-def lateral_indices_from(W):
-    """Return ``(rows, cols)`` arrays indexing all off-diagonal entries of ``W``."""
-    n = len(W)
-    idx = list(range(n))
-    rows = np.repeat(idx, n - 1)
-    cols = np.concatenate([idx[:i] + idx[i + 1 :] for i in idx])
-    return rows, cols
-
-
 def get_laterals(W):
-    """Return ``W`` with its diagonal zeroed."""
+    """Return ``W`` with its diagonal set to 0: only the weights between different units.
+
+    Parameters
+    ----------
+    W : numpy.ndarray
+        Weight matrix.
+    """
     return W * (1 - np.eye(len(W)))
 
 
-def separate_weights(W, node_indicator):
-    """Split ``W`` into same-group and cross-group weight matrices."""
+def separate_weights(W, unit_indicator):
+    """Split ``W`` into the weights within groups of units and those between groups.
+
+    Parameters
+    ----------
+    W : numpy.ndarray
+        Weight matrix.
+    unit_indicator : Sequence[int]
+        The group of each unit; units with the same entry are in the same group.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, numpy.ndarray]
+        Two matrices of the same shape as ``W`` that add up to it: the weights
+        within groups, and the weights between groups.
+    """
     W = np.asarray(W, dtype=float)
-    ind = np.asarray(node_indicator)
+    ind = np.asarray(unit_indicator)
     same = ind[:, None] == ind[None, :]
     hom = np.where(same, W, 0.0)
     het = np.where(same, 0.0, W)
     return hom, het
 
 
-def on_weights(W, node_indicator):
+def on_weights(W, unit_indicator):
+    """Return ``W`` with only the weights among the indicated units, and 0 elsewhere.
+
+    Parameters
+    ----------
+    W : numpy.ndarray
+        Weight matrix.
+    unit_indicator : Sequence[int]
+        One entry per unit: 1 for an indicated unit, 0 for any other.
+    """
     weights = np.zeros(W.shape)
-    nodes = np.arange(len(node_indicator))[np.array(node_indicator, dtype=bool)]
-    ix = np.ix_(nodes, nodes)
+    units = np.arange(len(unit_indicator))[np.array(unit_indicator, dtype=bool)]
+    ix = np.ix_(units, units)
     weights[ix] = W[ix]
     return weights
 
 
-def get_cross_laterals(W, node_indicator):
-    return separate_weights(get_laterals(W), node_indicator)
-
-
 def symmetric_triu(W):
+    """Return a symmetric matrix with the upper triangle and diagonal of ``W``.
+
+    Parameters
+    ----------
+    W : numpy.ndarray
+        A square matrix.
+    """
     return np.triu(W) + np.tril(W.T, k=-1)
 
 
-def compensatory_potentiation(W, node_indicator, self_amount=0.0, lateral_amount=0.0):
-    node_indicator = np.array(node_indicator)
-    self_potentiation = self_amount * np.eye(len(W)) * node_indicator
+def compensatory_potentiation(W, unit_indicator, self_amount=0.0, lateral_amount=0.0):
+    """Strengthen the weights among some units, keeping every unit's total input fixed.
 
-    _, het = separate_weights(W, node_indicator)
+    Parameters
+    ----------
+    W : numpy.ndarray
+        Weight matrix.
+    unit_indicator : Sequence[int]
+        One entry per unit: 1 for a unit whose weights are strengthened, 0 for any
+        other.
+    self_amount : float, optional
+        What to add to the self-weight of each indicated unit. Default 0.
+    lateral_amount : float, optional
+        What to distribute over each indicated unit's weights to the other
+        indicated units. Default 0.
+
+    Returns
+    -------
+    numpy.ndarray
+        The new weight matrix. Every column has the same sum as in ``W``.
+
+    Notes
+    -----
+    The changes are made in this order:
+
+    1. ``self_amount`` is added to the self-weights of the indicated units.
+    2. ``lateral_amount`` is divided among each indicated unit's weights to the other
+       indicated units, in proportion to those weights.
+    3. ``self_amount + lateral_amount`` is subtracted in the same way from the weights
+       between indicated units and the others.
+    4. Every self-weight is adjusted so that the sum of the unit's input weights is
+       unchanged.
+
+    In steps 2 and 3 the change is made symmetric: a pair of units gets, in both
+    directions, the change computed for the outputs of the unit with the lower index.
+    """
+    unit_indicator = np.array(unit_indicator)
+    self_potentiation = self_amount * np.eye(len(W)) * unit_indicator
+
+    _, het = separate_weights(W, unit_indicator)
     het_laterals = get_laterals(het)
-    on_laterals = get_laterals(on_weights(W, node_indicator))
+    on_laterals = get_laterals(on_weights(W, unit_indicator))
 
     # Adjust ON-laterals proportionally to output
     on_proportion = normalize_outputs(on_laterals)
@@ -227,44 +360,138 @@ def compensatory_pareto(
     w_self_potentiation,
     w_lateral_potentiation,
     layer_state,
-    **kwargs,
 ):
+    """Return distance-dependent weights that are stronger among the indicated units.
+
+    This applies :func:`compensatory_potentiation` to the matrix that :func:`pareto`
+    returns.
+
+    Parameters
+    ----------
+    size : int
+        Number of units.
+    alpha : float
+        Exponent with which the weights fall off with distance.
+    periodic : bool
+        Whether the units form a ring rather than a line.
+    normalize_input_weights : bool
+        Whether to scale each unit's input weights to sum to 1 before strengthening.
+    w_self_potentiation : float
+        What to add to the self-weight of each indicated unit.
+    w_lateral_potentiation : float
+        What to distribute over each indicated unit's weights to the other
+        indicated units.
+    layer_state : Sequence[int]
+        One entry per unit: 1 for an indicated unit, 0 for any other.
+    """
     return compensatory_potentiation(
         pareto(
             size,
             alpha=alpha,
             periodic=periodic,
-            normalize_input_weights=normalize_input_weights,  # pyright: ignore[reportCallIssue] - Added by @_optionally_normalize_inputs decorator
+            normalize_input_weights=normalize_input_weights,
         ),
-        node_indicator=layer_state,
+        unit_indicator=layer_state,
         self_amount=w_self_potentiation,
         lateral_amount=w_lateral_potentiation,
     )
 
 
-@_optionally_normalize_inputs
-def join_weights(weights_1, weights_2, weights_feedforward, weights_feedback):
+def join_weights(
+    weights_1,
+    weights_2,
+    weights_feedforward,
+    weights_feedback,
+    *,
+    normalize_input_weights=False,
+):
+    """Combine the weight matrices of two groups of units into one.
+
+    The units of the first group come first in the result.
+
+    Parameters
+    ----------
+    weights_1 : numpy.ndarray
+        ``N × N`` weight matrix of the first group.
+    weights_2 : numpy.ndarray
+        ``M × M`` weight matrix of the second group.
+    weights_feedforward : numpy.ndarray or float
+        ``N × M`` matrix of the weights from the first group to the second, or one
+        weight for all of them.
+    weights_feedback : numpy.ndarray or float
+        ``M × N`` matrix of the weights from the second group to the first, or one
+        weight for all of them.
+    normalize_input_weights : bool, optional
+        If True, scale the result with :func:`normalize_inputs`. Default False.
+
+    Returns
+    -------
+    numpy.ndarray
+        The ``(N + M) × (N + M)`` weight matrix.
+    """
     N, M = weights_1.shape[0], weights_2.shape[0]
     W = np.zeros([N + M] * 2)
     W[:N, :N] = weights_1
     W[N:, N:] = weights_2
     W[:N, N:] = weights_feedforward
     W[N:, :N] = weights_feedback
-    return W
+    return normalize_inputs(W) if normalize_input_weights else W
 
 
-@_optionally_normalize_inputs
-def bridge(weights1, weights2, w_forward=1, w_back=0.0):
+def bridge(
+    weights1, weights2, w_forward=1, w_back=0.0, *, normalize_input_weights=False
+):
+    """Combine the weight matrices of two groups connected only by their first units.
+
+    Parameters
+    ----------
+    weights1 : numpy.ndarray
+        Weight matrix of the first group.
+    weights2 : numpy.ndarray
+        Weight matrix of the second group.
+    w_forward : float, optional
+        Weight from the first unit of the first group to the first unit of the
+        second. Default 1.
+    w_back : float, optional
+        Weight in the opposite direction. Default 0, no connection.
+    normalize_input_weights : bool, optional
+        If True, scale the result with :func:`normalize_inputs`. Default False.
+
+    Returns
+    -------
+    numpy.ndarray
+        The combined weight matrix, with the units of the first group first.
+    """
     N, M = weights1.shape[0], weights2.shape[0]
     feedforward = np.zeros([N, M])
     feedforward[0, 0] = w_forward
     feedback = np.zeros([M, N])
     feedback[0, 0] = w_back
-    return join_weights(weights1, weights2, feedforward, feedback)
+    return join_weights(
+        weights1,
+        weights2,
+        feedforward,
+        feedback,
+        normalize_input_weights=normalize_input_weights,
+    )
 
 
 def copy_loop(size):
-    """Build a directed ring of ``size`` copy connections ``i -> (i + 1) % size``."""
+    """Return the weights of a ring in which each unit is the only input of the next.
+
+    Every weight is 1. The connections run from unit ``i`` to unit ``i + 1``, and from
+    the last unit to unit 0.
+
+    Parameters
+    ----------
+    size : int
+        Number of units, at least 1. A single unit is connected to itself.
+
+    Raises
+    ------
+    ValueError
+        If ``size`` is less than 1.
+    """
     if size < 1:
         raise ValueError(f"size must be >= 1; got {size}")
     W = np.eye(size, size, k=1)

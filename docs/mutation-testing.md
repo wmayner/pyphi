@@ -32,7 +32,8 @@ whose expected value can be established independently.
 To investigate a survivor, replace `NAME` with its identifier from the log.
 
 ```bash
-UV_PROJECT_ENVIRONMENT=.venv-mutation uv run --locked --python 3.13 --group mutation mutmut show NAME
+UV_PROJECT_ENVIRONMENT=.venv-mutation \
+  uv run --locked --python 3.13 --group mutation mutmut show NAME
 ```
 
 If the edit changes behavior on valid inputs, add a regression or
@@ -70,9 +71,9 @@ just mutation-survey --base main --per-file 5
 just mutation-survey pyphi/convert.py --per-file 10
 ```
 
-The survey first runs the default tests except timing checks in a
-separate Python 3.14 environment. It uses coverage.py's C tracer to
-record which branches each test takes. For another batch on the same
+The survey first runs the default tests in a separate Python 3.14
+environment. It uses coverage.py's C tracer to record which branches
+each test takes. For another batch on the same
 unchanged checkout, add `--contexts mutants/survey/.coverage`. Recollect
 after changing tests, dependencies or source. Use `--workers` to limit
 parallelism.
@@ -91,11 +92,13 @@ diff, selected tests, number of matching tests and outcome.
   assertion, an equivalent edit or a stronger test outside the sample.
 - **Uncovered** means no test body was recorded for the expression.
   Import-time and fixture-only execution can produce this result.
-- **Fixture error** means the edit disrupted setup or teardown before a
-  test established a failure. These cases need separate review.
+- **Fixture error** means the edit disrupted an import, setup or teardown
+  before a test established a failure. These cases need separate review.
+- **Timeout** means the tests passed on clean code but took too long with
+  the edit, for example because of an endless loop.
 
-Clean-run failures, timeouts and runner errors fail the survey and leave
-the previous history intact. A completed survey updates
+Clean-run failures and runner errors fail the survey and leave the
+previous history intact. A completed survey updates
 `mutants/survey/history.json`. Each edit is identified within its file by
 the function, source, replacement, columns and occurrence. Moving the
 code down a few lines preserves the ID. A rename or rewrite can create
@@ -106,7 +109,7 @@ has regressed.
 CI restores the latest history from a full survey on main. Only scheduled
 and manual runs on main publish the next history artifact. With no local
 history or after the artifact expires in 90 days, the survey starts from
-`test/data/mutation-survey.csv`. This records the 31 original survivors,
-the edits and the review of each replay. Tests caught 17 on replay. These
-observations guide sampling and never exempt an edit from testing. The
+`test/data/mutation-survey.csv`. This has edits that survived once, whether
+the tests caught them when they were tried again, and a review of each.
+These observations guide sampling and never exempt an edit from testing. The
 sample cannot establish a package-wide mutation score.

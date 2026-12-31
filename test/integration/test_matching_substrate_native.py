@@ -24,7 +24,7 @@ FIXTURE = Path(__file__).parents[1] / "data" / "substrate_generator" / "dynamic_
 
 
 def _endorsement_substrate():
-    return create_substrate(GOLDEN_CONFIGS["endorsement"], labels=("A", "B", "C"))
+    return create_substrate(GOLDEN_CONFIGS["endorsement"], ("A", "B", "C"))
 
 
 def test_native_endorsement_substrate_matches_original():

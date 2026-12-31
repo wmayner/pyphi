@@ -32,6 +32,7 @@ jobs:
   # recent distinct successful SHA so earlier commits in the day count.
   changed:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       actions: read
     outputs:

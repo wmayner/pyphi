@@ -1,0 +1,1 @@
+With `parallel=True`, each worker gets a whole part of a search, and a sweep no longer sends all networks to a worker with every system. A sweep analyzes a state that you give several times only once. `pyphi.actual.sia` uses all workers: a transition of four units takes 3 seconds with three workers and 5 with one, where both took 27.

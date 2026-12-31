@@ -1,13 +1,24 @@
-"""The candidate system is named ``subset`` everywhere, and the analysis
-methods on ``Substrate`` and ``System`` reject keyword arguments they do not
-use instead of ignoring them."""
+"""The candidate system is named ``subset`` everywhere, the analysis methods on
+``Substrate`` and ``System`` reject keyword arguments they do not use instead of
+ignoring them, and values that cannot be right are errors."""
 
+import numpy as np
 import pytest
+from scipy.optimize import Bounds
 
 import pyphi
+from pyphi import CESScope
 from pyphi import actual
+from pyphi import convert
 from pyphi import examples
+from pyphi.formalism import FORMALISM_REGISTRY
+from pyphi.formalism import iit3
 from pyphi.formalism import iit4
+from pyphi.landscape import landscape_section
+from pyphi.provenance import save_data
+from pyphi.relations import relations
+from pyphi.substrate_generator import build_substrate
+from pyphi.substrate_generator import create_substrate
 
 
 def test_substrate_sia_takes_subset_like_analyze():
@@ -32,9 +43,9 @@ def test_substrate_sia_takes_subset_like_analyze():
         lambda s: pyphi.System(s, (0, 1, 1)).sia(bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).ces(bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).distinctions(bogus=1),
+        lambda s: pyphi.System(s, (0, 1, 1)).all_distinctions(bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).mic((0,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).mie((0,), bogus=1),
-        lambda s: pyphi.System(s, (0, 1, 1)).phi((0,), (1,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1), unit_indices=(0, 1)),
     ],
 )
@@ -43,11 +54,104 @@ def test_unknown_keywords_raise(call):
         call(examples.iit4_2023_fig1a_substrate())
 
 
-def test_formalism_sia_rejects_unknown_keywords():
+TPM = np.full((4, 2), 0.3)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda _: pyphi.Substrate(TPM, unit_labels=set("AB")),
+        lambda _: pyphi.Substrate(TPM, state_space={"OFF", "ON"}),
+        lambda _: pyphi.Substrate(TPM, state_space=[{"OFF", "ON"}] * 2),
+        lambda _: pyphi.Substrate.from_factors([TPM[:2]] * 2, [{0}, {1}]),
+        lambda units: pyphi.Substrate(TPM).lesion([units]),
+        lambda units: pyphi.Substrate(TPM).tpm.subtpm(units, (0, 1)),
+        lambda _: build_substrate({"or", "and"}, np.ones((2, 2))),
+        lambda units: create_substrate(
+            [
+                {
+                    "mechanism": "sigmoid",
+                    "inputs": units,
+                    "params": {"input_weights": (0.2, 0.8)},
+                }
+            ]
+            * 2
+        ),
+    ],
+)
+def test_a_set_is_refused_where_the_order_matters(call):
+    """The order of a set can differ from one run of Python to the next."""
+    with pytest.raises(TypeError, match=r"the order of the .* matters"):
+        call({0, 1})
+
+
+@pytest.mark.parametrize(
+    ("call", "error", "message"),
+    [
+        (lambda _: pyphi.Substrate(marginals=[]), ValueError, "at least one unit"),
+        (lambda _: pyphi.Substrate(0.5), ValueError, "accepted forms"),
+        (lambda _: pyphi.Substrate([0.1, 0.9]), ValueError, "accepted forms"),
+        # The number of entries would be right for three binary units.
+        (
+            lambda _: pyphi.Substrate(np.full((2, 4, 3), 0.3)),
+            ValueError,
+            "accepted forms",
+        ),
+        (
+            lambda s: pyphi.System(s, (1, 0, 0), partition="x"),
+            TypeError,
+            "DirectedBipartition; got 'x'",
+        ),
+        (lambda s: s.tpm.subtpm((0, 0), (0, 1)), ValueError, "more than once"),
+        (lambda _: convert.le_index2state(4, 2), ValueError, "0 to 3; got 4"),
+        (lambda _: convert.le_index2state(-1, 2), ValueError, "0 to 3; got -1"),
+        (lambda _: convert.state2le_index((0.9, 1)), ValueError, "got 0.9"),
+        (
+            lambda _: convert.to_multidimensional(np.full((2, 4, 3), 0.3)),
+            ValueError,
+            r"shape \(2, 4, 3\)",
+        ),
+    ],
+)
+def test_impossible_values_are_refused(call, error, message):
+    with pytest.raises(error, match=message):
+        call(examples.basic_substrate())
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda s: pyphi.sweep(pyphi.System(s, (1, 0, 0)), states="all"), "got System"),
+        (lambda _: pyphi.sweep(TPM, states="all"), "got ndarray"),
+        (lambda _: landscape_section(lambda _: TPM, (0, 0), [0.1]), "got ndarray"),
+        (lambda _: landscape_section(lambda _: None, (0, 0), [0.1]), "got NoneType"),
+        (lambda s: landscape_section(lambda _: s, (1, 0, 0), 0.5), "grid must be"),
+        (
+            lambda s: pyphi.optimize(lambda _: s, (1, 0, 0), Bounds([0], [1]), seed=0),
+            "bounds must be",
+        ),
+        (
+            lambda s: pyphi.phi_posterior(s, (1, 0, 0), n_samples=1, seed=0),
+            "from estimate_substrate; got Substrate",
+        ),
+        (lambda _: save_data(TPM, ".", "x", format="npz"), "got ndarray"),
+        (lambda _: save_data({"x": TPM}, ".", "x", format="parquet"), "got dict"),
+        (lambda _: CESScope(mechanisms=2), "must be an AxisScope"),
+        (
+            lambda _: CESScope(max_purview_order_by_mechanism_order={1: 2}),
+            "must be pairs",
+        ),
+        (lambda _: CESScope.up_to_order(2.5), "must be an integer"),
+    ],
+)
+def test_an_error_says_what_type_an_argument_needs(call, message):
+    with pytest.raises(TypeError, match=message):
+        call(examples.basic_substrate())
+
+
+def test_iit4_sia_rejects_unknown_keywords():
     with pyphi.config.override(**pyphi.iit4_2026):
         system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
-        with pytest.raises(TypeError, match="bogus"):
-            pyphi.formalism.sia(system, bogus=1)
         with pytest.raises(TypeError, match="bogus"):
             iit4.sia(
                 system,
@@ -63,6 +167,47 @@ def test_iit3_sia_rejects_options_it_does_not_use():
         pyphi.System(s, (1, 0, 0)).sia(
             formalism="IIT_3_0", partition_scheme="DIRECTED_BIPARTITION"
         )
+
+
+def test_iit3_concept_rejects_unknown_keywords():
+    with pyphi.config.override(**pyphi.iit3):
+        system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+        with pytest.raises(TypeError, match="purview"):
+            iit3.concept(system, (0,), purview=[(1,)])
+
+
+@pytest.mark.parametrize("version", ["IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"])
+def test_versions_of_iit_reject_unknown_options_for_a_partition(version):
+    system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+    query = system, pyphi.Direction.CAUSE, (0,), (2,), None
+    options = {} if version == "IIT_3_0" else {"state": None}
+    with pytest.raises(TypeError, match="partitioned_repertiore"):
+        FORMALISM_REGISTRY[version].evaluate_mechanism_partition(
+            *query, **options, partitioned_repertiore=0.5
+        )
+
+
+def test_iit4_rejects_options_for_a_partition_that_only_iit3_has():
+    with pyphi.config.override(**pyphi.iit4_2026):
+        system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+        query = pyphi.Direction.CAUSE, (0,), (2,)
+        mip = system.find_mip(*query)
+        with pytest.raises(TypeError, match="partitioned_repertoire_kwargs"):
+            system.evaluate_partition(
+                *query,
+                mip.partition,
+                state=mip.specified_state,
+                partitioned_repertoire_kwargs={"mechanism_state": (0,)},
+            )
+
+
+def test_functions_for_relations_reject_unknown_options():
+    with pyphi.config.override(**pyphi.iit4_2023):
+        distinctions = examples.rule110_system().ces().distinctions
+    pairs = relations(distinctions, "CONCRETE", max_degree=2)
+    assert (pairs.num_relations(), relations(distinctions).num_relations()) == (6, 11)
+    with pytest.raises(TypeError, match="max_degre"):
+        relations(distinctions, "CONCRETE", max_degre=2)
 
 
 def test_complexes_honors_formalism():
@@ -155,36 +300,14 @@ def test_misspelt_and_old_keywords_name_the_called_method(call, message):
     [
         lambda s: s.find_mice(pyphi.Direction.CAUSE, (0,), bogus=1),
         lambda s: s.find_mip(pyphi.Direction.CAUSE, (0,), (0,), bogus=1),
-        lambda s: s.cause_mip((0,), (0,), bogus=1),
-        lambda s: s.effect_mip((0,), (0,), bogus=1),
-        lambda s: s.phi_cause_mip((0,), (0,), bogus=1),
-        lambda s: s.phi_effect_mip((0,), (0,), bogus=1),
-        lambda s: s.all_distinctions(bogus=1),
+        lambda s: s.evaluate_partition(pyphi.Direction.CAUSE, (0,), (0,), None, bogus=1),
+        lambda s: s.distinction((0,), bogus=1),
     ],
 )
 def test_system_mechanism_queries_reject_unknown_keywords(call):
     system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (1, 0, 0))
     with pytest.raises(TypeError, match="bogus"):
         call(system)
-
-
-@pytest.mark.parametrize(
-    "options", [{"mechanisms": ()}, {"purviews": ()}, {"scpoe": None}]
-)
-def test_all_distinctions_rejects_silent_filters(options):
-    from pyphi.formalism import all_distinctions
-
-    system = pyphi.System(examples.basic_substrate(), (1, 1, 0))
-    with pytest.raises(TypeError, match=next(iter(options))):
-        all_distinctions(system, **options)
-
-
-def test_all_distinctions_rejects_unknown_options_with_a_scope():
-    from pyphi.formalism import all_distinctions
-
-    system = pyphi.System(examples.basic_substrate(), (1, 1, 0))
-    with pytest.raises(TypeError, match="directionz"):
-        all_distinctions(system, scope=pyphi.CESScope.up_to_order(1), directionz=())
 
 
 def test_system_mechanism_queries_keep_their_options():
@@ -240,8 +363,6 @@ def test_unit_function_keywords_are_checked():
     build_substrate(units, weights, temperature=0.25)
     with pytest.raises(TypeError, match="Did you mean 'temperature'"):
         build_substrate(units, weights, temprature=0.25)
-    with pytest.raises(TypeError, match="temprature"):
-        pyphi.weight_axis(units, weights, (0, 1), temprature=0.25)
     with pytest.raises(TypeError, match="temprature"):
         pyphi.weight_axes(units, weights, [(0, 1)], temprature=0.25)
     # A keyword shared across a mix of unit functions is accepted when at
@@ -303,7 +424,7 @@ def test_actual_sia_rejects_internal_parallel_hooks():
 def test_system_mip_queries_reject_internal_parallel_hooks(hook):
     system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (1, 0, 0))
     with pytest.raises(TypeError, match=hook):
-        system.cause_mip((0,), (0,), **{hook: None})
+        system.find_mip(pyphi.Direction.CAUSE, (0,), (0,), **{hook: None})
 
 
 def test_actual_causation_options_are_keyword_only():
@@ -312,7 +433,7 @@ def test_actual_causation_options_are_keyword_only():
     for function, names in [
         (actual.Transition.find_causal_link, ["allow_neg"]),
         (actual.Transition.find_mip, ["allow_neg"]),
-        (actual.directed_account, ["mechanisms", "purviews", "allow_neg"]),
+        (actual.account, ["mechanisms", "purviews", "allow_neg"]),
     ]:
         parameters = inspect.signature(function).parameters
         for name in names:
@@ -327,31 +448,3 @@ def test_actual_star_exports_its_event_functions():
         "true_ces",
     ]:
         assert name in actual.__all__
-
-
-@pytest.mark.parametrize(
-    "name", ["all_sias", "irreducible_sias", "complexes", "maximal_complex"]
-)
-def test_module_complex_functions_match_the_substrate_methods(name):
-    import inspect
-
-    from pyphi import substrate as substrate_module
-
-    function = getattr(substrate_module, name)
-    method = getattr(pyphi.Substrate, name)
-    function_parameters = inspect.signature(function).parameters
-    assert function_parameters["candidates"].kind is inspect.Parameter.KEYWORD_ONLY
-    assert (
-        list(function_parameters)[2:] == list(inspect.signature(method).parameters)[2:]
-    )
-
-
-def test_module_complexes_takes_formalism():
-    from pyphi import substrate as substrate_module
-
-    s = examples.basic_substrate()
-    with pyphi.config.override(**pyphi.iit4_2026):
-        expected = s.complexes((1, 0, 0), formalism="IIT_3_0")
-        found = substrate_module.complexes(s, (1, 0, 0), formalism="IIT_3_0")
-    assert [c.phi for c in found] == [c.phi for c in expected]
-    assert [c.unit_indices for c in found] == [c.unit_indices for c in expected]

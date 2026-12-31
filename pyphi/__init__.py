@@ -15,88 +15,77 @@
 PyPhi
 =====
 
-PyPhi is a Python library for computing integrated information.
+PyPhi computes the quantities of Integrated Information Theory (IIT).
 
-Usage
-~~~~~
+You describe a network by the probability of each unit's next state, given the current
+state of all units. For any set of the units in a state, PyPhi computes whether it exists
+as one whole, and the structure of causes and effects that it specifies::
 
-A :class:`~pyphi.substrate.Substrate` is the causal model: a set of units and
-the probability of each unit's next state given the current state of all of
-them. A :class:`~pyphi.system.System` is a candidate subset of a substrate's
-units in a state; integrated information is a property of systems.
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> analysis = pyphi.analyze(substrate, state=(0, 1, 1), subset=("A", "B"))
+    >>> round(analysis.phi, 4)
+    0.0405
+    >>> round(analysis.big_phi, 4)
+    1.5627
 
-:func:`~pyphi.analyze` is the entry point. Given a substrate and a
-state it returns an :class:`~pyphi.Analysis` whose ``phi`` is φₛ, the
-system integrated information (whether the system exists as one whole), whose
-``ces`` is the Φ-structure the system specifies, and whose ``big_phi`` is Φ,
-the structure integrated information (how much structure it specifies). The
-two quantities are different and must not be reported as one another.
+These are two different quantities:
 
-PyPhi computes IIT as stated by Albantakis et al. (2023) and Mayner, Marshall &
-Tononi (2026). To reproduce results published under earlier versions of IIT,
-see `Reproduce results from earlier versions of IIT
+- ``phi`` is φₛ, the *system integrated information*. It measures how much the units
+  specify as one whole, over and above their parts.
+- ``big_phi`` is Φ, the *structure integrated information*. It is the sum of φ over the
+  distinctions and relations of the cause-effect structure.
+
+What to use
+~~~~~~~~~~~
+
+- :class:`~pyphi.substrate.Substrate` describes a network. :mod:`pyphi.examples` has
+  networks from the papers, :mod:`pyphi.substrate_generator` builds one from connection
+  weights or logic gates, and :func:`~pyphi.inference.estimate_substrate` estimates one
+  from data.
+- :func:`~pyphi.analyze` analyzes one system, and
+  :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the complexes
+  of a network.
+- :func:`~pyphi.sweep` analyzes many states, systems or networks, and
+  :func:`~pyphi.analyze_trajectory` a sequence of states.
+- :func:`~pyphi.cost.estimate_analysis` counts the work of an analysis before you start
+  it. The work grows faster than exponentially with the number of units.
+- :class:`~pyphi.scope.CESScope` restricts an analysis of a larger network to a part of
+  its structure.
+- :mod:`pyphi.macro` finds the grain of units at which φₛ is highest, and
+  :mod:`pyphi.actual` analyzes the causes and effects of a transition between states.
+- :mod:`pyphi.visualize` plots networks and results, and :func:`~pyphi.serialize.save`
+  and :func:`~pyphi.serialize.load` store them.
+- ``pyphi.config`` holds the settings. Change one for a block of code with
+  ``with pyphi.config.override(precision=6):``. A file ``pyphi_config.yml`` in the
+  working directory changes the defaults. See the `list of settings
+  <https://pyphi.readthedocs.io/en/latest/reference/configuration.html>`_.
+
+PyPhi follows IIT 4.0 (Albantakis et al. 2023), with the definition of φₛ by Mayner,
+Marshall & Tononi (2026). It can also `reproduce results from earlier versions of IIT
 <https://pyphi.readthedocs.io/en/latest/howto/earlier-versions.html>`_.
-
-:meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the
-complexes of a substrate in a state. :func:`~pyphi.sweep` runs one
-computation over many states or subsets, and
-:func:`~pyphi.analyze_trajectory` deduplicates states along a time series.
-:func:`~pyphi.cost.estimate_analysis` counts the work of an analysis before
-it runs. :class:`~pyphi.scope.CESScope` restricts distinctions to a
-tractable subset on large sparse systems, and
-:class:`~pyphi.core.tpm.factored.FactoredTPM` stores sparse and multi-valued
-TPMs over per-unit parents. :func:`~pyphi.landscape.landscape_section`,
-:func:`~pyphi.optimize`, and :func:`~pyphi.estimate.estimate_substrate` support
-parameter sweeps, optimization, and Bayesian estimation from data.
-:func:`~pyphi.serialize.save` and :func:`~pyphi.serialize.load` persist
-results. To search across macro grains, pass ``grains=True`` to
-:func:`~pyphi.analyze` or use :mod:`pyphi.macro`.
-
-Configuration
-~~~~~~~~~~~~~
-
-Options are read from a ``pyphi_config.yml`` in the working directory, with
-the layers ``formalism``, ``infrastructure``, and ``numerics``; without one,
-the defaults apply. At runtime, assign an option (``pyphi.config.precision =
-6``) or scope a change with ``pyphi.config.override(...)``. The repository's
-`pyphi_config.yml
-<https://raw.githubusercontent.com/wmayner/pyphi/main/pyphi_config.yml>`_
-shows the override file structure; :mod:`pyphi.conf` and the
-`Configuration options reference
-<https://pyphi.readthedocs.io/en/latest/reference/configuration.html>`_
-document every option and its default.
 
 Citation and support
 ~~~~~~~~~~~~~~~~~~~~
 
-If you use this software in your research, please cite the software paper
-and the papers that state IIT:
+If you use PyPhi in your research, please cite the software and the papers that state the
+theory:
 
-    Mayner WGP, Marshall W, Albantakis L, Findlay G, Marchman R, Tononi G.
-    (2018). PyPhi: A toolbox for integrated information theory.
-    PLOS Computational Biology 14(7): e1006343.
-    https://doi.org/10.1371/journal.pcbi.1006343
+- Mayner WGP, Marshall W, Albantakis L, Findlay G, Marchman R, Tononi G. (2018). PyPhi: A
+  toolbox for integrated information theory. PLOS Computational Biology 14(7): e1006343.
+  https://doi.org/10.1371/journal.pcbi.1006343
+- Albantakis L, Barbosa L, Findlay G, Grasso M, Haun AM, Marshall W, Mayner WGP,
+  Zaeemzadeh A, Boly M, Juel BE, Sasai S, Fujii K, David I, Hendren J, Lang JP, Tononi G.
+  (2023). Integrated information theory (IIT) 4.0: Formulating the properties of
+  phenomenal existence in physical terms. PLOS Computational Biology 19(10): e1011465.
+  https://doi.org/10.1371/journal.pcbi.1011465
+- Mayner WGP, Marshall W, Tononi G. (2026). Intrinsic cause-effect power: the tradeoff
+  between differentiation and specification. Entropy 28(4): 410.
+  https://doi.org/10.3390/e28040410
 
-    Albantakis L, Barbosa L, Findlay G, Grasso M, Haun AM, Marshall W,
-    Mayner WGP, Zaeemzadeh A, Boly M, Juel BE, Sasai S, Fujii K, David I,
-    Hendren J, Lang JP, Tononi G. (2023). Integrated information theory
-    (IIT) 4.0: Formulating the properties of phenomenal existence in
-    physical terms. PLOS Computational Biology 19(10): e1011465.
-    https://doi.org/10.1371/journal.pcbi.1011465
-
-    Mayner WGP, Marshall W, Tononi G. (2026). Intrinsic cause-effect power:
-    the tradeoff between differentiation and specification. Entropy 28(4):
-    410. https://doi.org/10.3390/e28040410
-
-Online documentation is available at `<https://pyphi.readthedocs.io/>`_,
-with BibTeX entries on its citing page.
-
-For questions and general discussion, use `GitHub Discussions
-<https://github.com/wmayner/pyphi/discussions>`_.
-
-To report issues, please use the issue tracker on the `GitHub repository
-<https://github.com/wmayner/pyphi>`_. Bug reports and pull requests are
-welcome.
+The documentation is at https://pyphi.readthedocs.io. Ask questions in `GitHub
+Discussions <https://github.com/wmayner/pyphi/discussions>`_, and report bugs in the
+`issue tracker <https://github.com/wmayner/pyphi/issues>`_.
 """
 
 import importlib
@@ -107,103 +96,83 @@ import sys
 from typing import TYPE_CHECKING
 from typing import Any
 
-from .conf import _USER_CONFIG_CHANGED
+# The modules of an analysis are imported here, and not when they are first used. Many of
+# them need each other, and if two threads import such modules at the same time, one of
+# the threads can get an error.
+from . import conf
+from .actual import Transition
+from .analysis import Analysis
+from .analysis import TrajectoryAnalysis
+from .analysis import analyze
+from .analysis import analyze_trajectory
 from .conf import config
 from .conf import iit3
 from .conf import iit4_2023
 from .conf import iit4_2026
+from .constants import MIGRATION_GUIDE_URL
+from .core.tpm import FactoredTPM
+from .core.unit import Unit
+from .cost import AnalysisEstimate
+from .cost import estimate_analysis
+from .direction import Direction
+from .labels import UnitLabels
+from .log import enable_logging
+from .models.state_specification import UnitState
+from .scope import AxisScope
+from .scope import CESScope
+from .substrate import Substrate
+from .system import System
 
 if TYPE_CHECKING:
-    from .actual import Transition
-    from .actual import TransitionSystem as TransitionSystem
-    from .analysis import Analysis as Analysis
-    from .analysis import TrajectoryAnalysis as TrajectoryAnalysis
-    from .analysis import analyze as analyze
-    from .analysis import analyze_trajectory as analyze_trajectory
-    from .core.tpm import FactoredTPM as FactoredTPM
-    from .core.tpm import JointTPM as JointTPM
-    from .core.unit import Unit as Unit
-    from .cost import AnalysisEstimate as AnalysisEstimate
-    from .cost import estimate_analysis as estimate_analysis
-    from .direction import Direction
-    from .estimate import CoverageReport as CoverageReport
-    from .estimate import PhiPosterior as PhiPosterior
-    from .estimate import SubstratePosterior as SubstratePosterior
-    from .estimate import estimate_substrate as estimate_substrate
-    from .estimate import phi_posterior as phi_posterior
-    from .labels import UnitLabels as UnitLabels
+    from .inference import CoverageReport as CoverageReport
+    from .inference import PhiPosterior as PhiPosterior
+    from .inference import SubstratePosterior as SubstratePosterior
+    from .inference import estimate_substrate as estimate_substrate
+    from .inference import phi_posterior as phi_posterior
     from .landscape import LandscapeSection as LandscapeSection
     from .landscape import Perturbation as Perturbation
     from .landscape import landscape_section as landscape_section
     from .landscape import perturb as perturb
-    from .landscape import weight_axis as weight_axis
-    from .log import enable_logging as enable_logging
-    from .models.state_specification import UnitState as UnitState
     from .optimization import OptimizationResult as OptimizationResult
     from .optimization import optimize as optimize
     from .optimization import weight_axes as weight_axes
-    from .scope import AxisScope as AxisScope
-    from .scope import CESScope as CESScope
-    from .serialize import load
-    from .serialize import save
-    from .substrate import Substrate
+    from .serialize import load as load
+    from .serialize import save as save
     from .sweeps import SweepResult as SweepResult
     from .sweeps import sweep as sweep
-    from .system import System
 
-# Import each public object from its defining module on first use.
+# These modules need pandas, SciPy or msgspec, which take longer to import than PyPhi
+# itself. Each is imported when one of its objects is first used. Type checkers see the
+# imports above instead.
 _EXPORT_MODULES = {
-    "Transition": ".actual",
-    "TransitionSystem": ".actual",
-    "Analysis": ".analysis",
-    "TrajectoryAnalysis": ".analysis",
-    "analyze": ".analysis",
-    "analyze_trajectory": ".analysis",
-    "AxisScope": ".scope",
-    "CESScope": ".scope",
-    "FactoredTPM": ".core.tpm",
-    "JointTPM": ".core.tpm",
-    "Unit": ".core.unit",
-    "UnitLabels": ".labels",
-    "UnitState": ".models.state_specification",
-    "AnalysisEstimate": ".cost",
-    "estimate_analysis": ".cost",
-    "Direction": ".direction",
-    "CoverageReport": ".estimate",
-    "PhiPosterior": ".estimate",
-    "SubstratePosterior": ".estimate",
-    "estimate_substrate": ".estimate",
-    "phi_posterior": ".estimate",
+    "CoverageReport": ".inference",
+    "PhiPosterior": ".inference",
+    "SubstratePosterior": ".inference",
+    "estimate_substrate": ".inference",
+    "phi_posterior": ".inference",
     "LandscapeSection": ".landscape",
     "Perturbation": ".landscape",
     "landscape_section": ".landscape",
     "perturb": ".landscape",
-    "weight_axis": ".landscape",
-    "enable_logging": ".log",
     "OptimizationResult": ".optimization",
     "optimize": ".optimization",
     "weight_axes": ".optimization",
     "load": ".serialize",
     "save": ".serialize",
-    "Substrate": ".substrate",
     "SweepResult": ".sweeps",
     "sweep": ".sweeps",
-    "System": ".system",
 }
 
-# A local config file can name registered measures and partition schemes.
-# Recheck after conf initialization, when their modules can import config.
-# The built-in defaults (and empty/no-op config files) require no registry
-# lookups on a bare import.
-if _USER_CONFIG_CHANGED and config.infrastructure.validate_config:
-    from .conf import ConfigurationError
-    from .conf import _config_file_error
-    from .conf.constraints import check_config_constraints
-
-    try:
-        check_config_constraints(config)
-    except ConfigurationError as error:
-        raise _config_file_error(error, combination=True) from None
+# Apply the configuration file in the working directory. `pyphi.conf` does not do it,
+# because checking the options imports modules that import `pyphi.conf`.
+try:
+    config.load_yaml(conf.PYPHI_USER_CONFIG_PATH)
+except FileNotFoundError:
+    pass
+except conf.ConfigurationError as error:
+    raise conf.ConfigurationError(
+        f"{conf.PYPHI_USER_CONFIG_PATH.resolve()} is not a valid configuration: {error}"
+    ) from None
 
 # Silent by default: a library attaches only a NullHandler to its own logger
 # and leaves real handlers to the application (or pyphi.enable_logging).
@@ -215,12 +184,10 @@ _SUBMODULE_NAMES = frozenset(name for _, name, _ in pkgutil.iter_modules(__path_
 
 
 def __getattr__(name: str) -> Any:
-    """Load public objects and submodules on first attribute access (PEP 562).
+    """Import an object or a submodule when it is first used (PEP 562).
 
-    Keeps ``pyphi.examples``, ``pyphi.macro``, and the like working after a
-    bare ``import pyphi`` without importing the whole package eagerly, so
-    ``import pyphi`` is fast and is not broken by an unrelated submodule that
-    fails to import.
+    ``pyphi.examples``, ``pyphi.macro`` and the like then work after ``import pyphi``,
+    which stays fast and does not fail because of a submodule that nobody uses.
     """
     if name in _EXPORT_MODULES:
         value = getattr(importlib.import_module(_EXPORT_MODULES[name], __name__), name)
@@ -236,52 +203,52 @@ def __getattr__(name: str) -> Any:
         return version("pyphi")
     message = f"module {__name__!r} has no attribute {name!r}"
     if name in _RENAMED:
-        from .constants import MIGRATION_GUIDE_URL
-
         message += (
             f". PyPhi 2.0 replaced it with {_RENAMED[name]}; see the migration "
             f"guide: {MIGRATION_GUIDE_URL}"
         )
+        # ``from pyphi import Network`` shows the message of an ImportError only.
+        if sys._getframe(1).f_code.co_name == "_handle_fromlist":
+            raise ImportError(message)
     raise AttributeError(message)
 
 
-# Names from PyPhi 1.x that 2.0 replaced, and what replaced each.
+# Names from PyPhi 1.x and from its branch for IIT 4.0, and what replaced each.
 _RENAMED = {
     "Network": "`pyphi.Substrate`",
     "Subsystem": "`pyphi.System`",
     "Node": "`pyphi.Unit` (substrate-level) or `pyphi.UnitState` (system-level)",
     "NodeLabels": "`pyphi.UnitLabels`",
+    "network": "`pyphi.substrate`",
+    "subsystem": "`pyphi.system`",
     "node": "`pyphi.core.unit`",
-    "compute": "`pyphi.analyze(substrate, state)`",
+    "compute": (
+        "`pyphi.analyze(substrate, state, subset=units)`, which analyzes one system, "
+        "and `substrate.maximal_complex(state)` and `substrate.complexes(state)`, "
+        "which find complexes"
+    ),
+    "new_big_phi": "`pyphi.formalism.iit4`",
+    "tpm": "`pyphi.core.tpm`",
+    "metrics": "`pyphi.measures`",
     "distance": "`pyphi.measures.distribution`",
+    "network_generator": "`pyphi.substrate_generator`",
     "jsonify": "`pyphi.serialize`, `pyphi.save` and `pyphi.load`",
 }
 
 
-# The public surface, matching the API reference (docs/reference/api.md).
-# Internal modules (``utils``, ``log``, ``cache``, ``registry``, ...) remain
-# importable as attributes but are left out, so ``from pyphi import *`` does
-# not rebind common names in the caller's namespace. Submodules that need
-# optional dependencies at import time (``visualize``, ``mcp``) are left out
-# so the star import works on a base install. Most submodules listed here are
-# imported lazily by ``__getattr__``, which static checkers cannot see.
+# The public names, as in the API reference (docs/reference/api.md), apart from those in
+# ``_NOT_IN_STAR_IMPORT``. Pyright can't evaluate the list, nor see the submodules that
+# are imported on first use.
 # pyright: reportUnsupportedDunderAll=false
-__all__ = [
+__all__ = list(_EXPORT_MODULES)
+__all__ += [
     "Analysis",
     "AnalysisEstimate",
     "AxisScope",
     "CESScope",
-    "CoverageReport",
     "Direction",
     "FactoredTPM",
-    "JointTPM",
-    "LandscapeSection",
-    "OptimizationResult",
-    "Perturbation",
-    "PhiPosterior",
     "Substrate",
-    "SubstratePosterior",
-    "SweepResult",
     "System",
     "TrajectoryAnalysis",
     "Transition",
@@ -293,19 +260,9 @@ __all__ = [
     "config",
     "enable_logging",
     "estimate_analysis",
-    "estimate_substrate",
     "iit3",
     "iit4_2023",
     "iit4_2026",
-    "landscape_section",
-    "load",
-    "optimize",
-    "perturb",
-    "phi_posterior",
-    "save",
-    "sweep",
-    "weight_axes",
-    "weight_axis",
 ]
 __all__ += [
     "actual",
@@ -322,11 +279,11 @@ __all__ += [
     "display",
     "distribution",
     "dynamics",
-    "estimate",
     "examples",
     "exceptions",
     "formalism",
     "graph",
+    "inference",
     "labels",
     "landscape",
     "macro",
@@ -351,13 +308,15 @@ __all__ += [
 ]
 
 
+# Public modules that ``from pyphi import *`` leaves out. ``visualize`` and ``mcp`` need
+# optional packages, and the others would replace common names, such as ``warnings``.
+_NOT_IN_STAR_IMPORT = ("cache", "log", "mcp", "visualize", "warnings")
+
+
 def __dir__() -> list[str]:
-    """Include lazily importable submodules in ``dir(pyphi)``."""
-    return sorted(
-        set(globals())
-        | set(__all__)
-        | {name for name in _SUBMODULE_NAMES if not name.startswith("_")}
-    )
+    """Return the public names, also of what is imported on first use."""
+    special = {name for name in globals() if name.startswith("__")}
+    return sorted({*special, "__version__", *__all__, *_NOT_IN_STAR_IMPORT})
 
 
 # Written to stderr, not stdout: stdout is the MCP server's JSON-RPC channel,

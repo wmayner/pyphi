@@ -1,104 +1,92 @@
-# Campaigns: checkpointed distributed workflows (local, HTCondor/CHTC, Slurm, Dask)
+# Campaigns: dividing a computation into jobs
 
-A **campaign** turns a sweep, a sharded cause-effect / distinctions analysis, or
-a general Python `map` into a self-contained, checkpointed directory of
-serialized tasks and atomic per-task outputs. Every task is a file and every
-result is a file, so progress survives preemptions and restarts and the exact
-same campaign directory runs locally (`LocalBackend`), on HTCondor / CHTC
-(`HTCondorBackend`), on Slurm (`SlurmBackend`), or on Dask Distributed
-(`DaskBackend`).
+A **campaign** is a folder that contains a computation divided into tasks. Each task writes a
+result file of its own, so the work can be stopped, continued and moved. Use a campaign if a
+computation takes longer than one program should run, or if the user has a cluster. For
+anything shorter, several cores are simpler (`get_iit_reference("parallelization")`).
 
-## Workflow
+| | Tool | Python |
+| --- | --- | --- |
+| Many states, systems or networks | `prepare_campaign` | `Campaign.sweep` |
+| One large structure | `prepare_ces_campaign` | `Campaign.ces` |
+| Any function over a list | – | `Campaign.map` |
 
-1. **Plan & Prepare**:
-   - In Python: build a dry-run `CampaignPlan` via `Campaign.sweep(...)`,
-     `Campaign.ces(...)`, or `Campaign.map(...)`, inspect `plan.n_tasks`,
-     `plan.total_units`, `plan.estimated_cpu_seconds`, and
-     `plan.memory_summary()`, then call `plan.write(directory, backend=...)`
-     (or use `pyphi.campaign.prepare`, `prepare_ces`, `prepare_map`).
-   - Via MCP: `prepare_campaign` and `prepare_ces_campaign`.
-   - Directory layout:
-     - `manifest.json` — typed, versioned manifest (axes, estimates, digests)
-     - `substrates/` — each substrate serialized once
-     - `tasks/task-NNNN.json.gz` — one file per worker task
-     - `outputs/` — canonical outputs (`outputs/incoming/` for Condor transfers)
-     - `logs/` — shared `campaign.log` and attempt-stamped `.out`/`.err`
-     - `pyphi.sub` + `run_task.sh` + 3-column `remaining.txt` (`task_id, memory, input_files`) for HTCondor, or `pyphi.sbatch` for Slurm.
+## Plan, run, collect
 
-2. **Execute**:
-   - **Local**: `camp.run(workers=4)` or `pyphi-campaign run-remaining <dir> --workers 4`.
-   - **HTCondor / CHTC**: copy directory to access point and run
-     `condor_submit pyphi.sub` (or `camp.submit(HTCondorBackend(...))`). Each
-     job transfers only its own task file and substrate(s) via `remaining.txt`.
-     Pass `code_files=[...]` to stage local Python modules on `PYTHONPATH`, and
-     `retry_request_memory="16GB"` / `auto_memory_retry=True` for automatic OOM
-     retries.
-   - **Slurm**: `camp.stage(SlurmBackend(...))` and `sbatch pyphi.sbatch`.
-   - **Dask**: `camp.run(DaskBackend(client))` scatters substrates/shared once
-     and checkpoints outputs on the coordinator without a shared filesystem.
+1. **Plan.** Estimate the work first (`estimate_cost`). The tools then write the folder. In
+   Python, you can look at the plan before anything is written:
 
-3. **Monitor, sync, and diagnose**:
-   - `campaign_status` / `camp.status()` is **strictly read-only** (no locks or
-     file rewrites) and reports `done`, `failed`, `pending`, and unsynced
-     `incoming` transfers.
-   - `camp.sync()` (or `campaign_status(..., sync=True)` / `pyphi-campaign sync`)
-     atomically promotes completed incoming transfers and refreshes
-     `remaining.txt` so resubmission is simply `condor_submit pyphi.sub` again.
-   - `campaign_errors` / `camp.errors()` returns structured `TaskError` records
-     with tracebacks; `campaign_metrics` / `camp.metrics()` and
-     `camp.calibrate()` report per-task timing/cache telemetry and empirical
-     `seconds_per_unit` for your hardware.
+   ```python
+   from pyphi.campaign import Campaign, LocalBackend
 
-4. **Collect**:
-   - `camp.collect()` validates and loads every output in one pass, always
-     returning `SweepResult` for `sweep` and `ces` campaigns, or `list` for
-     `map` campaigns. Use `camp.collect_one()` to unwrap a single-cell /
-     single-item result directly. Pass `partial=True` to collect completed
-     tasks when others are still pending or failed.
-   - Via MCP: `collect_campaign` registers the result handle for `inspect` and
-     returns `scope_report` (single-cell CES) or `scope_reports` (multi-cell
-     CES).
+   plan = Campaign.sweep(substrate, states="all", jobs=20)
+   print(plan)                       # tasks, CPU time and memory
+   camp = plan.write("my-campaign")  # the folder must not exist
+   ```
 
-## Packing and admission control
+2. **Run.** Try one task first.
+   - On one computer: `camp.run(task_ids=[0])`, then `camp.run(LocalBackend(workers=4))`, or
+     `pyphi-campaign run-remaining my-campaign --workers 4` in a shell.
+   - On HTCondor: the folder that the tools write contains the job file. In Python,
+     `camp.stage(HTCondorBackend(container_image="pyphi.sif", auto_memory_retry=True))` writes
+     it. Copy the folder to the access point and run `condor_submit pyphi.sub` in it.
+   - On Slurm: `camp.stage(SlurmBackend(partition="shared", time="04:00:00"))`, then
+     `sbatch pyphi.sbatch`, or the commands that `stage` prints if there are more than 1,000
+     tasks. The compute nodes need access to the folder. With `cpus_per_task=8`, each task uses
+     eight processes.
+3. **Check.** `campaign_status` counts the tasks that are done, failed and pending.
+   `campaign_errors` shows why tasks failed, and `campaign_metrics` how long they took. In
+   Python: `camp.status()`, `camp.errors()`, `camp.metrics()`.
+4. **Repeat what failed.** On HTCondor, call `campaign_status` with `sync=true` (or
+   `camp.sync()`), then submit again. On Slurm, call `camp.stage(...)` again. Finished tasks are
+   skipped.
+5. **Collect.** `collect_campaign` returns a handle for `inspect` and `plot`. In Python,
+   `Campaign.open("my-campaign").collect()` returns a `SweepResult`, and `collect_one()` the
+   structure of a single system. With `partial=True`, both work before all tasks are finished.
 
-Cells are weighted by solver-aware `estimate_analysis` counts (including
-`system_partition_units` for DP and `UPPER_BOUND` searches). Pass `jobs=K` to
-pack into `K` cost-balanced tasks, or `units_per_job=X` to target `X` work
-units per task; with neither, each cell is its own job. A work unit is one
-mechanism partition, and a purview evaluation counts for 100
-(`pyphi.cost.PURVIEW_EVALUATION_UNITS`). `pyphi.cost.units_for_runtime(seconds)`
-converts a runtime target to units at reference `SECONDS_PER_UNIT`; after a
-pilot run, `camp.calibrate().units_for_runtime(seconds)` re-derives the budget
-for your actual hardware. Any cell or shard exceeding `infeasible_threshold`
-triggers a warning (or error with `strict=True`).
+The user submits the jobs. Don't connect to a cluster yourself unless you are asked to. The
+guide <https://pyphi.readthedocs.io/en/latest/howto/chtc.html> has a complete example for the
+Center for High Throughput Computing at UW–Madison, including the container.
 
-## Failure model
+## The size of the tasks
 
-Each task writes one output document with per-entry outcomes (`ok`, `skipped`,
-or `error` with full traceback), including pre-execution setup errors so a
-single broken node never breaks monitoring. Outputs are published atomically
-with locks under `outputs/.locks/`, every replaced attempt is preserved under
-`attempt-N`, and a failed retry never overwrites an existing canonical success.
+By default, each analysis is one task. If each takes only seconds, combine them, because
+starting a job takes time too. Aim for tasks of about an hour.
 
-## Scoped CES and distinctions campaigns
+- `jobs=100` makes at most 100 tasks that take about equally long.
+- `seconds_per_job=3600` makes tasks of about an hour on one core. This is only an estimate.
+  After a few tasks have finished, `campaign_metrics` or `camp.calibrate()` gives the `ratio` of
+  the time that they took to the estimate. Divide by it: if the ratio is 2, use
+  `seconds_per_job=1800` for the next campaign on the same machines.
 
-`Campaign.ces` (`prepare_ces` / `prepare_ces_campaign`) shards a scoped
-cause-effect structure — or unfiltered distinctions (`compute="distinctions",
-congruent=False`) — across mechanisms → purview ranges → partition strides to
-meet `units_per_job`. Scopes (`pyphi.CESScope`, also usable as JSON dicts in
-MCP tools) constrain mechanisms and purviews without changing partition sweeps.
-Disconnected mechanisms (mathematically proven φ = 0) are pruned at planning
-time; DP, `UPPER_BOUND`, and IIT 3.0 SIAs run as whole tasks rather than
-strided sweeps; every shard requests memory sized to its largest purview
-repertoire; and `ordering="bottleneck_first"` uses exact index-bounded pruning
-to cut evaluations on sparse substrates without altering results.
+PyPhi can't estimate the time of a function in `Campaign.map`. Use `jobs`, or give the seconds
+for each item as `weights`.
 
-Collection writes `scope_report.json` (`camp.scope_report()` for single-cell,
-`camp.scope_reports()` for multi-cell). `mechanisms_admitted` is the exact
-combinatorial count matching the scope, `mechanisms_connected` is the
-connectivity-pruned subset scheduled into shards, `mechanisms_computed` is the
-resolved count, and `resolved_distinctions` is the retained distinction count.
-Use `sum_phi_r_observed` for the measured Σφ_r; `sum_phi_r_lower` is populated
-only when the campaign certifies a valid lower bound for the full exact result
-at the same specified state. Upper bounds on Σφ_r and Φ cover only the
-collected distinctions.
+A task asks for 4 GB of memory unless you set `request_memory`.
+
+## One large structure
+
+A sweep can't divide the analysis of a single system. `prepare_ces_campaign` can: it
+distributes the mechanisms and, if necessary, their purviews and partitions. With a `scope`, it
+computes a part of the structure (`get_iit_reference("performance")`). More jobs don't make
+every structure possible: each additional unit multiplies the work.
+
+When you explain a part of a structure, read the `scope_report` first:
+
+- `resolved_distinctions` is the number of distinctions, and `sum_phi_r_observed` the sum of φ
+  of the relations that were found.
+- `sum_phi_r_lower` is a lower bound for the complete structure in the same specified state, if
+  it has a value.
+- The upper bounds are for the distinctions that were collected, not for the complete
+  structure.
+
+## What often goes wrong
+
+- **Different versions of PyPhi.** The jobs need the version that planned the campaign.
+  Collect the results with that version too.
+- **Functions that the jobs can't import.** `Campaign.map` needs a function from a module, not
+  from a notebook. Send your own file along with `code_files=["my_analysis.py"]`.
+- **A job that leaves no output**, for example because it was stopped. `camp.errors()` doesn't
+  list its tasks. `camp.status()` has them under `pending`.
+- **Changes after planning.** If the code or the settings change, write a new campaign, so
+  that all results come from the same ones.

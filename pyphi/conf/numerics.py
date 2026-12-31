@@ -1,9 +1,8 @@
 # pyright: strict
-"""Numerics layer of the PyPhi config.
+"""The option for how close two numbers must be to count as equal.
 
-Holds knobs that govern numerical comparison (precision).
-Frozen dataclass — replace via :func:`dataclasses.replace` or top-level
-write on the global config.
+It is in ``pyphi.config.numerics``. See :class:`NumericsConfig`, and
+:doc:`/howto/configure` for how to set it.
 """
 
 from __future__ import annotations
@@ -19,15 +18,20 @@ from pyphi.conf._helpers import yaml_repr
 @read_only
 @dataclass(frozen=True)
 class NumericsConfig:
-    """Numerical-comparison settings."""
+    """The option for how close two numbers must be to count as equal.
+
+    Read or set it as ``pyphi.config.precision``.
+    """
 
     precision: int = 13
-    """Decimal places of agreement required when φ, Φ, and α values are
-    compared through :func:`pyphi.numerics.eq` and related predicates.
-    Defaults to ``13`` in IIT 4.0 and ``6`` in IIT 3.0. This setting
-    affects sensitivity flags and comparisons among positive states
-    and purviews. The exact IIT 4.0 search ranks cuts for a fixed state
-    independently of this tolerance."""
+    """The number of decimal places to which two values of φ, Φ or α must agree to
+    count as equal (default ``13``). A preset sets it as well: ``iit3`` to ``6``,
+    and the others to ``13``. It decides which candidates tie. A lower value treats
+    larger differences as ties, which helps when rounding in a TPM hides a tie that
+    should be exact. When an exact IIT 4.0 search compares the partitions of a given
+    state, it decides close cases from the probabilities themselves, whatever this
+    value is: two partitions tie if their values differ by no more than the rounding
+    of the stored probabilities can explain. See :func:`pyphi.numerics.eq`."""
 
     __repr__ = yaml_repr
 

@@ -1,27 +1,16 @@
-from unittest.mock import patch
-
 import numpy as np
 import pytest
+from scipy.optimize import linprog
 
+from pyphi import Direction
 from pyphi import config
 from pyphi import models
 from pyphi.conf import presets
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism import iit3
 from pyphi.measures.ces import ces_distance
-from pyphi.measures.ces import emd_ground_distance
+from pyphi.measures.distribution import distribution_measures
 from test.conftest import skip_if_no_emd_backend
-
-
-@pytest.mark.emd
-@skip_if_no_emd_backend
-def test_emd_ground_distance_must_be_symmetric():
-    a = np.ones((2, 2, 2)) / 8
-    b = np.ones((2, 2, 2)) / 8
-    with (
-        config.override(mechanism_phi_measure="KLD", validate_config=False),
-        pytest.raises(ValueError),
-    ):
-        emd_ground_distance(a, b)
 
 
 @pytest.mark.emd
@@ -55,54 +44,58 @@ def test_sia_uses_ces_distances(s):
         assert sia.phi == pytest.approx(1.083333, rel=1e-6)
 
 
+def least_cost(before, after, system, measure):
+    """The least cost of moving φ from some concepts to others, as a linear program.
+
+    Every concept has a cause and an effect repertoire over all the units of the system.
+    """
+
+    def points(concepts):
+        return [
+            [system.expand_repertoire(d, c[d].repertoire) for d in Direction.both()]
+            for c in (*concepts, system.null_distinction)
+        ]
+
+    cost = np.array(
+        [
+            [measure(c1, c2) + measure(e1, e2) for c2, e2 in points(after)]
+            for c1, e1 in points(before)
+        ]
+    )
+    total = max(sum(before.phis), sum(after.phis))
+    amounts = [[*c.phis, total - sum(c.phis)] for c in (before, after)]
+    n, m = cost.shape
+    each_row = np.kron(np.eye(n), np.ones(m))
+    each_column = np.kron(np.ones(n), np.eye(m))
+    return linprog(
+        cost.ravel(),
+        A_eq=np.vstack([each_row, each_column]),
+        b_eq=np.concatenate(amounts),
+    ).fun
+
+
 @pytest.mark.emd
 @skip_if_no_emd_backend
-@patch("pyphi.measures.ces._emd_simple")
-@patch("pyphi.measures.ces._emd")
-def test_ces_distance_uses_simple_vs_emd(mock_emd_distance, mock_simple_distance, s):
-    """Quick check that we use the correct EMD distance function for CESs.
+@pytest.mark.parametrize("name", ["EMD", "L1", "ENTROPY_DIFFERENCE", "PSQ2"])
+def test_emd_places_concepts_in_the_space_of_the_whole_system(name, s):
+    with config.override(**presets.iit3, mechanism_phi_measure=name):
+        ces = iit3.ces(s)
+        before, after = ces.distinctions, ces.sia.partitioned_distinctions
+        expected = least_cost(before, after, s, distribution_measures[name])
+        assert ces_distance(before, after, system=s) == pytest.approx(expected)
+        assert ces.sia.phi == pytest.approx(expected)
 
-    If the two CESs differ only in that some concepts have
-    moved to the null concept and all other concepts are the same then
-    we use the simple CES distance. Otherwise, use the EMD.
-    """
-    mock_emd_distance.return_value = 0.0
-    mock_simple_distance.return_value = 0.0
 
-    def make_mice():
-        return models.MaximallyIrreducibleCauseOrEffect(
-            models.RepertoireIrreducibilityAnalysis(
-                phi=0,
-                direction=None,
-                mechanism=None,
-                purview=None,
-                partition=None,
-                repertoire=None,
-                partitioned_repertoire=None,
-            )
-        )
-
-    lone_concept = models.Distinction(
-        cause=make_mice(),
-        effect=make_mice(),
-        mechanism=(0, 1),
-    )
-    with config.override(**presets.iit3):  # EMD ces_measure; valid only under IIT 3.0
-        # lone concept -> null concept
-        ces_distance((lone_concept,), (), system=s)
-        assert mock_emd_distance.called is False
-        assert mock_simple_distance.called is True
-        mock_simple_distance.reset_mock()
-
-        other_concept = models.Distinction(
-            cause=make_mice(),
-            effect=make_mice(),
-            mechanism=(0, 1, 2),
-        )
-        # different concepts in CES
-        ces_distance((lone_concept,), (other_concept,), system=s)
-        assert mock_emd_distance.called is True
-        assert mock_simple_distance.called is False
+@pytest.mark.parametrize("name", ["KLD", "ID", "AID", "MP2Q"])
+def test_an_asymmetric_measure_is_refused_before_any_concept_is_computed(
+    name, s, monkeypatch
+):
+    """It works for concepts, but not as a distance between them."""
+    with config.override(**presets.iit3, mechanism_phi_measure=name):
+        assert iit3.concept(s, (0, 1, 2)).phi > 0
+        monkeypatch.setattr(iit3, "_compute_distinctions", None)
+        with pytest.raises(ConfigurationError, match="SUM_SMALL_PHI"):
+            iit3.sia(s)
 
 
 # ``ces_distance`` argument types and the sign of ``SUM_SMALL_PHI``
@@ -121,12 +114,6 @@ def iit4_structures():
         a = analyze(substrate, (1, 0, 0), compute="ces")
         b = analyze(substrate, (0, 0, 0), compute="ces")
     return a, b
-
-
-def test_sum_small_phi_is_registered_as_asymmetric():
-    from pyphi.measures.ces import measures
-
-    assert measures.asymmetric() == ["SUM_SMALL_PHI"]
 
 
 def test_ces_distance_accepts_cause_effect_structures(iit4_structures):
@@ -200,45 +187,6 @@ def test_emd_is_symmetric_and_accepts_structures(s):
         assert forward == pytest.approx(2.3125, rel=1e-6)
         assert backward == pytest.approx(forward, rel=1e-9)
         assert ces_distance(ces, ces, system=s) == 0
-
-
-def test_ces_registry_asymmetric_copy_and_dedupe():
-    from pyphi.measures.ces import CESMeasureRegistry
-
-    reg = CESMeasureRegistry()
-
-    @reg.register("CUSTOM", asymmetric=True)
-    def f1(a, b, system=None):
-        return 0.0
-
-    @reg.register("CUSTOM", asymmetric=True)
-    def f2(a, b, system=None):
-        return 0.0
-
-    asym = reg.asymmetric()
-    assert asym == ["CUSTOM"]
-    asym.append("MUTATED")
-    assert reg.asymmetric() == ["CUSTOM"]
-
-    @reg.register("CUSTOM", asymmetric=False)
-    def f3(a, b, system=None):
-        return 0.0
-
-    assert reg.asymmetric() == []
-
-
-@pytest.mark.parametrize(
-    "measure_name",
-    ["KLD", "IIT_4.0_SMALL_PHI", "GENERALIZED_INTRINSIC_DIFFERENCE", "NONEXISTENT"],
-)
-def test_emd_ground_distance_rejects_asymmetric_and_unknown(measure_name):
-    a = np.ones((2, 2)) / 4
-    b = np.ones((2, 2)) / 4
-    with (
-        config.override(mechanism_phi_measure=measure_name, validate_config=False),
-        pytest.raises(ValueError),
-    ):
-        emd_ground_distance(a, b)
 
 
 def test_sum_small_phi_uses_compensated_summation():

@@ -1,18 +1,14 @@
-"""Formalism layer of the PyPhi config.
+"""The options that define how φ, Φ and α are computed.
 
-Holds knobs that define the mathematical formalism — split into two
-nested sub-namespaces:
+- :class:`IITConfig`: the options of integrated information theory, in
+  ``pyphi.config.formalism.iit``.
+- :class:`ActualCausationConfig`: the options of actual causation, in
+  ``pyphi.config.formalism.actual_causation``.
+- :class:`FormalismConfig`: both, in ``pyphi.config.formalism``.
 
-- :class:`IITConfig` for IIT-formalism dispatch and IIT-specific knobs
-  (which IIT version, which repertoire measure, which partition scheme,
-  tie-resolution policy, etc.).
-- :class:`ActualCausationConfig` for the actual-causation framework
-  (which information measure, which partition family, which
-  partitioned-repertoire scheme).
-
-Bundled into the :class:`~pyphi.formalism.base.PhiFormalism` instance via
-composition; the active formalism is rebuilt from the registry factory
-whenever the IIT sub-config changes.
+A change to one of these options can change results. See :doc:`/howto/configure`
+for how to set options, and :doc:`/howto/earlier-versions` for how to compute
+with an earlier version of IIT.
 """
 
 from __future__ import annotations
@@ -23,6 +19,7 @@ from dataclasses import field
 
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
+from pyphi.exceptions import ConfigurationError
 
 _VALID_BACKGROUND_CONDITIONING = frozenset(
     {"CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"}
@@ -30,6 +27,7 @@ _VALID_BACKGROUND_CONDITIONING = frozenset(
 _VALID_MIP_SEARCH = frozenset({"EXACT", "UPPER_BOUND"})
 
 _IIT_SEQ_FIELDS = (
+    "state_tie_resolution",
     "mip_tie_resolution",
     "purview_tie_resolution",
     "sia_tie_resolution",
@@ -42,196 +40,197 @@ _IIT_BOOL_FIELDS = (
     "single_micro_units_with_selfloops_have_phi",
 )
 
-REMOVED_ACTUAL_CAUSATION_FIELDS = frozenset({"background_scheme", "alpha_aggregation"})
-"""Names that are not options of :class:`ActualCausationConfig` but may appear
-under ``formalism.actual_causation`` in a configuration file or in the
-configuration saved with a result. Each named a choice with a single value, so
-dropping the key on load loses nothing."""
-
 
 @read_only
 @dataclass(frozen=True)
 class IITConfig:
-    """IIT-formalism configuration sub-namespace.
+    """The options that define how φ and Φ are computed.
 
-    Which IIT version computes results and the measures, partition schemes,
-    background conditioning, short-circuiting, and tie-resolution policies
-    it uses. Each attribute documents its own values; the presets
-    ``pyphi.iit3``, ``pyphi.iit4_2023``, and ``pyphi.iit4_2026`` set them
-    together so that a version never runs with options it does not define
-    (all but ``relation_computation``, which does not change values).
+    They choose the version of IIT, the measures and partitions that it uses,
+    and how ties are resolved. Read an option by its name, as in
+    ``pyphi.config.system_phi_measure``, or in this group,
+    ``pyphi.config.formalism.iit``.
+
+    Each version of IIT needs its own values for several of these options, so
+    change the version with a preset, which sets all of them together::
+
+        with pyphi.config.override(**pyphi.iit4_2023):
+            analysis = pyphi.analyze(substrate, state)
+
+    :func:`pyphi.analyze` and similar functions also accept a version, as in
+    ``formalism="IIT_4_0_2023"``. A preset replaces every value here except
+    ``relation_computation``, which does not affect results. To compute with one
+    option of a version changed, write that option after the preset in the same
+    ``override``.
+
+    ``version`` and ``mechanism_partition_scheme`` are also the names of options
+    of actual causation, so they are set by their path, as in
+    ``pyphi.config["iit.mechanism_partition_scheme"] = "WEDGE_TRIPARTITION"``.
+
+    See :doc:`/reference/configuration` for what each option does.
     """
 
     version: str = "IIT_4_0_2026"
-    """Which IIT formalism computes results: ``"IIT_4_0_2026"`` (default;
-    IIT 4.0 with the intrinsic-information requirement of Mayner et al.
-    2026), ``"IIT_4_0_2023"`` (Albantakis et al. 2023), or ``"IIT_3_0"``
-    (Oizumi et al. 2014). Select a version through a preset
-    (``pyphi.iit3``, ``pyphi.iit4_2023``, ``pyphi.iit4_2026``) or the
-    ``formalism=`` argument of :func:`pyphi.analyze`, which also set the
-    measures and schemes the version requires; changing this option alone
-    can leave the others at values the version rejects."""
+    """Which version of IIT to use. ``"IIT_4_0_2026"`` (default) is that of
+    Albantakis et al. (2023) with the intrinsic-information requirement of
+    Mayner et al. (2026), ``"IIT_4_0_2023"`` is that of Albantakis et al.
+    (2023), and ``"IIT_3_0"`` is that of Oizumi et al. (2014). Change it with a
+    preset (``pyphi.iit4_2026``, ``pyphi.iit4_2023`` or ``pyphi.iit3``) or with
+    the ``formalism`` argument of :func:`pyphi.analyze`. These also set the
+    other options that the version needs. Setting this option by itself raises
+    an error, because the measures would not match the version."""
     mechanism_phi_measure: str = "GENERALIZED_INTRINSIC_DIFFERENCE"
-    """The distance between a mechanism's repertoire and its partitioned
-    repertoire, from which a distinction's φ is computed. IIT 4.0 accepts
-    only ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` (default);
-    ``"INTRINSIC_INFORMATION"`` names the system-level requirement of
-    ``system_phi_measure`` and a specification measure, not a distance
-    between a repertoire and its partitioned repertoire, so it is rejected
-    here. IIT 3.0 accepts a distribution distance:
-    ``"EMD"`` (the 2014 paper's earth mover's distance, set by the ``iit3``
-    preset), ``"KLD"``, ``"L1"``, ``"ENTROPY_DIFFERENCE"``, ``"ID"``,
-    ``"AID"``, ``"PSQ2"``, or ``"MP2Q"``. A version rejects a measure it
-    does not define."""
+    """The measure that compares a mechanism's repertoire with its partitioned
+    repertoire, which gives the φ of a distinction. IIT 4.0 accepts only
+    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` (default). IIT 3.0 accepts ``"EMD"``
+    (the earth mover's distance of Oizumi et al. 2014, set by the ``iit3``
+    preset), ``"KLD"``, ``"L1"``, ``"ENTROPY_DIFFERENCE"``, ``"ID"``, ``"AID"``,
+    ``"PSQ2"`` and ``"MP2Q"``. :mod:`pyphi.measures.distribution` describes
+    them."""
     system_phi_measure: str = "INTRINSIC_INFORMATION"
-    """How system integrated information φₛ is computed under IIT 4.0.
-    ``"INTRINSIC_INFORMATION"`` (default) applies the intrinsic-information
-    requirement, φₛ = min(φ_c, φ_e, ii(s)) (Mayner et al. 2026, Eq. 23);
-    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` gives the 2023 definition,
-    φₛ = min(φ_c, φ_e), without it. IIT 3.0 does not read this option."""
+    """How φₛ is computed under IIT 4.0. ``"INTRINSIC_INFORMATION"`` (default)
+    gives φₛ = min(φ_c, φ_e, ii(s)), which includes the intrinsic-information
+    requirement (Mayner et al. 2026, Eq. 23).
+    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` gives φₛ = min(φ_c, φ_e), the
+    definition of 2023. The value has to match ``version``, so change both with
+    a preset. IIT 3.0 does not use this option."""
     specification_measure: str = "GENERALIZED_INTRINSIC_DIFFERENCE"
-    """The measure that selects the specified state, the purview or system
-    state with maximal intrinsic specification, under IIT 4.0:
-    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` (default),
-    ``"INTRINSIC_INFORMATION"``, or ``"INTRINSIC_SPECIFICATION"``. IIT 3.0
-    does not read this option."""
+    """The measure that chooses the specified state of a system, or of a
+    mechanism's purview, under IIT 4.0: the state with the largest value.
+    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` (default, also accepted as
+    ``"INTRINSIC_SPECIFICATION"``) uses the state's intrinsic specification.
+    ``"INTRINSIC_INFORMATION"`` uses the smaller of its intrinsic specification
+    and its intrinsic differentiation. IIT 3.0 does not use this option."""
     ces_measure: str = "SUM_SMALL_PHI"
-    """The distance between the unpartitioned and partitioned cause-effect
-    structures, which is IIT 3.0's system-level Φ: ``"SUM_SMALL_PHI"``
-    (default; the summed φ of the concepts the partition destroys or
-    changes) or ``"EMD"`` (the 2014 paper's earth mover's distance over
-    concept space, set by the ``iit3`` preset). IIT 4.0 accepts only
-    ``"SUM_SMALL_PHI"``."""
+    """How IIT 3.0 compares the cause-effect structure of a system with that of the
+    partitioned system, which gives the system's Φ. ``"SUM_SMALL_PHI"``
+    (default) is the difference between their summed φ (Gomez et al. 2020).
+    ``"EMD"`` is the earth mover's distance of Oizumi et al. (2014), set by the
+    ``iit3`` preset. IIT 4.0 does not use this option and accepts only the
+    default."""
     mechanism_partition_scheme: str = "JOINT_PARTITION_ALL"
-    """How a mechanism and its purview are partitioned when a distinction's
-    irreducibility is evaluated: ``"JOINT_PARTITION_ALL"`` (default; every
-    partition of the mechanism and purview into any number of parts, the
-    IIT 4.0 scheme), ``"JOINT_BIPARTITION"`` (bipartitions only, the IIT
-    3.0 scheme, set by the ``iit3`` preset), or ``"WEDGE_TRIPARTITION"``
-    (bipartitions of the mechanism with a third part cut from the
-    purview)."""
+    """The partitions of a mechanism and its purview that are compared to find the
+    minimum partition. ``"JOINT_PARTITION_ALL"`` (default, the IIT 4.0
+    definition) divides them into any number of parts. ``"JOINT_BIPARTITION"``
+    (the IIT 3.0 definition, set by the ``iit3`` preset) divides them into two.
+    ``"WEDGE_TRIPARTITION"`` divides the mechanism into two and can also cut off
+    a part of the purview from both. :mod:`pyphi.partition` shows how to add a
+    scheme."""
     system_partition_scheme: str = "DIRECTED_SET_PARTITION"
-    """How a system is partitioned when φₛ is evaluated:
-    ``"DIRECTED_SET_PARTITION"`` (default; every set partition of the units
-    with a direction assigned to each part, the IIT 4.0 scheme),
-    ``"DIRECTED_BIPARTITION"`` (the IIT 3.0 scheme, set by the ``iit3``
-    preset), ``"DIRECTED_BIPARTITION_CUT_ONE"``,
-    ``"DIRECTED_BIPARTITION_SEQUENTIAL"``, ``"EDGE_CUT_ALL"``, or
-    ``"EDGE_CUT_BIDIRECTIONAL"``. IIT 3.0 accepts only the two directed
-    bipartition schemes. Under IIT 4.0 a non-default scheme computes a
-    well-defined φₛ for that scheme, which is not the papers' value."""
+    """The partitions of a system that are compared to find the minimum partition.
+    ``"DIRECTED_SET_PARTITION"`` (default, the IIT 4.0 definition) divides the
+    units into any number of parts and cuts the inputs of each part, its
+    outputs, or both. ``"DIRECTED_BIPARTITION"`` (the IIT 3.0 definition, set by
+    the ``iit3`` preset) cuts all connections from one part to the rest, and
+    ``"DIRECTED_BIPARTITION_CUT_ONE"`` does so only where one side is a single
+    unit. IIT 3.0 accepts these two. The others are
+    ``"DIRECTED_BIPARTITION_SEQUENTIAL"``, ``"EDGE_CUT_ALL"`` and
+    ``"EDGE_CUT_BIDIRECTIONAL"``. Under IIT 4.0, φₛ follows the published
+    definition only with the default scheme. :mod:`pyphi.partition` describes
+    each scheme and shows how to add one."""
     system_partition_include_total: bool = False
-    """Whether the system partition search includes the total partition,
-    which severs every connection (default ``False``). A single-unit system
-    always includes it, since it has no other partition."""
+    """Whether ``"DIRECTED_SET_PARTITION"`` also includes the partition that cuts
+    every connection, even those from a unit to itself (default ``False``). For
+    a system of one unit it always does, because there is no other partition."""
     mip_search: str = "EXACT"
-    """How minimum-information partitions are searched under IIT 4.0:
-    ``"EXACT"`` (default; guaranteed exact over every partition of the
-    configured scheme) or ``"UPPER_BOUND"`` (heuristic upper-bound search).
-
-    Under ``"UPPER_BOUND"``, system MIPs (``DIRECTED_SET_PARTITION``) use
-    sensitivity-guided min-cut seeding and greedy coordinate descent over
-    exact per-unit factor tables, and large mechanism MIPs
-    (``JOINT_PARTITION_ALL``) use 2-block Dinkelbach search with greedy
-    multi-block refinement (up to 16 units per side). Every selected partition
-    is evaluated exactly. For a fixed specified state the normalized cut
-    score before the intrinsic-information requirement bounds the minimum
-    of that score from above. See ``sia.partition_score``. Neither ``sia.phi``
-    nor the capped ``sia.normalized_phi`` has that guarantee.
-    Above the dense ``2**24``-state repertoire limit, sparse
-    systems automatically switch to factored log-space variable elimination
-    (exact top-2 max-sum on cause, best-first A* with the exact
-    ``p_e(s'|s) log₂|Ω|`` optimality certificate on effect), scaling to
-    64-unit 8×8 grids and 100-200+ sparse units and recording
-    whether ``s*`` was certified exact on
-    :attr:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis.specified_state_certified`.
-    ``partition_margin`` is omitted (``None``) because the search is not
-    exhaustive. Rejected under IIT 3.0."""
+    """How the minimum partition of a system is searched for under IIT 4.0.
+    ``"EXACT"`` (default) finds the minimum over every partition of the scheme.
+    ``"UPPER_BOUND"`` is for systems that are too large for that. It evaluates
+    only the partitions that a faster search comes across, and can miss the
+    minimum. ``sia.partition_margin`` is then ``None``, and
+    ``sia.partition_score`` is an upper bound on the smallest normalized φ for the
+    specified state, before the intrinsic-information requirement; ``sia.phi``
+    itself is not a bound. Systems of up to 12 units are searched exactly in any
+    case, because that takes no longer, and so are mechanisms. See :doc:`the guide
+    to large systems </howto/large-systems>`."""
     distinction_phi_normalization: str = "NUM_CONNECTIONS_CUT"
-    """How a distinction's φ is normalized before candidate partitions are
-    compared: ``"NUM_CONNECTIONS_CUT"`` (default; divided by the capacity
-    of the connections the partition severs, the IIT 4.0 rule) or
-    ``"NONE"`` (the raw value, set by the ``iit3`` preset). The capacity of
-    a severed connection is log₂ of the number of states of the unit at its
-    earlier end, in bits, so over binary units it is the number of severed
-    connections. Any name registered in
-    ``pyphi.models.state_specification.distinction_phi_normalizations`` is
-    accepted."""
+    """What the φ of a mechanism over each partition is divided by when partitions
+    are compared to find the minimum. ``"NUM_CONNECTIONS_CUT"`` (default) is the
+    largest φ possible over the partition, whatever the TPM, as in IIT 4.0
+    (Albantakis et al. 2023, Eq. 43). For binary units this is the number of
+    connections that the partition cuts. In general, a connection from a unit
+    with k states counts as log₂ k. ``"NONE"`` compares φ itself, and is set by
+    the ``iit3`` preset. The reported φ is not normalized. Other rules can be
+    registered in
+    ``pyphi.models.state_specification.distinction_phi_normalizations``."""
     background_conditioning: str = "CAUSAL_MARGINALIZATION"
-    """How the units outside a candidate system (its background) enter its
-    cause repertoires when the system is a proper subset of the substrate:
-    ``"CAUSAL_MARGINALIZATION"`` (default; the background's past is causally
-    marginalized conditional on the current state, IIT 4.0, Albantakis et
-    al. 2023, Eq. 4) or
-    ``"CONDITION_CURRENT_STATE"`` (the background is fixed at its observed
-    current state, the PyPhi 1.x convention, set by the ``iit3`` preset and
-    the only value IIT 3.0 accepts). The effect side conditions the
-    background at its current state under both, and a system that is the
-    whole substrate has no background, so neither is affected."""
+    """How the units outside a system (its background) are treated in the system's
+    cause repertoires. ``"CAUSAL_MARGINALIZATION"`` (default, the IIT 4.0
+    definition) averages over their past states, weighted by the probability of
+    each given the current state of the substrate (Albantakis et al. 2023, Eq.
+    4). ``"CONDITION_CURRENT_STATE"`` keeps them in their current state, which
+    is the convention of PyPhi 1.x; the ``iit3`` preset sets it, and IIT 3.0
+    accepts no other. In effect repertoires the background is always in its
+    current state. A system that is the whole substrate has no background, so
+    this option does not affect it."""
     relation_computation: str = "ANALYTICAL"
-    """How the relations of a Φ-structure are computed: ``"ANALYTICAL"``
-    (default; relation counts and φ sums in closed form, without
-    enumerating relations, so individual relations cannot be listed) or
-    ``"CONCRETE"`` (every relation enumerated, which grows exponentially
-    with the number of distinctions). Both give the same values, so applying
-    a preset, directly or through ``formalism=``, leaves this option as it
-    is. Any name registered in ``pyphi.relations.relation_computations`` is
-    accepted. See :mod:`pyphi.relations`."""
+    """How the relations of a Φ-structure are computed. ``"ANALYTICAL"`` (default)
+    finds their number and their summed φ with a formula, so single relations
+    cannot be listed. ``"CONCRETE"`` lists every relation, which can take time
+    and memory that grow exponentially with the number of distinctions. Both
+    give the same Φ, so a preset leaves this option as it is. Others can be
+    registered in ``pyphi.relations.relation_computations``. See
+    :mod:`pyphi.relations`."""
     assume_partitions_cannot_create_new_concepts: bool = False
-    """IIT 3.0 only. When ``True``, evaluating a system partition considers
-    only the mechanisms that were concepts in the unpartitioned system,
-    which is faster but misses concepts a partition creates. Default
-    ``False``."""
+    """Whether IIT 3.0 looks for the concepts of a partitioned system only among
+    the mechanisms that specify one in the intact system (default ``False``).
+    ``True`` is faster, but misses the concepts that a partition creates, which
+    can change Φ."""
     shortcircuit_sia: bool = True
-    """When ``True`` (default), an IIT 4.0 system with no specified cause
-    or effect can return a null result before the partition search.
-    Exact system and mechanism partition searches can stop at the first
-    nonpositive signed loss. A positive loss cannot tie zero under the
-    default rules. A truncated search has no partition margin.
-
-    Set ``False`` to compare all partitions. This can change the selected
-    zero cut, its signed loss and its ties. For a fixed specified state
-    the default comparisons give the same clamped loss either way.
-    See :doc:`/howto/tie-breaking`. This option
-    does not affect IIT 3.0's own early exits."""
+    """Whether the search for the minimum partition of a system or a mechanism can
+    stop as soon as φ is known to be 0 (default ``True``). For a given specified
+    state φ is the same either way. When it is 0, a search that stopped early
+    can report another partition and another ``signed_phi``, and has no
+    ``partition_margin``. With ``False``, the search always goes on until the
+    margin is known, and for a system it reports the partition with the lowest
+    value. For a mechanism, it can report any partition over which φ isn't
+    positive, unless ``mip_tie_resolution`` contains ``"SIGNED_NORMALIZED_PHI"``.
+    In actual causation, this is about the partitions of a transition, and about
+    𝒜. The search for a system's Φ under IIT 3.0 has its own rules for stopping
+    early, which this option does not change. See :doc:`the guide to ties
+    </howto/tie-breaking>`."""
     shortcircuit_distinctions: bool = True
-    """When ``True`` (default), evaluating a distinction stops early on
-    detected reducibility: if the effect direction has no candidate
-    purviews, neither search runs, and if the cause's maximally irreducible
-    purview has φ = 0, the effect search is skipped. The distinction's φ,
-    the minimum over the two directions, is unchanged, so cause-effect
-    structures are identical either way; only the contents of zero-φ
-    distinctions differ (the skipped direction is a null result without
-    margins or ties). Applies to every formalism."""
+    """Whether to skip the rest of the search for a mechanism's cause and effect
+    once one of them is known to have φ = 0 (default ``True``). The mechanism
+    then specifies no distinction whatever the other one is, so cause-effect
+    structures are the same either way. With ``False``, both sides are computed
+    for every mechanism, which is useful for examining one that specifies no
+    distinction."""
     single_micro_units_with_selfloops_have_phi: bool = True
-    """Whether a single-unit system whose unit has a self-connection can
-    have positive φₛ (default ``True``). When ``False``, such systems have
-    φₛ = 0 by definition, the PyPhi 1.x convention set by the ``iit3``
-    preset. A single unit without a self-connection has φₛ = 0 regardless."""
-    state_tie_resolution: str = "PHI"
-    """How a tie among candidate specified states is broken: a strategy name
-    or a list applied in order, keeping the candidates that are extremal
-    under each. ``"PHI"`` (default) keeps the states with maximal φ, and
-    the tie survives in the result if several remain. Other strategies:
-    ``"NORMALIZED_PHI"``, ``"PURVIEW_SIZE"``, their ``"NEGATIVE_*"``
-    forms, ``"PARTITION_LEX"``, and ``"NONE"`` (keep all). See
-    :doc:`/howto/tie-breaking`."""
+    """Whether a system of one unit that has a connection to itself can have
+    positive φₛ (default ``True``). ``False`` defines its φₛ as 0, which is the
+    convention of PyPhi 1.x and is set by the ``iit3`` preset. A single unit
+    without such a connection has φₛ = 0 in any case."""
+    state_tie_resolution: str | Sequence[str] = "PHI"
+    """How to choose when several states of a purview tie as the one that a
+    mechanism specifies, under IIT 4.0. The value is the name of a rule, or a
+    list of names that are applied in order, each keeping the states with the
+    largest value. ``"PHI"`` (default) keeps those with the largest φ. If
+    several remain, the result records them all. The rules are ``"PHI"``,
+    ``"NORMALIZED_PHI"``, ``"SIGNED_NORMALIZED_PHI"``, ``"PURVIEW_SIZE"``,
+    ``"PARTITION_LEX"``, and ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"``
+    and ``"NEGATIVE_PURVIEW_SIZE"``, which reverse the order. See
+    :doc:`the guide to ties </howto/tie-breaking>`."""
     mip_tie_resolution: Sequence[str] = field(
         default_factory=lambda: ("NORMALIZED_PHI", "NEGATIVE_PHI")
     )
-    """How a tie among a mechanism's candidate partitions at the minimum is
-    broken, a list of strategies applied in order. The default
-    ``("NORMALIZED_PHI", "NEGATIVE_PHI")`` keeps the partitions with the
-    smallest normalized φ, then those with the largest raw φ among
-    genuine ties. The ``iit3``
-    preset uses ``("PHI", "PARTITION_LEX")``. See
-    :doc:`/howto/tie-breaking`."""
+    """How the minimum partition of a mechanism is chosen. The value is a list of
+    rules that are applied in order, each keeping the partitions with the
+    smallest value. The default, ``("NORMALIZED_PHI", "NEGATIVE_PHI")``, keeps
+    those with the smallest normalized φ, and among them those with the largest
+    φ. The ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``. The names are
+    those of ``state_tie_resolution``, but φ is that over the partition with the
+    smallest value, so the first has to be ``"NORMALIZED_PHI"``,
+    ``"SIGNED_NORMALIZED_PHI"`` or ``"PHI"``. See
+    :doc:`the guide to ties </howto/tie-breaking>`."""
     purview_tie_resolution: str | Sequence[str] = "PHI"
-    """How a tie among purviews with maximal φ is broken, a strategy name or
-    a list applied in order. ``"PHI"`` (default) keeps every purview at the
-    maximum, so the tie is reported on the result; the ``iit3`` preset uses
-    ``("PHI", "PURVIEW_SIZE")``, which then keeps the largest purview, the
-    PyPhi 1.x convention. See :doc:`/howto/tie-breaking`."""
+    """How the purview of a mechanism's cause or effect is chosen. The value is a
+    rule, or a list of rules that are applied in order, each keeping the
+    purviews with the largest value. The default, ``"PHI"``, keeps those with
+    the largest φ, and the result records every purview that ties. The ``iit3``
+    preset uses ``("PHI", "PURVIEW_SIZE")``, which then keeps the largest
+    purview, as in PyPhi 1.x. The names are those of ``state_tie_resolution``.
+    See :doc:`the guide to ties </howto/tie-breaking>`."""
     sia_tie_resolution: Sequence[str] = field(
         default_factory=lambda: (
             "NORMALIZED_PHI",
@@ -240,18 +239,21 @@ class IITConfig:
             "PARTITION_LEX",
         )
     )
-    """How a tie among system partitions at the minimum is broken, a list of
-    strategies applied in order. The default ``("NORMALIZED_PHI",
-    "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`` keeps the
-    partitions with the smallest normalized φ, then those with the smallest
-    normalized φ before the positive-part clamp ``|·|⁺``, then the largest raw
-    φ, then the first in lexicographic order. The exact search refines
-    close comparisons from the probabilities. Signed normalized φ
-    distinguishes cuts that clamp to zero. Even in a full search a tie
-    on signed normalized φ between two negative losses can leave the
-    choice to unit order. Then ``signed_phi`` can differ if the cuts
-    have different weights. The ``iit3`` preset uses
-    ``("PHI", "PARTITION_LEX")``. See :doc:`/howto/tie-breaking`."""
+    """How the minimum partition of a system is chosen. The value is a list of
+    rules that are applied in order, each keeping the partitions with the
+    smallest value. The default is
+    ``("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")``.
+    It keeps the partitions with the smallest normalized φ; then, among those
+    where φ is 0, the ones with the lowest value before negative values are
+    replaced by 0; then the ones with the largest φ; and then the first in an
+    order that does not depend on how the units are numbered. Under IIT 4.0, two
+    values are equal if they differ by no more than the rounding of the stored
+    probabilities can explain, whatever ``precision`` is, and a φ of exactly 0
+    never equals a positive one. The ``iit3`` preset uses
+    ``("PHI", "PARTITION_LEX")``. The names are those of
+    ``state_tie_resolution``, without the two for the size of a purview. Under
+    IIT 4.0, the first has to be one of those for ``mip_tie_resolution``. See
+    :doc:`the guide to ties </howto/tie-breaking>`."""
 
     __repr__ = yaml_repr
 
@@ -270,16 +272,12 @@ class IITConfig:
             type(self.background_conditioning) is not str
             or self.background_conditioning not in _VALID_BACKGROUND_CONDITIONING
         ):
-            from pyphi.conf._field_routing import ConfigurationError
-
             raise ConfigurationError(
                 f"formalism.iit.background_conditioning="
                 f"{self.background_conditioning!r} is not one of "
                 f"{sorted(_VALID_BACKGROUND_CONDITIONING)}."
             )
         if type(self.mip_search) is not str or self.mip_search not in _VALID_MIP_SEARCH:
-            from pyphi.conf._field_routing import ConfigurationError
-
             raise ConfigurationError(
                 f"formalism.iit.mip_search={self.mip_search!r} is not one of "
                 f"{sorted(_VALID_MIP_SEARCH)}."
@@ -289,33 +287,42 @@ class IITConfig:
 @read_only
 @dataclass(frozen=True)
 class ActualCausationConfig:
-    """Actual-causation configuration sub-namespace.
+    """The options that define how actual causation is computed.
 
-    Decomposes the 2019 Albantakis et al. AC framework into its
-    parameterized choices. Defaults match the published formalism;
-    alternative registered values let users investigate variants.
+    They choose the measure of causal strength α and the partitions that
+    :mod:`pyphi.actual` uses. The defaults are the definitions of Albantakis et
+    al. (2019). They do not affect φ or Φ. Read them in
+    ``pyphi.config.formalism.actual_causation``, and set them on
+    ``pyphi.config``::
+
+        with pyphi.config.override(alpha_measure="WPMI"):
+            account = pyphi.actual.account(transition)
+
+    ``mechanism_partition_scheme`` is also the name of an option of IIT, so it is
+    set by its path, as in
+    ``pyphi.config["actual_causation.mechanism_partition_scheme"]``.
+
+    See :doc:`/reference/configuration` for what each option does.
     """
 
-    version: str = "AC_2019"
-    """The actual-causation formalism: ``"AC_2019"`` (Albantakis et al. 2019)
-    is the only registered version."""
     alpha_measure: str = "PMI"
-    """The pointwise information measure behind a causal link's strength α:
-    ``"PMI"`` (default; pointwise mutual information, the 2019 paper) or
-    ``"WPMI"`` (pointwise mutual information weighted by the probability of
-    the occurrence)."""
+    """The measure that gives the strength α of a causal link. ``"PMI"`` (default,
+    the published definition) is log₂(p / q), where p is the probability that an
+    occurrence gives to its cause or effect, and q is the same probability under
+    the minimum partition. ``"WPMI"`` is the same value multiplied by p."""
     mechanism_partition_scheme: str = "JOINT_PARTITION_ALL"
-    """The family of partitions searched for an occurrence's minimum
-    information partition: ``"JOINT_PARTITION_ALL"`` (default; the 2019
-    paper's family, Eq. 7 and Fig. 3B, which excludes the single-part cuts
-    the paper forbids for first-order occurrences), ``"JOINT_BIPARTITION"``
-    (a variant that admits those cuts and so gives lower α on first-order
-    occurrences), or ``"WEDGE_TRIPARTITION"``. Read independently of the
-    IIT option of the same name."""
+    """The partitions of an occurrence and its candidate cause or effect that are
+    compared to find the minimum partition. ``"JOINT_PARTITION_ALL"`` (default)
+    is the published definition (Albantakis et al. 2019, Eq. 7 and Fig. 3B).
+    ``"JOINT_BIPARTITION"`` divides them into two. For an occurrence of one
+    unit, the published definition allows only the partition that cuts it off
+    completely; ``"JOINT_BIPARTITION"`` allows others, which can lower α.
+    ``"WEDGE_TRIPARTITION"`` is described in :mod:`pyphi.partition`. The option
+    of the same name for IIT is separate."""
     partitioned_repertoire_scheme: str = "PRODUCT"
-    """How the partitioned repertoire of an occurrence is formed:
-    ``"PRODUCT"`` (default; the product of the parts' repertoires), or any
-    name registered in
+    """How the probability of an occurrence under a partition is computed.
+    ``"PRODUCT"`` (default) multiplies the repertoires of the parts. Others can
+    be registered in
     ``pyphi.formalism.actual_causation.compute.partitioned_repertoire_schemes``."""
 
     __repr__ = yaml_repr
@@ -324,17 +331,18 @@ class ActualCausationConfig:
 @read_only
 @dataclass(frozen=True)
 class FormalismConfig:
-    """Formalism-scoped configuration.
+    """The options that define how φ, Φ and α are computed.
 
-    Thin holder of :class:`IITConfig` and :class:`ActualCausationConfig`.
-    Both travel with each :class:`~pyphi.formalism.base.PhiFormalism`
-    instance and are snapshotted onto every result object.
+    This is ``pyphi.config.formalism``. It has two groups, one for IIT and one
+    for actual causation.
     """
 
     iit: IITConfig = field(default_factory=IITConfig)
+    """The options of integrated information theory."""
     actual_causation: ActualCausationConfig = field(
         default_factory=ActualCausationConfig
     )
+    """The options of actual causation."""
 
     __repr__ = yaml_repr
 

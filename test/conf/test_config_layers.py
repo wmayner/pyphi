@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import FrozenInstanceError
 from dataclasses import fields
 from dataclasses import replace
@@ -10,7 +11,6 @@ import pytest
 
 from pyphi.conf import config
 from pyphi.conf._field_routing import FIELD_TO_LAYER
-from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import colliding_formalism_fields
 from pyphi.conf._global import _GlobalConfig
 from pyphi.conf.formalism import ActualCausationConfig
@@ -19,6 +19,7 @@ from pyphi.conf.formalism import IITConfig
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.conf.numerics import NumericsConfig
 from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.exceptions import ConfigurationError
 
 
 class TestNumericsConfig:
@@ -69,10 +70,14 @@ class TestIITConfig:
         assert cfg.mip_tie_resolution == ("NORMALIZED_PHI", "NEGATIVE_PHI")
         assert isinstance(cfg.mip_tie_resolution, tuple)
 
-    def test_sequence_fields_coerced_from_lists(self):
-        cfg = IITConfig(mip_tie_resolution=["PHI", "PARTITION_LEX"])
-        assert cfg.mip_tie_resolution == ("PHI", "PARTITION_LEX")
-        assert isinstance(cfg.mip_tie_resolution, tuple)
+    @pytest.mark.parametrize("option", ["state", "mip", "purview", "sia"])
+    def test_a_list_is_copied(self, option):
+        option = f"{option}_tie_resolution"
+        names = ["PHI", "PARTITION_LEX"]
+        cfg = IITConfig(**{option: names})
+        names.append("PURVIEW_SIZE")
+        assert getattr(cfg, option) == ("PHI", "PARTITION_LEX")
+        hash(cfg)
 
 
 class TestActualCausationConfig:
@@ -88,7 +93,6 @@ class TestActualCausationConfig:
         from dataclasses import fields
 
         assert [f.name for f in fields(ActualCausationConfig)] == [
-            "version",
             "alpha_measure",
             "mechanism_partition_scheme",
             "partitioned_repertoire_scheme",
@@ -176,14 +180,11 @@ class TestInfrastructureConfig:
         assert cfg.parallel is False
         assert cfg.parallel_workers == -1
         assert cfg.parallel_backend == "local"
-        assert cfg.cache_repertoires is True
-        assert cfg.cache_potential_purviews is True
-        assert cfg.clear_system_caches_after_computing_sia is False
         assert cfg.memory_ceiling_percentage == 50
         assert cfg.progress_bars is True
         assert cfg.repr_verbosity == 2
         assert cfg.print_fractions is True
-        assert cfg.label_separator == ""
+        assert cfg.label_separator is None
         assert cfg.welcome_off is False
         assert cfg.validate_system_states is True
         assert cfg.validate_conditional_independence is True
@@ -207,14 +208,15 @@ class TestInfrastructureConfig:
         ):
             assert getattr(cfg, name)["parallel"] is True, name
         assert cfg.parallel_mechanism_partition_evaluation["parallel"] is False
-        assert cfg.parallel_relation_evaluation["parallel"] is False
 
     def test_partial_parallel_dict_merges_over_defaults(self):
         """A partial per-level dict must keep the tuned defaults for the keys
         it omits, not collapse them to the call-site fallbacks (e.g. the
-        relation level's sequential_threshold of 8192 vs map_reduce's 1)."""
-        cfg = InfrastructureConfig(parallel_relation_evaluation={"parallel": True})
-        assert dict(cfg.parallel_relation_evaluation) == {
+        level's sequential_threshold of 8192 vs map_reduce's 1)."""
+        cfg = InfrastructureConfig(
+            parallel_mechanism_partition_evaluation={"parallel": True}
+        )
+        assert dict(cfg.parallel_mechanism_partition_evaluation) == {
             "parallel": True,
             "sequential_threshold": 8192,
             "chunksize": 4096,
@@ -222,8 +224,8 @@ class TestInfrastructureConfig:
         }
 
     def test_partial_parallel_dict_merges_via_override(self):
-        with config.override(parallel_relation_evaluation={"parallel": True}):
-            stored = config.infrastructure.parallel_relation_evaluation
+        with config.override(parallel_mechanism_partition_evaluation={"parallel": True}):
+            stored = config.infrastructure.parallel_mechanism_partition_evaluation
             assert stored["parallel"] is True
             assert stored["sequential_threshold"] == 8192
             assert stored["chunksize"] == 4096
@@ -231,7 +233,7 @@ class TestInfrastructureConfig:
     def test_unknown_parallel_dict_key_rejected(self):
         with pytest.raises(ConfigurationError) as exc:
             InfrastructureConfig(
-                parallel_relation_evaluation={
+                parallel_mechanism_partition_evaluation={
                     "parallel": True,
                     "sequential_thresold": 8192,  # typo'd on purpose
                 }
@@ -239,7 +241,7 @@ class TestInfrastructureConfig:
         message = str(exc.value)
         assert "sequential_thresold" in message
         assert "sequential_threshold" in message  # names the valid keys
-        assert "parallel_relation_evaluation" in message
+        assert "parallel_mechanism_partition_evaluation" in message
 
     def test_full_parallel_dict_passes_unchanged(self):
         full = {
@@ -342,10 +344,13 @@ class TestFieldRouting:
         for name in colliding_formalism_fields():
             assert name not in FIELD_TO_LAYER
 
-    def test_collisions_set_matches_intersection(self):
-        iit_names = {f.name for f in fields(IITConfig)}
-        ac_names = {f.name for f in fields(ActualCausationConfig)}
-        assert colliding_formalism_fields() == iit_names & ac_names
+    def test_no_other_name_is_in_two_groups(self):
+        """An option is set by its name alone, so the name has to be unique."""
+        groups = (InfrastructureConfig, NumericsConfig, FormalismConfig)
+        groups += (IITConfig, ActualCausationConfig)
+        names = Counter(f.name for group in groups for f in fields(group))
+        in_several = {name for name, count in names.items() if count > 1}
+        assert in_several == colliding_formalism_fields()
 
     def test_non_formalism_layer_fields_route_with_none_subnamespace(self):
         for f in fields(NumericsConfig):
@@ -354,38 +359,12 @@ class TestFieldRouting:
             assert FIELD_TO_LAYER[f.name] == ("infrastructure", None)
 
 
-# Several of these tests exercise the uppercase 1.x spelling on purpose.
-@pytest.mark.filterwarnings("ignore::FutureWarning")
 class TestGlobalConfigFacade:
     def test_layered_reads_work(self):
         assert config.numerics.precision == 13
         assert config.formalism.iit.version == "IIT_4_0_2026"
         assert config.formalism.actual_causation.alpha_measure == "PMI"
         assert config.infrastructure.parallel is False
-
-    def test_legacy_uppercase_read_still_works(self):
-        # Uppercase legacy access is preserved for non-colliding leaves.
-        assert config.PRECISION == 13
-        assert config.PARALLEL is False
-        assert config.CES_MEASURE == "SUM_SMALL_PHI"
-        assert config.MECHANISM_PHI_MEASURE == "GENERALIZED_INTRINSIC_DIFFERENCE"
-
-    def test_legacy_uppercase_write_propagates_to_layered_view(self):
-        original = config.PRECISION
-        config.PRECISION = 7
-        try:
-            assert config.numerics.precision == 7
-        finally:
-            config.PRECISION = original
-
-    def test_lowercase_layered_write_propagates_to_uppercase_view(self):
-        original = config.PRECISION
-        config.precision = 9
-        try:
-            assert config.PRECISION == 9
-            assert config.numerics.precision == 9
-        finally:
-            config.PRECISION = original
 
     def test_unknown_lowercase_field_raises(self):
         with pytest.raises(ConfigurationError, match="Unknown config option"):
@@ -396,7 +375,7 @@ class TestGlobalConfigFacade:
         try:
             config.numerics = NumericsConfig(precision=6)
             assert config.numerics.precision == 6
-            assert config.PRECISION == 6
+            assert config.precision == 6
         finally:
             config.numerics = original
 

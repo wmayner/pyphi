@@ -1,93 +1,115 @@
 # pyright: strict
 # utils.py
-"""Package-wide utilities."""
+"""General-purpose functions for states, subsets and arrays."""
 
 import hashlib
+import re
 from collections.abc import Generator
 from collections.abc import Iterable
+from collections.abc import Mapping
 from collections.abc import Sequence
 from itertools import chain
 from itertools import combinations
 from itertools import product
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 
 def substate(
-    nodes: tuple[int, ...], state: tuple[int, ...], node_subset: tuple[int, ...]
+    units: tuple[int, ...], state: tuple[int, ...], subset: tuple[int, ...]
 ) -> tuple[int, ...]:
-    """Return the state restricted to ``node_subset`` using ``nodes`` indexing."""
-    if len(node_subset) > 4:
-        index_of = {node: i for i, node in enumerate(nodes)}
-        return tuple(state[index_of[n]] for n in node_subset)
-    return tuple(state[nodes.index(n)] for n in node_subset)
+    """Return the states of some units, from the states of a larger group of units.
+
+    Parameters
+    ----------
+    units : tuple of int
+        The units that ``state`` describes.
+    state : tuple of int
+        The state of each unit in ``units``, in the same order.
+    subset : tuple of int
+        The units to look up, which must all be in ``units``.
+
+    Returns
+    -------
+    tuple of int
+        The state of each unit in ``subset``, in the same order.
+    """
+    if len(subset) > 4:
+        index_of = {unit: i for i, unit in enumerate(units)}
+        return tuple(state[index_of[n]] for n in subset)
+    return tuple(state[units.index(n)] for n in subset)
 
 
 def state_of(
-    nodes: tuple[int, ...], substrate_state: tuple[int, ...]
+    units: tuple[int, ...], substrate_state: tuple[int, ...]
 ) -> tuple[int, ...]:
-    """Return the state-tuple of the given nodes."""
-    return tuple(substrate_state[n] for n in nodes) if nodes else ()
+    """Return the states of some units, from the state of the whole substrate.
 
+    Parameters
+    ----------
+    units : tuple of int
+        The indices of the units.
+    substrate_state : tuple of int
+        The state of every unit of the substrate.
 
-def state_of_system_units(
-    unit_indices: tuple[int, ...],
-    nodes: tuple[int, ...],
-    system_state: tuple[int, ...],
-) -> tuple[int, ...]:
-    """Return the state of the nodes, given a system state-tuple.
-
-    Deals with using the substrate-relative node indices nodes with a state-tuple
-    for only the system nodes.
+    Returns
+    -------
+    tuple of int
+        The state of each unit in ``units``, in the same order.
     """
-    # Get indices relative to system indices
-    return state_of(tuple(unit_indices.index(n) for n in nodes), system_state)
+    return tuple(substrate_state[n] for n in units) if units else ()
 
 
 def all_states(
     spec: int | Sequence[int],
     big_endian: bool = False,
 ) -> Generator[tuple[int, ...]]:
-    """Return all states for a system.
+    """Yield every possible state of a set of units.
+
+    By default the states come in little-endian order: the first unit's state changes
+    fastest. This is the order of the rows of a state-by-unit or state-by-state TPM
+    (see :ref:`little-endian-convention`).
 
     Parameters
     ----------
-    spec : int or Sequence[int]
-        Either an integer ``n`` (binary system, ``n`` nodes) or a sequence of
-        per-node alphabet sizes.
-    big_endian : bool
-        Return states in big-endian order if ``True``, otherwise little-endian
-        (index 0 varies fastest).
+    spec : int or sequence of int
+        The number of binary units, or the number of states of each unit.
+    big_endian : bool, optional
+        Whether the last unit's state changes fastest instead.
 
     Yields
     ------
-    tuple[int, ...]
-        Each possible state.
+    tuple of int
+        A state, with one entry per unit.
+
+    Raises
+    ------
+    ValueError
+        If a number is negative.
 
     Examples
     --------
-    Binary, 2 nodes (little-endian):
+    Two binary units:
 
     >>> from pyphi.utils import all_states
     >>> list(all_states(2))
     [(0, 0), (1, 0), (0, 1), (1, 1)]
 
-    Ternary first node, binary second (little-endian):
+    A unit with three states and a binary one:
 
     >>> list(all_states((3, 2)))
     [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)]
 
-    An empty node set has exactly one state, the empty tuple:
+    No units have exactly one state, the empty one:
 
     >>> list(all_states(()))
     [()]
     """
-    if isinstance(spec, int):
+    if isinstance(spec, (int, np.integer)):
         if spec < 0:
-            raise ValueError(f"number of nodes must be non-negative; got {spec}")
-        alphabet_sizes: tuple[int, ...] = (2,) * spec
+            raise ValueError(f"number of units must be non-negative; got {spec}")
+        alphabet_sizes: tuple[int, ...] = (2,) * int(spec)
     else:
         alphabet_sizes = tuple(spec)
         if any(k < 0 for k in alphabet_sizes):
@@ -105,13 +127,19 @@ def all_states(
 
 
 def np_immutable(a: np.ndarray) -> np.ndarray:
-    """Make a NumPy array immutable."""
+    """Make a NumPy array read-only and return it.
+
+    The array itself is changed. No copy is made.
+    """
     a.flags.writeable = False
     return a
 
 
 def np_hash(a: np.ndarray | None) -> int:
-    """Hash the shape, dtype and C-order bytes of a NumPy array."""
+    """Return a hash of a NumPy array's shape, data type and contents.
+
+    It is the same in every Python process. ``None`` is also accepted.
+    """
     if a is None:
         return hash(None)
     # ascontiguousarray turns a scalar into a one-element vector. Capture
@@ -122,62 +150,21 @@ def np_hash(a: np.ndarray | None) -> int:
     return int.from_bytes(digest.digest(), "big")
 
 
-class np_hashable:
-    """A hashable wrapper around a NumPy array.
-
-    Two wrappers are equal when their arrays have the same shape and equal
-    values (:func:`numpy.array_equal`), whatever the dtypes.
-
-    Notes
-    -----
-    Equality is by value, so a boolean, an integer and a real floating-point
-    array with the same values are equal, and so are two arrays that differ
-    only in the sign of a zero. The hash of such an array is computed from
-    its values as ``float64`` with ``-0.0`` replaced by ``0.0``, so that
-    equal wrappers of these dtypes have equal hashes. An array of any other
-    dtype is hashed from its bytes as stored.
-    """
-
-    # pylint: disable=protected-access
-
-    def __init__(self, array: np.ndarray) -> None:
-        self._array = np_immutable(array.copy())
-        self._hash: int | None = None
-
-    def __hash__(self) -> int:
-        if self._hash is None:
-            array = self._array
-            if array.dtype.kind in "biuf":
-                # Adding 0.0 turns ``-0.0`` into ``0.0``.
-                array = np.add(array, 0.0, dtype=np.float64)
-            self._hash = np_hash(array)
-        return self._hash
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, np_hashable):
-            return NotImplemented
-        return np.array_equal(self._array, other._array)
-
-    def __repr__(self) -> str:
-        return repr(self._array)
-
-
 def is_falsy(x: object) -> bool:
-    """Return True if x is a falsy value."""
+    """Return whether a value counts as false."""
     return not x
 
 
 def positive_part(x: float) -> float:
-    """Return ``max(0, x)``, the positive-part operator ``|·|⁺``.
+    """Return the positive part of a number: the number itself, or 0 if it is negative.
 
-    Rectifies a signed integration value by setting negative values to zero.
-    This operator appears in the definitions of the integrated effect and
-    cause information φ (Albantakis et al., 2023, Eqs. 19 and 20):
-    a partition that lowers the probability of the effect or cause state
-    yields a negative value, which is clamped to zero so that only genuine
-    increases in probability contribute.
+    This is the operator ``|·|₊`` in the definitions of integrated cause and effect
+    information (Albantakis et al. 2023, Eqs. 19 and 20). The value there is negative
+    if a partition raises the probability instead of lowering it, and then counts as
+    0. NaN, which stands for an unknown value, stays NaN.
     """
-    return max(0.0, float(x))
+    x = float(x)
+    return 0.0 if x <= 0 else x
 
 
 def explicit_subsets(
@@ -186,11 +173,24 @@ def explicit_subsets(
     *,
     max_size: int | None = None,
 ) -> tuple[tuple[int, ...], ...]:
-    """Return the requested nonempty subsets in canonical order.
+    """Return those of the requested sets of units that are valid, in a standard order.
 
-    Keep only subsets of ``indices`` no larger than ``max_size`` (unlimited
-    by default). Each subset appears once, sorted by size and then by its
-    unit indices, just as in a filtered powerset of the sorted units.
+    Parameters
+    ----------
+    indices : iterable of int
+        The units that a set may contain.
+    requested : iterable of tuple of int
+        The sets of units. Empty sets, sets with repeated units and sets with
+        other units are left out.
+    max_size : int, optional
+        The largest number of units in a set. Larger sets are left out. ``None``
+        sets no limit.
+
+    Returns
+    -------
+    tuple of tuple of int
+        Each remaining set once, in ascending unit order. The sets are ordered by
+        size and then by their units, as in :func:`powerset`.
     """
     pool = frozenset(indices)
     selected = {
@@ -214,47 +214,39 @@ def powerset(
     min_size: int = 0,
     max_size: int | None = None,
 ) -> chain[Any]:
-    """Generate the power set of an iterable.
+    """Return every subset of a collection, as tuples.
 
     Parameters
     ----------
-    iterable : Iterable
-        The iterable of which to generate the power set.
-    nonempty : bool
-        If ``True``, do not include the empty set.
-    reverse : bool
-        If ``True``, reverse the order of the power set.
-    min_size : int
-        Only generate subsets of this size or larger (default 0). When greater
-        than 0, this supersedes ``nonempty``.
-    max_size : int or None
-        Only generate subsets of this size or smaller. If ``None`` (the
-        default), the maximum is the length of ``iterable``.
+    iterable : iterable
+        The collection.
+    nonempty : bool, optional
+        Whether to leave out the empty set.
+    reverse : bool, optional
+        Whether to give the subsets in the opposite order, largest first, with the
+        elements of each also in the opposite order.
+    min_size : int, optional
+        The smallest size of a subset.
+    max_size : int, optional
+        The largest size of a subset. ``None`` sets no limit.
 
     Returns
     -------
-    Iterable
-        An iterator over the power set.
+    iterator of tuple
+        The subsets, in order of size. Subsets of equal size follow the order of
+        the collection.
 
     Examples
     --------
-    >>> ps = powerset(range(2))
-    >>> list(ps)
+    >>> list(powerset(range(2)))
     [(), (0,), (1,), (0, 1)]
-    >>> ps = powerset(range(2), nonempty=True)
-    >>> list(ps)
+    >>> list(powerset(range(2), nonempty=True))
     [(0,), (1,), (0, 1)]
-    >>> ps = powerset(range(2), nonempty=True, reverse=True)
-    >>> list(ps)
+    >>> list(powerset(range(2), nonempty=True, reverse=True))
     [(1, 0), (1,), (0,)]
-    >>> ps = powerset(range(3), max_size=2)
-    >>> list(ps)
+    >>> list(powerset(range(3), max_size=2))
     [(), (0,), (1,), (2,), (0, 1), (0, 2), (1, 2)]
-    >>> ps = powerset(range(3), min_size=2)
-    >>> list(ps)
-    [(0, 1), (0, 2), (1, 2), (0, 1, 2)]
-    >>> ps = powerset(range(3), min_size=2, max_size=2)
-    >>> list(ps)
+    >>> list(powerset(range(3), min_size=2, max_size=2))
     [(0, 1), (0, 2), (1, 2)]
     """
     iterable = list(iterable)
@@ -276,39 +268,8 @@ def powerset(
     return chain.from_iterable(combinations(iterable, r) for r in seq_sizes)
 
 
-def load_data(
-    directory: str, num: int, *, allow_pickle: bool = False
-) -> list[np.ndarray]:
-    """Load numpy data from the data directory.
-
-    The files should be stored in ``../data/<directory>`` and named
-    ``0.npy, 1.npy, ... <num - 1>.npy``.
-
-    Parameters
-    ----------
-    directory : str
-        Subdirectory under ``pyphi/data/``.
-    num : int
-        Number of files to load (``0.npy`` through ``<num - 1>.npy``).
-    allow_pickle : bool, optional
-        Whether to allow loading pickled object arrays (default ``False``).
-
-    Returns
-    -------
-    list
-        A list of loaded data, such that ``list[i]`` contains the contents of
-        ``i.npy``.
-    """
-    root = Path(__file__).parent.resolve()
-
-    def get_path(i: int) -> Path:  # pylint: disable=missing-docstring
-        return root / "data" / directory / f"{i}.npy"
-
-    return [np.load(get_path(i), allow_pickle=allow_pickle) for i in range(num)]
-
-
 def _try_len(iterable: object) -> int | None:
-    """Return ``len(iterable)`` if available, otherwise ``None``."""
+    """Return the length of an object, or ``None`` if it has none."""
     try:
         # Any object is accepted; the TypeError is caught.
         return len(iterable)  # pyright: ignore[reportArgumentType]
@@ -317,32 +278,61 @@ def _try_len(iterable: object) -> int | None:
 
 
 def try_len(*iterables: object) -> int | None:
-    """Return the minimum length of iterables, or ``None`` if none have a length."""
+    """Return the smallest length among some iterables, or ``None`` if none has one."""
     lengths = (_try_len(it) for it in iterables)
     return min((length for length in lengths if length is not None), default=None)
 
 
 def assume_integer(x: float) -> int:
-    """Attempt cast to integer, raising an error if it is not an integer."""
+    """Return a number as an ``int``.
+
+    Raises
+    ------
+    ValueError
+        If it is a ``float`` with a fractional part.
+    """
     if isinstance(x, float) and not x.is_integer():
         raise ValueError(f"expected integer, got {type(x)} {x}")
     return int(x)
 
 
 NO_DEFAULT = object()
-"""Sentinel distinguishing "no default given" from an explicit ``None``."""
+"""Stands for an argument that was not given, where ``None`` is a valid value."""
 
 
-def iter_with_default(seq: Iterable[Any], default: object) -> Generator[Any]:
-    """Iterate over ``seq``, yielding ``default`` if ``seq`` is empty."""
-    yielded = False
-    for item in seq:
-        yield item
-        yielded = True
-    if not yielded:
-        if default is NO_DEFAULT:
-            raise ValueError("Cannot iterate over empty sequence without default")
-        yield default
+def missing_attribute(
+    obj: object, name: str, replacements: Mapping[str, str] | None = None
+) -> Any:
+    """Raise the error of an attribute that an object does not have.
+
+    This is for the ``__getattr__`` method of a class with attributes that PyPhi 2.0
+    renamed or removed. Python calls that method also when a property raises
+    :exc:`AttributeError`. The property is then read again, so that the error says
+    what the property itself was missing.
+
+    Parameters
+    ----------
+    obj : object
+        The object.
+    name : str
+        The attribute.
+    replacements : Mapping[str, str], optional
+        What to use instead of an attribute: the name of another one, or an expression
+        that starts with it, such as ``"sia().phi"``. The message gives it if ``obj``
+        has that other attribute.
+
+    Raises
+    ------
+    AttributeError
+        If ``obj`` has no such attribute, or the property raises it.
+    """
+    if hasattr(type(obj), name):
+        return object.__getattribute__(obj, name)
+    message = f"{type(obj).__name__!r} object has no attribute {name!r}"
+    new = (replacements or {}).get(name)
+    if new is not None and hasattr(obj, re.split(r"\W", new)[0]):
+        message += f". Use `{new}` instead"
+    raise AttributeError(message)
 
 
 # PyPhi 1.x comparison helpers that 2.0 moved to ``pyphi.numerics``.

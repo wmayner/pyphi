@@ -1,85 +1,72 @@
 # pyright: strict
-"""Protocols and registry for phi formalisms.
+"""The interface of a version of IIT, and the registries of the available versions.
 
-A *formalism* is a strategy for computing integrated information. Each
-formalism bundles a partition scheme, the distance measures it accepts, and
-algorithms that combine them into mechanism-level RIAs, system-level SIAs,
-and Φ-structures.
+A *formalism* is an object that computes φ, φₛ and cause-effect structures as one
+version of IIT defines them. :data:`FORMALISM_REGISTRY` holds those that
+``config.formalism.iit.version`` can select.
 
-This module declares the abstract Protocol shape and the global registry.
-Concrete implementations live in ``pyphi.formalism.iit3`` and
-``pyphi.formalism.iit4``.
+You need this module only to add a version; see :class:`FormalismRegistry`. To
+choose one of the published versions, see :doc:`/howto/earlier-versions`.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from typing import Any
 from typing import ClassVar
-from typing import Literal
 from typing import Protocol
 from typing import runtime_checkable
 
 from pyphi.registry import InstanceRegistry
 
-if TYPE_CHECKING:
-    pass
-
 __all__ = [
-    "ACTUAL_CAUSATION_FORMALISM_REGISTRY",
     "FORMALISM_REGISTRY",
-    "ActualCausationFormalism",
-    "ActualCausationFormalismRegistry",
-    "ApproximateFormalism",
-    "ErrorInfo",
-    "ExactFormalism",
     "FormalismRegistry",
-    "MeasureNotCompatibleError",
     "PhiFormalism",
-    "check_background_conditioning_compatible",
-    "check_measure_compatible",
-    "check_mechanism_partition_scheme_compatible",
-    "check_sia_tie_strategy_compatible",
-    "check_specification_measure_compatible",
 ]
 
 
 @runtime_checkable
 class PhiFormalism(Protocol):
-    """The minimum shape every formalism satisfies.
+    """What an object must provide to serve as a version of IIT.
 
-    Concrete formalisms also declare:
+    To write your own, subclass one of the versions of IIT 4.0, which also provide
+    what PyPhi uses internally. :class:`FormalismRegistry` has an example.
 
-    - ``name``: stable string identifier used in ``config.formalism.iit.version`` and
-      registered in :data:`FORMALISM_REGISTRY`.
-    - ``compatible_measures``: frozenset of measure names that this
-      formalism accepts.
-    - ``uses_system_phi_measure``: whether the formalism reads
-      ``config.formalism.iit.system_phi_measure`` (IIT 3.0 derives system
-      phi from the cause-effect-structure distance and never reads it).
-    - ``compatible_system_partition_schemes``: frozenset of system partition
-      scheme names this formalism accepts, or ``None`` if it accepts any
-      registered scheme.
-    - ``compatible_mechanism_partition_schemes``: frozenset of mechanism
-      partition scheme names this formalism accepts, or ``None`` if it
-      accepts any registered scheme.
-    - ``compatible_sia_tie_strategies``: frozenset of SIA tie-resolution
-      strategy names this formalism's SIA result type supports, or ``None``
-      if it supports every registered strategy.
-    - ``compatible_specification_measures``: frozenset of measure names this
-      formalism accepts for ``config.formalism.iit.specification_measure``,
-      or ``None`` for formalisms without a specified-state phase (IIT 3.0
-      never consults the field).
-    - ``compatible_background_conditioning``: frozenset of cause-side
-      background-conditioning conventions this formalism defines, or
-      ``None`` if it accepts any registered convention.
-    - ``applies_intrinsic_information_requirement``: whether the formalism
-      is defined by the intrinsic-information requirement (Eq. 23 of Mayner
-      et al. 2026) and therefore requires a system measure whose attribute
-      of the same name is True.
+    Attributes
+    ----------
+    name : str
+        The name that selects the version in ``config.formalism.iit.version``.
+    compatible_measures : frozenset[str]
+        The names of the measures that the version can use.
+    uses_system_phi_measure : bool
+        Whether the version reads ``config.formalism.iit.system_phi_measure``. IIT
+        3.0 does not: its Φ is a distance between cause-effect structures.
+    compatible_system_partition_schemes : frozenset[str] or None
+        The names that ``config.formalism.iit.system_partition_scheme`` can have.
+        None allows any.
+    compatible_mechanism_partition_schemes : frozenset[str] or None
+        The names that ``config.formalism.iit.mechanism_partition_scheme`` can
+        have. None allows any.
 
-    Signatures are permissive (``Any``) over the measure and partition
-    arguments.
+    Notes
+    -----
+    A version can declare more attributes that limit the configuration. If one is
+    missing or None, the option can have any value:
+
+    - ``compatible_mechanism_measures`` and ``compatible_system_measures`` limit
+      ``mechanism_phi_measure`` and ``system_phi_measure`` further than
+      ``compatible_measures`` does;
+    - ``compatible_specification_measures`` limits ``specification_measure``;
+    - ``compatible_ces_measures`` limits ``ces_measure``;
+    - ``compatible_mip_searches`` limits ``mip_search``;
+    - ``compatible_sia_tie_strategies`` limits which of PyPhi's rules can be in
+      ``sia_tie_resolution``;
+    - ``compatible_background_conditioning`` limits ``background_conditioning``.
+
+    ``applies_intrinsic_information_requirement`` says whether φₛ is subject to the
+    intrinsic-information requirement (Mayner et al. 2026, Eq. 23). It is False if
+    missing. The system measure must have an attribute of the same name with the
+    same value.
     """
 
     name: ClassVar[str]
@@ -87,10 +74,6 @@ class PhiFormalism(Protocol):
     uses_system_phi_measure: ClassVar[bool]
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None]
     compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None]
-
-    def evaluate_mechanism(
-        self, system: Any, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
-    ) -> Any: ...
 
     def evaluate_mechanism_partition(
         self,
@@ -100,244 +83,119 @@ class PhiFormalism(Protocol):
         purview: Any,
         partition: Any,
         **kwargs: Any,
-    ) -> Any: ...
+    ) -> Any:
+        """Return the irreducibility analysis of a mechanism for one partition.
 
-    def evaluate_system(self, system: Any, **kwargs: Any) -> Any: ...
+        Parameters
+        ----------
+        system : System
+            The system.
+        direction : Direction
+            ``Direction.CAUSE`` or ``Direction.EFFECT``.
+        mechanism : tuple[int, ...]
+            The unit indices of the mechanism.
+        purview : tuple[int, ...]
+            The unit indices of the purview.
+        partition : JointPartition
+            The partition of the mechanism and the purview.
+        **kwargs
+            Further options, such as ``repertoire``.
 
-    def build_ces(self, system: Any, **kwargs: Any) -> Any: ...
+        Returns
+        -------
+        RepertoireIrreducibilityAnalysis
+            The analysis for this partition.
+        """
+        ...
 
+    def evaluate_system(self, system: Any, **kwargs: Any) -> Any:
+        """Return the irreducibility analysis of a system.
 
-class MeasureNotCompatibleError(Exception):
-    """Raised when a configured measure isn't compatible with the active formalism.
+        Parameters
+        ----------
+        system : System
+            The system.
+        **kwargs
+            Further options, such as ``partitions``.
 
-    Each :class:`PhiFormalism` declares ``compatible_measures`` as a frozenset
-    of measure names it accepts. Combinations outside that set (e.g., the IIT
-    4.0 formalism with the EMD distribution measure) compute a different
-    mathematical object than the formalism's ``φ`` definition; rejecting them
-    early prevents silently misleading results.
-    """
+        Returns
+        -------
+        SystemIrreducibilityAnalysis
+            The analysis for the minimum partition.
+        """
+        ...
 
+    def build_ces(self, system: Any, **kwargs: Any) -> Any:
+        """Return the cause-effect structure of a system.
 
-def check_measure_compatible(
-    formalism: PhiFormalism, measure: str, *, fix: str | None = None
-) -> None:
-    """Raise :class:`MeasureNotCompatibleError` if ``measure`` isn't accepted
-    by ``formalism``.
+        Parameters
+        ----------
+        system : System
+            The system.
+        **kwargs
+            Further options, such as ``sia``.
 
-    Called from each formalism's ``evaluate_*`` methods so the failure
-    surface is at the dispatch boundary, not deep inside the math. ``fix``
-    replaces the default advice, which is about selecting a version of IIT.
-    """
-    if measure not in formalism.compatible_measures:
-        if fix is None:
-            fix = (
-                "Fix: use one of those, or select a version of IIT that defines "
-                f"{measure!r} with its preset (for example "
-                "pyphi.config.override(**pyphi.iit3)) or the formalism= argument "
-                "of pyphi.analyze, which set the version and its measures together."
-            )
-        raise MeasureNotCompatibleError(
-            f"Measure {measure!r} is not compatible with "
-            f"formalism {formalism.name!r}. Compatible measures for "
-            f"this formalism: {sorted(formalism.compatible_measures)}. {fix}"
-        )
-
-
-def check_sia_tie_strategy_compatible(formalism: PhiFormalism, strategy: Any) -> None:
-    """Raise ``ConfigurationError`` if a SIA tie-resolution strategy uses a
-    component the formalism's SIA result type does not support.
-
-    Called from a formalism's ``evaluate_system`` so a configuration that
-    skipped the eager check (one built with ``validate_config`` off, or
-    installed from a snapshot) still fails at the dispatch boundary with a
-    clear diagnostic, not with an ``AttributeError`` deep inside tie
-    resolution. Formalisms whose SIA type
-    supports every registered strategy declare
-    ``compatible_sia_tie_strategies = None`` and are not checked.
-    """
-    compatible = getattr(formalism, "compatible_sia_tie_strategies", None)
-    if compatible is None:
-        return
-    components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
-    for component in components:
-        if component not in compatible:
-            from pyphi.conf import ConfigurationError
-
-            raise ConfigurationError(
-                f"formalism.iit.sia_tie_resolution component {component!r} is "
-                f"not compatible with formalism {formalism.name!r}. Compatible "
-                f"SIA tie strategies for this formalism: {sorted(compatible)}. "
-                f"Fix: set formalism.iit.sia_tie_resolution to use only those "
-                f"(the shipped preset uses ['PHI', 'PARTITION_LEX']), or "
-                f"change formalism.iit.version."
-            )
-
-
-def _validate_config_enabled() -> bool:
-    """Whether reactive dispatch-boundary config checks are enabled.
-
-    Mirrors the eager constraint gate (``infrastructure.validate_config``) so
-    the two validation surfaces share one opt-out.
-    """
-    from pyphi.conf import config
-
-    return bool(config.infrastructure.validate_config)
-
-
-def check_specification_measure_compatible(
-    formalism: PhiFormalism, measure: str
-) -> None:
-    """Raise :class:`MeasureNotCompatibleError` if ``measure`` isn't accepted
-    by ``formalism`` as a specification measure.
-
-    Called from the formalism's measure-resolution sites so a configuration
-    that skipped the eager check (one installed from a snapshot) still fails
-    at the dispatch boundary rather than silently computing a
-    different Φ. Formalisms without a specified-state phase declare
-    ``compatible_specification_measures = None`` and are not checked.
-    Respects the ``validate_config=False`` opt-out, so a deliberately
-    unsupported combination can still be studied.
-    """
-    compatible = getattr(formalism, "compatible_specification_measures", None)
-    if compatible is None:
-        return
-    if not _validate_config_enabled():
-        return
-    if measure not in compatible:
-        raise MeasureNotCompatibleError(
-            f"Specification measure {measure!r} is not compatible with "
-            f"formalism {formalism.name!r}. Compatible specification "
-            f"measures for this formalism: {sorted(compatible)}. Fix: set "
-            f"config.formalism.iit.specification_measure to one of those, "
-            f"or change config.formalism.iit.version."
-        )
-
-
-def check_background_conditioning_compatible(
-    formalism: PhiFormalism, value: str
-) -> None:
-    """Raise ``ConfigurationError`` if the cause-side background-conditioning
-    convention is one ``formalism`` does not define.
-
-    Called from a formalism's ``evaluate_system`` so a configuration that
-    skipped the eager check (one installed from a snapshot) still fails at
-    the dispatch boundary rather than silently computing a different phi on
-    proper-subset systems. Formalisms that accept any registered convention
-    declare ``compatible_background_conditioning = None`` and are not
-    checked. Respects the ``validate_config=False`` opt-out, so a
-    deliberately unsupported combination can still be studied.
-    """
-    compatible = getattr(formalism, "compatible_background_conditioning", None)
-    if compatible is None:
-        return
-    if not _validate_config_enabled():
-        return
-    if value not in compatible:
-        from pyphi.conf import ConfigurationError
-
-        raise ConfigurationError(
-            f"background_conditioning {value!r} is not compatible with "
-            f"formalism {formalism.name!r}. Compatible conventions for this "
-            f"formalism: {sorted(compatible)}. Fix: set "
-            f"formalism.iit.background_conditioning to one of those (the "
-            f"shipped IIT 3.0 preset uses 'CONDITION_CURRENT_STATE'), or "
-            f"change formalism.iit.version."
-        )
-
-
-def check_mechanism_partition_scheme_compatible(
-    formalism: PhiFormalism, scheme: str
-) -> None:
-    """Raise ``ConfigurationError`` if a mechanism partition scheme is one
-    ``formalism`` does not accept.
-
-    Called from a formalism's evaluation methods so a configuration that
-    skipped the eager check (one installed from a snapshot) still fails at
-    the dispatch boundary rather than silently computing phi over a different
-    partition family. Formalisms that accept any registered scheme declare
-    ``compatible_mechanism_partition_schemes = None`` and are not checked.
-    Respects the ``validate_config=False`` opt-out, so a deliberately
-    unsupported combination can still be studied.
-    """
-    compatible = getattr(formalism, "compatible_mechanism_partition_schemes", None)
-    if compatible is None:
-        return
-    if not _validate_config_enabled():
-        return
-    if scheme not in compatible:
-        from pyphi.conf import ConfigurationError
-
-        raise ConfigurationError(
-            f"formalism.iit.mechanism_partition_scheme={scheme!r} is not "
-            f"compatible with formalism {formalism.name!r}. Compatible "
-            f"mechanism partition schemes for this formalism: "
-            f"{sorted(compatible)}. Fix: set "
-            f"formalism.iit.mechanism_partition_scheme to one of those, or "
-            f"change formalism.iit.version."
-        )
-
-
-class ErrorInfo(Protocol):
-    """Error characterization for an approximate formalism's output.
-
-    Discriminates the three flavors of approximation:
-
-    - ``upper_bound``: result is a guaranteed upper bound on the true value
-      (e.g., Zaeemzadeh-style certified pruning).
-    - ``approximation_error``: result approximates the true value with a
-      bounded error.
-    - ``different_quantity``: result computes a related but distinct
-      quantity (e.g., φ* vs Φ).
-    """
-
-    kind: Literal["upper_bound", "approximation_error", "different_quantity"]
-    bound: float | None
-    notes: str
-
-
-@runtime_checkable
-class ExactFormalism(PhiFormalism, Protocol):
-    """Formalism that computes exact values via exhaustive enumeration."""
-
-    exact: Literal[True]
-
-
-@runtime_checkable
-class ApproximateFormalism(PhiFormalism, Protocol):
-    """Formalism that computes approximate values with error characterization.
-
-    Its ``exact`` attribute is False, and ``error_info`` characterizes the
-    approximation.
-    """
-
-    exact: Literal[False]
-
-    def error_characterization(self, system: Any) -> ErrorInfo: ...
+        Returns
+        -------
+        CauseEffectStructure
+            The cause-effect structure. The class for IIT 3.0 returns only the
+            distinctions.
+        """
+        ...
 
 
 class FormalismRegistry(InstanceRegistry[PhiFormalism]):
-    """Storage for phi formalisms.
+    """The available versions of IIT, by name.
 
-    Validates registered objects against the :class:`PhiFormalism` Protocol
-    so wrong-shape registrations fail at import. Concrete formalisms
-    register themselves at the bottom of their module file:
+    :data:`FORMALISM_REGISTRY` holds the names that
+    ``config.formalism.iit.version`` accepts: ``"IIT_3_0"``, ``"IIT_4_0_2023"`` and
+    ``"IIT_4_0_2026"``.
 
-    .. code-block:: python
+    To add a version, subclass one of those of IIT 4.0, override the methods of
+    :class:`PhiFormalism` that differ, and register an instance. Then set
+    ``config.formalism.iit.version`` to its name, together with the preset of the
+    version you started from, which sets the measures and partitions that it needs.
+    The ``formalism=`` argument of :func:`pyphi.analyze` accepts only the built-in
+    versions. The computation of IIT 3.0 works only under its own name.
 
-        FORMALISM_REGISTRY.register("IIT_4_0_2023", IIT4_2023Formalism())
+    Examples
+    --------
+    A version of IIT 4.0 (2023) that evaluates only bipartitions of the system:
 
-    Lookup returns the registered formalism instance; the same string
-    identifier ``config.formalism.iit.version`` holds is used as the key.
+    >>> from pyphi import config, examples, iit4_2023
+    >>> from pyphi.formalism import IIT4_2023Formalism
+    >>> class BipartitionFormalism(IIT4_2023Formalism):
+    ...     name = "IIT_4_0_BIPARTITIONS"
+    ...     def evaluate_system(self, system, **kwargs):
+    ...         kwargs["partition_scheme"] = "DIRECTED_BIPARTITION"
+    ...         return super().evaluate_system(system, **kwargs)
+    >>> _ = FORMALISM_REGISTRY.register("IIT_4_0_BIPARTITIONS", BipartitionFormalism())
+    >>> system = examples.basic_system()
+    >>> with config.override({**iit4_2023, "iit.version": "IIT_4_0_BIPARTITIONS"}):
+    ...     type(system.sia().partition).__name__
+    'DirectedBipartition'
+
+    Remove it again:
+
+    >>> del FORMALISM_REGISTRY.store["IIT_4_0_BIPARTITIONS"]
     """
 
     desc = "phi formalisms"
 
     def register(self, name: str, instance: object) -> PhiFormalism:
-        """Register a formalism instance under ``name``, validating its shape.
+        """Add a version of IIT and return it.
 
-        ``instance`` is typed ``object`` so the runtime Protocol check below is
-        meaningful even for callers who do not run a type-checker; a wrong-shape
-        object fails at import.
+        Parameters
+        ----------
+        name : str
+            The name to use in the configuration.
+        instance : PhiFormalism
+            The version, as an object and not as a class.
+
+        Raises
+        ------
+        TypeError
+            If ``instance`` lacks an attribute or method of :class:`PhiFormalism`.
         """
         if not isinstance(instance, PhiFormalism):
             raise TypeError(
@@ -348,77 +206,4 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
 
 
 FORMALISM_REGISTRY: FormalismRegistry = FormalismRegistry()
-"""Global registry of phi formalisms. Looked up by string name (the value
-held in ``config.formalism.iit.version``)."""
-
-
-@runtime_checkable
-class ActualCausationFormalism(Protocol):
-    """The minimum shape every actual-causation formalism satisfies.
-
-    The AC analog of :class:`PhiFormalism`. AC operates on transitions
-    (before/after state pairs) rather than systems-in-a-state, so its
-    evaluation surface differs: ``evaluate_account`` / ``evaluate_system`` /
-    ``evaluate_mechanism`` / ``evaluate_causal_link``.
-
-    Concrete formalisms also declare:
-
-    - ``name``: stable identifier held in
-      ``config.formalism.actual_causation.version`` and registered in
-      :data:`ACTUAL_CAUSATION_FORMALISM_REGISTRY`.
-    - ``compatible_measures``: frozenset of alpha-measure names accepted.
-    - ``config``: the :class:`FormalismConfig` snapshot operated against.
-
-    Signatures are intentionally permissive (``Any``), matching
-    :class:`PhiFormalism`.
-    """
-
-    name: ClassVar[str]
-    compatible_measures: ClassVar[frozenset[str]]
-
-    def evaluate_account(
-        self, transition: Any, direction: Any, **kwargs: Any
-    ) -> Any: ...
-
-    def evaluate_system(self, transition: Any, direction: Any, **kwargs: Any) -> Any: ...
-
-    def evaluate_mechanism(
-        self,
-        transition: Any,
-        direction: Any,
-        mechanism: Any,
-        purview: Any,
-        **kwargs: Any,
-    ) -> Any: ...
-
-    def evaluate_causal_link(
-        self, transition: Any, direction: Any, mechanism: Any, **kwargs: Any
-    ) -> Any: ...
-
-
-class ActualCausationFormalismRegistry(InstanceRegistry[ActualCausationFormalism]):
-    """Storage for actual-causation formalisms.
-
-    Validates registrations against :class:`ActualCausationFormalism` so
-    wrong-shape registrations fail at import. Lookup returns the registered
-    instance, keyed by the string held in
-    ``config.formalism.actual_causation.version``. Parallel to
-    :class:`FormalismRegistry` / :class:`ActualCausationMeasureRegistry`.
-    """
-
-    desc = "actual-causation formalisms"
-
-    def register(self, name: str, instance: object) -> ActualCausationFormalism:
-        if not isinstance(instance, ActualCausationFormalism):
-            raise TypeError(
-                f"Cannot register {instance!r} as AC formalism {name!r}: "
-                "object does not satisfy the ActualCausationFormalism Protocol."
-            )
-        return super().register(name, instance)
-
-
-ACTUAL_CAUSATION_FORMALISM_REGISTRY: ActualCausationFormalismRegistry = (
-    ActualCausationFormalismRegistry()
-)
-"""Global registry of actual-causation formalisms. Looked up by the string
-held in ``config.formalism.actual_causation.version``."""
+"""The versions of IIT that ``config.formalism.iit.version`` can select, by name."""

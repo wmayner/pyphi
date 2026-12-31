@@ -148,7 +148,6 @@ class TestNearUnityLog2Ratio:
         exact_stored = float(p_eff) * math.log1p(float(p_eff / q_eff - 1)) / math.log(2)
         with config.override(
             **presets.iit4_2023,
-            precision=13,
             shortcircuit_sia=False,
             single_micro_units_with_selfloops_have_phi=True,
         ):
@@ -166,7 +165,6 @@ class TestNearUnityLog2Ratio:
         exact_copy_phi = p * _exact_log2_ratio(2.0 * p, 1.0)
         with config.override(
             **presets.iit4_2023,
-            precision=13,
             shortcircuit_sia=False,
             single_micro_units_with_selfloops_have_phi=True,
         ):
@@ -210,44 +208,4 @@ class TestInformationDensity:
         q = rng.random(8)
         np.testing.assert_allclose(
             d.information_density(p, q), p * np.log2(p / q), rtol=1e-14
-        )
-
-
-class TestAbsolutePointwiseMutualInformation:
-    """The measure returns |log₂(p/q)| at a state and never a large finite
-    stand-in for infinity (``nan_to_num`` maps ``inf`` to about 1.8e308)."""
-
-    def test_one_sided_zero_is_infinite(self) -> None:
-        apmi = d.absolute_pointwise_mutual_information
-        assert apmi(np.array([0.0, 1.0]), np.array([0.5, 0.5]), 0) == math.inf
-        assert apmi(np.array([0.5, 0.5]), np.array([0.0, 1.0]), 0) == math.inf
-
-    def test_both_zero_is_zero(self) -> None:
-        apmi = d.absolute_pointwise_mutual_information
-        assert apmi(np.array([0.0, 1.0]), np.array([0.0, 1.0]), 0) == 0.0
-
-    def test_never_returns_the_largest_float(self) -> None:
-        apmi = d.absolute_pointwise_mutual_information
-        largest = float(np.finfo(np.float64).max)
-        for p, q in [([0.0, 1.0], [0.5, 0.5]), ([0.5, 0.5], [0.0, 1.0])]:
-            assert apmi(np.array(p), np.array(q), 0) != largest
-
-    def test_finite_values(self) -> None:
-        apmi = d.absolute_pointwise_mutual_information
-        assert apmi(np.array([0.25, 0.75]), np.array([0.5, 0.5]), 0) == 1.0
-        assert apmi(np.array([0.5, 0.5]), np.array([0.25, 0.75]), 0) == 1.0
-        assert apmi(np.array([0.5, 0.5]), np.array([TINY, 1.0]), 0) == 1073.0
-        assert apmi(np.array([TINY, 1.0]), np.array([0.5, 0.5]), 0) == 1073.0
-
-    def test_registered_measure_is_reachable(self) -> None:
-        measure = d.stateful_distribution_measures["APMI"]
-        assert measure(np.array([0.25, 0.75]), np.array([0.5, 0.5]), state=1) == (
-            pytest.approx(math.log2(1.5))
-        )
-
-    def test_multidimensional_state_index(self) -> None:
-        p = np.array([[0.1, 0.2], [0.3, 0.4]])
-        q = np.array([[0.4, 0.3], [0.2, 0.1]])
-        assert d.absolute_pointwise_mutual_information(p, q, (1, 0)) == (
-            pytest.approx(abs(math.log2(0.3 / 0.2)))
         )

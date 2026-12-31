@@ -1,4 +1,4 @@
-"""Reduced cause inversion (greedy sum-product) vs the dense implementation."""
+"""The average over background units (Albantakis et al. 2023, Eq. 4)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,12 @@ from pyphi.core.tpm import _support
 from pyphi.core.tpm import marginalization
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import CauseMarginals
-from pyphi.core.tpm.marginalization import _cause_marginal_factored
-from pyphi.macro.tpm import _background_weights_cause
+from pyphi.core.tpm.marginalization import averaging_entries
+from pyphi.core.tpm.marginalization import cause_marginal
+from pyphi.macro import macro_tpms
+from pyphi.macro import micro_unit
+from pyphi.substrate import Substrate
+from test.example_substrates import noisy_copy_grid
 
 from .inversion_oracle import dense_cause_marginal_reference as _dense_factors
 
@@ -55,7 +59,7 @@ def _kary_factored(seed: int = 7) -> FactoredTPM:
 @pytest.mark.parametrize("system", [(1, 2), (0, 3, 4), (2,)])
 def test_reduced_matches_dense_asymmetric_binary(state, system):
     factored = _asymmetric_binary_factored()
-    reduced = _cause_marginal_factored(factored, state, system)
+    reduced = cause_marginal(factored, state, system)
     dense = _dense_factors(factored, state, system)
     assert reduced.indices == system
     for i in system:
@@ -67,11 +71,32 @@ def test_reduced_matches_dense_asymmetric_binary(state, system):
 @pytest.mark.parametrize("system", [(0, 2), (1,), (1, 2, 3)])
 def test_reduced_matches_dense_kary(state, system):
     factored = _kary_factored()
-    reduced = _cause_marginal_factored(factored, state, system)
+    reduced = cause_marginal(factored, state, system)
     dense = _dense_factors(factored, state, system)
     for i in system:
         assert reduced.factor(i).shape == dense[i].shape
         np.testing.assert_allclose(reduced.factor(i), dense[i], rtol=0, atol=1e-13)
+
+
+def test_background_units_with_a_common_output_are_weighed_together():
+    """What is known about one background unit also bears on another.
+
+    S1 has the input W1 and S2 has the input W2. Both drive B, so once B's state is
+    known, W1 and W2 are no longer independent, and the state of S2 changes the
+    probability of W1.
+    """
+    s1, s2 = np.array([0.1, 0.7]), np.array([0.2, 0.9])
+    b = np.array([[0.1, 0.8], [0.7, 0.3]])
+    on = [s1, s2, np.array(0.5), np.array(0.5), b]
+    tpm = FactoredTPM.from_factors(
+        [np.stack([1 - p, p], axis=-1) for p in on],
+        parents=[(2,), (3,), (), (), (2, 3)],
+    )
+    # Row: W1, column: W2. The states of W1 and W2 are noise.
+    weights = np.outer(s1, s2) * b
+    (off, on_1) = cause_marginal(tpm, (1, 1, 0, 0, 1), (0, 1)).factor(0).ravel()
+    assert on_1 == pytest.approx((s1 @ weights).sum() / weights.sum(), abs=1e-15)
+    assert off == pytest.approx(1 - on_1, abs=1e-15)
 
 
 def test_different_states_give_different_marginals():
@@ -79,8 +104,8 @@ def test_different_states_give_different_marginals():
     vacuously passing on state-independent outputs."""
     factored = _asymmetric_binary_factored()
     system = (1, 2)
-    a = _cause_marginal_factored(factored, (0, 1, 0, 1, 0), system)
-    b = _cause_marginal_factored(factored, (1, 0, 1, 1, 1), system)
+    a = cause_marginal(factored, (0, 1, 0, 1, 0), system)
+    b = cause_marginal(factored, (1, 0, 1, 1, 1), system)
     assert any(not np.allclose(a.factor(i), b.factor(i)) for i in system)
 
 
@@ -90,7 +115,7 @@ def test_full_substrate_system_is_bit_identical_to_dense():
     factored = _asymmetric_binary_factored()
     state = (0, 1, 1, 0, 1)
     system = (0, 1, 2, 3, 4)
-    reduced = _cause_marginal_factored(factored, state, system)
+    reduced = cause_marginal(factored, state, system)
     dense = _dense_factors(factored, state, system)
     for i in system:
         assert np.array_equal(reduced.factor(i), dense[i])
@@ -102,7 +127,21 @@ def test_unreachable_state_raises():
         f[..., 0] = 1.0  # every unit always outputs 0
     factored = FactoredTPM(factors=factors)
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
-        _cause_marginal_factored(factored, state=(1, 1), unit_indices=(0, 1))
+        cause_marginal(factored, state=(1, 1), unit_indices=(0, 1))
+
+
+def test_unreachable_state_raises_among_very_small_probabilities():
+    # The second unit affects all others. When it is OFF, two of them are OFF next with
+    # probabilities whose product is smaller than any float, and a third is always ON.
+    # When it is ON, the last one is always ON.
+    rare = [[1e-200, 1], [1, 0]]
+    factors = [rare, [0.5, 0.5], rare, [[0, 1], [1, 0]], [[1, 0], [0, 1]]]
+    tpm = FactoredTPM.from_factors(
+        [np.array(f, dtype=float) for f in factors],
+        parents=[(1,), (), (1,), (1,), (1,)],
+    )
+    with pytest.raises(exceptions.StateUnreachableBackwardsError):
+        cause_marginal(tpm, (0, 0, 0, 0, 0), (0,))
 
 
 def _grid_parents(m=3):
@@ -129,12 +168,11 @@ def test_constant_predecessor_avoids_full_grid_contraction(monkeypatch, bit):
     monkeypatch.setattr(_support, "_eliminate", unexpected_pivot)
     assert validate._state_in_image(tpm, state)
     monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 256)
-    dense = _cause_marginal_factored(tpm, state, system)
-    tables, inputs = marginalization.cause_marginal_compact(tpm, state, system)
+    marginals = cause_marginal(tpm, state, system)
     for i in system:
-        np.testing.assert_array_equal(dense.factor(i), tpm.factor(i))
-        np.testing.assert_array_equal(tables[i], tpm.compact_factor(i))
-        assert inputs[i] == parents[i]
+        np.testing.assert_array_equal(marginals.factor(i), tpm.factor(i))
+        np.testing.assert_array_equal(marginals.compact_factor(i), tpm.compact_factor(i))
+        assert marginals.parents(i) == parents[i]
 
 
 @pytest.mark.parametrize("majority", [False, True])
@@ -195,17 +233,11 @@ def test_mixed_grid_predecessor_at_union_limit(monkeypatch, limit):
     assert validate._state_in_image(tpm, state)
     assert not validate._state_in_image(tpm, impossible)
     assert searches == (2 if limit < 512 else 0)
-    dense = _cause_marginal_factored(tpm, state, system)
-    tables, _ = marginalization.cause_marginal_compact(tpm, state, system)
+    marginals = cause_marginal(tpm, state, system)
     for i in system:
-        np.testing.assert_array_equal(dense.factor(i), tpm.factor(i))
-        np.testing.assert_array_equal(tables[i], tpm.compact_factor(i))
-    np.testing.assert_array_equal(_background_weights_cause(tpm, system, state), [1.0])
-    for fn in (_cause_marginal_factored, marginalization.cause_marginal_compact):
-        with pytest.raises(exceptions.StateUnreachableBackwardsError):
-            fn(tpm, impossible, system)
+        np.testing.assert_array_equal(marginals.compact_factor(i), tpm.compact_factor(i))
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
-        _background_weights_cause(tpm, system, impossible)
+        cause_marginal(tpm, impossible, system)
 
 
 def test_constant_predecessor_must_be_shared():
@@ -213,11 +245,11 @@ def test_constant_predecessor_must_be_shared():
     tpm = FactoredTPM.from_factors([np.eye(2)] * 2, parents=[(0,), (0,)])
     state = (0, 1)
     assert not validate._state_in_image(tpm, state)
-    for fn in (_cause_marginal_factored, marginalization.cause_marginal_compact):
-        with pytest.raises(exceptions.StateUnreachableBackwardsError):
-            fn(tpm, state, (0, 1))
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
-        _background_weights_cause(tpm, (0, 1), state)
+        cause_marginal(tpm, state, (0, 1))
+    units = [micro_unit(0), micro_unit(1)]
+    with pytest.raises(exceptions.StateUnreachableBackwardsError):
+        macro_tpms(Substrate(tpm), units, state)
 
 
 def test_mixed_predecessor_without_background_parents():
@@ -226,55 +258,100 @@ def test_mixed_predecessor_without_background_parents():
     tpm = FactoredTPM.from_factors([np.eye(2)] * 2, parents=[(0,), (1,)])
     state = (0, 1)
     assert validate._state_in_image(tpm, state)
-    dense = _cause_marginal_factored(tpm, state, (0,))
-    compact, inputs = marginalization.cause_marginal_compact(tpm, state, (0,))
-    np.testing.assert_array_equal(dense.factor(0), tpm.factor(0))
-    np.testing.assert_array_equal(compact[0], tpm.compact_factor(0))
-    assert inputs == {0: (0,)}
+    marginals = cause_marginal(tpm, state, (0,))
+    np.testing.assert_array_equal(marginals.factor(0), tpm.factor(0))
+    np.testing.assert_array_equal(marginals.compact_factor(0), tpm.compact_factor(0))
+    assert marginals.indices == marginals.parents(0) == (0,)
 
 
 @pytest.mark.parametrize("bit", [0, 1])
-def test_high_rank_macro_background_witness(monkeypatch, bit):
-    # A flat iterator can fail above 32 axes. The joint likelihood rounds
-    # to zero, but the input with every bit equal to bit is a witness.
+def test_a_state_with_a_probability_below_the_smallest_float_is_reachable(bit):
+    # Only the past state in which every unit is ``bit`` leads to the current one. The
+    # probability that it does, 2⁻²¹⁶⁰⁰, rounds to zero.
     n = 36
     t = 2.0**-600
     table = np.array([[t, 1.0], [0.0, 1.0]])
     if bit:
         table = table[::-1]
     tpm = FactoredTPM.from_factors([table] * n, parents=[(i,) for i in range(n)])
-    state = (0,) * n
-
-    def no_dense_likelihood(*args, **kwargs):
-        pytest.fail("attempted to construct a dense likelihood")
-
-    with monkeypatch.context() as guard:
-        guard.setattr(np, "ones", no_dense_likelihood)
-        weights = _background_weights_cause(tpm, tuple(range(n)), state)
-    np.testing.assert_array_equal(weights, [1.0])
+    cause, _ = macro_tpms(Substrate(tpm), [micro_unit(0)], (0,) * n)
+    np.testing.assert_array_equal(cause.factor(0), table)
 
 
-def test_intractable_contraction_raises(monkeypatch):
-    """All-to-all coupling with a tiny cap: every elimination step exceeds it."""
-    rng = np.random.default_rng(11)
-    n = 6
-    factors = [_normalized(rng.random(((2,) * n) + (2,)) + 1e-3) for _ in range(n)]
-    factored = FactoredTPM(factors=factors)
+@pytest.mark.parametrize("seed", range(4))
+def test_the_averages_go_through_as_many_entries_as_counted(seed, monkeypatch):
+    """The products that are summed over a unit, and the tables of the system's units."""
+    rng = np.random.default_rng(seed)
+    sizes = [2, 3, 2, 2, 3, 2, 2, 4, 2]
+    parents = [tuple(sorted(rng.choice(9, size=3, replace=False))) for _ in sizes]
+    tables = [
+        _normalized(rng.random([*(sizes[p] for p in own), size]) + 1e-3)
+        for own, size in zip(parents, sizes, strict=True)
+    ]
+    tpm = FactoredTPM.from_factors(tables, parents)
+    entries = []
+
+    def counted(function):
+        def wrapper(table, *args):
+            entries.append(table.size)
+            return function(table, *args)
+
+        return wrapper
+
+    for name in ("_sum_out", "_sum_background"):
+        monkeypatch.setattr(
+            marginalization, name, counted(getattr(marginalization, name))
+        )
+    monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", 0)
+    cause_marginal(tpm, state=(0,) * 9, unit_indices=(0, 1, 2))
+    assert averaging_entries(tpm, (0, 1, 2)) == sum(entries) > 0
+    assert averaging_entries(tpm, range(9)) == 0
+
+
+def test_intractable_contraction_is_refused_before_it_starts(monkeypatch):
+    """Two small sums come first in the order, and then one that is too large."""
+    rng = np.random.default_rng(12)
+    dense = (0, 1, 2, 3)
+    parents = [dense, dense, dense, dense, (0, 4), (4, 5)]
+    tables = [_normalized(rng.random((2,) * (len(p) + 1)) + 1e-3) for p in parents]
+    tpm = FactoredTPM.from_factors(tables, parents)
+
+    def no_product(*args):
+        pytest.fail("multiplied tables before the check of all sizes")
+
+    monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", 1)
     monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 8)
-    with pytest.raises(exceptions.IntractableCauseInversionError, match=r"\d+"):
-        _cause_marginal_factored(factored, state=(0,) * n, unit_indices=(0, 1))
+    monkeypatch.setattr(marginalization, "_multiply", no_product)
+    with pytest.raises(exceptions.IntractableCauseInversionError, match="more than 8 n"):
+        cause_marginal(tpm, state=(0,) * 6, unit_indices=(0,))
+
+
+def test_the_order_of_the_sums_does_not_change_the_average(monkeypatch):
+    """A grid of 6 by 6 units with inputs from themselves and the four next to them."""
+    rng = np.random.default_rng(8)
+    parents = [noisy_copy_grid(6)[0].tpm.parents(unit) for unit in range(36)]
+    tables = [_normalized(rng.random((2,) * (len(p) + 1)) + 1e-3) for p in parents]
+    tpm = FactoredTPM.from_factors(tables, parents)
+    expected = cause_marginal(tpm, state=(0,) * 36, unit_indices=(0, 1))
+    # Only the order from the ends of the grid keeps the tables so small.
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 2**13)
+    actual = cause_marginal(tpm, state=(0,) * 36, unit_indices=(0, 1))
+    for unit in (0, 1):
+        np.testing.assert_allclose(
+            actual.compact_factor(unit), expected.compact_factor(unit), rtol=1e-13
+        )
 
 
 def test_cause_marginals_value_semantics():
     rng = np.random.default_rng(3)
-    f = rng.random((2, 1, 2))
-    a = CauseMarginals({0: f})
-    b = CauseMarginals({0: f.copy()})
-    c = CauseMarginals({0: rng.random((2, 1, 2))})
-    d = CauseMarginals({1: f})
+    f = rng.random((2, 2))
+    a = CauseMarginals({0: f}, {0: (1,)}, 3)
+    b = CauseMarginals({0: f.copy()}, {0: (1,)}, 3)
     assert a == b
     assert hash(a) == hash(b)
-    assert a != c
-    assert a != d
+    assert a != CauseMarginals({0: rng.random((2, 2))}, {0: (1,)}, 3)
+    assert a != CauseMarginals({0: f}, {0: (2,)}, 3)
+    assert a != CauseMarginals({1: f}, {1: (1,)}, 3)
     assert a.indices == (0,)
-    assert a.factor(0) is f
+    assert a.compact_factor(0) is f
+    np.testing.assert_array_equal(a.factor(0), f.reshape(1, 2, 1, 2))

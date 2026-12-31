@@ -75,8 +75,8 @@ class LandscapeAndOptimization:
                 disk_cache_results=False,
             )
         )
-        self.axis_1d = pyphi.weight_axis(
-            [ising.probability] * 3, _FIG1A_WEIGHTS, (0, 1), temperature=0.25
+        self.axis_1d = pyphi.weight_axes(
+            [ising.probability] * 3, _FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
         )
         self.axis_2d = pyphi.weight_axes(
             [ising.probability] * 3,
@@ -136,16 +136,16 @@ class EstimationAndPosteriors:
     def time_edge_probability_binary_500(self) -> None:
         self.posterior.edge_probability(n_samples=500, seed=3, threshold=0.2)
 
-    def time_phi_posterior_unscreened(self) -> None:
+    def time_phi_posterior(self) -> None:
         pyphi.phi_posterior(self.posterior, _FIG1A_STATE, n_samples=8, seed=5)
 
-    def time_phi_posterior_screened(self) -> None:
+    def time_phi_posterior_without_complexes(self) -> None:
         pyphi.phi_posterior(
             self.posterior,
             _FIG1A_STATE,
             n_samples=8,
             seed=5,
-            screen_margin=1e-3,
+            find_complexes=False,
         )
 
 
@@ -156,7 +156,7 @@ class DynamicsSimulation:
         self.context = ExitStack()
         self.context.enter_context(config.override(parallel=False, progress_bars=False))
         self.substrate = examples.iit4_2023_fig1a_substrate()
-        self.sbn = self.substrate.tpm.to_array()
+        self.sbn = np.asarray(self.substrate.tpm)
         self.explicit = self.substrate.joint_tpm()
         self.deterministic = examples.basic_substrate()
 

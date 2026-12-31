@@ -6,7 +6,6 @@ import numpy as np
 
 import pyphi
 from pyphi import actual
-from pyphi.formalism.queries import sia
 
 
 def _k3_two_node_substrate(seed: int = 2026) -> pyphi.Substrate:
@@ -25,7 +24,7 @@ def test_kary_sia_end_to_end() -> None:
     """Construct a k=3 substrate; run SIA; receive a phi value."""
     sub = _k3_two_node_substrate()
     sys = pyphi.System(sub, state=(0, 0))
-    result = sia(sys)
+    result = sys.sia()
     assert result.phi >= 0
     assert result.partition is not None
 
@@ -34,7 +33,7 @@ def test_kary_state_as_labels_resolves() -> None:
     """SIA works when state is passed as labels."""
     sub = _k3_two_node_substrate()
     sys = pyphi.System(sub, state=("LOW", "LOW"))
-    result = sia(sys)
+    result = sys.sia()
     assert result.phi >= 0
 
 
@@ -50,7 +49,7 @@ def test_heterogeneous_alphabet_sia() -> None:
         state_space=(("OFF", "ON"), ("LOW", "MID", "HIGH")),
     )
     sys = pyphi.System(sub, state=(0, 0))
-    result = sia(sys)
+    result = sys.sia()
     assert result.phi >= 0
 
 
@@ -69,11 +68,7 @@ def test_num_states_kary() -> None:
 
 
 def test_kary_account_end_to_end() -> None:
-    """Construct a k=3 substrate; compute an Account.
-
-    AC inherits k-ary substrate support from ``System`` via
-    ``TransitionSystem``'s delegation through ``_underlying_system``.
-    """
+    """Construct a k=3 substrate; compute an Account."""
     sub = _k3_two_node_substrate()
     transition = pyphi.Transition(
         substrate=sub,
@@ -91,10 +86,8 @@ def test_kary_account_exercises_kary_code_path() -> None:
     """AC over a k=3 substrate exercises the k-ary code path.
 
     Companion to :func:`test_kary_account_end_to_end`. Locks in that
-    ``effect_marginal.alphabet_sizes`` is not all-binary — proving the
-    collapse of ``TransitionSystem`` onto ``System`` carries k-ary
-    support through to the AC pipeline, in the spirit of the 2019 AC
-    paper Section 3.6 (three-candidate voting).
+    ``effect_marginal.alphabet_sizes`` is not all-binary, in the spirit of the
+    2019 AC paper Section 3.6 (three-candidate voting).
     """
     sub = _k3_two_node_substrate()
     transition = pyphi.Transition(

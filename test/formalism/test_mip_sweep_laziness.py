@@ -18,8 +18,8 @@ from pyphi import examples
 from pyphi.conf import presets
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
-from pyphi.formalism import queries
-from pyphi.formalism.iit4 import _kernels
+from pyphi.formalism import _queries
+from pyphi.formalism.iit4 import _tables
 
 
 @pytest.fixture
@@ -27,21 +27,21 @@ def _iit4():
     # The properties pinned here are those of the general sweep, which the
     # table search of ``pyphi.formalism.iit4._mechanism_mip`` replaces where
     # it applies; that search builds no partition objects but the selected.
-    with config.override(**presets.iit4_2023, progress_bars=False), _kernels.disabled():
+    with config.override(**presets.iit4_2023, progress_bars=False), _tables.disabled():
         yield
 
 
 def _counting_partitions(monkeypatch):
     """Patch the sweep's partition source to count what it actually consumes."""
     consumed = []
-    original = queries.mechanism_partitions
+    original = _queries.mechanism_partitions
 
     def counting(mechanism, purview, unit_labels=None):
         for partition in original(mechanism, purview, unit_labels):
             consumed.append(1)
             yield partition
 
-    monkeypatch.setattr(queries, "mechanism_partitions", counting)
+    monkeypatch.setattr(_queries, "mechanism_partitions", counting)
     return consumed
 
 
@@ -52,12 +52,12 @@ def _system():
 def test_a_truncated_sweep_builds_only_what_it_evaluates(_iit4, monkeypatch):
     """Short-circuiting stops construction, not just evaluation.
 
-    Mechanism AB over purview ABC on the cause side is reducible, so the sweep
+    Mechanism ABC over purview ABC on the cause side is reducible, so the sweep
     meets a partition with zero φ partway through and stops there.
     """
     consumed = _counting_partitions(monkeypatch)
     system = _system()
-    mechanism = (0, 1)
+    mechanism = (0, 1, 2)
     purview = (0, 1, 2)
 
     with config.override(shortcircuit_sia=True):
@@ -112,5 +112,5 @@ def test_the_partition_count_matches_the_scheme(_iit4):
     lazily consumed sweep recognise completeness without materializing.
     """
     for mechanism, purview in (((0,), (0, 1)), ((0, 1), (0, 1, 2)), ((0, 1, 2), (2,))):
-        enumerated = sum(1 for _ in queries.mechanism_partitions(mechanism, purview))
+        enumerated = sum(1 for _ in _queries.mechanism_partitions(mechanism, purview))
         assert enumerated == partition_sweep_count(len(mechanism), len(purview))

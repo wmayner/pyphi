@@ -1,0 +1,1 @@
+For a mechanism that is reducible over every purview, `reasons` and the card say why. `CONNECTIVITY_REDUCIBLE` means that the connections alone show it, and `TPM_REDUCIBLE` that the transition probabilities do. The cause or effect then has an empty purview. In rc4, the reason was `NO_PURVIEWS`, or there was none, with one of the purviews over which φ = 0.

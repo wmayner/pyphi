@@ -1,4 +1,4 @@
-"""The IIT 4.0 system irreducibility analysis is immutable.
+"""System irreducibility analyses are immutable.
 
 Assigning to or deleting an attribute raises
 ``dataclasses.FrozenInstanceError``; copies, pickles and
@@ -15,27 +15,26 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi import serialize
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 from pyphi.models import NullCut
+from pyphi.models import NullSystemIrreducibilityAnalysis
+from pyphi.models import SystemIrreducibilityAnalysis
+from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
-FIELDS = [field.name for field in dataclasses.fields(SystemIrreducibilityAnalysis)]
 
-
-@pytest.fixture(scope="module")
-def sia():
-    with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
+@pytest.fixture(scope="module", params=[IIT_3_CONFIG, IIT_4_CONFIG], ids=["3.0", "4.0"])
+def sia(request):
+    with request.param, pyphi.config.override(progress_bars=False):
         return examples.basic_system().sia()
 
 
-@pytest.mark.parametrize("name", FIELDS)
-def test_fields_cannot_be_assigned_or_deleted(sia, name):
+def test_fields_cannot_be_assigned_or_deleted(sia):
     before = hash(sia)
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        setattr(sia, name, getattr(sia, name))
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        delattr(sia, name)
+    for field in dataclasses.fields(sia):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(sia, field.name, getattr(sia, field.name))
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            delattr(sia, field.name)
     assert hash(sia) == before
 
 
@@ -83,9 +82,9 @@ def test_copy_pickle_and_replace(sia):
 def test_tie_family_is_reachable_and_settable_through_its_methods(sia):
     assert sia in sia.ties
     other = dataclasses.replace(sia)
-    assert other.ties == [other]
+    assert list(other.ties) == [other]
     other.set_ties([other, sia])
-    assert other.ties == [other, sia]
+    assert list(other.ties) == [other, sia]
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])

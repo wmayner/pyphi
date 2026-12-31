@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pyphi import Substrate
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.exceptions import ConditionallyDependentError
 from pyphi.timescale import dense_time
@@ -100,6 +101,16 @@ def test_run_tpm_independent_nodes_return_exact_iterated_dynamics():
     got = run_tpm(sbn(p0, p1), 2)
     expected = sbn(p0 @ p0, p1 @ p1)
     assert np.allclose(got, expected)
+
+
+@pytest.mark.parametrize("steps", [2, 3, 20])
+def test_run_tpm_does_not_connect_separate_units(steps):
+    for seed in range(8):
+        rng = np.random.default_rng([steps, seed])
+        after_off, after_on = rng.uniform(0.1, 0.3, 3), rng.uniform(0.7, 0.9, 3)
+        states = np.moveaxis(np.indices((2, 2, 2)), 0, -1)
+        tpm = run_tpm(np.where(states, after_on, after_off), steps)
+        np.testing.assert_array_equal(Substrate(tpm).tpm.infer_cm(), np.eye(3))
 
 
 def test_run_cm_does_not_mutate_the_caller():

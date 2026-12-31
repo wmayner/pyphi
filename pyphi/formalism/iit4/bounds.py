@@ -1,56 +1,63 @@
-"""Upper bounds for IIT 4.0 quantities.
+"""Upper bounds on the integrated information of IIT 4.0.
 
-Implements the published upper bounds from:
+Each function returns an :class:`UpperBound`: the largest value a quantity
+can take, whether that is proved, the assumptions it needs, and its source.
 
-    Zaeemzadeh A, Tononi G. (2024). Upper bounds for integrated
-    information. PLOS Computational Biology 20(8): e1012323.
-    https://doi.org/10.1371/journal.pcbi.1012323
+- φ of a mechanism over a purview: :func:`distinction_phi_upper_bound`, or
+  :func:`partition_phi_upper_bound` for a given partition.
+- φ_r of a relation: :func:`relation_phi_upper_bound`.
+- φₛ of a system: :func:`system_phi_upper_bound` from its size,
+  :func:`system_partition_phi_upper_bound` for a given partition, and
+  :func:`system_effect_perturbation_upper_bound` from its transition
+  probabilities.
+- The intrinsic information ii(s), and so φₛ under the
+  intrinsic-information requirement:
+  :func:`intrinsic_information_upper_bound`.
+- The sums of φ over the distinctions and over the relations of a structure,
+  and their total Φ. From the number of units:
+  :func:`sum_phi_distinctions_upper_bound`,
+  :func:`sum_phi_relations_upper_bound` and :func:`big_phi_upper_bound`.
+  From a computed set of distinctions:
+  :func:`sum_phi_relations_measured_bound` and
+  :func:`big_phi_measured_bound`.
 
-together with the ceiling on the intrinsic information ii(s) of Mayner et
-al. (2026) that follows from its definition
-(:func:`intrinsic_information_upper_bound`), the maximum possible φ
-over a given partition of Marshall et al. (2023), Theorem 1
-(:func:`system_partition_phi_upper_bound`), and the O(m²) single-sender
-effect-perturbation chord bound on φₛ
-(:func:`system_effect_perturbation_upper_bound`).
+:func:`report` evaluates every bound that depends only on the number of
+units.
 
-Unless a function takes ``alphabet_sizes``, its bound assumes binary
-units. All bounds assume a conditionally independent TPM (the system is
-realizable as a product of unit TPMs) and are derived for the IIT 4.0
-intrinsic-difference family of measures. Each bound function returns an
-:class:`UpperBound` carrying the value together with its certificate:
-``certified=True`` means the bound is theorem-backed for arbitrary systems
-satisfying its ``assumptions``; ``certified=False`` means it additionally
-relies on a scenario assumption or an open conjecture, recorded in
-``assumptions``.
+Notes
+-----
+Unless its docstring says otherwise, a bound assumes:
 
-The per-mechanism bounds hold at any selected partition. The tighter
-``BY_ORDER`` and ``JOINT`` sums require exact minimization of effect loss
-per severed potential connection, as described in
-:func:`sum_phi_distinctions_upper_bound`.
-The size-based system bound assumes that the selected partition does
-not sever a self-connection. The bound for a given partition has no
-such assumption.
+- a conditionally independent TPM, that is, a product of unit TPMs;
+- φ computed with the generalized intrinsic difference. A bound that depends
+  on how φ is computed raises ``ValueError`` when the active configuration is
+  not one for which it is confirmed;
+- binary units, unless the function takes ``alphabet_sizes`` and they are
+  given. Each severed connection then counts log₂ of the number of states of
+  its source unit in place of one bit. A function that takes only a number
+  of units cannot check that they are binary; :func:`report` checks it when
+  given a :class:`~pyphi.substrate.Substrate`.
 
-The per-object bounds (:func:`distinction_phi_upper_bound`,
-:func:`partition_phi_upper_bound`, :func:`system_phi_upper_bound`,
-:func:`system_partition_phi_upper_bound`,
-:func:`intrinsic_information_upper_bound`) accept ``alphabet_sizes`` for
-units with any number of states: each severed connection then contributes
-log₂ of the number of states of its source unit in place of one bit, and
-n binary units' worth of states becomes ``Σ log₂ kᵢ``. The bounds on sums
-over a structure are stated for binary units only.
+The two measured bounds need none of these assumptions, and the bound on
+ii(s) follows from the definition of ii(s).
 
-Functions taking only ``n`` are pure combinatorics of the binary
-formalism; the binary-units assumption is the caller's responsibility
-there. :func:`report` validates it when given a
-:class:`~pyphi.substrate.Substrate`.
+Bounds on a sum over relations grow like ``2**(2**n)``. They are exact
+Python integers where possible. A bound that is not an integer is rounded
+upward to a float, which is ``inf`` (still an upper bound) when the bound is
+too large for a float.
 
-Relation-level sums grow like ``2**(2**n)``. They are computed as exact
-Python ints where possible; a value that is not integral is returned as a
-float, and as ``math.inf`` (a valid ceiling) once it exceeds the float64
-range, from ``n = 10`` for the general bound. The ``BY_ORDER`` and ``JOINT``
-sums use the next integer if it gives a tighter ceiling.
+References
+----------
+Zaeemzadeh A, Tononi G. (2024). Upper bounds for integrated information.
+PLOS Computational Biology 20(8): e1012323.
+https://doi.org/10.1371/journal.pcbi.1012323
+
+Marshall W, Grasso M, Mayner WGP, et al. (2023). System integrated
+information. Entropy 25(2): 334. https://doi.org/10.3390/e25020334
+
+Mayner WGP, Marshall W, Tononi G. (2026). Intrinsic cause-effect power: the
+tradeoff between differentiation and specification. Entropy 28(4): 410.
+https://doi.org/10.3390/e28040410
 """
 
 from __future__ import annotations
@@ -66,18 +73,14 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 from typing import Any
 
-import numpy as np
-
 from pyphi import combinatorics
-from pyphi import utils
+from pyphi import numerics
+from pyphi import resolve_ties
 from pyphi.conf import config
-from pyphi.exceptions import _reduce_exception
-from pyphi.models.partitions import JointPartition
-from pyphi.models.partitions import Part
+from pyphi.direction import Direction
+from pyphi.exceptions import BoundViolationError
 
 if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
     from pyphi.substrate import Substrate
 
 CITATION = (
@@ -90,21 +93,25 @@ _CORE_ASSUMPTIONS = ("binary units", "conditionally independent TPM")
 
 @dataclass(frozen=True)
 class UpperBound:
-    """An upper bound on an IIT quantity, with its certificate.
+    """An upper bound on an IIT quantity, with the conditions under which it holds.
+
+    ``float(bound)`` rounds the value upward, so the result is still an upper
+    bound, and gives ``inf`` for a value too large for a float.
 
     Attributes
     ----------
     value : float
-        The bound. An exact ``int`` when the quantity is integral.
+        The bound. It is an ``int`` when the bound is an integer, however large.
     certified : bool
-        Whether the bound is a theorem that holds for every system
-        satisfying ``assumptions``. A non-certified bound instead relies
-        on a scenario assumption or an open conjecture, so it is not a
-        valid pruning certificate.
+        Whether the bound is proved for every system that satisfies
+        ``assumptions``. A bound that is not certified also relies on a
+        scenario or an open conjecture, listed in ``assumptions``. Another
+        system can exceed it, so it cannot be used to rule out a candidate.
     assumptions : tuple of str
         The assumptions under which the bound holds.
     citation : str
-        Source or derivation of the bound.
+        The source or derivation of the bound. A theorem, lemma, equation,
+        table or section given without authors is in Zaeemzadeh & Tononi (2024).
     """
 
     value: float
@@ -117,12 +124,12 @@ class UpperBound:
 
 
 def _float_or_inf(value: Any) -> float:
-    """Round an exact bound upward to ``float``, or ``math.inf`` if it is too
-    large for float64.
+    """Round an exact bound upward to a ``float``, or to ``math.inf`` if it is
+    too large for one.
 
-    Infinity is a valid, uninformative ceiling; an ``OverflowError`` from
-    the conversion would instead abort the computation the bound is
-    checked against.
+    Infinity is still an upper bound, although an uninformative one. An
+    ``OverflowError`` from the conversion would instead abort the
+    computation whose result the bound is checked against.
     """
     try:
         rounded = float(value)
@@ -134,7 +141,9 @@ def _float_or_inf(value: Any) -> float:
 
 
 def _positive_size(n: int) -> int:
-    """Use Python integers before exponentiation, even for NumPy dimensions."""
+    """Return ``n`` as a Python ``int``, which cannot overflow when used as an
+    exponent, or raise ``ValueError`` if it is not positive.
+    """
     n = operator.index(n)
     if n < 1:
         raise ValueError(f"n must be a positive integer; got {n!r}")
@@ -147,15 +156,38 @@ def _positive_size(n: int) -> int:
 
 
 def number_of_possible_distinctions(n: int) -> int:
-    """Number of candidate distinctions in a system of n units.
+    """Number of candidate distinctions in a system of ``n`` units, 2ⁿ − 1.
 
-    The ``2**n - 1`` candidates correspond to the nonempty mechanisms.
+    Each nonempty subset of the units is a candidate mechanism.
+
+    Parameters
+    ----------
+    n : int
+        The number of units.
+
+    Returns
+    -------
+    int
+        The exact count.
     """
     return (1 << _positive_size(n)) - 1
 
 
 def number_of_possible_distinctions_of_order(n: int, k: int) -> int:
-    """Number of candidate distinctions with mechanism size k."""
+    """Number of candidate distinctions whose mechanism has ``k`` units.
+
+    Parameters
+    ----------
+    n : int
+        The number of units of the system.
+    k : int
+        The number of units of the mechanism, from 1 to ``n``.
+
+    Returns
+    -------
+    int
+        The exact count, ``n`` choose ``k``.
+    """
     n = _positive_size(n)
     k = operator.index(k)
     if not 1 <= k <= n:
@@ -164,22 +196,31 @@ def number_of_possible_distinctions_of_order(n: int, k: int) -> int:
 
 
 def number_of_possible_relations(n: int) -> int:
-    """Number of candidate relations in a system of n units.
+    """Number of candidate relations in a system of ``n`` units, 2^(2ⁿ − 1) − 1.
 
-    Every nonempty subset of the candidate distinctions gives a candidate
-    relation (Sec. 2.2). The exact count ``2**(2**n - 1) - 1`` needs
-    ``2**n - 1`` bits. Call :func:`number_of_possible_distinctions` to
-    obtain that bit length without constructing the count.
+    Each nonempty set of candidate distinctions is a candidate relation
+    (Zaeemzadeh & Tononi 2024, Sec. 2.2).
+
+    Parameters
+    ----------
+    n : int
+        The number of units.
+
+    Returns
+    -------
+    int
+        The exact count. It has 2ⁿ − 1 bits, which take 128 GiB at 40 units.
+        To get the number of bits without computing the count, call
+        :func:`number_of_possible_distinctions`.
     """
     return (1 << number_of_possible_distinctions(n)) - 1
 
 
 def _f(n: int, j: int) -> int:
-    """Size->=2 subsets of the purview slots containing a fixed j-unit set.
+    """Number of sets of two or more purviews that all contain ``j`` given units.
 
-    In the unique-purview scenario there are 2**(n - j) purviews
-    containing the fixed set, each contributing a cause slot and an
-    effect slot: 2**(n - j + 1) slots in total.
+    Every nonempty set of the ``n`` units is one cause purview and one effect
+    purview, so ``2**(n - j + 1)`` purviews contain the given units.
     """
     slots = 1 << (n - j + 1)
     return (1 << slots) - 1 - slots
@@ -188,13 +229,24 @@ def _f(n: int, j: int) -> int:
 def number_of_possible_relation_faces_with_unique_purviews_of_order(
     n: int, k: int
 ) -> int:
-    """Number of candidate relation faces whose overlap has exactly k units.
+    """Number of candidate relation faces whose overlap has exactly ``k`` units.
 
-    Counts subsets of size at least 2 of the 2(2**n - 1) cause/effect
-    purview slots whose purviews intersect in exactly k units, in the
-    scenario where every nonempty subset of units appears as exactly one
-    cause and one effect purview. Computed by inclusion-exclusion over
-    the overlap set.
+    A face is a set of two or more cause and effect purviews that overlap. The
+    count is for the scenario in which every nonempty set of units is exactly
+    one cause purview and one effect purview.
+
+    Parameters
+    ----------
+    n : int
+        The number of units of the system.
+    k : int
+        The number of units in the overlap, from 1 to ``n``.
+
+    Returns
+    -------
+    int
+        The exact count, by inclusion-exclusion over the units of the
+        overlap.
     """
     n = _positive_size(n)
     k = operator.index(k)
@@ -206,7 +258,22 @@ def number_of_possible_relation_faces_with_unique_purviews_of_order(
 
 
 def number_of_possible_relation_faces_with_unique_purviews(n: int) -> int:
-    """Number of candidate relation faces in the unique-purview scenario."""
+    """Number of candidate relation faces when each purview occurs once.
+
+    The sum over every overlap size of
+    :func:`number_of_possible_relation_faces_with_unique_purviews_of_order`,
+    which describes the scenario.
+
+    Parameters
+    ----------
+    n : int
+        The number of units of the system.
+
+    Returns
+    -------
+    int
+        The exact count.
+    """
     n = _positive_size(n)
     # Inclusion-exclusion over the units shared by the whole face.
     # Count the union directly, without computing all exact overlap orders.
@@ -218,7 +285,7 @@ def number_of_possible_relation_faces_with_unique_purviews(n: int) -> int:
 ##############################################################################
 
 # (version, measure) combinations for which the property-test battery in
-# test/test_bounds.py confirms the bounds against the real pipeline.
+# test/integration/test_bounds.py confirms the bounds against the real pipeline.
 MECHANISM_MEASURE_DOMAIN = frozenset(
     {
         ("IIT_4_0_2023", "GENERALIZED_INTRINSIC_DIFFERENCE"),
@@ -237,7 +304,9 @@ SYSTEM_PARTITION_SCHEME_DOMAIN = frozenset({"DIRECTED_SET_PARTITION"})
 
 
 def _require_valid_domain() -> None:
-    """Raise unless the active config is in the confirmed mechanism-level domain."""
+    """Raise ``ValueError`` unless the mechanism-level bounds are confirmed for
+    the active version and mechanism measure.
+    """
     version = config.formalism.iit.version
     measure = config.formalism.iit.mechanism_phi_measure
     if (version, measure) not in MECHANISM_MEASURE_DOMAIN:
@@ -250,8 +319,9 @@ def _require_valid_domain() -> None:
 
 
 def _require_valid_system_measure_domain() -> None:
-    """Raise unless the active version and system measure are in the
-    confirmed system-level domain."""
+    """Raise ``ValueError`` unless the system-level bounds are confirmed for the
+    active version and system measure.
+    """
     version = config.formalism.iit.version
     measure = config.formalism.iit.system_phi_measure
     if (version, measure) not in SYSTEM_MEASURE_DOMAIN:
@@ -264,7 +334,10 @@ def _require_valid_system_measure_domain() -> None:
 
 
 def _require_valid_system_domain() -> None:
-    """Raise unless the active config is in the confirmed system-level domain."""
+    """Raise ``ValueError`` unless the system-level bounds are confirmed for the
+    active version and system measure, and the active partition scheme never
+    severs a self-connection.
+    """
     _require_valid_system_measure_domain()
     scheme = config.formalism.iit.system_partition_scheme
     if scheme not in SYSTEM_PARTITION_SCHEME_DOMAIN:
@@ -285,8 +358,9 @@ _TPM_ASSUMPTION = ("conditionally independent TPM",)
 
 
 def _core_assumptions(alphabet_sizes: Sequence[int] | None) -> tuple[str, ...]:
-    """The assumptions of a per-object bound: binary units unless the
-    alphabet sizes are given."""
+    """Return the assumptions of a bound that accepts alphabet sizes: binary
+    units unless the sizes are given, and a conditionally independent TPM.
+    """
     if alphabet_sizes is None:
         return _CORE_ASSUMPTIONS
     return ("units with the given alphabet sizes", *_TPM_ASSUMPTION)
@@ -305,6 +379,10 @@ def distinction_phi_upper_bound(
 ) -> UpperBound:
     """Upper bound on φ of a mechanism over a candidate purview.
 
+    Over binary units φ is at most ``|M||Z|``, the number of potential
+    connections between the mechanism M and the purview Z (Zaeemzadeh &
+    Tononi 2024, Theorem 1). The bound is certified.
+
     Parameters
     ----------
     mechanism, purview : Iterable[int]
@@ -321,19 +399,22 @@ def distinction_phi_upper_bound(
     Returns
     -------
     UpperBound
-        Over binary units, ``φ(m, Z) ≤ |M||Z|``, the number of potential
-        causal connections between the mechanism and the purview
-        (Zaeemzadeh & Tononi 2024, Theorem 1). With ``alphabet_sizes``,
-        each connection counts log₂ of the number of states of its earlier
-        unit: ``|Z| · Σ_{m ∈ M} log₂ k_m`` for effects and
-        ``|M| · Σ_{z ∈ Z} log₂ k_z`` for causes, the maximum possible φ over
-        the partition that severs every connection.
+        With ``alphabet_sizes``, each connection counts log₂ of the number
+        of states of its earlier unit: ``|Z| · Σ_{m ∈ M} log₂ k_m`` for
+        effects and ``|M| · Σ_{z ∈ Z} log₂ k_z`` for causes. This is the
+        maximum possible φ over the partition that severs every connection.
 
     Raises
     ------
     ValueError
         If the mechanism or the purview is empty, or the configuration is
         outside the confirmed domain.
+
+    Examples
+    --------
+    >>> from pyphi.formalism.iit4 import bounds
+    >>> bounds.distinction_phi_upper_bound(mechanism=(0, 1), purview=(0, 1, 2)).value
+    6
     """
     _require_valid_domain()
     mechanism = tuple(mechanism)
@@ -343,8 +424,6 @@ def distinction_phi_upper_bound(
     if alphabet_sizes is None:
         value: float = len(mechanism) * len(purview)
     else:
-        from pyphi.direction import Direction
-
         effect = len(purview) * _summed_log2(mechanism, alphabet_sizes)
         cause = len(mechanism) * _summed_log2(purview, alphabet_sizes)
         if direction is None:
@@ -364,14 +443,18 @@ def partition_phi_upper_bound(
     alphabet_sizes: Sequence[int] | None = None,
     direction: Any = None,
 ) -> UpperBound:
-    """Upper bound on φ of a mechanism-purview pair under a given partition.
+    """Upper bound on φ of a mechanism over a purview, for a given partition.
+
+    Over binary units φ is at most N(θ), the number of connections that the
+    partition θ severs (Zaeemzadeh & Tononi 2024, Lemma 2). This holds for any
+    set of severed connections, even one that is not a valid partition. The
+    bound is certified.
 
     Parameters
     ----------
-    partition
-        Any partition exposing ``num_connections_cut()`` and
-        ``max_possible_phi()``
-        (e.g. :class:`~pyphi.models.partitions.JointPartition`).
+    partition : JointPartition
+        The partition, or any object with its ``num_connections_cut()`` and
+        ``max_possible_phi()`` methods.
     alphabet_sizes : Sequence[int], optional
         The number of states of each unit, indexed by unit index. When
         omitted, every unit is taken to be binary.
@@ -382,13 +465,16 @@ def partition_phi_upper_bound(
     Returns
     -------
     UpperBound
-        Over binary units, ``φ(m, Z, θ) ≤ N(θ)``, the number of connections
-        severed by the partition (Zaeemzadeh & Tononi 2024, Lemma 2), which
-        holds for any partitioning, valid or not. With ``alphabet_sizes``,
-        the partition's
-        :meth:`~pyphi.models.partitions.JointPartition.max_possible_phi`:
-        each severed connection counts log₂ of the number of states of its
-        earlier unit.
+        With ``alphabet_sizes``, the partition's
+        :meth:`~pyphi.models.partitions.JointPartition.max_possible_phi`, in
+        which each severed connection counts log₂ of the number of states of
+        its earlier unit.
+
+    Raises
+    ------
+    ValueError
+        If ``direction`` is missing when it is required, or the configuration
+        is outside the confirmed domain.
     """
     _require_valid_domain()
     if alphabet_sizes is None:
@@ -404,10 +490,27 @@ def partition_phi_upper_bound(
 
 
 def relation_phi_upper_bound(relata_phis: Iterable[float]) -> UpperBound:
-    """Upper bound on phi of a relation, given its relata's distinction phis.
+    """Upper bound on φ_r of a relation: the smallest φ_d among its distinctions.
 
-    phi_r(d) <= min over relata of phi_d (Sec 2.2): the relation overlap
-    is contained in every relatum's purview union.
+    The overlap of a relation is contained in the union of each distinction's
+    cause and effect purviews, so φ_r cannot exceed the φ_d of any of them
+    (Zaeemzadeh & Tononi 2024, Sec. 2.2). The bound is certified.
+
+    Parameters
+    ----------
+    relata_phis : Iterable[float]
+        φ_d of each distinction that the relation binds.
+
+    Returns
+    -------
+    UpperBound
+        The smallest of ``relata_phis``.
+
+    Raises
+    ------
+    ValueError
+        If ``relata_phis`` is empty, or the configuration is outside the
+        confirmed domain.
     """
     _require_valid_domain()
     phis = tuple(float(phi) for phi in relata_phis)
@@ -424,7 +527,10 @@ def relation_phi_upper_bound(relata_phis: Iterable[float]) -> UpperBound:
 def system_phi_upper_bound(
     n: int, alphabet_sizes: Sequence[int] | None = None
 ) -> UpperBound:
-    """Upper bound on system integrated information for n units.
+    """Upper bound on φₛ, the system integrated information, from system size.
+
+    For two or more binary units φₛ is at most ``n(n − 1)``, provided that the
+    selected partition severs no self-connection. The bound is certified.
 
     Parameters
     ----------
@@ -437,33 +543,38 @@ def system_phi_upper_bound(
     Returns
     -------
     UpperBound
-        For two or more binary units, ``φₛ ≤ n(n − 1)`` (Zaeemzadeh &
-        Tononi 2024, Table 2, citing Marshall et al. 2023): φₛ is bounded
-        by the number of connections cut by the selected partition, and a
-        partition that severs no self-connection cuts at most ``n(n − 1)``
-        (all connections between units, at the atomic partition). With
-        ``alphabet_sizes`` each of the ``n − 1`` connections leaving a unit
-        counts log₂ of its number of states, giving ``(n − 1) · Σ log₂ kᵢ``.
+        For two or more units, the largest number of connections that a
+        partition can sever without severing a self-connection: all
+        ``n(n − 1)`` connections between units (Zaeemzadeh & Tononi 2024,
+        Table 2, citing Marshall et al. 2023). With ``alphabet_sizes``, each
+        of the ``n − 1`` connections leaving a unit counts log₂ of its number
+        of states, giving ``(n − 1) · Σ log₂ kᵢ``.
 
         A single unit has one partition, the total cut, which severs its
-        self-connection, so the ceiling is the maximum possible φ over
-        that cut: one bit for a binary unit, ``log₂ k`` in general
-        (Marshall et al. 2023, Theorem 1).
+        self-connection. The bound is then one bit for a binary unit and
+        ``log₂ k`` in general (Marshall et al. 2023, Theorem 1).
 
     Raises
     ------
     ValueError
         If ``n`` is not positive, ``alphabet_sizes`` does not have ``n``
-        entries, or the configuration is outside the confirmed domain.
+        entries, or the configuration is outside the confirmed domain, which
+        requires the ``DIRECTED_SET_PARTITION`` scheme.
 
     See Also
     --------
     system_partition_phi_upper_bound :
-        The tighter ceiling for a given partition, which also covers
-        partitions that sever self-connections.
+        The tighter bound for a given partition, which also covers partitions
+        that sever self-connections.
     intrinsic_information_upper_bound :
-        The much smaller ceiling that holds under the intrinsic-information
-        requirement (Mayner et al. 2026).
+        The much smaller bound under the intrinsic-information requirement
+        (Mayner et al. 2026).
+
+    Examples
+    --------
+    >>> from pyphi.formalism.iit4 import bounds
+    >>> bounds.system_phi_upper_bound(3).value
+    6
     """
     _require_valid_system_domain()
     n = _positive_size(n)
@@ -504,12 +615,17 @@ def system_partition_phi_upper_bound(
 ) -> UpperBound:
     """Upper bound on φₛ over a given system partition.
 
+    Over binary units φₛ is at most the number of connections that the
+    partition severs (Marshall et al. 2023, Theorem 1). Unlike
+    :func:`system_phi_upper_bound`, this holds whichever connections are
+    severed, so it also covers the total cut, edge-cut schemes and the single
+    partition of a one-unit system. The bound is certified.
+
     Parameters
     ----------
-    partition
-        A system partition exposing ``max_possible_phi()``
-        (e.g. :class:`~pyphi.models.partitions.DirectedSetPartition` or
-        :class:`~pyphi.models.partitions.TotalCut`).
+    partition : DirectedSetPartition, TotalCut or EdgeCut
+        The system partition, or any object with its ``max_possible_phi()``
+        method.
     alphabet_sizes : Sequence[int], optional
         The number of states of each unit, indexed by unit index. When
         omitted, every unit is taken to be binary.
@@ -517,26 +633,26 @@ def system_partition_phi_upper_bound(
     Returns
     -------
     UpperBound
-        ``φₛ(s, θ) ≤ Σ log₂ k_a`` over the connections a→b that θ severs,
-        where ``k_a`` is the number of states of the source unit: over
-        binary units, the number of severed connections (Marshall et al.
-        2023, Theorem 1).
+        ``Σ log₂ k_a`` over the severed connections a→b, where ``k_a`` is the
+        number of states of the source unit a: one bit per connection over
+        binary units.
+
+    Raises
+    ------
+    ValueError
+        If the configuration is outside the confirmed domain.
 
     Notes
     -----
-    Unlike :func:`system_phi_upper_bound`, this ceiling makes no assumption
-    about which connections the partition severs, so it holds for the
-    total cut, for edge-cut schemes, and for the single partition of a
-    one-unit system. It holds under both IIT 4.0 formalisms, since the
+    The bound holds under both IIT 4.0 formalisms, since the
     intrinsic-information requirement can only lower φₛ.
 
-    The proof (Marshall et al. 2023, Appendix B) bounds φₛ by the effect
-    side: φₛ ≤ φₑ ≤ log₂ of the ratio of the unpartitioned to the
-    partitioned probability of the effect state, which factorizes over
-    units. For a unit whose inputs X are severed, the partitioned
-    probability is the average of ``|Ω_X|`` non-negative terms, one of
-    which is the unpartitioned probability, so the unit's ratio is at most
-    ``|Ω_X| = Π_{a ∈ X} k_a``.
+    The proof (Marshall et al. 2023, Appendix B) uses the effect side: φₛ ≤ φₑ
+    ≤ log₂ of the ratio of the unpartitioned to the partitioned probability
+    of the effect state, which factorizes over units. For a unit whose inputs
+    X are severed, the partitioned probability is the average of ``|Ω_X|``
+    non-negative terms, one of which is the unpartitioned probability. The
+    unit's ratio is therefore at most ``|Ω_X| = Π_{a ∈ X} k_a``.
     """
     _require_valid_system_measure_domain()
     return UpperBound(
@@ -547,54 +663,22 @@ def system_partition_phi_upper_bound(
     )
 
 
-def _first_sia_strategy() -> str | None:
-    """Return the first tie-resolution key governing system MIP selection."""
-    strategy = config.formalism.iit.sia_tie_resolution
-    if isinstance(strategy, str):
-        return strategy
-    return strategy[0] if strategy else None
-
-
-def _effect_perturbation_applicable() -> bool:
-    """Whether the active configuration satisfies the premises of
-    :func:`system_effect_perturbation_upper_bound`.
-
-    The bound holds under IIT 4.0 (2023 or 2026) with the directed set
-    partition scheme whenever system MIP selection minimizes normalized φ or
-    raw φ first.
-    """
-    from pyphi.partition import directed_set_partitions
-    from pyphi.partition import system_partition_types
-
-    iit = config.formalism.iit
-    return (
-        (iit.version, iit.system_phi_measure) in SYSTEM_MEASURE_DOMAIN
-        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
-        and system_partition_types.get("DIRECTED_SET_PARTITION")
-        is directed_set_partitions
-        and _first_sia_strategy() in ("NORMALIZED_PHI", "PHI")
-    )
-
-
 def _effect_perturbation_singleton_variation(
-    ftpm: Any, u: int, full_state: tuple[int, ...], *, exact: bool
-) -> Fraction | float:
-    """Return ``|p(1 | 0) − p(1 | 1)|`` for a binary singleton unit ``u``."""
-    zero: Fraction | float = Fraction(0) if exact else 0.0
+    ftpm: Any, u: int, full_state: tuple[int, ...]
+) -> Fraction:
+    """Return ``|p(1 | 0) − p(1 | 1)|`` for a system of one binary unit ``u``."""
     if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
-        return zero
+        return Fraction(0)
     parents = ftpm.parents(u)
     if u not in parents:
-        return zero
+        return Fraction(0)
     axis = parents.index(u)
     idx = [full_state[p] for p in parents]
     table = ftpm.compact_factor(u)
     p0 = float(table[tuple(idx)][1])
     idx[axis] = 1 - idx[axis]
     p1 = float(table[tuple(idx)][1])
-    if exact:
-        return abs(Fraction.from_float(p0) - Fraction.from_float(p1))
-    return abs(p0 - p1)
+    return abs(Fraction.from_float(p0) - Fraction.from_float(p1))
 
 
 def _sender_outgoing_variation(
@@ -602,59 +686,50 @@ def _sender_outgoing_variation(
     tables: list[Any],
     base_indices: list[list[int]],
     base_probs: list[float],
-    *,
-    exact: bool,
-) -> Fraction | float:
-    """Return ``Σ_{(j, axis)} |p_j(1 | s) − p_j(1 | s⊕i)|`` for one sender."""
-    if exact:
-        total = Fraction(0)
-        for j, axis in targets:
-            idx_j = base_indices[j]
-            orig = idx_j[axis]
-            idx_j[axis] = 1 - orig
-            p_flip = float(tables[j][tuple(idx_j)][1])
-            idx_j[axis] = orig
-            total += abs(
-                Fraction.from_float(base_probs[j]) - Fraction.from_float(p_flip)
-            )
-        return total
-    diffs: list[float] = []
+) -> Fraction:
+    """Return ``Σ_j |p_j(1 | s) − p_j(1 | s⊕i)|`` for one unit i, where s⊕i is
+    the current state s with i flipped and j ranges over i's ``targets``.
+    """
+    total = Fraction(0)
     for j, axis in targets:
         idx_j = base_indices[j]
         orig = idx_j[axis]
         idx_j[axis] = 1 - orig
         p_flip = float(tables[j][tuple(idx_j)][1])
         idx_j[axis] = orig
-        diffs.append(abs(base_probs[j] - p_flip))
-    return math.fsum(diffs)
+        total += abs(Fraction.from_float(base_probs[j]) - Fraction.from_float(p_flip))
+    return total
 
 
-def _effect_perturbation_min_sender_sum(
-    system: Any, *, exact: bool
-) -> Fraction | float | None:
-    """Return the smallest single-sender effect-probability variation in ``system``.
+def _effect_perturbation_min_sender_sum(system: Any) -> Fraction | None:
+    """Return the smallest total change that flipping one unit makes.
 
-    For a binary unpartitioned system of ``m >= 2`` units in current state ``s``,
-    returns ``min_i Σ_{j ≠ i} |p_j(1 | s) − p_j(1 | s⊕i)|`` over the effective
-    effect TPM (background fixed to its current state). For ``m == 1``, returns
-    ``|p(1 | 0) − p(1 | 1)|`` (or ``0`` when single-unit self-loops carry no
-    φ). Returns ``None`` if ``system`` is cut, empty, or non-binary.
+    For ``m >= 2`` binary units in current state s this is
+    ``min_i Σ_{j ≠ i} |p_j(1 | s) − p_j(1 | s⊕i)|``, where s⊕i is s with unit
+    i flipped and the background is held in its state. For ``m == 1``
+    it is ``|p(1 | 0) − p(1 | 1)|``, or 0 when the configuration gives single
+    units no φₛ. Returns ``None`` if ``system`` is partitioned, empty or
+    non-binary, or if some unit is neither in the system nor in its background.
     """
     units = tuple(system.unit_indices)
     m = len(units)
-    if getattr(system, "is_cut", False) or m == 0:
-        return None
-    ftpm = system.substrate.factored_tpm
+    ftpm = system.substrate.tpm
     sizes = ftpm.alphabet_sizes
-    if any(int(sizes[u]) != 2 for u in units):
+    if (
+        m == 0
+        or system.is_partitioned
+        or sorted((*units, *system.external_indices)) != list(range(len(sizes)))
+        or any(int(sizes[u]) != 2 for u in units)
+    ):
         return None
-    full_state = tuple(int(v) for v in system.state)
+    background = system.background_state
+    if background is None:
+        background = system.state
+    full_state = tuple(
+        int((system.state if u in units else background)[u]) for u in range(len(sizes))
+    )
     if m == 1:
-        if len(getattr(system, "partition_indices", units)) != 1:
-            return None
-        return _effect_perturbation_singleton_variation(
-            ftpm, units[0], full_state, exact=exact
-        )
+        return _effect_perturbation_singleton_variation(ftpm, units[0], full_state)
 
     unit_pos = {u: pos for pos, u in enumerate(units)}
     tables: list[Any] = []
@@ -672,94 +747,85 @@ def _effect_perturbation_min_sender_sum(
             if parent != u_j and parent in unit_pos:
                 outgoing[unit_pos[parent]].append((j, axis))
 
-    # A unit with no outgoing parents inside the system certifies zero variation.
-    zero: Fraction | float = Fraction(0) if exact else 0.0
-    if any(not targets for targets in outgoing):
-        return zero
-
-    best: Fraction | float | None = None
-    for targets in outgoing:
-        total = _sender_outgoing_variation(
-            targets, tables, base_indices, base_probs, exact=exact
-        )
-        if best is None or total < best:
-            best = total
-            if best == 0:
-                break
-    return best
+    return min(
+        _sender_outgoing_variation(targets, tables, base_indices, base_probs)
+        for targets in outgoing
+    )
 
 
 def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
-    """Certified upper bound on φₛ from single-sender effect perturbations.
+    """Upper bound on φₛ from how much flipping one unit changes the others.
 
-    Evaluates only the current row and the ``m`` single-bit-flipped rows of the
-    system's effective effect TPM — without building repertoires, computing
-    specified states, or sweeping partitions — to certify an upper bound on φₛ
-    that holds uniformly over all specified states under both IIT 4.0 (2023)
-    and IIT 4.0 (2026).
+    For each unit, flip its state and add up the changes in the other units'
+    next-state probabilities. The smallest of these totals, times a factor that
+    depends on the number of units, bounds φₛ. This reads one row of the effect
+    TPM per unit plus the current row. It needs no specified state and no
+    partition search, so it is a cheap way to show that φₛ is small or zero.
+    The bound is certified for every specified state, under both IIT 4.0
+    formalisms.
 
     Parameters
     ----------
-    system : pyphi.system.System
-        An unpartitioned binary system (including :class:`~pyphi.macro.MacroSystem`).
+    system : System
+        An unpartitioned system of binary units, which can be a
+        :class:`~pyphi.macro.MacroSystem`.
 
     Returns
     -------
     UpperBound
-        For ``m >= 2`` binary units under normalized MIP selection,
+        For ``m >= 2`` units, when the minimum partition is selected on
+        normalized φ,
 
         .. math::
             \\varphi_s \\le \\frac{K_{\\max}}{m - 1}
             \\min_{i \\in S} \\sum_{j \\in S \\setminus \\{i\\}}
             \\bigl|p_j(1 \\mid s) - p_j(1 \\mid s^{\\oplus i})\\bigr|,
 
-        where :math:`K_{\\max} = m(m - 1)` (giving prefactor :math:`m`) when
-        self-connections are not severed, or :math:`m^2` when
-        ``system_partition_include_total`` is enabled. Under raw-φ minimization
-        (``sia_tie_resolution`` starting with ``"PHI"``) or for ``m == 1``, the
-        prefactor is ``1``.
+        where :math:`s^{\\oplus i}` is the current state :math:`s` with unit
+        :math:`i` flipped. :math:`K_{\\max}` is the largest number of
+        connections a partition can sever: :math:`m(m - 1)`, or :math:`m^2`
+        with ``system_partition_include_total``.
+
+        The factor in front is 1 when the minimum partition is selected on
+        raw φ (``sia_tie_resolution`` starting with ``"PHI"``). For one unit
+        the bound is ``|p(1 | 0) − p(1 | 1)|``, or 0 when
+        ``single_micro_units_with_selfloops_have_phi`` is false.
 
     Raises
     ------
     ValueError
-        If the active configuration is outside the confirmed domain, if
-        ``system`` is partitioned, empty, or non-binary, or if
-        ``sia_tie_resolution`` does not minimize normalized or raw φ first.
+        If the configuration is outside the confirmed domain, which requires
+        the ``DIRECTED_SET_PARTITION`` scheme; or if ``system`` is
+        partitioned, empty or non-binary, or leaves out units that are not in
+        its background.
 
     Notes
     -----
-    For each sender ``i``, severing only the ``m − 1`` outgoing connections from
-    ``i`` to ``S \\ {i}`` is a legal two-part directed set partition. On the
-    effect side, each receiver ``j ≠ i`` averages its intact probability
-    ``a = p_j(s'_j | s)`` with the single-bit-flipped probability
-    ``b = p_j(s'_j | s⊕i)``. By convexity of ``1 − log₂(1 + x)`` on ``[0, 1]``,
-    ``a · [log₂(2a / (a + b))]⁺ ≤ |a − b| = |p_j(1 | s) − p_j(1 | s⊕i)|``,
-    which does not depend on the specified effect state ``s'``. Dividing by
+    Severing only the ``m − 1`` connections from unit i to the other units is
+    a valid directed set partition. Each other unit j then averages its intact
+    probability ``a = p_j(s'_j | s)`` with ``b = p_j(s'_j | s⊕i)``, where s'
+    is the specified effect state. Because ``1 − log₂(1 + x)`` is convex on
+    ``[0, 1]``, ``a · [log₂(2a / (a + b))]⁺ ≤ |a − b|``, and for a binary unit
+    ``|a − b| = |p_j(1 | s) − p_j(1 | s⊕i)|`` whatever s' is. Dividing by
     ``m − 1`` bounds the minimum normalized φ, and multiplying by ``K_max``
-    bounds the raw φ after largest-raw tie refinement. The bound is computed in
-    exact rational arithmetic over the stored probabilities and rounded upward
-    when not integral.
+    bounds φₛ at the partition that attains it.
+
+    The sum uses exact rational arithmetic on the stored probabilities and is
+    rounded upward. It bounds the exact φₛ, with no allowance for rounding
+    errors in a computed one.
     """
     _require_valid_system_domain()
-    strategy0 = _first_sia_strategy()
-    if strategy0 not in ("NORMALIZED_PHI", "PHI"):
-        raise ValueError(
-            "system_effect_perturbation_upper_bound requires sia_tie_resolution "
-            f"to minimize NORMALIZED_PHI or PHI first; got {strategy0!r}"
-        )
-    if getattr(system, "is_cut", False):
-        raise ValueError(
-            "system_effect_perturbation_upper_bound requires an unpartitioned system"
-        )
-    min_sum = _effect_perturbation_min_sender_sum(system, exact=True)
+    iit = config.formalism.iit
+    normalized = resolve_ties.rules(iit.sia_tie_resolution)[0] != "PHI"
+    min_sum = _effect_perturbation_min_sender_sum(system)
     if min_sum is None:
         raise ValueError(
-            "system_effect_perturbation_upper_bound requires a nonempty binary system"
+            "system_effect_perturbation_upper_bound requires an unpartitioned, "
+            "nonempty system of binary units, with all other units in its background"
         )
-    assert isinstance(min_sum, Fraction)
     m = len(system.unit_indices)
-    include_total = bool(config.formalism.iit.system_partition_include_total)
-    if m == 1 or strategy0 == "PHI":
+    include_total = bool(iit.system_partition_include_total)
+    if m == 1 or not normalized:
         exact_bound = min_sum
     else:
         k_max = m * m if include_total else m * (m - 1)
@@ -768,7 +834,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
         int(exact_bound) if exact_bound.denominator == 1 else _float_or_inf(exact_bound)
     )
     assumptions = [*_CORE_ASSUMPTIONS]
-    if m >= 2 and strategy0 == "NORMALIZED_PHI" and not include_total:
+    if m >= 2 and normalized and not include_total:
         assumptions.append("system partitions do not sever self-connections")
     return UpperBound(
         value=value,
@@ -778,39 +844,8 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
     )
 
 
-def _effect_perturbation_gating_ceiling(system: Any) -> float | None:
-    """Fast certified gating ceiling on PyPhi's tolerance-selected ``sia().phi``.
-
-    Returns ``None`` if the bound does not apply to the active configuration or
-    ``system``. For ``m >= 2`` adds the exact tie-refinement slack from
-    ``config.numerics.precision`` so that any partition tying the normalized
-    minimum within ``numerics.eq`` remains at or below the returned ceiling.
-    """
-    if not _effect_perturbation_applicable():
-        return None
-    tol = 10.0 ** (-int(config.numerics.precision))
-    if tol >= 0.5:
-        return None
-    min_sum = _effect_perturbation_min_sender_sum(system, exact=False)
-    if min_sum is None:
-        return None
-    assert isinstance(min_sum, float)
-    m = len(system.unit_indices)
-    if m == 1:
-        return math.nextafter(min_sum, math.inf) if min_sum > 0.0 else 0.0
-    strategy0 = _first_sia_strategy()
-    if strategy0 == "PHI":
-        raw_up = min_sum * (1.0 + 1e-14)
-        return max(raw_up + tol, raw_up / (1.0 - tol))
-    include_total = bool(config.formalism.iit.system_partition_include_total)
-    k_max = m * m if include_total else m * (m - 1)
-    raw = (k_max / (m - 1)) * min_sum
-    raw_up = raw * (1.0 + 1e-14)
-    return max(raw_up + k_max * tol, raw_up / (1.0 - tol))
-
-
 def _solve_intrinsic_information_ceiling(total_bits: float) -> float:
-    """Return g ≥ 0 with ``g · (2**g + 1) = total_bits``, rounded upward.
+    """Return the g ≥ 0 that solves ``g · (2**g + 1) = total_bits``, rounded up.
 
     Parameters
     ----------
@@ -827,14 +862,13 @@ def _solve_intrinsic_information_ceiling(total_bits: float) -> float:
     Notes
     -----
     The root is at most ``N/2``. Also, if ``N = m * 2**e`` with
-    ``0.5 <= m < 1``, then at ``g = max(1, e)`` the left-hand side
-    exceeds ``N``. Use the smaller upper endpoint so the interior
-    powers of two stay representable even when ``N >= 4096``.
-    Bisect until the endpoints are adjacent floats. Evaluating the
-    left-hand side in floating point has a relative error of a few units
-    in the last place, and the root is no more sensitive than that, so the
-    upper end is raised by four units in the last place to keep the result
-    a ceiling.
+    ``0.5 <= m < 1``, then at ``g = max(1, e)`` the left-hand side exceeds N.
+    Starting from the smaller of these two endpoints keeps the powers of two
+    within range even when ``N >= 4096``. Bisection stops when the endpoints
+    are adjacent floats. Evaluating the left-hand side in floating point has a
+    relative error of a few units in the last place, and the root is no more
+    sensitive than that, so the upper endpoint is raised by four units in the
+    last place to keep the result an upper bound.
     """
     if total_bits <= 0:
         return 0.0
@@ -854,10 +888,14 @@ def _solve_intrinsic_information_ceiling(total_bits: float) -> float:
 def intrinsic_information_upper_bound(
     n: int | None = None, alphabet_sizes: Sequence[int] | None = None
 ) -> UpperBound:
-    """Upper bound on the intrinsic information ii(s) of a system, and so
-    on φₛ under the intrinsic-information requirement.
+    """Upper bound on ii(s), the intrinsic information of a system, from its size.
 
-    Exactly one of ``n`` and ``alphabet_sizes`` must be given.
+    Under the intrinsic-information requirement φₛ cannot exceed ii(s) (Mayner
+    et al. 2026, Eq. 23), so this also bounds φₛ under ``IIT_4_0_2026``. It is
+    far smaller than :func:`system_phi_upper_bound`: 1 against 6 for three
+    binary units, and 2 against 90 for ten. The bound is certified.
+
+    Give exactly one of ``n`` and ``alphabet_sizes``.
 
     Parameters
     ----------
@@ -869,10 +907,9 @@ def intrinsic_information_upper_bound(
     Returns
     -------
     UpperBound
-        ``ii(s) ≤ g(N)``, where ``N = log₂|Ω_S| = Σ log₂ kᵢ`` (``n`` for
-        binary units) and ``g(N)`` is the solution of ``N = g · (2**g + 1)``.
-        Because ``φₛ = min{φ_c, φ_e, ii(s)}`` (Mayner et al. 2026, Eq. 23),
-        the same value bounds φₛ under the ``IIT_4_0_2026`` formalism.
+        The solution g of ``N = g · (2**g + 1)``, where N is ``log₂|Ω_S|``,
+        the log₂ of the number of states of the system: ``n`` for binary
+        units and ``Σ log₂ kᵢ`` in general.
 
     Raises
     ------
@@ -881,51 +918,48 @@ def intrinsic_information_upper_bound(
 
     Notes
     -----
-    Let s′ be the specified cause state and π = p←_c(s′ | s) its
+    **Assumptions.** The proof uses only the cause side, so the cause
+    direction must be part of ii(s): an analysis restricted to effects is not
+    covered. It uses no partition. It holds for a proper subset of a
+    substrate, with N taken over the subset's units, since Eqs. 10 and 11
+    average over the states of the system only. It holds for every
+    specification measure the formalism accepts: under
+    ``"INTRINSIC_INFORMATION"`` the specified state maximizes the minimum of
+    the two terms below, which has the same bound.
+
+    **Proof.** Let s′ be the specified cause state and π = p←_c(s′ | s) its
     probability given the current state (Mayner et al. 2026, Eq. 11). The
-    intrinsic cause differentiation is −log₂ π (Eq. 6). The intrinsic
-    cause specification is π · log₂(p_c(s | s′) / p_c(s)) (Eq. 9), and by
-    Eqs. 10 and 11 the ratio p_c(s | s′) / p_c(s) equals ``|Ω_S| · π``, so
-    the specification is π · (N + log₂ π). The intrinsic information is
-    the minimum of specification and differentiation over both directions
-    (Eq. 13), hence ``ii(s) ≤ min(π · (N + log₂ π), −log₂ π)``.
-
+    intrinsic cause differentiation is −log₂ π (Eq. 6). The intrinsic cause
+    specification is π · log₂(p_c(s | s′) / p_c(s)) (Eq. 9). By Eqs. 10 and 11
+    that ratio equals ``|Ω_S| · π``, so the specification is π · (N + log₂ π).
+    ii(s) is the minimum of specification and differentiation over both
+    directions (Eq. 13), hence ``ii(s) ≤ min(π · (N + log₂ π), −log₂ π)``.
     Where the first term is positive it increases with π, and the second
-    decreases, so the right-hand side is largest where they are equal:
-    with ``π = 2**(−g)``, ``2**(−g) · (N − g) = g``, that is
-    ``N = g · (2**g + 1)``.
+    decreases, so the minimum is largest where they are equal. Writing
+    ``π = 2**(−g)`` gives ``N = g · (2**g + 1)``.
 
-    The ceiling grows like log₂ N: ``g(N) < log₂ N`` for ``N ≥ 2``, because
-    ``log₂ N · (N + 1) > N`` there. Values: g(1) ≈ 0.4266, g(2) ≈ 0.7468,
-    g(3) = 1, g(4) ≈ 1.208, g(6) ≈ 1.537, g(10) = 2, against 1, 2, 6, 12,
-    30 and 90 for :func:`system_phi_upper_bound`.
+    **Size.** The bound grows like log₂ N, and is below it for ``N ≥ 2``.
+    Values: g(1) ≈ 0.4266, g(2) ≈ 0.7468, g(3) = 1, g(4) ≈ 1.208,
+    g(6) ≈ 1.537 and g(10) = 2.
 
-    The limit is sharp for every positive binary size n. Fix the current
-    state and its bitwise complement, and invert every other state. Retain
-    each output bit independently with probability ``a = 2**(-g/n)`` and
-    flip it otherwise. This noisy permutation preserves the uniform
-    distribution. In both directions the current state has the highest
-    probability ``a**n = 2**(-g)``, so specification and differentiation
-    both equal g.
+    **Sharpness.** For every n some system of n binary units has
+    ``ii(s) = g(n)``, and φₛ equal to it before specificity and exclusion are
+    applied. Start from the permutation of states that fixes the current state
+    and its complement and sends every other state to its complement. Then flip
+    each output bit independently with probability ``1 − a``, where
+    ``a = 2**(−g/n)``. In both directions the current state is the most likely
+    one, with probability ``a**n = 2**(−g)``, so specification and
+    differentiation both equal g. For n ≥ 2, a unit's loss is a concave
+    function of the number of inputs it loses, so severing every connection
+    between units attains the minimum normalized loss over directed set
+    partitions. The raw loss there is at least g, so ii(s) sets φₛ. This does
+    not establish that the system is a complex.
 
-    For n ≥ 2, losing b other inputs leaves each output correct with
-    probability ``q(b) = 1 − a + (2a − 1) 2**(-b)``. The loss
-    ``log₂(a/q(b))`` is concave in b and vanishes at zero, so the loss
-    per cut link is least at b = n − 1. Cutting all cross-connections
-    therefore minimizes normalized loss among directed set partitions
-    and maximizes raw loss on ties. Since q(n − 1) ≤ 1/2, the raw score
-    is at least ``a**n (n − g) = g``. Thus the 2026 scalar φₛ can attain
-    g before specificity and exclusion (``IIT4.PyPhiAudit.sharp``).
-    This does not establish that the system is a complex.
-
-    The argument uses the cause side only, so it requires that the cause
-    direction be part of ii(s); an analysis restricted to effects is not
-    covered. It makes no use of the partition, and it holds for a proper
-    subset of a substrate with ``N`` taken over the subset's units, since
-    Eqs. 10 and 11 average over the states of the system only. It holds
-    for each specification measure the formalism accepts: under
-    ``"INTRINSIC_INFORMATION"`` the specified state maximizes the minimum
-    of the two terms above, which the same ceiling bounds.
+    Examples
+    --------
+    >>> from pyphi.formalism.iit4 import bounds
+    >>> round(bounds.intrinsic_information_upper_bound(3).value, 6)
+    1.0
     """
     if (n is None) == (alphabet_sizes is None):
         raise ValueError("provide exactly one of n or alphabet_sizes")
@@ -958,11 +992,11 @@ _CONSTRUCTION_NOTE = (
 
 
 def _log2_pi(n: int, k: int, a: int) -> float:
-    """log2 of the partitioned single-unit effect probability pi(a).
+    """log₂ of the probability that a purview unit is OFF after a partition that
+    leaves it connected to ``a`` mechanism units, one of which is itself.
 
-    In the size-n, order-k high-selectivity construction, when the
-    mechanism part connected to a purview unit has size a and contains
-    that unit (S3 Appendix, Sec 3).
+    This is π(a) in the high-selectivity construction for ``n`` units and
+    mechanisms of ``k`` units (Zaeemzadeh & Tononi 2024, S3 Appendix, Sec. 3).
     """
     trials = n - a
     need = k - a
@@ -976,23 +1010,28 @@ def _log2_pi(n: int, k: int, a: int) -> float:
 
 
 def _log2_pi_bar(n: int, k: int, a: int) -> float:
-    """log2 of pi-bar(a): as :func:`_log2_pi`, but the connected part does
-    not contain the purview unit. Covers a = 0 (fully severed unit)."""
+    """log₂ of the probability that a purview unit is OFF after a partition that
+    leaves it connected to ``a`` mechanism units, none of which is itself.
+
+    This is π̄(a), the counterpart of :func:`_log2_pi`. At ``a = 0`` every
+    connection to the unit is severed.
+    """
     # The noised self input must be OFF. It supplies one of the k OFF bits.
     return _log2_pi(n - 1, k - 1, a) - 1.0
 
 
 def _phi_e_star(n: int, k: int) -> float:
-    """Integrated effect information of a size-k mechanism over itself in
-    the high-selectivity construction (S3 Appendix, Sec 3).
+    """Integrated effect information of a mechanism of ``k`` units over itself
+    in the high-selectivity construction for ``n`` units.
 
-    Selectivity is 1, so phi at a partition equals the informativeness
-    lost. The MIP is among k // 2 + 1 candidates: the bipartitions that
-    keep self-connections intact, and the cut severing one mechanism unit
-    from all purview units (the only candidate for k = 1). Candidates are
-    compared by value normalized by the number of connections severed;
-    the returned phi is unnormalized. For k = n every normalized score
-    is one. The complete partition attains the largest raw value, n ** 2.
+    See Zaeemzadeh & Tononi (2024), S3 Appendix, Sec. 3. Selectivity is 1, so
+    φ over a partition equals the informativeness that is lost. The minimum
+    partition is one of ``k // 2 + 1`` candidates: the bipartitions that keep
+    self-connections intact, and the cut that severs one mechanism unit from
+    every purview unit (the only candidate for k = 1). Candidates are compared
+    on φ divided by the number of severed connections; the φ returned is not
+    divided. For k = n every normalized score is one, and the partition that
+    severs every connection has the largest φ, ``n ** 2``.
     """
     if k == n:
         return float(n * n)
@@ -1006,15 +1045,14 @@ def _phi_e_star(n: int, k: int) -> float:
 
 
 def _by_order_available() -> bool:
-    """Whether the configured mechanism search minimizes loss per cut link."""
+    """Whether the active configuration finds the exact minimum over mechanism
+    partitions of effect loss per severed connection.
+    """
     iit = config.formalism.iit
-    strategy = iit.mip_tie_resolution
-    first = strategy if isinstance(strategy, str) else next(iter(strategy), None)
     return (
         iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
-        and iit.mip_search == "EXACT"
-        and first == "NORMALIZED_PHI"
+        and resolve_ties.rules(iit.mip_tie_resolution)[0] != "PHI"
     )
 
 
@@ -1024,7 +1062,11 @@ _INV_E_UPPER = Fraction(1) / sum(Fraction(1, math.factorial(j)) for j in range(2
 
 
 def _order_relations(n: int, *, joint: bool) -> Fraction:
-    """Sum subset weights exactly, using one denominator for every order."""
+    """Return the ``BY_ORDER`` or ``JOINT`` bound on the sum over relations.
+
+    Sums over every nonempty set of mechanisms, in exact arithmetic with one
+    common denominator for all mechanism sizes.
+    """
     scale = math.lcm(*range(1, n + 1)) if joint else 1 << n
     numerator = 0
     for k in range(1, n + 1):
@@ -1044,13 +1086,15 @@ def _order_relations(n: int, *, joint: bool) -> Fraction:
 def _by_order_bound(
     n: int, bound: str, *, distinctions: bool = True, relations: bool = True
 ) -> UpperBound:
-    """Bound one or both sums using the shared effect table."""
+    """Return the ``BY_ORDER`` or ``JOINT`` bound on the sum over distinctions,
+    the sum over relations, or both together.
+    """
     _require_valid_domain()
     n = _positive_size(n)
     if not _by_order_available():
         raise ValueError(
             f"{bound} requires JOINT_PARTITION_ALL, NUM_CONNECTIONS_CUT, "
-            "EXACT search and NORMALIZED_PHI first in mip_tie_resolution"
+            "EXACT search and normalized φ first in mip_tie_resolution"
         )
 
     joint = bound == "JOINT"
@@ -1079,89 +1123,124 @@ def _by_order_bound(
             "exact minimum of effect loss per severed potential connection",
         ),
         citation=(
-            "Joint effect bound (IIT4.PyPhiAudit.Joint.choice_rationalS, "
-            "choice_R, choice_Phi)"
-            if joint
-            else "Bound by mechanism size (IIT4.PyPhiAudit.choice_order_bound)"
+            "Derived in the notes on sum_phi_distinctions_upper_bound and "
+            "sum_phi_relations_upper_bound"
         ),
     )
 
 
 def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
-    """Upper bound on the sum of distinction phi for a system of n units.
+    """Upper bound on the sum of φ over the distinctions of ``n`` binary units.
+
+    ``"I"``, the default, ``"BY_ORDER"`` and ``"JOINT"`` are certified. For
+    n ≥ 3 each is tighter than the one before. The last two need the exact search
+    over mechanism partitions, which is the default configuration. ``"II"`` and
+    ``"III"`` are values for scenarios, which other systems can exceed.
 
     Parameters
     ----------
     n : int
-        Number of binary units.
+        The number of units, all binary.
     bound : {"I", "II", "III", "BY_ORDER", "JOINT"}, optional
         Which bound to compute.
 
-        ``"I"``
-            Eq 6 (certified, not achievable): every mechanism of size
-            k at phi = k n; equals (n**2 / 2) 2**n.
+        ``"I"`` (default)
+            Certified. ``(n²/2) 2ⁿ``: every mechanism M attains its own upper
+            bound ``|M| n`` (Zaeemzadeh & Tononi 2024, Eq. 6). For n ≥ 2 no
+            system attains it.
         ``"II"``
-            Eq 7 (conditional): assumes each purview is assigned to
-            exactly one mechanism with matching sizes; equals
-            (n (n+1) / 4) 2**n.
+            Not certified. ``(n(n + 1)/4) 2ⁿ``: the largest value when each
+            purview belongs to exactly one mechanism (Eq. 7).
         ``"III"``
-            Sec 2.1.3 evaluates the high-selectivity reflexive construction
-            as a scenario. Its numerical profile is
-            sum over K of C(n, K) phi*_e(K).
-
+            Not certified. ``Σₖ C(n, k) φ*(k)``, where φ*(k) is the effect φ
+            of a mechanism of k units in a system where every mechanism of
+            that size specifies itself with probability 1 (Sec. 2.1.3).
         ``"BY_ORDER"``
-            Certified ceiling ``n² C(2n, n) / 2ⁿ`` for a single structure
-            with at most one distinction per mechanism. This improves on
-            Bound I for every n ≥ 2.
-
+            Certified. ``n² C(2n, n) / 2ⁿ``, below ``"I"`` for every n ≥ 2.
         ``"JOINT"``
-            Certified ceiling ``n (2ⁿ − 1) + n (2**(n−1) − n) / e``.
-            It uses the joint effect probability and improves on
-            ``BY_ORDER`` for every n ≥ 3.
+            Certified. ``n (2ⁿ − 1) + n (2**(n−1) − n) / e``, below
+            ``"BY_ORDER"`` for every n ≥ 3.
+
+    Returns
+    -------
+    UpperBound
+        The bound and its assumptions.
 
     Raises
     ------
     ValueError
-        If the bound is unknown or the configuration is outside its domain.
+        If ``bound`` is unknown, ``n`` is not positive, or the configuration is
+        outside the confirmed domain. ``"BY_ORDER"`` and ``"JOINT"`` also
+        require the ``JOINT_PARTITION_ALL`` scheme, the
+        ``NUM_CONNECTIONS_CUT`` normalization, and normalized φ first in
+        ``mip_tie_resolution``.
 
     Notes
     -----
-    ``BY_ORDER`` and ``JOINT`` bound mathematical scores for one current
-    state and effect TPM. Inputs outside each mechanism are independently
-    uniform. The effect partition must minimize loss per severed potential link,
-    including cuts that disconnect a single input from all targets.
-    Any refinement of exact ties is valid. The certificate does not bound
-    errors from floating-point evaluation or approximate ties.
+    **Assumptions of BY_ORDER and JOINT.** There is one current state, one
+    effect TPM and at most one distinction per nonempty mechanism. Inputs
+    outside a mechanism are independent and uniform. The effect partition
+    minimizes the loss per severed potential connection exactly, over a set of
+    partitions that includes disconnecting a single input from every target.
+    Any rule for exact ties is allowed. These are bounds on exact values: they
+    do not cover rounding errors or a partition selected by an approximate tie.
 
-    For a mechanism of size k, its distinction φ is at most its effect φ.
-    The normalized minimum implies that the latter is at most k times
-    each single-input loss, hence at most their sum. Cutting one input
-    changes each output probability p to q ≥ p/2. Convexity gives
-    ``p max(0, log₂(p/q)) ≤ 2 |p − q|``. For a product of output
-    probabilities, expand the logarithm and drop negative terms.
+    **Derivation of BY_ORDER.** A distinction's φ is at most its effect φ. For
+    a mechanism of size k, the normalized minimum implies that the effect φ is
+    at most k times the loss from disconnecting any one input, hence at most
+    the sum of these k losses. Disconnecting one input changes each output
+    probability p to some q ≥ p/2, and convexity gives
+    ``p max(0, log₂(p/q)) ≤ 2 |p − q|``. For a product of output probabilities,
+    expand the logarithm and drop the negative terms.
 
-    Fix the remaining k − 1 inputs. For each output probability f, the
-    changes from conditioning one of the s = n − k + 1 free inputs are
-    correlations E[f Xᵢ] with independent fair signs Xᵢ. Choosing their
-    signs to match the correlations bounds twice the sum of absolute
-    changes by E|T| for the sum T of s fair signs, since 0 ≤ f ≤ 1.
-    This expectation is ``s C(2h, h) / 4**h``, with h = floor(s/2).
-    Summing over outputs and retained inputs gives a bound on the mean
-    φ of order k of ``n k C(2h, h) / 4**h``, counting missing mechanisms
-    as zero. Sum over orders to obtain the ``BY_ORDER`` ceiling.
+    Now fix the other k − 1 inputs and consider the s = n − k + 1 inputs that
+    could be the k-th. The change in an output probability f from knowing input
+    i is a correlation E[f Xᵢ] with an independent fair sign Xᵢ. Since
+    0 ≤ f ≤ 1, twice the sum of their absolute values is at most E|T|, where T
+    is the sum of s fair signs. With h = floor(s/2) this expectation is
+    ``s C(2h, h) / 4**h``. Summing over outputs and retained inputs bounds the
+    mean φ over the mechanisms of size k by ``n k C(2h, h) / 4**h``, counting a
+    mechanism without a distinction as zero. The bound is the sum over sizes.
 
-    ``JOINT`` retains the intact product probability P in every loss.
-    At each order this bounds the mean by ``n k / s + k / e``, using
-    ``−P ln P ≤ 1/e``. Take the smaller of the two means. For s = 1, 2
-    the walk gives ``n k / s``. For s ≥ 3 its expected distance is at
-    least 3/2, greater than ``1 + s / (n e)``. Thus only the last two
-    orders omit the extra term.
+    **Derivation of JOINT.** Let P be the probability of the effect state given
+    the mechanism. Keep it in every loss, and write ``log₂(p/q) = t − ln p`` for
+    each output, with ``t = log₂(p/q) + ln p``. Over the outputs, the terms
+    ``−P ln p`` add up to ``−P ln P ≤ 1/e`` for each of the k losses. For the
+    terms with t, fix the other k − 1 inputs as before. For each output,
+    ``max(0, t)`` adds up to at most 1 over the s inputs that could be the k-th
+    (see below). So the mean φ over the mechanisms of size k is at most
+    ``n k / s + k / e``.
 
-    For an outward rounding of the distinction sum, ``JOINT`` replaces
-    ``1/e`` by the reciprocal of the degree-24 Taylor sum for e.
-    The coefficient increases by less than ``10**−26``. At large n
-    the integer ceiling can therefore exceed the ceiling of the
-    real-valued formula.
+    The smaller of the two means applies at each size. For s = 1 and 2 that is
+    ``n k / s``. For s ≥ 3, E|T| is at least 3/2, which exceeds
+    ``1 + s / (n e)``, so the new mean is the smaller. The bound on the sum
+    over distinctions is computed with a rational number that exceeds 1/e by
+    less than ``10**−26``, so it is rounded upward.
+
+    **The sum of max(0, t) for one output.** Let f be the probability that the
+    output is ON, as a function of the s inputs, and let aᵢ be the size of the
+    change in E f when the state of input i is known. For the state of the
+    output that becomes more probable, ``p = q + aᵢ``, where q is E f or
+    1 − E f. Let u be the larger of these two. With ``c = 1 + ln 2``,
+    ``t = c log₂ p − log₂ q``. Since ``aᵢ ≤ 1 − u``, both states have
+    ``t ≤ c log₂(u + aᵢ) − log₂ u + g``, where
+    ``g = max(0, c log₂(2 − 2u) + log₂ u − log₂(1 − u))``. If only one t is
+    positive, it is at most ``log₂(p/q) ≤ 1``. If d ≥ 2 of them are, their sum
+    is at most ``d (c log₂(u + a) − log₂ u + g)``, where a is the mean of their
+    aᵢ, because the logarithm is concave. Now a is at most the mean of h T / d,
+    where T is the sum of d fair signs, and h is 1 for the largest values of T
+    and has the mean 1 − u. This gives less than 0.9 for d ≤ 16, by evaluation.
+    Also ``a ≤ sqrt((1 − u) / (2d))``, by the Cauchy-Schwarz inequality. For
+    d > 16, this gives less than 0.96 if u ≥ 3/4, and less than 0 otherwise.
+
+    Examples
+    --------
+    >>> from pyphi.formalism.iit4 import bounds
+    >>> for bound in ("I", "BY_ORDER", "JOINT"):
+    ...     print(round(float(bounds.sum_phi_distinctions_upper_bound(4, bound)), 2))
+    128.0
+    70.0
+    65.89
     """
     if bound in _ORDER_BOUNDS:
         return _by_order_bound(n, bound, relations=False)
@@ -1202,20 +1281,20 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
 
 
 def _grouped_subset_min_sum(groups: list[tuple[float, int]]) -> float:
-    """Sum, over all subsets of size >= 2 of a multiset of ratios, of the
-    subset's minimum (the inner sum of Eq 11).
+    """Sum the smallest member over every subset of two or more ratios.
 
-    The i-th smallest of R elements (1-based) is the minimum of
-    2**(R - i) - 1 subsets. Equal-ratio groups are summed as geometric
-    series: a group of multiplicity m with ``after`` elements above it
-    has total weight 2**after (2**m - 1) - m. The computation is exact
-    (arbitrary-precision int) when the ratios are ints. With float ratios
-    the result is ``math.inf`` once a term exceeds the float64 range.
+    This is the inner sum of Eq. 11 of Zaeemzadeh & Tononi (2024). The i-th
+    smallest of R ratios (counting from 1) is the minimum of ``2**(R − i) − 1``
+    subsets. Equal ratios are summed together as a geometric series: a group of
+    multiplicity m with ``after`` ratios above it has total weight
+    ``2**after (2**m − 1) − m``. The result is exact when the ratios are
+    integers. With float ratios it is ``math.inf`` once a term exceeds the
+    range of a float.
 
     Parameters
     ----------
     groups : list[tuple[float, int]]
-        ``(ratio, multiplicity)`` pairs; order irrelevant.
+        ``(ratio, multiplicity)`` pairs, in any order.
     """
     groups = sorted(groups)
     total_count = sum(multiplicity for _, multiplicity in groups)
@@ -1237,19 +1316,25 @@ def _grouped_subset_min_sum(groups: list[tuple[float, int]]) -> float:
 def _relation_profile(
     n: int, bound: str
 ) -> tuple[list[tuple[float, int]], float, tuple[str, ...]]:
-    """Per-unit (ratio, multiplicity) groups, self-relation term, and
-    extra assumptions for a sum-of-relation-phi scenario.
+    """Return what the bound on the sum over relations needs for one scenario.
 
-    The profiles realize the corresponding sum-of-distinction-phi
-    scenarios (Table 3):
+    The scenarios are those of the bounds on the sum over distinctions
+    (Zaeemzadeh & Tononi 2024, Table 3):
 
-    - ``"II"``: every purview is the mechanism itself; a unit relates the
-      mechanisms containing it; ratio ``|M|``.
-    - ``"III"``: the high-selectivity construction profile as implemented
-      in the paper's published experiment code (ratio phi*_K / K over all
-      distinctions). The paper text instead assumes cause purviews span
-      the system (ratio phi*_K / n); the implemented profile dominates
-      both readings.
+    - ``"II"``: the purview of every mechanism is the mechanism itself, so a
+      unit relates the mechanisms that contain it. The ratio of φ to purview
+      size is ``|M|``.
+    - ``"III"``: the high-selectivity construction. The ratio is ``φ*(K) / K``
+      over all distinctions, as in the experiment code published with the
+      paper. The text of the paper instead assumes that cause purviews span the
+      system, which gives ``φ*(K) / n``. The ratio used here is at least as
+      large as either.
+
+    Returns
+    -------
+    tuple
+        The ``(ratio, multiplicity)`` groups for one unit, the sum of φ over
+        self-relations, and the assumptions of the scenario.
     """
     groups: list[tuple[float, int]]
     self_term: float
@@ -1277,40 +1362,87 @@ def _relation_profile(
 
 
 def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
-    """Upper bound on the sum of relation phi (self-relations included).
+    """Upper bound on the sum of φ over the relations of ``n`` binary units.
 
-    Bound I in Table 3 also bounds any resolved binary structure with
-    at most one distinction per mechanism. A distinction over mechanism
-    M has φ at most ``n |M|`` by Theorem 1 of Zaeemzadeh and Tononi (2024).
-    Each relation contributes at most the smallest φ among its relata
-    (Eqs. 8 and 9). Extend the sum to all nonempty sets of mechanisms.
-    A set with minimum mechanism order k contributes n at each level
-    from one to k. If D is the number of mechanisms at or above a
-    level, that level contributes n times ``2**D - 1``.
+    The sum includes self-relations. ``"I"``, the default, ``"BY_ORDER"`` and
+    ``"JOINT"`` are certified for a structure with at most one distinction per
+    mechanism. For n ≥ 3 each is tighter than the one before. The last two need
+    the exact search over mechanism partitions, which is the default
+    configuration. ``"II"`` and ``"III"`` are values for scenarios, which other
+    systems can exceed.
 
-    For ``bound="BY_ORDER"``, use the assumptions and order means from
-    :func:`sum_phi_distinctions_upper_bound`. Group all nonempty subsets
-    by their smallest mechanism size k. Each contribution is at most
-    the mean φ of its size-k members. By symmetry, each of the C size-k
-    mechanisms carries equal weight. With H larger mechanisms this gives
-    ``(2**C − 1) 2**H`` times the order mean, including self-relations.
+    Parameters
+    ----------
+    n : int
+        The number of units, all binary.
+    bound : {"I", "II", "III", "GENERAL", "BY_ORDER", "JOINT"}, optional
+        Which bound to compute.
 
-    For ``bound="JOINT"``, use the same assumptions and subset counts,
-    with level ``n k / (n − k + 1)`` in place of the order mean.
-    Within each order, group mechanisms by whether their cost in
-    the joint effect bound is below this level. The greater weight
-    of subsets meeting the lower group pays for excess in the upper
-    group. The level need not bound each mechanism's φ.
+        ``"I"`` (default)
+            Certified. Every mechanism M attains ``|M| n``, and every set of
+            mechanisms is a relation with the smallest φ_d in the set
+            (Zaeemzadeh & Tononi 2024, Table 3).
+        ``"II"``
+            Not certified. Assumes that every purview is its own mechanism
+            (Table 3).
+        ``"III"``
+            Not certified. Assumes the φ and purviews of bound III on the sum
+            over distinctions (Table 3).
+        ``"GENERAL"``
+            Certified. The growth bound of Eq. 16, which is looser than
+            ``"I"`` for n ≥ 2 but needs little memory for any n. From ten
+            units on it is ``inf``.
+        ``"BY_ORDER"``, ``"JOINT"``
+            Certified. The bounds of the same names on the sum over
+            distinctions, extended to relations.
 
-    Bounds I, BY_ORDER and JOINT construct integers with about ``2**n`` bits.
-    For large systems, ``bound="GENERAL"`` avoids materializing that
-    integer. Bounds II and III assume their respective extremal purview
-    profiles from Table 3.
+    Returns
+    -------
+    UpperBound
+        The bound and its assumptions. Except with ``"GENERAL"``, computing it
+        builds an integer of up to about ``2**n`` bits.
 
-    For ``bound="GENERAL"``: the certified growth bound of Eq 16, built
-    from ``S(o) <= n 2**(n-1)`` (Theorem 1) and ``|Z(o)| <= 2**n - 1`` via
-    the Eq 14 linear-program maximum, summed over all 2n unit-states, plus
-    the Eq 6 ceiling on self-relations.
+    Raises
+    ------
+    ValueError
+        As for :func:`sum_phi_distinctions_upper_bound`.
+
+    Notes
+    -----
+    **Bound I.** A distinction over a mechanism M has φ at most ``n |M|``
+    (Theorem 1), and a relation has at most the smallest φ among its
+    distinctions (Eqs. 8 and 9). Extend the sum to all nonempty sets of
+    mechanisms. A set whose smallest mechanism has k units contributes n at
+    each level from 1 to k. If D mechanisms have at least a given number of
+    units, that level contributes ``n (2**D − 1)``.
+
+    **GENERAL.** For each of the 2n pairs o of a unit and a state, Eq. 14
+    bounds the contribution of the relations over o. It uses the number of
+    distinctions whose purviews include o, ``|Z(o)| ≤ 2**n − 1``, and the sum
+    of their φ per purview unit, ``S(o) ≤ n 2**(n−1)`` (from Theorem 1).
+    Self-relations add at most the bound of Eq. 6.
+
+    **BY_ORDER.** Under the assumptions of
+    :func:`sum_phi_distinctions_upper_bound`, group the nonempty sets of
+    mechanisms by the size k of their smallest member. A set contributes at
+    most the mean φ of its members of size k, and by symmetry each of the C
+    mechanisms of size k carries equal weight. If H mechanisms are larger,
+    these sets contribute at most ``(2**C − 1) 2**H`` times the bound on the
+    mean φ at size k.
+
+    **JOINT.** The same count applies with the level ``a = n k / (n − k + 1)`` in
+    place of the mean φ, which can be larger. In the derivation for distinctions,
+    let x be the sum of ``max(0, t)`` over the k losses and all outputs. Then a
+    mechanism's φ is at most ``P x − k P ln P``, and the mean of x over the
+    mechanisms of size k is at most a. Both ``−P ln P ≤ 1 − P`` and
+    ``−P ln P ≤ 2/5`` hold, and k ≤ a. So φ is at most x if x ≥ a, and at most
+    ``a − (3/5)(a − x)`` if x < a. Rank the mechanisms with x < a before the
+    others of their size. Each set contributes at most the mean φ of its members
+    in the first group that it meets. If both groups have members, at least two
+    mechanisms come after the first group, one of them larger. Then a mechanism
+    of the first group has at least twice the weight of one in the second, and
+    at least 5/3 of it if each distinction's own φ is added, as for Φ. So what
+    is missing in the first group makes up for the excess in the second.
     """
     if bound in _ORDER_BOUNDS:
         return _by_order_bound(n, bound, distinctions=False)
@@ -1360,17 +1492,35 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
 
 
 def big_phi_upper_bound(n: int, bound: str = "I") -> UpperBound:
-    """Upper bound on big phi: the sum of all distinction and relation phi.
+    """Upper bound on Φ, the structure integrated information, of ``n`` binary units.
 
-    Bounds I and GENERAL hold for resolved structures under the stated
-    assumptions. Bounds II and III require their respective profiles.
-    ``BY_ORDER`` combines the ceilings from
-    :func:`sum_phi_distinctions_upper_bound` and
-    :func:`sum_phi_relations_upper_bound` before rounding.
-    ``JOINT`` bounds both sums together by its relation ceiling plus
-    ``n (2ⁿ − 1)``. Subtracting two ceilings cannot establish a bound
-    on the distinction sum alone. Both profiles require exact normalized
-    effect minima and construct about ``2**n`` bits.
+    Φ is the sum of φ over distinctions and relations. ``"I"``, the default,
+    ``"GENERAL"``, ``"BY_ORDER"`` and ``"JOINT"`` are certified for a structure
+    with at most one distinction per mechanism.
+
+    Parameters
+    ----------
+    n : int
+        The number of units, all binary.
+    bound : {"I", "II", "III", "GENERAL", "BY_ORDER", "JOINT"}, optional
+        Which bound to compute, as for :func:`sum_phi_relations_upper_bound`.
+
+    Returns
+    -------
+    UpperBound
+        The bound and its assumptions. For ``"I"``, ``"II"``, ``"III"`` and
+        ``"BY_ORDER"`` it is the sum of the bounds of that name on
+        distinctions and on relations. ``"GENERAL"`` combines ``"I"`` for
+        distinctions with ``"GENERAL"`` for relations. ``"JOINT"`` bounds the
+        two sums together, by its bound on relations plus ``n (2ⁿ − 1)``. For
+        n ≥ 3 that total is less than the sum of the two separate ``"JOINT"``
+        bounds, so subtracting a bound on relations from it does not bound the
+        sum over distinctions.
+
+    Raises
+    ------
+    ValueError
+        As for :func:`sum_phi_distinctions_upper_bound`.
     """
     if bound in _ORDER_BOUNDS:
         return _by_order_bound(n, bound)
@@ -1400,7 +1550,9 @@ _MEASURED_ASSUMPTIONS = (
 
 
 def _measured_bounds(distinctions: Iterable[Any]) -> tuple[float, float]:
-    """Return the relation and structure ceilings, rounding each upward once."""
+    """Return the measured bounds on the sum over relations and on Φ, each
+    rounded upward once.
+    """
     # Express the measured densities in common integer units. This keeps
     # every per-atom addition exact without a Fraction per incidence.
     scale = 1
@@ -1438,49 +1590,41 @@ def _measured_bounds(distinctions: Iterable[Any]) -> tuple[float, float]:
 
 
 def sum_phi_relations_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
-    """Certified upper bound on Σφ_r from a measured distinction set.
+    """Upper bound on the sum of φ over the relations of given distinctions.
 
-    Evaluates the per-atom linear-program maximum (Eqs 13-14) on the
-    measured profile: each atom o — a unit in a state, drawn from the
-    distinctions' purview unions (Eq 10) — receives the total φ density
-    S(o) of the distinctions containing it, and contributes at most
-    S(o)·(2^k − 1 − k)/k, where k is the number of those distinctions.
-    The self-relation sum is carried exactly (Eq 9), a strict tightening
-    of Eq 15. Cost is O(D·n) for D distinctions over n units; no
-    relations are enumerated.
+    It is computed from the φ and purviews of the distinctions, without
+    enumerating relations, and is usually far tighter than
+    :func:`sum_phi_relations_upper_bound`, which knows only the number of
+    units. The bound is certified for units with any number of states and any
+    measure of φ, so the configuration is not checked.
 
     Parameters
     ----------
-    distinctions : iterable
-        The distinctions of a Φ-structure. Must be a resolved set — each
-        mechanism at most once; duplicates would contribute their
-        densities twice.
+    distinctions : Iterable[Distinction]
+        The distinctions of a cause-effect structure. They must be resolved,
+        with each mechanism at most once: a duplicate would be counted twice.
 
     Returns
     -------
     UpperBound
-        Certified. Unlike the size-based bounds, this holds with no
-        binary-units, TPM-factorization, or measure assumption: the
-        theorem is combinatorial over the relation formula and the
-        non-negativity of φ, so there is no config domain guard.
+        The bound, computed in exact arithmetic and rounded upward to a float,
+        or ``inf`` if it is too large for one.
+
+    See Also
+    --------
+    pyphi.relations.AnalyticalRelations.sum_phi :
+        The exact sum for the same distinctions, at about the same cost.
 
     Notes
     -----
-    Atoms are state-tagged units, exactly the objects in each
-    distinction's ``purview_union``.
+    For each unit in a state o that occurs in a purview, let k be the number
+    of distinctions whose purviews include it and S(o) the sum of their φ_d per
+    purview unit. The relations that overlap on o contribute at most
+    ``S(o) · (2ᵏ − 1 − k) / k`` (Zaeemzadeh & Tononi 2024, Eqs. 13 and 14). The
+    proof needs only the definition of φ_r and φ_d ≥ 0. Self-relations are
+    summed exactly (Eq. 9), which is tighter than Eq. 15.
 
-    The certificate holds because the true per-atom contribution (the
-    inner sum of Eq 11) satisfies the linear program's budget constraint
-    (Eq 13) with equality at the measured S(o), so it cannot exceed the
-    program's maximum (Eq 14). For a complete distinction set the exact
-    Σφ_r is available at the same cost via
-    :meth:`pyphi.relations.AnalyticalRelations.sum_phi`; this function's
-    value is the auditable certificate, directly comparable to the
-    worst-case ceiling of :func:`sum_phi_relations_upper_bound`.
-
-    The bound uses exact arithmetic on the measured φ values. Only the
-    final ceiling is rounded up to a float, or to ``inf`` if it exceeds
-    float64 range.
+    The cost is O(D · n) for D distinctions over n units.
     """
     relations, _ = _measured_bounds(distinctions)
     return UpperBound(
@@ -1492,23 +1636,23 @@ def sum_phi_relations_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
 
 
 def big_phi_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
-    """Certified upper bound on Φ from a measured distinction set.
+    """Upper bound on Φ, the structure integrated information, of given distinctions.
 
-    The exact sum of distinction φ plus the relation certificate of
-    :func:`sum_phi_relations_measured_bound`. For a complete distinction
-    set this is a certified ceiling on the Φ of the structure.
+    The sum of φ over the distinctions plus
+    :func:`sum_phi_relations_measured_bound`. The bound is certified under the
+    same conditions. It bounds the Φ of a structure when ``distinctions`` holds
+    all of the structure's distinctions.
 
     Parameters
     ----------
-    distinctions : iterable
-        The distinctions of a Φ-structure. Must be a resolved set — each
-        mechanism at most once.
+    distinctions : Iterable[Distinction]
+        The distinctions of a cause-effect structure. They must be resolved,
+        with each mechanism at most once.
 
     Returns
     -------
     UpperBound
-        Certified; same assumptions as
-        :func:`sum_phi_relations_measured_bound`.
+        The bound, rounded upward to a float.
     """
     _, structure = _measured_bounds(distinctions)
     return UpperBound(
@@ -1520,93 +1664,47 @@ def big_phi_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
 
 
 ##############################################################################
-# High-selectivity construction (S3 Appendix, Sec 3)
-##############################################################################
-
-
-def _construction_tpm(n: int, k: int) -> NDArray[np.float64]:
-    """State-by-node TPM of the size-n, order-k high-selectivity construction.
-
-    Unit u turns OFF with probability 1 in exactly the states where u is
-    OFF and at least k - 1 other units are OFF (S3 Appendix Eqs 18, 20);
-    otherwise it turns ON with probability 1. In this TPM every size-k
-    mechanism specifies itself (all-OFF) with probability 1. Rows are in
-    little-endian state order.
-    """
-    n = _positive_size(n)
-    k = operator.index(k)
-    if not 1 <= k <= n:
-        raise ValueError(f"order must satisfy 1 <= k <= {n}; got {k}")
-    rows = []
-    for state in utils.all_states(n):
-        row = []
-        for unit in range(n):
-            zeros_elsewhere = sum(
-                1 for other in range(n) if other != unit and state[other] == 0
-            )
-            specifies_off = state[unit] == 0 and zeros_elsewhere >= k - 1
-            row.append(0.0 if specifies_off else 1.0)
-        rows.append(row)
-    return np.array(rows)
-
-
-def _candidate_partitions(n: int, k: int):
-    """Yield the k // 2 + 1 candidate MIPs for a size-k mechanism over
-    itself in the size-n high-selectivity construction (S3 Appendix, Sec 3).
-
-    For k < n use the self-preserving bipartitions with part sizes
-    (j, k - j), then the cut severing mechanism unit 0 from all purview
-    units. For k = n the complete partition suffices by raw refinement.
-    """
-    mechanism = tuple(range(k))
-    if k == n:
-        yield JointPartition(Part(mechanism, ()), Part((), mechanism))
-        return
-    for j in range(1, k // 2 + 1):
-        first = tuple(range(j))
-        rest = tuple(range(j, k))
-        yield JointPartition(Part(first, first), Part(rest, rest))
-    yield JointPartition(Part(tuple(range(1, k)), mechanism), Part((0,), ()))
-
-
-##############################################################################
 # Report
 ##############################################################################
 
 
 def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str, Any]:
-    """All size-based bounds for a system of n binary units, in one call.
+    """All bounds that depend only on system size, for ``n`` binary units.
 
-    Exactly one of ``n`` or ``substrate`` must be given. The report
-    constructs the exact relation count. At 40 units, representing
-    this count alone takes about 128 GiB. The ``BY_ORDER`` and ``JOINT``
-    entries are included when the configuration supports exact
-    minimization of effect loss per severed connection.
+    Give exactly one of ``n`` and ``substrate``.
 
     Parameters
     ----------
     n : int, optional
-        Number of binary units. Mutually exclusive with ``substrate``.
+        The number of units, all binary.
     substrate : Substrate, optional
-        A substrate whose size is used; its alphabet must be binary.
+        A substrate of binary units, whose size is used.
 
     Returns
     -------
-    dict
-        Mapping from flat keys (e.g. ``"sum_phi_distinctions:I"``,
-        ``"big_phi:GENERAL"``) to :class:`UpperBound` values, plus the
-        ``int``-valued counting entries.
+    dict[str, UpperBound or int]
+        The bounds, keyed by quantity and bound name: ``"system_phi"``,
+        ``"intrinsic_information"``, and entries such as
+        ``"sum_phi_distinctions:I"`` and ``"big_phi:GENERAL"``. The
+        ``"BY_ORDER"`` and ``"JOINT"`` entries are present when the
+        configuration supports them. The keys that start with
+        ``"number_of_possible"`` hold exact counts.
 
     Raises
     ------
     ValueError
-        If neither or both of ``n`` and ``substrate`` are given, or if
-        ``substrate`` has any non-binary unit.
+        If neither or both arguments are given, ``substrate`` has a non-binary
+        unit, or the configuration is outside the confirmed domain.
+
+    Notes
+    -----
+    The report includes the exact number of candidate relations, which has
+    2ⁿ − 1 bits: 128 GiB at 40 units.
     """
     if (n is None) == (substrate is None):
         raise ValueError("provide exactly one of n or substrate")
     if substrate is not None:
-        alphabet_sizes = substrate.factored_tpm.alphabet_sizes
+        alphabet_sizes = substrate.tpm.alphabet_sizes
         if not all(size == 2 for size in alphabet_sizes):
             raise ValueError(
                 f"bounds assume binary units; alphabet sizes are {alphabet_sizes}"
@@ -1648,60 +1746,25 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
 ##############################################################################
 
 
-class BoundViolationError(AssertionError):
-    """A computed phi exceeded its theorem-certified upper bound.
-
-    Within the certified domain the bound holds for every system, so an
-    overshoot proves a formalism bug.
-    Raised only when ``config.infrastructure.validate_phi_bounds`` is set and
-    the system is in the certified domain (IIT 4.0 + GID/II, binary units,
-    and — for the system bound — a set-partition scheme). Subclasses
-    :class:`AssertionError` so it reads as a violated invariant.
-    """
-
-    def __init__(self, label: str, value: float, bound: UpperBound) -> None:
-        super().__init__(
-            f"{label}: phi={value!r} exceeds the certified upper bound "
-            f"{bound.value!r} ({bound.citation}); this is a proof of a "
-            f"formalism bug under assumptions {bound.assumptions}."
-        )
-        self.label = label
-        self.value = value
-        self.bound = bound
-
-    def __reduce__(self) -> tuple[object, ...]:
-        """Return a reducer that keeps the stored message and attributes."""
-        return _reduce_exception(self)
-
-
 def _bounds_apply_to(system: Any) -> bool:
-    """True iff ``system`` is in the bounds' certified *substrate* domain: a
-    micro substrate of binary units.
+    """Whether ``system`` is a micro system of binary units.
 
-    The bound functions verify the version/measure/scheme config but not the
-    substrate, so this gate covers the two substrate assumptions they leave
-    implicit:
+    The bound functions check the configuration but not the substrate, so this
+    covers the two assumptions about the substrate that they leave to the
+    caller:
 
-    - **Binary units.** k-ary φ can legitimately exceed the binary ``|M||Z|``
-      and ``n(n-1)`` ceilings.
-    - **Micro (not macro).** A :class:`~pyphi.macro.system.MacroSystem` is a
-      coarse-graining whose φ_s comes from its micro constituents; a single
-      macro unit can have φ_s > 0 while the macro-unit count gives
-      ``n(n-1) = 0``. The Zaeemzadeh bounds are stated over the micro
-      substrate, so macro systems are out of domain.
+    - **Binary units.** φ over units with more states can exceed the binary
+      bounds ``|M||Z|`` and ``n(n − 1)``.
+    - **Micro units.** The φₛ of a :class:`~pyphi.macro.system.MacroSystem`
+      comes from its micro constituents. A single macro unit can have φₛ > 0,
+      while its number of macro units gives ``n(n − 1) = 0``. The bounds of
+      Zaeemzadeh & Tononi (2024) are stated for micro units.
     """
-    try:
-        from pyphi.macro.system import MacroSystem
+    from pyphi.macro import MacroSystem
 
-        if isinstance(system, MacroSystem):
-            return False
-    except ImportError:
-        pass
-    try:
-        sizes = system.substrate.factored_tpm.alphabet_sizes
-    except AttributeError:
+    if isinstance(system, MacroSystem):
         return False
-    return all(int(size) == 2 for size in sizes)
+    return all(size == 2 for size in system.substrate.tpm.alphabet_sizes)
 
 
 def check_phi_bound(
@@ -1711,20 +1774,31 @@ def check_phi_bound(
     system: Any,
     label: str,
 ) -> None:
-    """Assert a computed ``value`` does not exceed its certified upper bound.
+    """Raise :class:`BoundViolationError` if a value exceeds its upper bound.
 
-    A no-op unless ``config.infrastructure.validate_phi_bounds`` is set. Then,
-    only inside the certified domain — a binary ``system`` and a config in the
-    bound's confirmed version/measure/scheme set — raise
-    :class:`BoundViolationError` when ``value`` exceeds the certified ceiling
-    by more than the active numerical precision. Outside the certified domain
-    (IIT 3.0, non-GID, k-ary, degenerate partitions) it returns silently, so
-    there are no false positives.
+    Does nothing unless ``config.infrastructure.validate_phi_bounds`` is set.
+    It also returns without checking when no certified bound applies: for a
+    system with a non-binary unit, a macro system, a configuration outside the
+    confirmed domain, or a bound that is not certified.
 
-    ``bound`` is a thunk: the domain gate raises ``ValueError`` out of domain,
-    so it is evaluated lazily and caught here. A bound too large for
-    float64 (the relation sums from ten units on) is an infinite ceiling,
-    which no value exceeds, so it never aborts a finished computation.
+    Parameters
+    ----------
+    value : float
+        The computed value.
+    bound : Callable[[], UpperBound]
+        A function of no arguments that returns the bound. It is called only
+        if the check runs. A ``ValueError`` or ``OverflowError`` from it means
+        that no bound applies.
+    system : System
+        The system the value was computed for.
+    label : str
+        What is being checked, for the error message.
+
+    Raises
+    ------
+    BoundViolationError
+        If ``value`` exceeds the bound by more than
+        ``10**-config.numerics.precision``.
     """
     if not config.infrastructure.validate_phi_bounds:
         return
@@ -1732,16 +1806,13 @@ def check_phi_bound(
         return
     try:
         certificate = bound()
-    except (ValueError, AttributeError):
-        # Out of the certified domain, or the bound's structural inputs (e.g.
-        # a partition's severed-connection count) are unavailable — no
-        # certified ceiling applies, so skip.
+    except ValueError:
+        # The configuration is outside the domain in which the bound is proved.
         return
     except OverflowError:
         # The ceiling exceeds the float64 range; it cannot be violated.
         return
     if not certificate.certified:
         return
-    tolerance = 10.0**-config.numerics.precision
-    if float(value) > _float_or_inf(certificate.value) + tolerance:
+    if float(value) > _float_or_inf(certificate.value) + numerics.tolerance():
         raise BoundViolationError(label, float(value), certificate)

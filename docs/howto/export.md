@@ -11,118 +11,99 @@ kernelspec:
 
 # Export results
 
-PyPhi's result objects and substrates have their own analysis methods, but
-you will often want to hand the numbers to another tool: a plotting library, a
-statistics package, or a probabilistic-graphical-model toolkit. This guide
-shows the three export paths PyPhi provides: a Pandas `DataFrame` view of a
-cause-effect structure, a labeled xarray view of a substrate's transition
-probabilities, and a dynamic Bayesian network view of a substrate's dynamics.
+To use networks and results in other programs, convert them to tables or graphs:
+
+| To export | Call | You get |
+| --- | --- | --- |
+| The distinctions of a structure | `analysis.ces.to_pandas()` | A table with one row per distinction |
+| The relations of a structure | `analysis.relations.materialize().to_pandas()` | A table with one row per relation |
+| The main values of an analysis | `analysis.to_pandas()` | A table with one row |
+| A {doc}`sweep <sweep>` or trajectory | `result.to_pandas()` | A table with one row per system |
+| The transition probabilities | `substrate.tpm.to_pandas()`, `.to_xarray()` | A table, or an array with named axes |
+| The connections | `substrate.to_networkx()`, `.to_graphml(path)`, `.to_adjacency()` | A graph, a file, or a table |
+| The network as a dynamic Bayesian network | `substrate.to_dbn()`, `.to_dbn_dict()` | A graph, or a dictionary |
+
+Graphs need the `visualize` extra, and arrays with named axes need the `xarray` extra
+({doc}`/platforms`).
 
 ```{code-cell} python
+:tags: [remove-cell]
+
 import pyphi
 
 pyphi.config.progress_bars = False
 ```
 
-We use the IIT 4.0 paper's three-unit Fig 1A substrate throughout.
+## Tables
 
 ```{code-cell} python
-from pyphi import examples
+import pyphi
 
-substrate = examples.iit4_2023_fig1a_substrate()
-state = (0, 1, 1)
+substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+analysis = pyphi.analyze(substrate, (0, 1, 1), subset=("A", "B"))
+
+table = analysis.ces.to_pandas()
+table
 ```
 
-## Cause-effect structures as a DataFrame
+This is an ordinary pandas table. For a spreadsheet or for R, write it to a file with
+`table.to_csv("distinctions.csv")`. In this file, states and sets of units are text, such as
+`"(0, 1, 1)"`. If you read it with Python again, turn them back into tuples, for example with
+`pandas.read_csv(path, converters={"mechanism": ast.literal_eval})`.
 
-Call `.to_pandas()` on a cause-effect structure to get one row per distinction,
-with its mechanism, mechanism state, cause and effect purviews and specified
-states, and $\varphi$.
+### Transition probabilities
+
+The table has one row for each state of the network. The columns give the probability that each
+unit is ON in the next step:
 
 ```{code-cell} python
-analysis = pyphi.analyze(substrate, state)
-ces = analysis.ces
-
-df = ces.to_pandas()
-df
+substrate.tpm.to_pandas()
 ```
 
-The result is an ordinary `DataFrame`, so the full Pandas API is available for
-filtering, aggregation, and export to CSV, Excel, or Parquet.
+If a unit has more than two states, each row gives one probability instead: that of one state
+of one unit.
+
+`to_xarray` returns the same probabilities as an array from which you can select by state. This
+gives the probabilities that A is OFF and ON after the state (0, 1, 1):
 
 ```{code-cell} python
-df["phi"].sum()
+array = substrate.tpm.to_xarray()
+array["A"].sel(A_now=0, B_now=1, C_now=1).values
 ```
 
-The `Analysis` object itself also has a `.to_pandas()` returning a single-row
-summary of the system-level quantities.
+The axis for the next state of A is called `A_next`.
+
+## Graphs
 
 ```{code-cell} python
-analysis.to_pandas()
+graph = substrate.to_networkx()
+list(graph.edges)
 ```
 
-## Transition probabilities as an xarray Dataset
+For Gephi, Cytoscape and similar programs, write the graph to a file with
+`substrate.to_graphml("network.graphml")`.
 
-A substrate's transition probability matrix exports to a labeled
-`xarray.Dataset` via `substrate.tpm.to_xarray()`. Each unit becomes a data
-variable holding its conditional distribution over the next state, with named
-dimensions and integer coordinates drawn from the state space. This requires
-the optional `xarray` dependency (see {doc}`/getting-started/index`).
+The graph has a connection wherever one unit changes the probabilities of another.
+
+### Dynamic Bayesian network
+
+In this form, each unit at time $t + 1$ has a table of probabilities given its inputs at time
+$t$:
 
 ```{code-cell} python
-ds = substrate.tpm.to_xarray()
-ds
+network = substrate.to_dbn_dict()
+network["cpds"]["A"]
 ```
 
-Named dimensions make it straightforward to select a conditional slice by state
-rather than by raw axis position. Here we read unit 0's next-state distribution
-given that its inputs are all off.
+The last axis of `table` is the unit's own next state, and the others are its inputs.
+`network["edges"]` lists the connections.
 
-```{code-cell} python
-ds["unit_0"].sel(u0=0, u1=0, u2=0).values
-```
-
-## Dynamics as a dynamic Bayesian network
-
-A substrate's transition dynamics can be exported as a two-timeslice dynamic
-Bayesian network. Two forms are available.
-
-`substrate.to_dbn_dict()` returns a plain dictionary with no third-party
-dependency. It has three keys: `variables` maps each node label to its alphabet
-size, `edges` lists the inter-slice parent-to-child pairs (implicitly from time
-$t$ to $t+1$), and `cpds` maps each node to its parents and its conditional
-probability table.
-
-```{code-cell} python
-dbn = substrate.to_dbn_dict()
-
-print("variables:", dbn["variables"])
-print("edges:    ", dbn["edges"])
-print("A parents:", dbn["cpds"]["A"]["parents"])
-```
-
-`substrate.to_dbn()` returns the same structure as a `networkx.DiGraph`, ready
-for graph tooling. Each node label `X` becomes two variables, `(X, 0)` at time
-$t$ and `(X, 1)` at time $t+1$, connected only by inter-slice edges. The graph
-is therefore acyclic even when the substrate has feedback. This requires the
-`visualize` extra (see {doc}`/getting-started/index`), which provides networkx.
-
-```{code-cell} python
-g = substrate.to_dbn()
-
-print("nodes:", sorted(g.nodes, key=str))
-print("edges:", sorted(g.edges, key=str))
-```
-
-Each next-timeslice node stores its conditional probability table and its
-ordered parent labels as node attributes.
-
-```{code-cell} python
-g.nodes[("A", 1)]["parents"]
-```
+`substrate.to_dbn()` returns a NetworkX graph in which every unit appears twice: `("A", 0)` is A
+at time $t$, and `("A", 1)` is A at time $t + 1$. This graph has no cycles, even if the network
+does.
 
 ## Where to go next
 
-- {doc}`save-load` writes any PyPhi result to disk and reads it back.
-- {doc}`sweep` produces the DataFrames these exports come from.
-- {doc}`visualize` renders a structure instead of exporting it.
+- {doc}`save-load`: save results so that PyPhi can load them again.
+- {doc}`sweep`: one table for many states and systems.
+- {doc}`visualize`: draw a structure or a network.

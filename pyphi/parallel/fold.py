@@ -1,12 +1,9 @@
 # pyright: strict
-"""Streaming fold protocol for bounded-memory parallel map-reduce.
+"""Ways to combine the results of a parallel computation as they arrive.
 
-A :class:`Fold` consumes mapped outputs incrementally without materializing
-either the full input stream or the full output list. When
-:attr:`Fold.combine_in_worker` is true, workers reduce each chunk locally
-through :meth:`Fold.worker_fold` before returning a compact summary to the
-parent process, bounding memory and IPC traffic independently of the total
-number of items evaluated.
+:func:`pyphi.parallel.map_fold` takes a :class:`Fold`, which says how to combine
+the results, so that they do not all have to be kept in memory.
+:class:`FilterFold` keeps those that meet a condition.
 """
 
 from __future__ import annotations
@@ -15,68 +12,67 @@ from abc import ABC
 from abc import abstractmethod
 from collections.abc import Callable
 from collections.abc import Iterable
+from operator import itemgetter
 from typing import Any
 from typing import Protocol
 
 
 class Accumulator[T, S, R](Protocol):
-    """Stateful incremental reducer for one worker chunk or parent stream."""
+    """What a fold has combined so far.
+
+    :meth:`Fold.create` returns one. The main process has one, and a worker makes a
+    new one for each chunk of items.
+    """
 
     def add(self, item: T, index: int) -> None:
-        """Incorporate one mapped ``item`` at its 0-based stream ``index``."""
+        """Add one result. ``index`` is the position of its item in the input, from 0."""
         ...
 
     def summary(self) -> S:
-        """Return a compact, picklable summary of all items added so far."""
+        """Return what has been combined so far, in a form that can be pickled.
+
+        A worker sends it to the main process, which passes it to :meth:`merge`.
+        """
         ...
 
     def merge(self, summary: S) -> None:
-        """Incorporate a worker chunk ``summary`` produced by :meth:`summary`."""
+        """Add what a worker combined, as returned by :meth:`summary`."""
         ...
 
     def finish(self, *, complete: bool, evaluated: int) -> R:
-        """Produce the final reduced result.
+        """Return the final result.
 
         Parameters
         ----------
         complete : bool
-            Whether every input item was evaluated (``False`` if a
-            short-circuit predicate stopped the stream before its last item).
+            Whether every item was evaluated. It is ``False`` if the computation
+            stopped early.
         evaluated : int
-            Total number of items incorporated.
+            The number of items that were evaluated.
         """
         ...
 
 
 class Fold[T, S, R](ABC):
-    """Streaming reduction protocol accepted by :func:`pyphi.parallel.map_fold`
-    and :func:`pyphi.parallel.map_reduce`.
+    """A way to combine results one at a time, for :func:`pyphi.parallel.map_fold`.
 
-    Subclasses implement :meth:`create` to construct a fresh
-    :class:`Accumulator`. Setting :attr:`combine_in_worker` to ``True`` opts
-    into associative worker-side combining: each worker folds its own chunk
-    and returns only :meth:`Accumulator.summary`, which the parent folds with
-    :meth:`Accumulator.merge` in collection order.
+    To define one, write a subclass with a :meth:`create` method that returns an
+    :class:`Accumulator`. The subclass must be picklable if the workers are processes.
+
+    Notes
+    -----
+    Each worker combines the results of a chunk of items and sends back only their
+    :meth:`~Accumulator.summary`. The final result must therefore not depend on how the
+    items are divided into chunks. The chunks are merged in the order of the items,
+    unless ``map_fold`` is given a ``size_func``.
     """
-
-    combine_in_worker: bool = False
 
     @abstractmethod
     def create(self) -> Accumulator[T, S, R]:
-        """Return a fresh empty accumulator."""
-
-    def worker_fold(self) -> Fold[T, S, R] | None:
-        """Return the picklable fold dispatched to workers, or ``None``.
-
-        Returns ``None`` when :attr:`combine_in_worker` is false (the parent
-        folds bounded chunks directly). Subclasses holding non-picklable or
-        warm parent-only caches may override this method to return a
-        lightweight picklable counterpart for workers.
-        """
-        return self if self.combine_in_worker else None
+        """Return a new accumulator without any results."""
 
     def __call__(self, items: Iterable[T]) -> R:
-        """Fallback single-pass adapter for plain reducer-only schedulers."""
+        """Combine results that are all available, as an ordinary reducer does."""
         acc = self.create()
         evaluated = 0
         for index, item in enumerate(items):
@@ -85,45 +81,46 @@ class Fold[T, S, R](ABC):
         return acc.finish(complete=True, evaluated=evaluated)
 
 
-class _FilterAccumulator[T]:
-    """Accumulator retaining only items that satisfy ``predicate``."""
-
-    __slots__ = ("_items", "_predicate")
+class _KeptResults[T]:
+    """The results that meet the condition of a :class:`FilterFold`."""
 
     def __init__(self, predicate: Callable[[T], Any]) -> None:
         self._predicate = predicate
-        self._items: list[T] = []
+        self._kept: list[tuple[int, T]] = []
 
-    def add(self, item: T, index: int) -> None:  # noqa: ARG002
+    def add(self, item: T, index: int) -> None:
         if self._predicate(item):
-            self._items.append(item)
+            self._kept.append((index, item))
 
-    def summary(self) -> list[T]:
-        return self._items
+    def summary(self) -> list[tuple[int, T]]:
+        return self._kept
 
-    def merge(self, summary: list[T]) -> None:
-        self._items.extend(summary)
+    def merge(self, summary: list[tuple[int, T]]) -> None:
+        self._kept.extend(summary)
 
     def finish(self, *, complete: bool, evaluated: int) -> list[T]:  # noqa: ARG002
-        return self._items
+        self._kept.sort(key=itemgetter(0))
+        return [item for _, item in self._kept]
 
 
-class FilterFold[T](Fold[T, list[T], list[T]]):
-    """Stream items through ``predicate``, discarding rejected items in workers.
+class FilterFold[T](Fold[T, list[tuple[int, T]], list[T]]):
+    """Keep the results for which a function returns true, as a list.
+
+    The list has the order of the items. Workers drop the other results, so those
+    are not sent back.
 
     Parameters
     ----------
-    predicate : Callable[[T], Any], optional
-        Picklable truthiness predicate (defaults to :func:`bool`).
+    predicate : callable, optional
+        The function, which must be picklable if the workers are processes. By
+        default, :class:`bool`, which keeps every result that counts as true.
     """
-
-    combine_in_worker: bool = True
 
     def __init__(self, predicate: Callable[[T], Any] = bool) -> None:
         self._predicate = predicate
 
-    def create(self) -> _FilterAccumulator[T]:
-        return _FilterAccumulator(self._predicate)
+    def create(self) -> _KeptResults[T]:
+        return _KeptResults(self._predicate)
 
 
 __all__ = [

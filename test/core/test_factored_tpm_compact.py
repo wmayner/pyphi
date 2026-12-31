@@ -17,7 +17,6 @@ import pytest
 from pyphi import utils
 from pyphi.core.tpm import _unit_ops
 from pyphi.core.tpm.factored import FactoredTPM
-from pyphi.core.tpm.factored import _factored_tpm_from_pickle
 from pyphi.display import LOW
 from pyphi.exceptions import InvalidTPM
 
@@ -175,7 +174,6 @@ def test_condition_selects_the_fixed_states(sizes):
             if tpm.factor(i).shape[j] != 1:
                 expected = np.expand_dims(expected, axis=j)
         np.testing.assert_array_equal(conditioned.factor(i), expected)
-        np.testing.assert_array_equal(tpm.condition_factor(i, fixed), expected)
     # Conditioning is a selection of rows of the joint.
     for state in utils.all_states(sizes):
         clamped = tuple(fixed.get(j, s) for j, s in enumerate(state))
@@ -254,9 +252,6 @@ def test_infer_cm_reads_only_real_dependence():
     tpm = FactoredTPM.from_factors(tables, [(0, 1), (0,), ()])
     assert tpm.parents(0) == (0, 1)
     np.testing.assert_array_equal(tpm.infer_cm(), [[0, 1, 0], [1, 0, 0], [0, 0, 0]])
-    assert not tpm.infer_edge(0, 0)
-    assert tpm.infer_edge(1, 0)
-    assert not tpm.infer_edge(2, 0)
 
 
 def test_declared_parents_are_part_of_equality():
@@ -297,19 +292,6 @@ def test_pickle_round_trip_keeps_the_compact_layout(sizes):
     assert restored.unit_labels == tpm.unit_labels
     assert [restored.parents(i) for i in range(len(sizes))] == parents
     assert not restored.compact_factor(0).flags.writeable
-
-
-def test_pickles_in_the_full_rank_layout_still_load():
-    tables, parents = _random_sparse(17, (2, 3, 2), max_parents=3)
-    tpm = FactoredTPM.from_factors(tables, parents, unit_labels=("A", "B", "C"))
-    restored = _factored_tpm_from_pickle(
-        tuple(np.array(f) for f in tpm.factors),
-        tpm.state_space,
-        "ndarray",
-        tpm.unit_labels,
-    )
-    assert restored == tpm
-    assert restored.unit_labels == ("A", "B", "C")
 
 
 # --- from_state_by_unit ---------------------------------------------------
@@ -478,7 +460,6 @@ def test_large_sparse_tpm_is_built_and_queried(n):
 
     assert hash(tpm) == hash(FactoredTPM.from_factors(tables, parents))
     assert pickle.loads(pickle.dumps(tpm)) == tpm
-    assert not tpm.is_deterministic()
 
     reverse = tuple(reversed(range(n)))
     assert tpm.permute_units(reverse).permute_units(reverse) == tpm
@@ -496,9 +477,7 @@ def test_dense_forms_of_a_large_tpm_fail_clearly():
         tpm.factor(3)
     with pytest.raises(ValueError, match="compact_factor"):
         _ = tpm.factors
-    with pytest.raises(ValueError, match="compact_factor"):
-        tpm.condition_factor(3, {0: 1})
-    for materialize in (tpm.to_joint, tpm.to_array, tpm.to_pandas, tpm.__array__):
+    for materialize in (tpm.to_joint, tpm.to_pandas, tpm.__array__):
         with pytest.raises(MemoryError, match="without materializing"):
             materialize()
     # The display card is capped by rows and needs no dense form.
@@ -521,13 +500,28 @@ def test_repertoire_computation_on_over_63_unit_substrate_fails_clearly():
     tables, parents = _ring(70, seed=24)
     sub = pyphi.Substrate.from_factors(tables, parents)
     sys_obj = pyphi.System(sub, (0,) * 70, subset=(0, 1, 2))
-    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+    with pytest.raises(ValueError, match=r"at most 63 units.*subtpm"):
         sys_obj.cause_repertoire((0,), (1,))
-    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+    with pytest.raises(ValueError, match=r"at most 63 units.*subtpm"):
         sys_obj.effect_repertoire((0,), (1,))
-    # Whole-system exact SIA over >63 units still fails early with the 63-unit
-    # guard, while a <=63-unit subset uses compact Eq. 4 factors cleanly.
+    # The whole system is too large. A small part of it can be analyzed.
     full_sys = pyphi.System(sub, (0,) * 70)
-    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+    with pytest.raises(ValueError, match="specified by these 70 units can't be found"):
         full_sys.sia()
     assert sys_obj.sia().phi >= 0.0
+
+
+def test_iit3_does_not_change_if_the_background_is_removed_first():
+    """IIT 3.0 holds the units outside a system in their current states."""
+    import pyphi
+
+    rng = np.random.default_rng(5)
+    substrate = pyphi.Substrate(rng.random((2**5, 5)))
+    state = (1, 0, 1, 1, 0)
+    smaller = pyphi.Substrate(substrate.tpm.subtpm((1, 4), (state[1], state[4])))
+    with pyphi.config.override(**pyphi.iit3):
+        system = pyphi.System(substrate, state, subset=(0, 2, 3))
+        alone = pyphi.System(smaller, (1, 1, 1))
+        for mechanism, same in (((0,), (0,)), ((0, 2), (0, 1)), ((0, 2, 3), (0, 1, 2))):
+            assert system.mic(mechanism).phi == alone.mic(same).phi > 0
+            assert system.mie(mechanism).phi == alone.mie(same).phi > 0

@@ -14,7 +14,7 @@ from .fixture import is_array_ref
 from .fixture import load_fixture
 
 # Tolerances for array comparisons. Shared with ``pyphi.models.cmp``'s
-# ``numpy_aware_eq`` (the production-side structural-equality comparator)
+# ``same_array`` (the comparison of repertoires in results)
 # so the test-fixture comparator and the model-level ``__eq__`` ask the
 # same question: did this value drift by more than float64 op-order noise?
 #

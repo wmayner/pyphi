@@ -53,7 +53,6 @@ def test_trajectory_analysis_pickles_and_deepcopies():
 
 
 def test_trajectory_analysis_serialize_round_trip_is_picklable():
-    pytest.importorskip("pyarrow")
     from pyphi import serialize
 
     sub = _substrate()

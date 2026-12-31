@@ -1,13 +1,23 @@
 """Tests for relabeling cause-effect structures through index bijections."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
 import pyphi
+from pyphi import AxisScope
+from pyphi import CESScope
 from pyphi import examples
 from pyphi.automorphism import structure_signature
 from pyphi.labels import UnitLabels
+from pyphi.partition import system_partitions
+from pyphi.relabel import relabel_distinction
+from pyphi.relabel import relabel_joint_partition
+from pyphi.relabel import relabel_ria
 from pyphi.relabel import relabel_sia
+from pyphi.relabel import relabel_state_specification
+from pyphi.relabel import relabel_system_state
 from test import example_substrates as es
 from test.conftest import IIT_4_CONFIG
 
@@ -38,6 +48,37 @@ def test_relabel_matches_recomputation(relabeled, permuted_ces):
     assert structure_signature(relabeled) == structure_signature(permuted_ces)
 
 
+def test_renumbered_analysis_of_a_reducible_system_equals_a_new_one():
+    """The search stops at the first partition that shows that φₛ is 0. Which one comes
+    first depends on the order of the units, so it doesn't count."""
+    tpm = [[0.1, 0.3], [0.7, 0.4], [0.4, 0.1], [0.6, 0.6]]
+    exchanged = [[0.3, 0.1], [0.1, 0.4], [0.4, 0.7], [0.6, 0.6]]
+    with IIT_4_CONFIG:
+        renumbered = pyphi.Substrate(tpm).ces((0, 1)).relabel((1, 0))
+        new = pyphi.Substrate(exchanged).ces((1, 0))
+    assert new.sia.phi == 0
+    assert renumbered.sia.partition != new.sia.partition
+    assert renumbered.sia.signed_phi != pytest.approx(new.sia.signed_phi)
+    assert renumbered.sia == new.sia
+    assert hash(renumbered.sia) == hash(new.sia)
+    assert renumbered == new
+    assert renumbered.diff(new).changes == ()
+
+
+def test_analyses_over_different_partitions_differ_if_the_system_is_irreducible():
+    with IIT_4_CONFIG:
+        system = examples.grid3_system()
+        sia = system.sia()
+        partitions = system_partitions(system.unit_indices)
+        cut_most = max(partitions, key=lambda p: p.num_connections_cut())
+        other = system.sia(partitions=[cut_most])
+    assert 0 < sia.phi < other.phi
+    for field in ("partition", "cause", "effect"):
+        changed = dataclasses.replace(sia, **{field: getattr(other, field)})
+        assert changed != sia
+    assert dataclasses.replace(sia) == sia
+
+
 def test_relabel_preserves_aggregates(grid3_ces, relabeled):
     assert relabeled.big_phi == pytest.approx(grid3_ces.big_phi)
     assert relabeled.sum_phi_distinctions == pytest.approx(
@@ -52,6 +93,24 @@ def test_relabel_round_trip(grid3_ces, relabeled):
     inverse = {new: old for old, new in mapping.items()}
     back = relabeled.relabel(inverse)
     assert structure_signature(back) == structure_signature(grid3_ces)
+
+
+@pytest.mark.parametrize("direction", pyphi.Direction.both())
+def test_a_renumbered_partition_gives_the_same_phi_in_the_renumbered_network(
+    relabeled, direction
+):
+    system = es.permuted_system(examples.grid3_system(), PERM)
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        for distinction in relabeled.distinctions:
+            found = distinction[direction]
+            again = system.evaluate_partition(
+                direction,
+                found.mechanism,
+                found.purview,
+                found.partition,
+                state=found.specified_state,
+            )
+            assert again.phi == pytest.approx(found.phi)
 
 
 def test_identity_relabel_is_signature_noop(grid3_ces):
@@ -207,16 +266,20 @@ def test_relabel_subsystem_keeps_background_axes(perm):
         direct = pyphi.System(
             permuted.substrate, permuted.state, subset=sorted(mapping.values())
         ).ces()
-        restored = renamed.relabel({new: old for old, new in mapping.items()})
+        restored = renamed.relabel(
+            {new: old for old, new in mapping.items()}, full.substrate.unit_labels
+        )
         assert structure_signature(renamed) == structure_signature(direct)
         assert structure_signature(restored) == structure_signature(original)
     assert renamed.sia.current_state == direct.sia.current_state
+    units = direct.sia.unit_indices
+    own_labels = UnitLabels(labels.coerce_to_labels(units), units)
     for direction in pyphi.Direction.both():
         actual = renamed.sia.system_state[direction]
         expected = direct.sia.system_state[direction]
-        assert actual.unit_labels is labels
+        assert actual.unit_labels == own_labels
         for distinction in renamed.distinctions:
-            assert distinction[direction].specified_state.unit_labels is labels
+            assert distinction[direction].specified_state.unit_labels == own_labels
         np.testing.assert_allclose(actual.repertoire, expected.repertoire)
         np.testing.assert_allclose(
             actual.unconstrained_repertoire, expected.unconstrained_repertoire
@@ -322,3 +385,94 @@ def test_relabel_distinctions_preserves_composition_evidence():
     assert moved.composition == relabel_ces(ces, (1, 0)).distinctions.composition
     assert moved.composition.options[0].mechanism == (0,)
     assert relabel_ces(moved, (1, 0)).composition == original.composition
+
+
+@pytest.mark.parametrize("field", ["mechanisms", "cause_purviews"])
+@pytest.mark.parametrize(
+    "limit",
+    [{"within": (0, 1, 3)}, {"explicit": ((0,), (0, 1), (2, 3))}, {"containing": (3,)}],
+)
+def test_relabel_a_scope_that_names_a_unit_outside_the_system(field, limit):
+    """Compare with an analysis of the renumbered network, in which unit 3 is
+    outside the system too."""
+    from test.golden.perf_fixtures import noisy_ring
+
+    new_index = {0: 2, 1: 0, 2: 1, 3: 3}
+    old_index = [1, 2, 0, 3]
+
+    def renumber(units):
+        if isinstance(units[0], tuple):
+            return tuple(map(renumber, units))
+        return tuple(sorted(new_index[u] for u in units))
+
+    def analyze(substrate, state, limit):
+        scope = CESScope(**{field: AxisScope(**limit)})
+        return pyphi.analyze(substrate, state, subset=(0, 1, 2), scope=scope).ces
+
+    ring = noisy_ring(4, seed=1)
+    table = np.transpose(ring.tpm.to_joint(), (*old_index, 4, 5))[..., old_index, :]
+    renumbered = pyphi.Substrate(table, cm=ring.cm[np.ix_(old_index, old_index)])
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        ces = analyze(ring, (0, 1, 0, 0), limit)
+        expected = analyze(
+            renumbered, (1, 0, 0, 0), {k: renumber(v) for k, v in limit.items()}
+        )
+    assert ces.scope is not None
+    complete = ces.relabel(new_index)
+    assert structure_signature(complete) == structure_signature(expected)
+    assert complete.scope == expected.scope
+
+    # Unit 3 needs no new index, since no mechanism or purview contains it.
+    system_only = ces.relabel({0: 2, 1: 0, 2: 1})
+    assert structure_signature(system_only) == structure_signature(expected)
+    axis = getattr(system_only.scope, field)
+    allowed = getattr(expected.scope, field)
+    for units in pyphi.utils.powerset(range(3), nonempty=True):
+        assert axis.admits(units) == allowed.admits(units)
+
+
+def test_relabel_requires_labels_for_the_new_indices(grid3_ces):
+    with pytest.raises(ValueError, match=r"\[5, 6, 7\] have no label"):
+        grid3_ces.relabel({0: 5, 1: 6, 2: 7})
+    with pytest.raises(ValueError, match=r"\[5\] have no label"):
+        relabel_sia(grid3_ces.sia, {0: 0, 1: 1, 2: 5})
+    labels = UnitLabels("XYZ", (5, 6, 7))
+    moved = grid3_ces.relabel({0: 5, 1: 6, 2: 7}, unit_labels=labels)
+    assert "XYZ" in str(moved.sia)
+
+
+def test_a_renumbered_part_has_the_labels_of_the_renumbered_structure(grid3_ces):
+    mapping = {0: 2, 1: 0, 2: 1}
+    structure = grid3_ces.relabel(mapping)
+    labels = structure.unit_labels
+    state = relabel_system_state(grid3_ces.sia.system_state, mapping)
+    assert state.cause.unit_labels == state.effect.unit_labels == labels
+    for distinction in grid3_ces.distinctions:
+        moved = relabel_distinction(distinction, mapping)
+        expected = structure.distinctions[moved.mechanism]
+        assert moved == expected
+        assert moved.unit_labels == labels
+        assert moved.purview_union == expected.purview_union
+        cause = relabel_ria(distinction.cause, mapping)
+        assert cause.unit_labels == cause.partition.unit_labels == labels
+        specified = relabel_state_specification(cause.specified_state, mapping)
+        assert specified.unit_labels == labels
+        assert relabel_joint_partition(cause.partition, mapping).unit_labels == labels
+
+
+def test_a_renumbered_part_needs_labels_for_the_new_indices(grid3_ces):
+    distinction = grid3_ces.distinctions[0]
+    mapping = {0: 5, 1: 6, 2: 7}
+    with pytest.raises(ValueError, match=r"\[5, 6, 7\] have no label"):
+        relabel_distinction(distinction, mapping)
+    labels = UnitLabels("XYZ", (5, 6, 7))
+    assert relabel_distinction(distinction, mapping, labels).unit_labels == labels
+
+
+def test_relabel_rejects_unresolved_distinctions():
+    from pyphi.relabel import relabel_ces
+
+    with IIT_4_CONFIG:
+        distinctions = examples.grid3_system().all_distinctions()
+    with pytest.raises(TypeError, match="UnresolvedDistinctions"):
+        relabel_ces(distinctions, {0: 2, 1: 0, 2: 1})

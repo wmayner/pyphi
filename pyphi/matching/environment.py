@@ -1,15 +1,13 @@
 # pyright: strict
-"""Environment generators for matching.
+"""Worlds for matching, as the probability of each stimulus.
 
-A generator is a *world distribution*: a mapping from sensory-interface states
-(length-``n`` 0/1 tuples) to probabilities summing to 1, suitable as the
-``world_distribution`` of :class:`pyphi.matching.MatchingAnalysis`. Distributions
-are computed exactly over the sensory interface. Keys align positionally with the
-caller's ``sensory_indices``; "contiguous" refers to that ordering.
+A world is a dictionary that maps each stimulus to its probability. A stimulus
+is a tuple with one state (0 or 1) for each unit of the sensory interface, in
+the order of ``sensory_indices``. The functions here make such dictionaries
+from a few parameters, and they can be combined with :func:`superpose` and
+:func:`mixture`. Pass the result to :class:`~pyphi.matching.MatchingAnalysis`.
 
-The generators describe two-state sensory units. For a sensory interface with
-units of more states, pass :class:`pyphi.matching.MatchingAnalysis` a mapping
-from its states to probabilities directly.
+For sensory units with more than two states, write the dictionary directly.
 """
 
 from __future__ import annotations
@@ -18,8 +16,6 @@ import itertools
 import math
 from collections import defaultdict
 from collections.abc import Iterable
-
-import numpy as np
 
 from pyphi._units import as_integer
 
@@ -44,11 +40,29 @@ def _check_p(p: float) -> None:
 
 
 def segment(n: int, length: int, p: float) -> Distribution:
-    """A run of ``length`` contiguous units at a uniformly random location.
+    """A world in which a run of adjacent sensory units is ON, at a random location.
 
-    With probability ``p`` a segment is present (its location uniform over the
-    ``n - length + 1`` start positions); with probability ``1 - p`` no unit is
-    active (all-off).
+    Parameters
+    ----------
+    n : int
+        The number of sensory units.
+    length : int
+        The number of adjacent units that are ON together, in the order of the
+        sensory units.
+    p : float
+        The probability that there is a segment. Its location is then uniformly
+        random. Otherwise all units are OFF.
+
+    Returns
+    -------
+    dict[tuple[int, ...], float]
+        The probability of each stimulus that can occur.
+
+    Examples
+    --------
+    >>> from pyphi.matching import segment
+    >>> segment(3, length=2, p=0.5)
+    {(0, 0, 0): 0.5, (1, 1, 0): 0.25, (0, 1, 1): 0.25}
     """
     n = as_integer("n", n, minimum=1)
     length = as_integer("length", length, minimum=1)
@@ -67,14 +81,39 @@ def segment(n: int, length: int, p: float) -> Distribution:
 
 
 def point(n: int, p: float) -> Distribution:
-    """A single unit active at a uniformly random location with probability ``p``."""
+    """A world in which a single sensory unit is ON, at a random location.
+
+    Parameters
+    ----------
+    n : int
+        The number of sensory units.
+    p : float
+        The probability that a unit is ON. Which one is then uniformly random.
+        Otherwise all units are OFF.
+
+    Returns
+    -------
+    dict[tuple[int, ...], float]
+        The probability of each stimulus that can occur.
+    """
     return segment(n, 1, p)
 
 
 def noise(n: int, p: float) -> Distribution:
-    """Each unit independently active with probability ``p`` (product Bernoulli).
+    """A world in which each sensory unit is ON independently of the others.
 
-    ``p = 0.5`` yields the uniform "structureless world".
+    Parameters
+    ----------
+    n : int
+        The number of sensory units.
+    p : float
+        The probability that each unit is ON. With 0.5 all stimuli are equally
+        likely, as in the noise that matching compares a world with.
+
+    Returns
+    -------
+    dict[tuple[int, ...], float]
+        The probability of each stimulus that can occur.
     """
     n = as_integer("n", n, minimum=1)
     _check_p(p)
@@ -99,11 +138,27 @@ def _shared_n(distributions: Iterable[Distribution]) -> int:
 
 
 def superpose(*distributions: Distribution) -> Distribution:
-    """Independent activation of each generator, combined by elementwise OR.
+    """A world in which the patterns of several independent worlds occur together.
 
-    Each input distribution is drawn independently; a unit is active in the
-    result iff any generator activates it. Computed exactly over the product of
-    the inputs' supports.
+    A stimulus is drawn from each of the given worlds, and a unit is ON if it is
+    ON in any of them.
+
+    Parameters
+    ----------
+    *distributions : dict[tuple[int, ...], float]
+        The worlds to combine, all with the same number of sensory units.
+
+    Returns
+    -------
+    dict[tuple[int, ...], float]
+        The probability of each stimulus that can occur.
+
+    Notes
+    -----
+    The paper's environments are superpositions (Mayner, Juel & Tononi 2024,
+    Section 3.5). E₁ is ``superpose(segment(8, 3, 0.6), segment(8, 2, 0.9),
+    noise(8, 0.05))``, and E₂ is ``superpose(segment(8, 3, 0.6), point(8, 0.9),
+    noise(8, 0.05))``.
     """
     if not distributions:
         raise ValueError("superpose requires at least one distribution")
@@ -124,7 +179,21 @@ def superpose(*distributions: Distribution) -> Distribution:
 def mixture(
     distributions: list[Distribution], weights: list[float] | None = None
 ) -> Distribution:
-    """A weighted convex combination of distributions (pick one per draw)."""
+    """A world in which each stimulus comes from one of several worlds.
+
+    Parameters
+    ----------
+    distributions : list[dict[tuple[int, ...], float]]
+        The worlds to choose from, all with the same number of sensory units.
+    weights : list[float], optional
+        The relative probability of each world. By default they are equally
+        likely.
+
+    Returns
+    -------
+    dict[tuple[int, ...], float]
+        The probability of each stimulus that can occur.
+    """
     if not distributions:
         raise ValueError("mixture requires at least one distribution")
     _shared_n(distributions)
@@ -142,21 +211,3 @@ def mixture(
         for state, prob in dist.items():
             result[state] += (weight / total) * prob
     return _normalize(dict(result))
-
-
-def sample(distribution: Distribution, size: int, *, seed: int) -> list[tuple[int, ...]]:
-    """Draw ``size`` i.i.d. states from a distribution (seeded, isolated RNG).
-
-    Uses ``np.random.default_rng(seed)`` — never the global RNG — so a draw is
-    reproducible from ``seed`` alone. A convenience for inspecting an
-    environment; ``MatchingAnalysis.matching`` does its own seeded sampling.
-    """
-    size = as_integer("size", size, minimum=0)
-    seed = as_integer("seed", seed, minimum=0)
-    normalized = _normalize(distribution)
-    rng = np.random.default_rng(seed)
-    states = list(normalized.keys())
-    probs = np.array(list(normalized.values()), dtype=float)
-    probs /= probs.sum()
-    indices = rng.choice(len(states), size=size, p=probs)
-    return [states[int(i)] for i in indices]

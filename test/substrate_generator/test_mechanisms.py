@@ -7,7 +7,9 @@ spec in :data:`GOLDEN_CONFIGS` (regenerate with
 natively and assert the state-by-unit TPM is byte-identical.
 """
 
+import math
 import warnings
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +33,19 @@ def test_create_substrate_matches_substrate_modeler(config_id):
     native = np.asarray(substrate.tpm.to_joint())[..., 1]
     assert native.shape == reference.shape
     assert np.allclose(native, reference, atol=1e-12)
+
+
+def test_a_function_of_your_own_can_depend_on_a_unit_without_a_weight():
+    """PyPhi doesn't know which units it reads, so it tries the states of all."""
+
+    def follow_the_last(element, weights, state):
+        return 0.1 + 0.8 * state[-1]
+
+    weights = np.zeros((3, 3))
+    tpm = build_tpm(follow_the_last, weights)
+    assert tpm[0, 0, :, 0] == pytest.approx([0.1, 0.9])
+    with pytest.raises(ValueError, match="omits C -> A"):
+        build_substrate(follow_the_last, weights)
 
 
 def test_every_paper_mechanism_has_a_golden():
@@ -148,6 +163,13 @@ _SATURATING_CALLS = {
 }
 
 
+@pytest.mark.parametrize("n_on", range(5))
+def test_majority_needs_more_than_half_of_the_inputs(n_on):
+    state = (1,) * n_on + (0,) * (4 - n_on)
+    p = M.majority(0, np.ones((4, 4)), state, floor=0.1, ceiling=0.9)
+    assert p == (0.9 if n_on > 2 else 0.1)
+
+
 @pytest.mark.parametrize("name", list(_SATURATING_CALLS))
 @pytest.mark.parametrize("determinism", [710.0, 1000.0, 1e6])
 def test_logistic_mechanisms_saturate_without_overflow(name, determinism):
@@ -163,6 +185,22 @@ def test_sigmoid_saturates_at_one_and_keeps_extreme_small_values():
     assert M.sigmoid(0, _PAIR, (0, 1), determinism=1000.0) == 1.0
     # Just inside the representable range the value is tiny but not 0.
     assert 0.0 < M.sigmoid(0, _PAIR, (0, 0), determinism=700.0) < 1e-300
+
+
+@pytest.mark.parametrize(
+    ("rule", "parameters"),
+    [
+        ("sigmoid", {"determinism": 20.0}),
+        ("ising", {"temperature": 1 / 20}),
+        ("resonator", {"determinism": 16.0, "threshold": 0.5}),
+    ],
+)
+def test_a_small_probability_of_off_is_as_exact_as_one_of_on(rule, parameters):
+    """It would be 0 if it were calculated as 1 minus the probability of being ON."""
+    table = build_substrate(rule, np.ones((2, 2)), **parameters).tpm.factor(0)
+    small = pytest.approx(math.exp(-40), rel=1e-12, abs=0)
+    assert table[0, 0, 1] == small
+    assert table[1, 1, 0] == small
 
 
 @pytest.mark.parametrize("unit_function", ["sigmoid", "ising"])
@@ -321,22 +359,29 @@ def test_floor_and_ceiling_ranges_differ_between_sigmoid_families():
     assert modulated((0, 1)) == pytest.approx(ceiling)
 
 
-def test_sor_gate_is_exactly_off_outside_its_patterns_whatever_the_floor():
+def test_configuration_detector_of_the_perception_paper():
+    """Mayner, Juel & Tononi (2024), Eqs. 27 and 28: 0.99 for the preferred
+    patterns of the inputs and 0.01 for all others."""
     weights = np.array([[0.0, 0.0], [1.0, 0.0]])
+    detector = partial(M.sor_gate, 0, weights, pattern_selection=[(1,)], inputs=(1,))
+    assert detector((0, 1), ceiling=0.99, floor=0.01) == 0.99
+    assert detector((0, 0), ceiling=0.99, floor=0.01) == 0.01
+    assert (detector((0, 1)), detector((0, 0))) == (1.0, 0.0)
 
-    def sor(state):
-        return M.sor_gate(
-            0,
-            weights,
-            state,
-            pattern_selection=[(1,)],
-            ceiling=0.99,
-            floor=0.01,
-            inputs=(1,),
-        )
 
-    assert sor((0, 1)) == 0.99
-    assert sor((0, 0)) == 0.0
+@pytest.mark.parametrize("patterns", [[(1,)], [(1, 0), (1, 0, 1)], [(1, -1)]])
+@pytest.mark.parametrize(
+    ("mechanism", "parameter"),
+    [
+        (M.sor_gate, "pattern_selection"),
+        (M.mismatch_pattern_detector, "pattern_selection"),
+        (M.gabor_gate, "preferred_states"),
+    ],
+)
+def test_patterns_give_one_state_for_each_input(mechanism, parameter, patterns):
+    """Any other pattern could never occur, so the unit would never respond."""
+    with pytest.raises(ValueError, match="0 or 1, for each of the 2 inputs"):
+        mechanism(0, _PAIR, (0, 0), inputs=(0, 1), **{parameter: patterns})
 
 
 def test_state_dependent_set_matches_the_mechanisms_that_read_their_own_state():

@@ -11,11 +11,11 @@ kernelspec:
 
 # Distinctions and relations
 
-The system integrated information $\varphi_s$ says *that* a complex exists and
-how irreducible it is. The **composition** postulate says *what* it is: subsets
-of its units specify their own cause–effect states, and those overlap. Unfolding
-this internal structure produces the complex's **distinctions** and **relations**
-— the content of the $\Phi$-structure (Albantakis et al., 2023).
+System integrated information decides which sets of units exist as one whole. The
+**composition** postulate asks how such a system is structured. Subsets of its units
+have causes and effects of their own within the system, called **distinctions**, and
+these overlap in specific ways, called **relations**. The equation numbers on this page are
+those of [Albantakis et al. (2023)](https://doi.org/10.1371/journal.pcbi.1011465).
 
 ```{code-cell} python
 import pyphi
@@ -23,72 +23,101 @@ import pyphi
 pyphi.config.progress_bars = False
 
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-analysis = pyphi.analyze(substrate, (0, 1, 1), subset=(0, 1))
-ces = analysis.ces
+analysis = pyphi.analyze(substrate, (0, 1, 1), subset=("A", "B"))
 ```
 
 ## Distinctions
 
-A subset of the complex's units — a **mechanism** — specifies a cause and an
-effect state over subsets of units called **purviews**. A mechanism together
-with the cause and effect state it specifies is a **distinction**. Each
-distinction is itself required to satisfy the postulates: its cause and effect
-purviews are the ones over which its cause–effect power is maximally irreducible,
-measured by the distinction's integrated information $\varphi_d$ (Albantakis et
-al., 2023).
+A subset of the system's units in its current state is a **mechanism**. The units
+whose state it constrains are its **purview**. Each mechanism goes through much the same
+steps as the system did, once for its cause and once for its effect:
 
-Only distinctions whose states are *congruent* with the complex's own
-cause–effect state belong to it — the specificity required by the information
-postulate. For the worked example the complex specifies three distinctions:
+1. **Which state?** For each possible purview, the mechanism specifies the state for which
+   its {doc}`intrinsic specification <intrinsic-information>` is largest (Eq. 36). Only
+   what the mechanism itself contributes should count, so the other units of the system are
+   treated as noise: their states are averaged, each counted equally (Eq. 28).
+2. **As a whole?** The mechanism and its purview are divided into parts, and the connections
+   between different parts are cut. A mechanism of one unit has no parts, so it is cut off
+   from its purview altogether (Eq. 38). The minimum partition is found as for a system
+   (Eq. 43), and its loss is the integrated information over this purview.
+3. **Which purview?** Of all purviews, the one with the most integrated information is
+   chosen (Eq. 45).
 
-```{code-cell} python
-[(d.mechanism, d.cause_purview, d.effect_purview, round(float(d.phi), 3))
- for d in ces.distinctions]
-```
-
-Each row is a distinction: its mechanism, the cause purview it constrains, the
-effect purview it constrains, and its $\varphi_d$. A single distinction contains
-the full detail — the mechanism, the two purviews, and the cause and effect
-repertoires (the probability distributions over purview states it specifies):
-
-```{code-cell} python
-ces.distinctions[1]  # the mechanism-B distinction, φ_d ≈ 0.32
-```
-
-The distinctions' $\varphi_d$ values sum to the structure's distinction total:
+The result is a distinction: a mechanism, the cause and effect it specifies, and an
+integrated information $\varphi_d$, which is the smaller of the values for the cause and
+the effect (Eq. 47). A mechanism whose cause or effect can be reduced to that of its
+parts has $\varphi_d = 0$ and specifies no distinction. Mechanisms don't need to have
+alternatives to the states they specify. That requirement applies only to $\varphi_s$.
 
 ```{code-cell} python
-round(float(ces.sum_phi_distinctions), 3)
+analysis.distinctions.to_pandas()
 ```
+
+The mechanism B, which is ON, specifies that A was ON (its cause), and that A will be ON
+and B OFF (its effect). In PyPhi's output, a capital letter is a unit that is ON and a
+lowercase letter is a unit that is OFF, as in the papers.
+
+```{code-cell} python
+analysis.distinctions[1]
+```
+
+There is one more condition. The cause and effect of a distinction have to agree with
+the cause and effect state that the system as a whole specifies (Eq. 48). A mechanism
+that picks out a different state isn't part of the system's structure. Distinctions that
+meet the condition are called *congruent*. All three are congruent here, because the
+system specifies A ON and B OFF in both directions. To see the distinctions of a system
+before this condition is applied, use
+{meth}`System.all_distinctions <pyphi.system.System.all_distinctions>`.
 
 ## Relations
 
-Distinctions are not independent of one another. When the cause or effect purviews of two
-or more distinctions overlap *congruently* — covering the same units in the same
-state — that overlap is itself an irreducible fact about the complex, a
-**relation**. A relation binds the distinctions it relates over a shared purview
-and, like everything else, has an integrated information $\varphi_r$ measuring
-its irreducibility (Albantakis et al., 2023).
+Two distinctions are related if their causes or effects overlap: they specify the same
+unit, and the same state for it. Here the mechanism A specifies B OFF as its cause and
+as its effect, and the mechanism B specifies B OFF as part of its effect. They are
+related over the unit B.
 
-A relation can also bind a *single* distinction with itself, where its own
-cause and effect purviews overlap congruently — a self-relation. Counting
-these, the worked example has seven relations. By default the relation set is
-a closed-form summary; individual relations are enumerated explicitly with
-{meth}`materialize() <pyphi.relations.Relations.materialize>`:
+A relation can bind any number of distinctions, as long as they all overlap on at least
+one unit. It can also bind the cause and the effect of a single distinction, which is
+called a self-relation. The number of distinctions in a relation is its **degree**. In
+this table, the *relata* are the distinctions that a relation binds:
 
 ```{code-cell} python
-relations = ces.relations.materialize()
-[(round(float(r.phi), 3), r.purview) for r in relations]
+relations = analysis.relations.materialize()
+relations
 ```
 
-Each is a congruent overlap over a purview (here, over one unit and over a pair),
-with its $\varphi_r$. Their values sum to the structure's relation total:
+A relation is as irreducible as its weakest member allows. To find its integrated
+information $\varphi_r$ (Eq. 55), spread the $\varphi_d$ of each distinction evenly over
+the units in its cause and effect, multiply by the number of units in the overlap, and
+take the smallest result. A unit counts twice if the cause and the effect specify
+different states for it.
+
+$$
+\varphi_r = \min_{d} \;
+\frac{\varphi_d}{\text{units specified by } d} \times \text{units in the overlap}.
+$$
+
+For the relation between A and B:
+
+- A specifies one unit, with $\varphi_d$ = 0.333, so it contributes 0.333.
+- B specifies two, with $\varphi_d$ = 0.324, so it contributes 0.162.
+
+The smaller of the two is $\varphi_r$ = 0.162, as in the table.
+
+### Relations are rarely listed one by one
+
+A structure with $n$ distinctions can have up to $2^n - 1$ relations. A six-unit
+network in the 2023 paper has 1.5 million of them. But relations are determined entirely
+by the distinctions, so their number and their total $\varphi_r$ can be calculated without
+listing them (S3 Text of the paper). PyPhi does this by default:
 
 ```{code-cell} python
-round(float(ces.sum_phi_relations), 3)
+analysis.relations.num_relations(), analysis.relations.sum_phi()
 ```
 
-Together, the three distinctions and the seven relations *are* the $\Phi$-structure
-of this complex. The [next page](phi-structure.md) assembles them, defines the
-structure integrated information $\Phi$ that measures the whole, and gives the
-complete map from the paper's symbols to PyPhi's types.
+{meth}`~pyphi.relations.Relations.materialize` lists them, as above, when there are few
+enough. {doc}`../howto/query-relations` shows how to ask for the strongest relations, or
+for those of one distinction, in a structure of any size.
+
+Together, the distinctions and the relations make up the
+{doc}`cause-effect structure <phi-structure>` of the system.

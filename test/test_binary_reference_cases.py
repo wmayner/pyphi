@@ -18,7 +18,7 @@ from pyphi import validate
 from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import cause_marginal
-from pyphi.core.tpm.marginalization import cause_marginal_compact
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import bounds
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
@@ -27,15 +27,13 @@ from pyphi.macro import coarse_grain
 from pyphi.macro.search import _decompositions
 from pyphi.macro.search import complexes
 from pyphi.macro.search import intrinsic_units
-from pyphi.macro.search import valid_systems
-from pyphi.macro.tpm import _background_weights_cause
+from pyphi.macro.tpm import _background_weights
 from pyphi.macro.tpm import macro_tpms
 from pyphi.macro.units import micro_unit
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.partition import mechanism_partitions
 from pyphi.substrate import possible_complexes
 from test.conftest import IIT_4_CONFIG
-from test.macro.test_macro_tpm import MIN_TPM
 
 
 @pytest.mark.parametrize("exp", [12, 26, 27, 28, 30, 53, 54, 60])
@@ -44,9 +42,7 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
     q = 2.0 ** (-exp)
     p = np.array([[1 / 16, 0.0], [2 * q * q, 1 / 4], [1 / 4, 2 * q * q], [q, q]])
     factors = [np.stack((a, 1 - a), axis=-1).reshape((2, 2, 2), order="F") for a in p.T]
-    sub = Substrate.from_factored(
-        FactoredTPM.from_factors(factors, parents=[(0, 1)] * 2)
-    )
+    sub = Substrate(FactoredTPM.from_factors(factors, parents=[(0, 1)] * 2))
     current = (0, 0)
     with config.override(**preset, parallel=False, progress_bars=False):
         identity_units = (
@@ -55,12 +51,8 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
         )
         cause_tpm, effect_tpm = macro_tpms(sub, identity_units, (current,))
         for i in range(2):
-            np.testing.assert_array_equal(
-                cause_tpm.factor(i), sub.factored_tpm.factor(i)
-            )
-            np.testing.assert_array_equal(
-                effect_tpm.factor(i), sub.factored_tpm.factor(i)
-            )
+            np.testing.assert_array_equal(cause_tpm.factor(i), sub.tpm.factor(i))
+            np.testing.assert_array_equal(effect_tpm.factor(i), sub.tpm.factor(i))
         micro = list(sub.complexes(current))
         result = complexes(sub, (current,), bounds=SearchBounds(max_depth=0))
         expected = (
@@ -74,14 +66,13 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
             assert float(records[0].phi) == pytest.approx(expected, abs=1e-13)
 
 
-@pytest.mark.parametrize("cache", [True, False])
-def test_temporal_unit_keeps_rare_off_branch(cache):
+def test_temporal_unit_keeps_rare_off_branch():
     q = 2.0**-60
-    sub = Substrate.from_factored(
+    sub = Substrate(
         FactoredTPM.from_factors([np.array([[q, 1.0], [0.0, 1.0]])], parents=[(0,)])
     )
     unit = MacroUnit((0,), 2, (0, 0, 1, 1))
-    with IIT_4_CONFIG, config.override(cache_macro_construction=cache):
+    with IIT_4_CONFIG:
         cause, effect = macro_tpms(sub, (unit,), ((0,), (0,)))
     assert cause.factor(0)[0, 0] == effect.factor(0)[0, 0] == q * q
 
@@ -109,7 +100,7 @@ def test_macro_tpms_normalizes_perturbed_rows_without_erasing_rare_off_rows():
     q = 2.0**-60
     delta = 2.0**-44
     factor = np.array([[q, 1.0], [0.25 + delta, 0.75]])
-    sub = Substrate.from_factored(FactoredTPM.from_factors([factor], parents=[(0,)]))
+    sub = Substrate(FactoredTPM.from_factors([factor], parents=[(0,)]))
     unit = MacroUnit((0,), 1, (0, 1))
     with IIT_4_CONFIG:
         cause, effect = macro_tpms(sub, (unit,), ((0,),))
@@ -123,30 +114,46 @@ def test_macro_tpms_normalizes_perturbed_rows_without_erasing_rare_off_rows():
     )
 
 
-def test_background_weights_cause_normalizes_asymmetric_perturbed_rows():
+@pytest.mark.parametrize("exact", [True, False])
+def test_background_weights_normalize_asymmetric_perturbed_rows(exact):
     delta = 2.0**-44
     f0 = np.array([[0.25 + delta, 0.75], [0.25 - delta, 0.75]])
     f1 = np.array([0.5, 0.5])
-    sub = Substrate.from_factored(FactoredTPM.from_factors([f0, f1], parents=[(1,), ()]))
+    sub = Substrate(FactoredTPM.from_factors([f0, f1], parents=[(1,), ()]))
     a = (0.25 + delta) / (1.0 + delta)
     b = (0.25 - delta) / (1.0 - delta)
     expected = np.array([a / (a + b), b / (a + b)])
     with IIT_4_CONFIG:
-        weights = _background_weights_cause(sub.factored_tpm, (0,), (0, 0))
-    np.testing.assert_allclose(weights, expected, rtol=0.0, atol=1e-15)
+        weights = _background_weights(sub, (0, 0), (1,), exact)
+    np.testing.assert_allclose(
+        (weights / weights.sum()).astype(float), expected, rtol=0.0, atol=1e-15
+    )
 
 
 def test_recursive_search_skips_incompatible_background_claims():
-    sub = Substrate(np.column_stack([np.tile(MIN_TPM, (2, 1)), np.full(8, 0.5)]))
-    current = (0, 0, 0)
+    """A unit that has a background unit apportioned to it cannot be combined with that
+    background unit. The search skips such combinations."""
+    # Each unit tends to keep its state, and to take on that of the other one.
+    sub = Substrate(np.array([[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]]))
+    history = ((0, 0),) * 4
     scope = SearchBounds(
-        max_constituents=3, max_depth=2, apportionment="ENUMERATE", max_background=1
+        max_micro_units=2,
+        max_update_grain=2,
+        max_depth=2,
+        apportionment="ENUMERATE",
+        max_background=1,
     )
     with IIT_4_CONFIG:
-        assert len(intrinsic_units(sub, current, bounds=scope).units) == 13
-        assert len(valid_systems(sub, current, bounds=scope)) == 22
-        assert len(complexes(sub, current, bounds=scope).complexes) == 1
-        assert tuple(scope.estimate(sub).judgments_by_level) == (7, 15)
+        units = intrinsic_units(sub, history, bounds=scope).units
+        result = complexes(sub, history, bounds=scope)
+        estimate = scope.estimate(sub)
+    assert {
+        (unit.micro_constituents, unit.background_apportionment)
+        for unit in units
+        if unit.background_apportionment
+    } == {((0,), (1,)), ((1,), (0,))}
+    assert len(result.complexes) == 1
+    assert len(result.records) <= estimate.distinct_systems_upper_bound
 
 
 def test_nested_siblings_cannot_share_background():
@@ -202,7 +209,7 @@ def test_figure_one_truth_table_and_specified_states(variant):
             if i == 3 and variant == "noisy":
                 expected = (2 + expected) / 5
             np.testing.assert_array_equal(
-                sub.factored_tpm.factor(i)[..., 1].reshape(-1, order="F"), expected
+                sub.tpm.factor(i)[..., 1].reshape(-1, order="F"), expected
             )
         s = sub.sia((1, 1, 0, 1))
         assert s.system_state.cause.state == (
@@ -320,12 +327,12 @@ def _pair_minima(system, direction, side):
     scores = {}
     for part in mechanism_partitions(pair, side.purview):
         ria = system.evaluate_partition(
-            direction, pair, side.purview, part, state=side.ria.specified_state
+            direction, pair, side.purview, part, state=side.specified_state
         )
         scores[part.removed_edges()] = float(ria.normalized_phi)
     assert len(scores) == 3 ** len(side.purview)
     best = min(scores.values())
-    assert float(side.ria.normalized_phi) == pytest.approx(best, abs=1e-13)
+    assert float(side.normalized_phi) == pytest.approx(best, abs=1e-13)
     return sorted(
         len(cut)
         for cut, score in scores.items()
@@ -376,8 +383,8 @@ def test_bound_iii_three_unit_pair_counterexamples(
         (dist.cause, other.cause, cause_counts, expected_cause),
     ):
         assert side.purview == alt.purview == pair
-        assert len(side.ria.partition.removed_edges()) == max(counts)
-        assert len(alt.ria.partition.removed_edges()) == min(counts)
+        assert len(side.partition.removed_edges()) == max(counts)
+        assert len(alt.partition.removed_edges()) == min(counts)
         assert float(side.phi) == pytest.approx(expected, abs=1e-13)
         assert float(alt.phi) == pytest.approx(
             expected * min(counts) / max(counts), abs=1e-13
@@ -406,7 +413,7 @@ def test_bound_iii_strict_pair_winner(preset):
         ):
             assert side.purview == (0, 1)
             assert _pair_minima(system, direction, side) == [3]
-            assert side.ria.partition.removed_edges() == {(0, 0), (0, 1), (1, 0)}
+            assert side.partition.removed_edges() == {(0, 0), (0, 1), (1, 0)}
             assert float(side.phi) == pytest.approx(-math.log2(65 / 128), abs=1e-13)
     assert float(dist.phi) > -math.log2(9 / 16)
 
@@ -536,9 +543,10 @@ def _six_unit_copy_cycle_substrate(variant: str) -> Substrate:
         ("xor_or", (62, 1, 1, 1, 1, 31), 14),
     ],
 )
-def test_six_unit_copy_cycle_regressions(variant, expected_masks, expected_k):
-    """Pin both 6-unit COPY-cycle exact optima and verify UPPER_BOUND returns a
-    legal partition whose normalized score bounds the exact optimum above."""
+def test_six_unit_copy_cycle_regressions(
+    variant, expected_masks, expected_k, monkeypatch
+):
+    """The exact and the faster search find the minimum partition of two rings."""
     sub = _six_unit_copy_cycle_substrate(variant)
     state = (0,) * 6
     with config.override(
@@ -566,10 +574,12 @@ def test_six_unit_copy_cycle_regressions(variant, expected_masks, expected_k):
         parallel=False,
         progress_bars=False,
     ):
+        monkeypatch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
         upper = sub.sia(state)
+    assert upper.mip_search == "UPPER_BOUND"
     assert isinstance(upper.partition, DirectedSetPartition)
     assert set(upper.partition.removed_edges()) == set(removed)
-    assert float(upper.partition_score) >= float(exact.partition_score)
+    assert float(upper.partition_score) == pytest.approx(2.0 / expected_k, abs=1e-13)
 
     # Under 2026 the deterministic intrinsic-information cap sets phi to 0.
     with config.override(
@@ -582,47 +592,6 @@ def test_six_unit_copy_cycle_regressions(variant, expected_masks, expected_k):
     assert float(capped.phi) == pytest.approx(0.0, abs=1e-13)
 
 
-def test_copy_cycle_with_a_hidden_and():
-    """Cutting both extra inputs matters even though neither matters alone."""
-    # A' = F or (C and D). The other five units copy their predecessor.
-    # At all-OFF the single-edge sensitivities are identical to bare COPY.
-    rows = []
-    for x in range(64):
-        a, b, c, d, e, f = _bits(x, 6)
-        rows.append([f | (c & d), a, b, c, d, e])
-    sub = Substrate(np.array(rows, dtype=float))
-    with config.override(
-        **presets.iit4_2023,
-        mip_search="UPPER_BOUND",
-        shortcircuit_sia=False,
-        parallel=False,
-        progress_bars=False,
-    ):
-        upper = sub.sia((0,) * 6)
-    assert len(upper.partition.removed_edges()) == 20
-    assert float(upper.partition_score) == pytest.approx(2 / 20, abs=1e-13)
-    assert upper.partition_margin is None
-
-
-def test_uniform_copy_cycle_uses_one_balanced_trial():
-    from pyphi.direction import Direction
-    from pyphi.formalism.iit4 import _upper_bound_mip as ub
-
-    # The cycle follows connectivity, even when it differs from label order.
-    n = 7
-    parents = [((j - 3) % n,) for j in range(n)]
-    sub = Substrate.from_factors([np.eye(2)] * n, parents=parents)
-    state = (0,) * n
-    with config.override(**presets.iit4_2023, mip_search="UPPER_BOUND", parallel=False):
-        ev = ub._SparseSystemEvaluator(
-            System(sub, state), dict.fromkeys(Direction.both(), state)
-        )
-        (blocks,) = ub._cycle_trials(ev, ev.sensitivity_matrix())
-    cuts = ub._blocks_to_severed(blocks, ub._ALL_DIRS, n)
-    assert sum(mask.bit_count() for mask in cuts) == 4 * n * n // 7
-    assert sum(mask >> p & 1 for mask, (p,) in zip(cuts, parents, strict=True)) == 2
-
-
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
 def test_extreme_probability_reachability_and_marginalization(preset):
     """Bayesian elimination and macro reachability survive extreme probabilities
@@ -631,9 +600,8 @@ def test_extreme_probability_reachability_and_marginalization(preset):
         **preset,
         parallel=False,
         progress_bars=False,
-        cache_macro_construction=False,
     ):
-        # 1. Opposing column peaks in compact cause marginalization (2^-500, 2^-600).
+        # 1. Opposing column peaks in cause marginalization (2^-500, 2^-600).
         for exp in (500, 600):
             q = 2.0**-exp
             rows = np.array([[q, 1.0], [q, 1.0], [1.0, q], [1.0, q]])
@@ -642,8 +610,10 @@ def test_extreme_probability_reachability_and_marginalization(preset):
                 parents=[(0,)] * 4,
             )
             assert validate._state_in_image(tpm, (1, 1, 1, 1))
-            tables, _ = cause_marginal_compact(tpm, (1, 1, 1, 1), (0, 1))
-            np.testing.assert_array_equal(tables[0], tpm.compact_factor(0))
+            marginals = cause_marginal(tpm, (1, 1, 1, 1), (0, 1))
+            np.testing.assert_array_equal(
+                marginals.compact_factor(0), tpm.compact_factor(0)
+            )
 
         # 2. Disconnected rare observations must not drop a reachable subsystem.
         base = np.array(
@@ -656,7 +626,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
             arr = np.column_stack((np.tile(base, (4, 1)), np.full((16, 2), 2.0**-exp)))
             sub = Substrate(arr, cm=cm)
             state = (0, 0, 1, 1)
-            assert validate._state_in_image(sub.factored_tpm, state)
+            assert validate._state_in_image(sub.tpm, state)
             micro_sys = System(sub, state, subset=(0, 1))
             macro_sys = MacroSystem.from_micro(
                 sub, (micro_unit(0), micro_unit(1)), (state,)
@@ -680,7 +650,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
         )
         assert all(float(r[0] * r[1]) == 0.0 for r in underflow_rows)
         sub_u = Substrate(underflow_rows)
-        assert validate._state_in_image(sub_u.factored_tpm, (1, 1))
+        assert validate._state_in_image(sub_u.tpm, (1, 1))
         mac_u = MacroSystem.from_micro(sub_u, (micro_unit(0), micro_unit(1)), ((1, 1),))
         assert mac_u.state == (1, 1)
 
@@ -696,8 +666,8 @@ def test_extreme_probability_reachability_and_marginalization(preset):
         disjoint_tpm = FactoredTPM.from_factors(
             [f_need_one, f_need_zero], parents=[(0,), (0,)]
         )
-        sub_reach = Substrate.from_factored(reachable_tpm)
-        sub_disjoint = Substrate.from_factored(disjoint_tpm)
+        sub_reach = Substrate(reachable_tpm)
+        sub_disjoint = Substrate(disjoint_tpm)
         assert validate._state_in_image(reachable_tpm, (1, 1))
         assert not validate._state_in_image(disjoint_tpm, (1, 1))
         mac_reach = MacroSystem.from_micro(
@@ -715,7 +685,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
                 macro_units=(micro_unit(0), micro_unit(1)),
                 micro_substrate=sub_disjoint,
                 micro_history=((1, 1),),
-                macro_cause_marginal=disjoint_tpm,
+                cause_marginal=disjoint_tpm,
             )
         with pytest.raises(exceptions.StateUnreachableForwardsError):
             System(sub_disjoint, (1, 1))
@@ -730,29 +700,22 @@ def test_extreme_probability_reachability_and_marginalization(preset):
             [f_sys, f_need_one, f_need_zero], parents=[(0,), (0,), (0,)]
         )
         cm_reach = cause_marginal(bg_reach, (0, 1, 1), (0,))
-        tables_reach, _ = cause_marginal_compact(bg_reach, (0, 1, 1), (0,))
-        np.testing.assert_array_equal(tables_reach[0], bg_reach.compact_factor(0))
-        np.testing.assert_allclose(
-            cm_reach.factor(0)[1, 0, 0], f_sys[1], rtol=0.0, atol=0.0
-        )
+        np.testing.assert_array_equal(cm_reach.compact_factor(0), f_sys)
         with pytest.raises(exceptions.StateUnreachableBackwardsError):
             cause_marginal(bg_disjoint, (0, 1, 1), (0,))
-        with pytest.raises(exceptions.StateUnreachableBackwardsError):
-            cause_marginal_compact(bg_disjoint, (0, 1, 1), (0,))
 
 
 def test_extreme_probability_elimination_and_delayed_normalization():
     """Sum-product elimination and Eq. 4 weighted sums preserve support and
-    accuracy across extreme subnormal scales on both dense and compact paths."""
+    accuracy across extreme subnormal scales."""
 
     def _binary_factor(on):
         p = np.asarray(on, dtype=float)
         return np.stack((1.0 - p, p), axis=-1)
 
-    # 1. Late-masking underflow controls through public cause_marginal and
-    # cause_marginal_compact: eliminating binary bg unit 2 leaves [1, 2*t^2]
-    # on bg unit 1 before a later factor masks ([0, 1]) or weights ([t, 1]^2)
-    # unit 1. Ternary system unit 0 has P(Y_0=0 | X_1) = [0.5, 0.5] so its own
+    # 1. Late-masking underflow controls: eliminating binary bg unit 2 leaves
+    # [1, 2*t^2] on bg unit 1 before a later factor masks ([0, 1]) or weights
+    # ([t, 1]^2) unit 1. Ternary system unit 0 has P(Y_0=0 | X_1) = [0.5, 0.5] so its own
     # observation is neutral and its Eq. 4 factor reads out [0.5, w_0/2, w_1/2].
     f_ternary = np.array([[0.5, 0.5, 0.0], [0.5, 0.0, 0.5]], dtype=float)
     f_neutral = np.array([0.5, 0.5], dtype=float)
@@ -768,11 +731,9 @@ def test_extreme_probability_elimination_and_delayed_normalization():
         st_mask = (0, 1, 1, 1, 1)
         assert validate._state_in_image(tpm_mask, st_mask)
         cm_mask = cause_marginal(tpm_mask, st_mask, (0,))
-        tables_mask, _ = cause_marginal_compact(tpm_mask, st_mask, (0,))
         np.testing.assert_allclose(
-            cm_mask.factor(0).reshape(-1, 3)[0], [0.5, 0.0, 0.5], rtol=0.0, atol=1e-15
+            cm_mask.compact_factor(0), [0.5, 0.0, 0.5], rtol=0.0, atol=1e-15
         )
-        np.testing.assert_allclose(tables_mask[0], [0.5, 0.0, 0.5], rtol=0.0, atol=1e-15)
 
         tpm_ratio = FactoredTPM.from_factors(
             [f_ternary, f_neutral, a_factor, a_factor, c_factor, c_factor],
@@ -781,19 +742,15 @@ def test_extreme_probability_elimination_and_delayed_normalization():
         st_ratio = (0, 1, 1, 1, 1, 1)
         assert validate._state_in_image(tpm_ratio, st_ratio)
         cm_ratio = cause_marginal(tpm_ratio, st_ratio, (0,))
-        tables_ratio, _ = cause_marginal_compact(tpm_ratio, st_ratio, (0,))
         np.testing.assert_allclose(
-            cm_ratio.factor(0).reshape(-1, 3)[0],
+            cm_ratio.compact_factor(0),
             [0.5, 1.0 / 6.0, 1.0 / 3.0],
             rtol=0.0,
             atol=1e-15,
         )
-        np.testing.assert_allclose(
-            tables_ratio[0], [0.5, 1.0 / 6.0, 1.0 / 3.0], rtol=0.0, atol=1e-15
-        )
 
-    # 2. Public-path intermediate underflow (both dense and compact, both
-    # parent axis orders) and compact summed/peak division underflow at 2^-1074.
+    # 2. Intermediate underflow (both parent axis orders), and underflow in the
+    # division by the total at 2^-1074.
     for power in (300, 538, 600, 1073):
         q = 2.0 ** (-power)
         f_out = _binary_factor([0.25, 0.75])
@@ -814,17 +771,8 @@ def test_extreme_probability_elimination_and_delayed_normalization():
                 )
                 st = (1,) * tpm_int.n_units
                 assert validate._state_in_image(tpm_int, st)
-                cm_dense = cause_marginal(tpm_int, st, (0,))
-                tables_cmp, _ = cause_marginal_compact(tpm_int, st, (0,))
-                np.testing.assert_allclose(
-                    [
-                        float(cm_dense.factor(0).reshape(-1, 2)[0, -1]),
-                        float(tables_cmp[0][-1]),
-                    ],
-                    expected_on,
-                    rtol=0.0,
-                    atol=1e-15,
-                )
+                on = cause_marginal(tpm_int, st, (0,)).compact_factor(0)[1]
+                assert on == pytest.approx(expected_on, rel=0.0, abs=1e-15)
 
     for power in (1073, 1074):
         t_sub = 2.0 ** (-power)
@@ -838,11 +786,9 @@ def test_extreme_probability_elimination_and_delayed_normalization():
         )
         assert validate._state_in_image(tpm_div, (1, 1, 1))
         cm_div = cause_marginal(tpm_div, (1, 1, 1), (0,))
-        tables_div, _ = cause_marginal_compact(tpm_div, (1, 1, 1), (0,))
         np.testing.assert_allclose(
-            cm_div.factor(0).reshape(-1, 2)[0], [0.25, 0.75], rtol=0.0, atol=1e-15
+            cm_div.compact_factor(0), [0.25, 0.75], rtol=0.0, atol=1e-15
         )
-        np.testing.assert_allclose(tables_div[0], [0.25, 0.75], rtol=0.0, atol=1e-15)
 
     # 3. Delayed normalization through the final weighted sum: subnormal
     # outputs [t, t] and [t, 5t] with equal posterior [0.5, 0.5] give exact t
@@ -859,18 +805,14 @@ def test_extreme_probability_elimination_and_delayed_normalization():
             parents=[(1,), (1,)],
         )
         cm_w = cause_marginal(tpm_w, obs_state, (0,))
-        tables_w, _ = cause_marginal_compact(tpm_w, obs_state, (0,))
-        assert float(cm_w.factor(0).reshape(-1, 2)[0, 1]) == expected_val
-        assert float(tables_w[0][1]) == expected_val
+        assert cm_w.compact_factor(0)[1] == expected_val
 
     f_post = _binary_factor(np.array([0.0, 0.5, 0.5, 0.5]).reshape(2, 2))
     g_post = _binary_factor(np.array([1.0, t_min, t_min, t_min]).reshape(2, 2))
     h_post = _binary_factor(np.ones((2, 2)))
     tpm_post = FactoredTPM.from_factors([f_post, g_post, h_post], parents=[(1, 2)] * 3)
     cm_post = cause_marginal(tpm_post, (0, 1, 1), (0,))
-    tables_post, _ = cause_marginal_compact(tpm_post, (0, 1, 1), (0,))
-    assert float(cm_post.factor(0).reshape(-1, 2)[0, 1]) == t_min
-    assert float(tables_post[0][1]) == t_min
+    assert cm_post.compact_factor(0)[1] == t_min
 
 
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
@@ -895,11 +837,10 @@ def test_background_average_straddles_last_binary64_midpoint(preset):
             # The denominator a+b rounds to 1.5, erasing the strict order.
             norm = sum(map(Fraction, pair))
             want = [float(Fraction(t) * x / norm) for x in map(Fraction, pair)]
-            sub = Substrate.from_factored(tpm)
+            sub = Substrate(tpm)
             macro, _ = macro_tpms(sub, units, (state,))
-            dense = cause_marginal(tpm, state, (0,)).factor(0)
-            compact = cause_marginal_compact(tpm, state, (0,))[0][0]
-            for table in (dense, compact, macro.factor(0)):
+            micro = cause_marginal(tpm, state, (0,))
+            for table in (micro.factor(0), macro.factor(0)):
                 np.testing.assert_array_equal(table.reshape(-1, 2)[:, 1], want)
             if any(want):
                 assert MacroSystem.from_micro(sub, units, (state,)).state == (1,)
@@ -926,92 +867,34 @@ def test_macro_midpoint_is_independent_of_unused_or_units(preset):
     )
     with config.override(**preset, parallel=False, progress_bars=False):
         state = (0,) * 5 + (1,)
-        cause, _ = macro_tpms(Substrate.from_factored(tpm), units, (state,))
+        cause, _ = macro_tpms(Substrate(tpm), units, (state,))
         np.testing.assert_array_equal(cause.factor(0)[..., 1], t)
 
 
-def test_zero_boundary_replay_is_bounded(monkeypatch):
-    """The exact replay limit includes the output axis, even on sparse TPMs."""
-    from pyphi.core.tpm import _dyadic
-
-    assert _dyadic.fits((2,) * 11, 2)
-    assert not _dyadic.fits((2,) * 12, 2)
-    assert not _dyadic.fits((2,) * 11, 3)
-    assert not _dyadic.fits((2,) * 100, 2)
-
-    def fail(*args):
-        pytest.fail("unexpected dense background replay")
-
-    monkeypatch.setattr(_dyadic, "background_weights", fail)
-    t = math.ulp(0.0)
-    table = np.array([[1.0, t], [1.0, 0.0]])
-    neutral = np.array([0.5, 0.5])
-    for n in (12, 100):
-        tpm = FactoredTPM.from_factors(
-            [table] + [neutral] * (n - 1), parents=[(1,)] + [()] * (n - 1)
-        )
-        state = (0,) * n
-        compact = cause_marginal_compact(tpm, state, (0,))[0][0]
-        assert compact[1] == 0.0
-        if n == 12:
-            dense = cause_marginal(tpm, state, (0,)).factor(0)
-            assert dense.reshape(-1, 2)[0, 1] == 0.0
-
-
-def test_compact_cause_marginal_intermediate_cap_above_63_kept_vars():
-    """Compact cause marginalization enforces the intermediate-size cap even
-    when 64 binary kept variables would overflow int64 np.prod(shape) to 0."""
-    n_sys = 64
-    f_sys = np.array([[0.75, 0.25], [0.25, 0.75]], dtype=float)
-    f_const = np.array([0.5, 0.5], dtype=float)
-    f_zero_on = np.array([1.0, 0.0], dtype=float)
-    f_need_one = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=float)
-    f_need_zero = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=float)
+def test_background_inputs_of_64_units_need_no_common_table():
+    """A table over the states of all these inputs would have 2⁶⁴ entries."""
+    n = 64
+    units = tuple(range(n))
+    copy = np.array([[0.75, 0.25], [0.25, 0.75]])
+    fair = np.array([0.5, 0.5])
+    factors = [copy] * n + [fair] * n
+    parents = [(n + i,) for i in range(n)] + [()] * n
     q = 2.0**-600
-    f_underflow = np.array([[1.0 - q, q], [0.0, 1.0]], dtype=float)
-
-    base_factors = [f_sys] * n_sys + [f_const] * n_sys
-    base_parents = [(n_sys + i,) for i in range(n_sys)] + [()] * n_sys
-    sys_nodes = tuple(range(n_sys))
-
-    # 1. Non-empty active factors in _align_and_multiply_compact.
-    tpm_active = FactoredTPM.from_factors(base_factors, parents=base_parents)
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_active, (1,) * (2 * n_sys), sys_nodes)
-
-    # 2. Zero-factor early exit in _compact_sum_product.
-    zero_factors = list(base_factors)
-    zero_factors[n_sys] = f_zero_on
-    tpm_zero = FactoredTPM.from_factors(zero_factors, parents=base_parents)
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_zero, (1,) * (2 * n_sys), sys_nodes)
-
-    # 3. Zero-sum early exit during elimination in _compact_sum_product.
-    tpm_elim_zero = FactoredTPM.from_factors(
-        [*base_factors, f_need_one, f_need_zero],
-        parents=[*base_parents, (2 * n_sys,), (2 * n_sys,)],
-    )
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_elim_zero, (1,) * (2 * n_sys + 2), sys_nodes)
-
-    # 4. Exponent-tracked fallback hitting _align_and_mul_frexp_compact.
-    tpm_frexp_active = FactoredTPM.from_factors(
-        [*base_factors, f_underflow, f_underflow],
-        parents=[*base_parents, (2 * n_sys,), (2 * n_sys,)],
-    )
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_frexp_active, (1,) * (2 * n_sys + 2), sys_nodes)
-
-    # 5. Exponent-tracked fallback hitting zero-sum early exit in elimination.
-    tpm_frexp_zero = FactoredTPM.from_factors(
-        [*base_factors, f_underflow, f_underflow, f_need_one, f_need_zero],
-        parents=[
-            *base_parents,
-            (2 * n_sys,),
-            (2 * n_sys,),
-            (2 * n_sys + 2,),
-            (2 * n_sys + 2,),
-        ],
-    )
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_frexp_zero, (1,) * (2 * n_sys + 4), sys_nodes)
+    rare = np.array([[1.0 - q, q], [0.0, 1.0]])
+    need_on, need_off = np.eye(2), np.eye(2)[::-1]
+    for extra in ([], [rare, rare]):
+        tpm = FactoredTPM.from_factors(
+            factors + extra, parents + [(2 * n,)] * len(extra)
+        )
+        marginals = cause_marginal(tpm, (1,) * tpm.n_units, units)
+        for i in units:
+            # The unit is ON, so its input was ON with probability 3/4.
+            np.testing.assert_allclose(
+                marginals.compact_factor(i), [3 / 8, 5 / 8], rtol=1e-15
+            )
+    for extra in ([need_on, need_off], [rare, rare, need_on, need_off]):
+        tpm = FactoredTPM.from_factors(
+            factors + extra, parents + [(2 * n,)] * len(extra)
+        )
+        with pytest.raises(exceptions.StateUnreachableBackwardsError):
+            cause_marginal(tpm, (1,) * tpm.n_units, units)

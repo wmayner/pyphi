@@ -55,4 +55,4 @@ jobs:
           git show HEAD:uv.lock > uv.lock
 
       - name: Run tests
-        run: uv run --no-sync pytest --tb=short -v
+        run: uv run --no-sync pytest -n logical --tb=short -v

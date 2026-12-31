@@ -1,4 +1,4 @@
-"""Benchmarks for configuration, validation, unit labels, and unit factors."""
+"""Benchmarks for configuration, validation, unit labels, and unit tables."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pyphi.conf import _helpers
 from pyphi.conf import presets
 from pyphi.conf.constraints import check_config_constraints
 from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.core._unit_factors import build_unit_factors
+from pyphi.core._unit_tables import UnitTables
 from pyphi.labels import UnitLabels
 
 
@@ -73,7 +73,7 @@ class ConfigSnapshotsAndHelpers:
 
 
 class LabelsValidationAndUnits:
-    """UnitLabels lookups, connectivity validation, and unit-factor construction."""
+    """UnitLabels lookups, connectivity validation, and tables of likelihoods."""
 
     def setup(self) -> None:
         self.ul100 = UnitLabels(tuple(f"u{i}" for i in range(100)), tuple(range(100)))
@@ -87,12 +87,8 @@ class LabelsValidationAndUnits:
     def time_connectivity_matrix_32x32_bool(self) -> None:
         validate.connectivity_matrix(self.cm32_bool)
 
-    def time_build_unit_factors_5u(self) -> None:
+    def time_likelihoods_5u(self) -> None:
         s = self.sys5
-        build_unit_factors(
-            s.cause_marginal,
-            s.effect_marginal,
-            s.cm,
-            s.state,
-            s.unit_indices,
-        )
+        tables = UnitTables(s.cause_marginal, s.unit_indices, s.cm, {})
+        for unit in s.unit_indices:
+            tables.likelihood(unit, s.state[unit], s.unit_indices)

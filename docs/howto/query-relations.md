@@ -3,375 +3,160 @@ jupytext:
   text_representation:
     extension: .md
     format_name: myst
-    format_version: 0.13
-    jupytext_version: 1.19.4
 kernelspec:
   display_name: Python 3
   language: python
   name: python3
 ---
 
-# Query relational structure
+# Explore the relations of a structure
 
-In IIT 4.0, a cause-effect structure is a set of **distinctions** together with the
-**relations** among them. A relation is any set of one or more distinctions whose
-purviews overlap in a congruent way (a single distinction relates its own cause and
-effect), and its integrated information $\varphi_r$ contributes
-to the system's Φ. Relations are the combinatorial bottleneck: a structure with
-$|D|$ distinctions can have up to $2^{|D|}-1$ relations, and $|D|$ itself can reach
-$2^n-1$ for $n$ units. The IIT 4.0 paper's Figure 6D — 27 distinctions — has
-**1,537,080 relations**, and its Φ is dominated by the relational part.
+A relation binds distinctions that specify the same units in the same state
+({doc}`/theory/distinctions-and-relations`). A structure can have millions of relations, so
+PyPhi doesn't list them. It computes their number and their φ from the distinctions, and
+gives you single relations when you ask for them.
 
-But the relation set is fully determined by the distinctions: each distinction
-contributes a set of state-tagged purview units (its "atoms") and a φ density, and
-every question about the relations is a function of those. PyPhi 2.0 exposes that
-fact as a query interface. A relation set answers structural questions — sums,
-counts, spectra, histograms, the strongest few, unbiased samples — **without ever
-enumerating the relations**, in closed form and in milliseconds, at any scale.
-
-This guide walks through the interface on a small network where we can also
-enumerate the relations directly and check that the two agree. For the theory
-of distinctions and relations, see {doc}`../theory/distinctions-and-relations`.
-
-The plots on this page need the `visualize` extra (Matplotlib and seaborn) (see {doc}`/getting-started/index`).
+The example is the network in Figure 6D of the IIT 4.0 paper. Its six units specify 27
+distinctions and more than 1.5 million relations:
 
 ```{code-cell} python
-import matplotlib.pyplot as plt
 import pandas as pd
-import seaborn as sns
-
 import pyphi
-from pyphi import examples
-from pyphi.conf import config
-from pyphi.relations import AnalyticalRelations, ConcreteRelations
 
-sns.set_theme(style="whitegrid", context="notebook")
-config.progress_bars = False  # keep the output readable
+pyphi.config.progress_bars = False
+
+substrate = pyphi.examples.iit4_2023_fig6d_substrate()
+analysis = pyphi.analyze(substrate, (1, 0, 0, 0, 0, 0))
+
+relations = analysis.relations
+relations
 ```
 
-## 1. A cause-effect structure and its relations
+After the analysis, every call on this page takes less than a second.
 
-We use `grid3`, a three-unit network small enough to enumerate every relation
-explicitly, yet rich enough to have relations of several degrees.
+## Get totals
+
+| You want to know | Use |
+| --- | --- |
+| how many relations there are | `relations.num_relations()` |
+| the sum of their φ, $\sum\varphi_r$ | `relations.sum_phi()` |
+| both, for each degree | `relations.to_pandas()` |
+| the mean and standard deviation of $\varphi_r$ | `relations.phi_mean_std()` |
+| how often each value of $\varphi_r$ occurs | `relations.phi_histogram()` |
+| which relations aren't part of a larger one | `relations.maximal_relations()` |
+
+The *degree* of a relation is the number of distinctions that it binds. In this structure,
+most relations bind between 7 and 12 of them:
 
 ```{code-cell} python
-ces = examples.grid3_system().ces()
-ces
+---
+mystnb:
+  image:
+    alt: >-
+      Bar chart of the number of relations of each degree, from 1 to 20. The numbers rise
+      to about 266,000 at degree 10 and fall again, with few relations at either end.
+---
+axes = relations.to_pandas().plot.bar(
+    x="degree", y="num_relations", legend=False, rot=0
+)
+axes.set(xlabel="Degree", ylabel="Number of relations")
+axes.yaxis.set_major_formatter("{x:,.0f}")
 ```
 
-## 2. Two backends, one set of answers
+## Find the strongest relations
 
-A relation set is computed by one of two backends, selected with
-`config.formalism.iit.relation_computation`:
-
-- **`CONCRETE`** builds every relation as an explicit object. Exact and fully
-  general, but the output grows exponentially with the number of distinctions.
-- **`ANALYTICAL`** (the default) stores only the distinction set and answers
-  queries in closed form. It never materializes a relation.
-
-Both answer the same questions. Here we build each backend from the same
-distinctions and confirm the three summary quantities agree.
+`strongest` starts with the highest $\varphi_r$ and doesn't go through the others:
 
 ```{code-cell} python
-concrete = ces.relations.materialize()               # the enumerated relations
-analytical = AnalyticalRelations(ces.distinctions)   # the closed-form view
+pd.DataFrame(
+    {
+        "distinctions": ", ".join(relation.labeled_mechanisms),
+        "purview": ", ".join(sorted(map(str, relation.purview))),
+        "φ_r": round(relation.phi, 4),
+    }
+    for relation in relations.strongest(k=6)
+)
+```
+
+A lower-case letter means that the unit is OFF. The *purview* contains the units on which the
+distinctions agree. For all relations above some value, use
+`relations.strongest(min_phi=0.05)`.
+
+## See which units bind the structure
+
+`binding_matrix` divides the φ of each relation equally among the units in its purview. Each
+entry is the sum over the relations whose purview contains both units:
+
+```{code-cell} python
+relations.binding_matrix().round(0)
+```
+
+The diagonal shows how much each unit contributes. Two thirds of the total belong to unit C:
+most of the relations' φ comes from distinctions that agree on C being OFF.
+
+## Find the distinctions that matter most
+
+A distinction contributes to Φ through its own φ and through its share of each relation that
+it belongs to. The contributions of all distinctions add up to Φ:
+
+```{code-cell} python
+importance = analysis.ces.distinction_importance()
 
 pd.DataFrame(
     {
-        "concrete (enumerated)": [
-            concrete.num_relations(),
-            concrete.sum_phi(),
-            concrete.apportioned_sum_phi(),
-        ],
-        "analytical (closed form)": [
-            analytical.num_relations(),
-            analytical.sum_phi(),
-            analytical.apportioned_sum_phi(),
-        ],
-    },
-    index=["num_relations", "Σφ_r", "Σφ_r / |r|"],
+        "distinction": distinction.mechanism_label,
+        "φ_d": round(distinction.phi, 3),
+        "contribution to Φ": round(contribution, 1),
+    }
+    for distinction, contribution in importance[:5]
 )
 ```
 
-Every query below works on both backends. On `ConcreteRelations` it iterates the
-enumerated relations; on `AnalyticalRelations` it is a closed-form expression over
-the distinctions. We run the analytical backend from here on and check it against
-the enumeration where it is cheap to do so.
-
-## 3. Closed-form structural queries
-
-### Degree spectrum
-
-The **degree** of a relation is its number of relata. `degree_spectrum()` returns,
-for each degree, how many relations have it and how much $\varphi_r$ they contribute —
-exactly, without listing a single relation. (Degree 1 is the self-relations: a distinction's
-cause overlapping its own effect.)
+The *fold* of a distinction is the part of the structure that depends on it: the distinction and
+all of its relations. `fold.relations` has the same methods as above:
 
 ```{code-cell} python
-spectrum = analytical.degree_spectrum()
-
-spectrum_df = pd.DataFrame(
-    [
-        {"degree": degree, "count": count, "sum_phi_r": sum_phi}
-        for degree, (count, sum_phi) in spectrum.items()
-    ]
-)
-spectrum_df
+fold = analysis.ces.fold(["B"])
+print(f"{fold.relations.num_relations():,} relations")
+print(f"Φ of the structure:         {analysis.big_phi:,.0f}")
+print(f"Φ without this distinction: {analysis.big_phi - fold.big_phi:,.0f}")
 ```
 
+## Filter relations
+
+`materialize` returns a set of relations that you can go through or filter. If there are
+many, limit their degree with `max_degree` or their $\varphi_r$ with `min_phi`. All the
+relations of this structure would take half a minute and more than 1 GB of memory. If there
+are more than 10 million relations, `materialize` raises a `WorkLimitExceeded` error unless
+you set one of these limits:
+
 ```{code-cell} python
-long = spectrum_df.melt(
-    id_vars="degree", value_vars=["count", "sum_phi_r"], var_name="quantity"
-)
-grid = sns.catplot(
-    data=long,
-    x="degree",
-    y="value",
-    col="quantity",
-    kind="bar",
-    height=3.5,
-    aspect=1.1,
-    sharey=False,
-    color="#0072B2",
-)
-grid.set_titles("{col_name}")
-grid.figure.suptitle("grid3 relation degree spectrum (exact)", y=1.05)
-plt.show()
+pairs = relations.materialize(max_degree=2)
+on_several_units = pairs.filter(lambda relation: len(relation.purview) >= 2)
+
+len(pairs), len(on_several_units)
 ```
 
-### Moments, extremes, and faces
+## Estimate anything else
 
-The $\varphi_r$ distribution's mean and standard deviation, the single strongest relation's
-$\varphi_r$, and the total number of relation *faces* are all closed-form. The `basic`
-statistics come from the count and the first two moments; `max_phi` scans only pairs
-and self-relations (the maximum is provably attained at degree ≤ 2); `num_faces`
-counts faces by Möbius inversion over the individual causes and effects.
+If no method answers your question, draw a random sample. For example, how many of *all*
+relations agree on two or more units?
 
 ```{code-cell} python
-mean, std = analytical.phi_mean_std()
-print(f"φ_r mean ± std:  {mean:.4f} ± {std:.4f}")
-print(f"max φ_r:         {analytical.max_phi():.4f}")
-print(f"Σφ_r² (2nd mom): {analytical.sum_phi_moment(2):.4f}")
-print(f"total faces:     {analytical.num_faces()}")
-
-# these match the enumeration exactly
-assert analytical.max_phi() == max(float(r.phi) for r in concrete)
-assert analytical.num_faces() == concrete.num_faces()
-print("\n(analytical == concrete enumeration)")
-```
-
-### The exact $\varphi_r$ histogram
-
-`phi_histogram()` returns the exact distribution of $\varphi_r$ values over all relations,
-grouped at the configured numerical precision. On a million-relation structure this
-is the same closed-form computation and just as fast.
-
-```{code-cell} python
-hist = analytical.phi_histogram()
-hist_df = (
-    pd.DataFrame({"phi_r": list(hist.keys()), "count": list(hist.values())})
-    .sort_values("phi_r")
-    .reset_index(drop=True)
-)
-hist_df["φ_r"] = hist_df["phi_r"].map(lambda v: f"{v:.3f}")
-
-ax = sns.barplot(data=hist_df, x="φ_r", y="count", color="#0072B2")
-ax.set_title("grid3 exact φ_r histogram")
-plt.xticks(rotation=45, ha="right")
-plt.tight_layout()
-plt.show()
-
-print(f"distinct φ_r values: {len(hist)}")
-print(f"counts sum to num_relations: {sum(hist.values())} == {analytical.num_relations()}")
-```
-
-### The binding matrix
-
-`binding_matrix()` is the relational skeleton of the structure: entry `(a, b)` is
-the total strength of the relations that jointly bind the state-tagged units `a` and
-`b`. It is one closed-form expression per pair of atoms — the natural input for
-asking which units are bound to which, and how strongly.
-
-```{code-cell} python
-bm = analytical.binding_matrix()
-bm.index = [str(a) for a in bm.index]
-bm.columns = [str(a) for a in bm.columns]
-
-ax = sns.heatmap(bm, annot=True, fmt=".3f", cmap="rocket_r", square=True, cbar_kws={"label": "binding strength"})
-ax.set_title("grid3 atom-pair binding matrix")
-plt.tight_layout()
-plt.show()
-```
-
-### Maximal relations: the facets of the complex
-
-The relations of degree ≥ 2 are **downward-closed**: every subset (with at
-least two members) of a relation's relata is itself a relation, with equal
-or larger overlap and equal or larger $\varphi_r$. The whole family is therefore
-determined by its inclusion-**maximal** members — the facets of the relation
-complex — and these are closed-form: a set of distinctions relates exactly
-when some atom is shared by all its members, so the facets are the maximal
-atom groups. There are at most as many facets as atoms.
-
-`maximal_relations()` returns them as an ordinary `ConcreteRelations`, so
-the whole query surface applies to the facet set. Note that facets are a
-*topological* skeleton, not a φ summary: $\varphi_r$ never increases along a chain
-of nested relations, so the facets are the $\varphi_r$-weakest members of their
-chains, and $\Sigma\varphi_r$ lives mostly in their sub-relations.
-
-```{code-cell} python
-facets = analytical.maximal_relations()
-facets.to_pandas()
-```
-
-```{code-cell} python
-# Every non-self relation is contained in some facet.
-non_self = [r for r in concrete if not r.is_self_relation]
-assert all(
-    any(frozenset(r) <= frozenset(f) for f in facets) for r in non_self
-)
-print(f"{len(non_self)} relations covered by {facets.num_relations()} facets")
-```
-
-`maximal_relations_by_distinction()` maps each distinction to the facets
-containing it (an isolated distinction gets an empty tuple), and
-`maximal_faces()` gives the analogous maximal elements one level down, over
-individual causes and effects.
-
-## 4. The strongest relations, lazily
-
-`strongest(k)` yields relations one at a time in exact descending $\varphi_r$ order, and
-stops after `k`. Because $\varphi_r$ never increases when a relatum is added, a best-first
-search produces the global order without materializing the rest — so the top few of
-a million-relation structure cost a handful of operations, not a million.
-
-```{code-cell} python
-top = list(analytical.strongest(k=5))
-
-pd.DataFrame(
-    [
-        {
-            "relata": ", ".join(r.labeled_mechanisms),
-            "degree": len(r),
-            "phi_r": float(r.phi),
-        }
-        for r in top
-    ]
-)
-```
-
-## 5. Sampling for questions without a closed form
-
-For arbitrary per-relation quantities — a predicate on degree, on which units a
-relation touches, on any property you can write as a function — `sample(n, seed=...)`
-draws relations with probability proportional to their overlap and returns an
-unbiased estimate with a standard error. The draw is reproducible from the seed.
-
-Here we estimate the number of degree-2 (non-self) relations and watch the estimate
-converge to the exact value as the sample grows.
-
-```{code-cell} python
-exact_degree2 = sum(1 for r in concrete if not r.is_self_relation and len(r) == 2)
-
-rows = []
-for n in [100, 300, 1000, 3000, 10000, 30000]:
-    sample = analytical.sample(n, seed=0)
-    estimate, stderr = sample.estimate(lambda r: 1.0 if len(r) == 2 else 0.0)
-    rows.append({"n": n, "estimate": estimate, "stderr": stderr})
-conv = pd.DataFrame(rows)
-
-fig, ax = plt.subplots(figsize=(6, 4))
-ax.errorbar(conv["n"], conv["estimate"], yerr=conv["stderr"], marker="o", capsize=4, label="estimate ± SE")
-ax.axhline(exact_degree2, color="#C44E52", ls="--", label=f"exact = {exact_degree2}")
-ax.set_xscale("log")
-ax.set_xlabel("sample size n")
-ax.set_ylabel("estimated # degree-2 relations")
-ax.set_title("Horvitz–Thompson estimate converges to the exact count")
-ax.legend()
-plt.tight_layout()
-plt.show()
-
-conv
-```
-
-## 6. Distinction importance and folds
-
-`distinction_importance()` ranks each distinction by its additive contribution to Φ
-— its own φ plus its share of every relation it participates in. These contributions
-tile Φ exactly: they sum to `big_phi`.
-
-```{code-cell} python
-importance = ces.distinction_importance()
-
-imp_df = pd.DataFrame(
-    [
-        {"mechanism": str(tuple(d.mechanism)), "contribution": contribution}
-        for d, contribution in importance
-    ]
+sample = relations.sample(20_000, seed=0)
+estimate, standard_error = sample.estimate(
+    lambda relation: len(relation.purview) >= 2
 )
 
-ax = sns.barplot(data=imp_df, x="mechanism", y="contribution", color="#0072B2")
-ax.set_title("grid3 distinction importance (contributions tile Φ)")
-plt.tight_layout()
-plt.show()
-
-print(f"Σ contributions = {imp_df['contribution'].sum():.4f}  (Φ = {ces.big_phi:.4f})")
+print(f"{estimate:,.0f} ± {standard_error:,.0f}")
 ```
 
-A **fold** is the slice of the structure seeded by a set of distinctions: those
-distinctions plus every relation incident to them. Every query above works on a
-fold, restricted to the incident relations. Here we fold on the single most
-important distinction and confirm the fold's relation count and $\Sigma\varphi_r$ match the
-relations that actually touch it.
+The exact number is 63,385. Self-relations, which bind only the cause and the effect of a single
+distinction, are left out. The same seed gives the same sample. If none of the relations in the
+sample has the property, the estimate is 0 ± 0. This only means that such relations are rare.
 
-```{code-cell} python
-top_distinction, _ = importance[0]
-fold = ces.fold([top_distinction])
+## Where to go next
 
-seed = {top_distinction}
-incident = ConcreteRelations(r for r in concrete if not seed.isdisjoint(r))
-
-pd.DataFrame(
-    {
-        "fold (closed form)": [fold.relations.num_relations(), fold.relations.sum_phi()],
-        "incident (enumerated)": [incident.num_relations(), incident.sum_phi()],
-    },
-    index=["num_relations", "Σφ_r"],
-)
-```
-
-## 7. Why this scales
-
-Everything above ran on a 3-unit network so we could enumerate the relations and
-check the closed forms against them. The point of the analytical backend is what
-happens when you cannot enumerate.
-
-The cost of every closed-form query scales with the number of distinctions and the
-number of atoms (at most `2n` for `n` binary units) — **not** with the number of
-relations. So the same calls that took microseconds here take milliseconds on the
-IIT 4.0 paper's Figure 6D structure, where the relations number in the millions:
-
-| | grid3 (this guide) | Figure 6D |
-|---|---|---|
-| distinctions | 7 | 27 |
-| relations | 39 | 1,537,080 |
-| enumerate every relation | instant | ≈ 50 s, ≈ 1.4 GiB |
-| `num_relations()`, `sum_phi()`, `degree_spectrum()`, … | instant | ≈ milliseconds |
-
-Past roughly 35 distinctions the enumeration does not fit in memory at all, while
-the analytical queries are unaffected. `num_relations()` already reflects this: it
-returns the exact count — 1,537,080 for Figure 6D — as a closed-form expression,
-having built no relations. When you do need explicit relation objects,
-`materialize(max_degree=..., min_phi=...)` builds a bounded subset of them, and
-`strongest(k)` streams the important ones in order.
-
-The analytical backend is the default, so every relation set a computation
-returns answers these queries in closed form. To work with enumerated
-relation sets throughout, set
-
-```python
-pyphi.config.relation_computation = "CONCRETE"
-```
-
-The setting stays in effect when you pass `formalism=` or apply a preset, since
-the two backends give the same values.
+- {doc}`visualize` to draw a structure with its relations.
+- {doc}`export` for tables of distinctions and relations.
+- {doc}`compare-results` to see how relations change with the state or the network.

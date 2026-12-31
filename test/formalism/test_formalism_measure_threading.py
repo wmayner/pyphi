@@ -11,21 +11,25 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
+from pyphi import examples
 from pyphi.conf import presets
+from pyphi.exceptions import ConfigurationError
+from pyphi.formalism import iit3
 from pyphi.formalism.iit4.formalism import IIT4_2023Formalism
 from pyphi.formalism.iit4.formalism import IIT4_2026Formalism
 from pyphi.measures.distribution import composite_measures
+from pyphi.models import DirectedBipartition
 
 
 @pytest.fixture
 def noisy_copy_system():
     """2-node noisy COPY system, state (1, 1).
 
-    Same fixture as ``TestEq23IntrinsicInformationCap``. At p=0.8:
-    GID(MIP) ~ 0.868, i_diff ~ 0.644, cap (if applied) ~ 0.644.
+    At p=0.8: GID(MIP) ~ 0.868, i_diff ~ 0.644, cap (if applied) ~ 0.644.
     """
     p = 0.8
     tpm = np.array(
@@ -110,86 +114,26 @@ def test_2026_explicit_system_measure_immune_to_config_mechanism_measure(
     assert float(overridden.phi) == pytest.approx(float(baseline.phi))
 
 
-@pytest.mark.parametrize("formalism_class", [IIT4_2023Formalism, IIT4_2026Formalism])
-def test_intrinsic_information_rejected_as_mechanism_measure_at_dispatch(
-    noisy_copy_system, formalism_class
-):
-    """A mechanism MIP search refuses ``INTRINSIC_INFORMATION``.
-
-    The minimum with the intrinsic differentiation that the measure takes is
-    the requirement on φₛ (Mayner et al. 2026, Eq. 23); it is not defined for
-    a mechanism over a purview. The eager configuration check rejects the
-    name when it is set; this is the check at the point of use, for a caller
-    that passes the measure object directly.
-    """
-    from pyphi.conf import ConfigurationError
-    from pyphi.direction import Direction
-
-    formalism = formalism_class()
-    ii = composite_measures["INTRINSIC_INFORMATION"]
-    with pytest.raises(ConfigurationError, match="not a mechanism measure"):
-        formalism._find_mechanism_mip(
-            noisy_copy_system,
-            Direction.EFFECT,
-            (0,),
-            (1,),
-            mechanism_measure=ii,
-        )
+@pytest.mark.parametrize("name", ["sia", "ces", "conceptual_info", "concept"])
+def test_iit3_functions_require_iit3(name):
+    """Another selected version would compute the mechanisms by its own rules."""
+    system = examples.basic_system()
+    mechanism = [(1,)] if name == "concept" else []
+    with (
+        config.override(**presets.iit4_2026),
+        pytest.raises(ConfigurationError, match="IIT_4_0_2026"),
+    ):
+        getattr(iit3, name)(system, *mechanism)
 
 
-@pytest.mark.parametrize("formalism_class", [IIT4_2023Formalism, IIT4_2026Formalism])
-def test_configured_intrinsic_information_mechanism_measure_rejected_at_dispatch(
-    noisy_copy_system, formalism_class
-):
-    """A configuration that skipped the eager check (an installed snapshot,
-    which is not checked again) still fails where the mechanism measure is
-    resolved."""
-    from dataclasses import replace
-
-    from pyphi.conf import ConfigurationError
-    from pyphi.formalism.iit4.formalism import _resolve_mechanism_measure
-
-    formalism = formalism_class()
-    before = config.snapshot()
-    unchecked = replace(
-        before,
-        formalism=replace(
-            before.formalism,
-            iit=replace(
-                before.formalism.iit, mechanism_phi_measure="INTRINSIC_INFORMATION"
-            ),
-        ),
-    )
-    try:
-        config.install_snapshot(unchecked)
-        assert config.formalism.iit.mechanism_phi_measure == "INTRINSIC_INFORMATION"
-        assert config.infrastructure.validate_config
-        with pytest.raises(ConfigurationError, match="not a mechanism measure"):
-            _resolve_mechanism_measure(formalism, None)
-    finally:
-        config.install_snapshot(before)
-
-
-def test_gid_mechanism_measure_still_resolves():
-    from pyphi.formalism.iit4.formalism import _resolve_mechanism_measure
-
-    for formalism in (IIT4_2023Formalism(), IIT4_2026Formalism()):
-        measure = _resolve_mechanism_measure(formalism, None)
-        assert measure.name == "GENERALIZED_INTRINSIC_DIFFERENCE"
-
-
-def test_iit3_module_functions_require_iit3_pin():
-    import pytest
-
-    import pyphi
-    from pyphi import examples
-    from pyphi.conf._field_routing import ConfigurationError
-    from pyphi.formalism import iit3
-
-    with pyphi.config.override(**presets.iit4_2026):
-        with pytest.raises(ConfigurationError, match="active formalism"):
-            iit3.sia(examples.basic_system())
-        with pytest.raises(ConfigurationError, match="active formalism"):
-            iit3.conceptual_info(examples.basic_system())
-        with pytest.raises(ConfigurationError, match="active formalism"):
-            iit3.ces(examples.basic_system())
+def test_iit3_evaluate_partition_requires_iit3():
+    system = examples.basic_system()
+    partition = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))
+    with config.override(**presets.iit3):
+        concepts = system.distinctions()
+        assert iit3.evaluate_partition(partition, system, concepts).phi > 0
+    with (
+        config.override(**presets.iit4_2026),
+        pytest.raises(ConfigurationError, match="IIT_4_0_2026"),
+    ):
+        iit3.evaluate_partition(partition, system, concepts)

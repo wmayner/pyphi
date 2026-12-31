@@ -11,18 +11,10 @@ kernelspec:
 
 # Reproduce results from earlier versions of IIT
 
-For the software interfaces used in older studies, see the
-[PyPhi 1.2.0 documentation](https://pyphi.readthedocs.io/en/1.2.0/)
-and the [0.8.1 archive](https://wmayner.github.io/pyphi/0.8.1/).
-
-PyPhi computes IIT as formulated by Albantakis et al. (2023) and Mayner,
-Marshall & Tononi (2026). Much of the published literature was computed under
-earlier versions of the theory: IIT 4.0 as first published in 2023, and
-IIT 3.0 (Oizumi, Albantakis & Tononi, 2014). PyPhi implements both, so those
-results can be reproduced. This page describes how the versions differ, how to
-compute under an earlier one, and how to compare the numbers.
-
-IIT 3.0 uses the earth mover's distance, which needs the `emd` extra (see {doc}`/getting-started/index`).
+Many published values were computed with IIT 3.0 (2014), or with IIT 4.0 as it was first
+published (2023). PyPhi can compute both, although it uses the current version, from 2026,
+unless you choose another. {doc}`/reference/papers` lists the papers cited here and says which
+version their values need.
 
 ```{code-cell} python
 import pyphi
@@ -30,162 +22,158 @@ import pyphi
 pyphi.config.progress_bars = False
 ```
 
-## How the versions differ
+## Choose a version
 
-Different versions can give different values of system integrated information
-for the same substrate and state. Try all three on the three-XOR network.
+Give the version to {func}`pyphi.analyze`. IIT 3.0 needs the `emd` extra
+({doc}`/getting-started/index`).
 
 ```{code-cell} python
 substrate = pyphi.examples.xor_substrate()
+state = (0, 0, 0)
 
-{version: round(float(pyphi.analyze(substrate, (0, 0, 0), formalism=version).phi), 4)
- for version in ("IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026")}
+for version in ("IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"):
+    analysis = pyphi.analyze(substrate, state, formalism=version)
+    print(version, round(analysis.phi, 4))
 ```
 
-`"IIT_4_0_2026"` is what PyPhi computes when no version is given.
-
-### IIT 4.0 as published in 2023
-
-Albantakis et al. (2023) define system integrated information as the smaller
-of the cause-side and effect-side integration,
-$\varphi_s = \min(\varphi_c, \varphi_e)$. IIT's current definition also
-includes the system's intrinsic information,
-$\varphi_s = \min(\varphi_c, \varphi_e, \mathit{ii}(s))$ (Mayner, Marshall &
-Tononi, 2026, see {doc}`../theory/intrinsic-information`). Both IIT 4.0
-versions use the same partition search and the same rules for computing
-distinctions, relations and $\Phi$.
-
-There is one subtlety when the specified states tie. PyPhi compares tied
-states on $\varphi_s$. The intrinsic-information requirement can change
-which state wins, which in turn can change the congruent distinctions
-and $\Phi$. To compare the versions, reuse the unfiltered collection from
-`system.distinctions()` and let each version resolve congruence for itself.
-
-For a fixed specified state, the two give different $\varphi_s$ values
-only where $\mathit{ii}(s)$ is the
-smallest of the three terms. That happens in deterministic systems, where
-$\mathit{ii}(s) = 0$ but the 2023 value is positive, and in probabilistic
-systems whose intrinsic information is below their integration. The XOR
-network above is deterministic. Most of the classic worked examples in the
-literature are deterministic too, and their published nonzero $\varphi_s$
-values are 2023 values.
-
-The two-unit system aB of the IIT 4.0 paper's Fig. 1A network is a
-probabilistic example. Its cause-side and effect-side integration are
-$\varphi_c \approx 0.245$ and $\varphi_e \approx 0.172$, as in the paper's
-Fig. 1D, so the 2023 value is $\varphi_s = \varphi_e \approx 0.172$, the value
-printed in Fig. 1E. Its intrinsic information is smaller still, so PyPhi
-reports $\varphi_s \approx 0.04$:
-
-```{code-cell} python
-fig1a = pyphi.examples.iit4_2023_fig1a_substrate()
-{version: round(float(pyphi.analyze(fig1a, (0, 1, 1), subset=(0, 1),
-                                    formalism=version, compute="sia").phi), 4)
- for version in ("IIT_4_0_2023", "IIT_4_0_2026")}
-```
-
-The quantity the 2023 paper calls "intrinsic information" is the one PyPhi
-calls intrinsic specification, under every version:
-`sia.intrinsic_specification`, and the "Intrinsic specification" row of the
-result cards. PyPhi keeps the name intrinsic information for ii(s), which the
-2023 version does not use, so the analysis card of a 2023 result has no ii(s)
-row.
-
-### IIT 3.0
-
-IIT 3.0 has the same overall shape as IIT 4.0: mechanisms specify causes and
-effects, and a system's irreducibility is measured over its minimum
-partition. It differs in what it builds and how it measures it:
-
-- A mechanism specifies a **concept**: its maximally irreducible cause and
-  effect repertoires, with a small-$\varphi$ value. The concepts of a system
-  form its **cause–effect structure** (a *constellation* in concept space).
-- The system's **big-$\Phi$** measures how irreducible the whole
-  constellation is under the minimum partition, using the earth mover's
-  distance between constellations.
-- There are **no relations**. Relations between overlapping purviews were
-  introduced in IIT 4.0, as was the intrinsic-difference measure that
-  replaced the earth mover's distance.
-- Units outside the system (its background) are held at their current state
-  for causes as well as effects. This is PyPhi 1.x's convention, so results
-  computed with PyPhi 1.x reproduce. Oizumi et al. (2014) held the background
-  at its actual past state for causes (IIT 4.0, S2 Text). IIT 4.0 instead
-  causally marginalizes the background's past conditional on its current
-  state (Albantakis et al., 2023, Eqs. 3–4). The difference matters only for
-  systems smaller than the whole substrate.
-
-```{code-cell} python
-analysis = pyphi.analyze(pyphi.examples.basic_substrate(), (1, 1, 0), formalism="IIT_3_0")
-analysis.phi
-```
-
-The result's `analysis.sia` is an `IIT3SystemIrreducibilityAnalysis`.
-`analysis.ces` is a `CauseEffectStructure`, as under IIT 4.0: its
-`.distinctions` are the concepts, and its `.relations` are empty. For the full
-IIT 3.0 formalism, see Oizumi, Albantakis & Tononi (2014).
-
-(formalism-selection)=
-## Compute under an earlier version
-
-Each version is defined by a complete set of settings under
-`pyphi.config.formalism.iit`: the version itself, the distance measures, the
-partition schemes, the tie-resolution rules, and, for IIT 3.0, the background
-convention and `precision`. PyPhi packages each set as a preset. There are
-three ways to apply one, and they give the same results:
-
-- The `formalism=` argument of {func}`pyphi.analyze`, for a single call:
-  `pyphi.analyze(substrate, state, formalism="IIT_4_0_2023")`.
-- A preset in a `pyphi.config.override` block, for a block of code:
-  `with pyphi.config.override(**pyphi.iit4_2023): ...`. The presets are
-  `pyphi.iit4_2023` and `pyphi.iit3`, also available from
-  {mod}`pyphi.conf.presets`.
-- Writing each entry of a preset to the configuration, for a whole session:
-  `for name, value in pyphi.iit3.items(): setattr(pyphi.config, name, value)`.
-  A preset maps names to values: the `iit` and `actual_causation` option
-  groups, and for `iit3` also `precision`. Writing through `pyphi.config` sends
-  each entry to the layer that owns it, so the loop works for every preset. A
-  preset overwrites only the entries it lists, so applying `iit4_2023` after
-  `iit3` leaves `precision` at 6; set `pyphi.config.precision = 13` to restore
-  the default.
+For several calculations, use a preset, which contains all the settings of a version. It also
+applies to functions and methods that have no `formalism=`, such as `system.distinction`,
+`system.cause_repertoire` and `system.find_mip`. Use it for `analysis.system`, too: a system
+doesn't remember the version of the analysis that it comes from.
 
 ```{code-cell} python
 with pyphi.config.override(**pyphi.iit3):
-    print("version:  ", pyphi.config.formalism.iit.version)
-    print("precision:", pyphi.config.precision)
+    complexes = substrate.complexes(state)
 ```
 
-Apply the whole preset. Setting `formalism.iit.version` on its own raises a
-`ConfigurationError`, because the other settings would stay at their current
-values and the result would match no published version. The same holds in a
-`pyphi_config.yml` file: to select a version there, write out every field the
-preset sets. The repository ships
-[`pyphi_config_3.0.yml`](https://github.com/wmayner/pyphi/blob/main/pyphi_config_3.0.yml)
-as a complete example for IIT 3.0.
+To use one version for a whole script, apply its preset at the start:
 
-A result computed under an earlier version records it: `analysis.formalism`
-gives the version, and the analysis card shows it in a **Formalism** row.
+```python
+for name, value in pyphi.iit3.items():
+    setattr(pyphi.config, name, value)
+```
 
-## Compare the numbers
+An analysis records its version in `analysis.formalism`. For a complex, it is in
+`complexes[0].sia.config.formalism.iit.version`.
 
-Compare $\varphi_s$ values only when they were computed under the same
-version. Compare them with a tolerance: `pyphi.numerics.eq(a, b)` respects
-the configured precision, and `==` does not. Values that PyPhi 1.x printed for
-IIT 3.0 agree with 2.0's to about 1e-5, not to the preset's precision of 6
-decimal places, so compare them with that tolerance. When a number does not
-match a paper, first check which version the paper used, then check the
-substrate, the state, and the candidate system.
+:::{dropdown} Use one version for a whole project
+Put these lines in a file called `pyphi_config.yml`, in the folder where you start Python:
 
-{func}`pyphi.sweep` can compute the same cells under several versions in one
-call through its `formalisms=` argument, which gives the resulting table a
-`formalism` column; see {doc}`sweep`.
+```yaml
+formalism:
+  iit:
+    version: IIT_4_0_2023
+    system_phi_measure: GENERALIZED_INTRINSIC_DIFFERENCE
+```
 
-## References
+IIT 3.0 has many more settings of its own. Copy them from
+[`pyphi_config_3.0.yml`](https://github.com/wmayner/pyphi/blob/main/pyphi_config_3.0.yml).
+:::
 
-- Albantakis L, Barbosa L, Findlay G, Grasso M, et al. (2023). Integrated
-  information theory (IIT) 4.0: Formulating the properties of phenomenal
-  existence in physical terms. *PLOS Computational Biology* 19(10): e1011465.
-- Mayner WGP, Marshall W, Tononi G. (2026). Intrinsic cause–effect power: the
-  tradeoff between differentiation and specification. *Entropy* 28(4): 410.
-- Oizumi M, Albantakis L, Tononi G. (2014). From the phenomenology to the
-  mechanisms of consciousness: Integrated Information Theory 3.0. *PLOS
-  Computational Biology* 10(5): e1003588.
+## What the versions compute
+
+| | IIT 3.0 | IIT 4.0 (2023) | IIT 4.0 (2026) |
+| --- | --- | --- | --- |
+| Preset | `pyphi.iit3` | `pyphi.iit4_2023` | `pyphi.iit4_2026` |
+| `analysis.phi` | Φ: how much the minimum partition changes the set of concepts | $\varphi_s$: the smaller of $\varphi_c$ and $\varphi_e$ | $\varphi_s$: the smallest of $\varphi_c$, $\varphi_e$ and ii(s) |
+| `analysis.big_phi` | Not defined | Φ: the sum of φ over distinctions and relations | As in 2023 |
+| Measure | Earth mover's distance | Intrinsic difference | Intrinsic difference |
+| Relations | None | Yes | Yes |
+
+A value of φₛ or Φ can be compared only with values from the same version.
+
+### From IIT 4.0 (2023) to the current version
+
+Only the definition of $\varphi_s$ changed. A system must now also have intrinsic information,
+$\mathit{ii}(s)$, so $\varphi_s$ is never larger than it was in 2023 (Mayner et al. 2026):
+
+$$
+\varphi_s = \min(\varphi_c, \varphi_e, \mathit{ii}(s)).
+$$
+
+The largest change is in deterministic systems, such as the XOR network above. Their
+$\mathit{ii}(s)$ is 0, and therefore $\varphi_s$ is 0 too. Other systems can also have less
+intrinsic information than integration. An example is the system of A and B in Figure 1 of
+the 2023 paper:
+
+```{code-cell} python
+fig1 = pyphi.examples.iit4_2023_fig1a_substrate()
+
+for version in ("IIT_4_0_2023", "IIT_4_0_2026"):
+    analysis = pyphi.analyze(
+        fig1, (0, 1, 1), subset=("A", "B"), formalism=version
+    )
+    print(version, round(analysis.phi, 3), round(analysis.big_phi, 3))
+```
+
+Φ is the same in both versions, unless several specified states of the system are tied.
+PyPhi then takes the state with the largest $\varphi_s$, which can be a different one in each
+version, and the distinctions must agree with it.
+
+One word has changed its meaning. What the 2023 paper calls *intrinsic information* is
+*intrinsic specification* in PyPhi, and in the 2026 paper. {doc}`/theory/intrinsic-information`
+explains the two.
+
+### From IIT 3.0 to IIT 4.0
+
+- **Φ is a different quantity.** In IIT 3.0, Φ says how irreducible the system is, which
+  is what $\varphi_s$ says in IIT 4.0. PyPhi therefore gives it as `analysis.phi`.
+- **Distinctions were called concepts.** You find them in `analysis.distinctions`. They don't
+  have to agree with a cause and an effect state that the system specifies.
+- **Units outside the system** keep their current state, also when PyPhi computes causes. This
+  is the convention of PyPhi 1.x. Oizumi et al. (2014) used their actual past state, so
+  their values can differ if a system is only a part of its network.
+
+## Compare two versions on one system
+
+{func}`pyphi.sweep` makes a table with one row for each version:
+
+```{code-cell} python
+result = pyphi.sweep(
+    fig1,
+    states=[(0, 1, 1)],
+    subsets=[("A", "B"), ("A", "B", "C")],
+    formalisms=["IIT_4_0_2023", "IIT_4_0_2026"],
+)
+result.df[["subset", "formalism", "phi"]].round(4)
+```
+
+The distinctions don't depend on the definition of $\varphi_s$, and they take most of the time.
+To compare the structures of a larger system, compute them once and use them for both:
+
+```{code-cell} python
+system = pyphi.System(fig1, (0, 1, 1), subset=("A", "B"))
+distinctions = system.distinctions(formalism="IIT_4_0_2023")
+
+for version in ("IIT_4_0_2023", "IIT_4_0_2026"):
+    structure = system.ces(formalism=version, distinctions=distinctions)
+    print(version, round(structure.sia.phi, 3), round(structure.big_phi, 3))
+```
+
+## If a value doesn't match
+
+Check these in order:
+
+1. **The version.** Papers from before 2026 generally use the definition of $\varphi_s$ from
+   2023, or IIT 3.0.
+2. **The state and the matrix.** In PyPhi the first unit changes fastest from row to row
+   ({ref}`little-endian-convention`).
+3. **The system.** The value may belong to a complex, and not to the whole network.
+4. **Units outside the system.** Marshall et al. (2023) treat them differently
+   ({doc}`/reference/papers`).
+5. **Ties.** For four structures in the 2023 paper, PyPhi chooses other tied states or
+   purviews than the authors did ({ref}`published-values`). In IIT 3.0, Φ can depend on the
+   order of the units. If purviews of the same size tie for the cause or effect of a mechanism,
+   PyPhi takes the first one in this order, and Φ depends on the purviews of the concepts.
+   `distinction.cause.purview_ties` lists the purviews that tie.
+
+Compare numbers with `pyphi.numerics.eq(a, b)`, which allows for rounding errors. The values of
+PyPhi 1.x for IIT 3.0 agree to about five decimal places, unless
+{ref}`purviews tie <changed-without-error>`. Φ can then differ by several percent.
+
+## Run the older software
+
+A script for PyPhi 1.x doesn't run in PyPhi 2.0. {doc}`/migration/migration-2.0` shows how to
+convert it. The old versions are still available, with their documentation:
+[PyPhi 1.2.0](https://pyphi.readthedocs.io/en/1.2.0/) and
+[PyPhi 0.8.1](https://wmayner.github.io/pyphi/0.8.1/).

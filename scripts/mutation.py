@@ -14,18 +14,16 @@ from pytest import ExitCode
 from scripts.mutation_survey import evaluate
 
 FUNCTIONS = {
-    "pyphi.formalism.iit4._kernels": (
-        "integrated_information",
-        "subset_minima",
-        "binary_source_weights",
-        "subset_weights",
-        "mixed_cut_weights",
-        "partition_margin",
-        "first_reducible",
-        "nearest_rows",
+    "pyphi.core.tpm._unit_ops": ("subset_table",),
+    "pyphi.formalism._ranking": ("tie_width", "ties"),
+    "pyphi.formalism.iit4._minimum": ("deciding_rule",),
+    "pyphi.formalism.iit4._phi_terms": ("_distinct_rows",),
+    "pyphi.formalism.iit4._search": (
+        "_subset_minima",
+        "_superset_minima",
+        "_renumbered",
+        "_cheapest_divisions",
     ),
-    "pyphi.formalism.iit4._lagrangian_mip": ("_legal_assignment",),
-    "pyphi.formalism.iit4._product_bounds": ("_exact_intact_product",),
     "pyphi.distribution": ("normalize", "marginal", "flatten"),
     "pyphi.relations": ("_max_phi_from_bitmasks",),
     "pyphi.resolve_ties": ("_is_inexact", "_tied_with_extremum"),
@@ -52,31 +50,30 @@ class Fault(NamedTuple):
 
 
 SCIENCE = "test/formalism/test_scientific_mutations.py::"
-KERNELS = "formalism/iit4/_kernels.py"
+PHI_TERMS = "formalism/iit4/_phi_terms.py"
+SEARCH = "formalism/iit4/_search.py"
 UPPER_BOUND = "formalism/iit4/_upper_bound_mip.py"
-TERNARY = (
-    "test/formalism/test_upper_bound_mip.py::"
-    "test_two_ternary_units_find_the_exhaustive_cut_and_use_trits"
-)
 FAULTS = {
     "normalize ternary cuts as bits": Fault(
         UPPER_BOUND,
-        "None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes",
-        "None if all(s != 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes",
-        TERNARY,
+        "np.log2([sizes[unit] for unit in units])",
+        "np.log2([2 for unit in units])",
+        "test/formalism/test_upper_bound_mip.py::"
+        "test_a_unit_with_three_states_counts_log2_of_3_bits",
     ),
-    "multiply the precision exponent by ten": Fault(
-        UPPER_BOUND,
-        "tol = 10.0 ** -int(config.numerics.precision)",
-        "tol = 10.0 * -int(config.numerics.precision)",
-        TERNARY,
+    "leave out what the least probable effect states could have": Fault(
+        "formalism/iit4/_large_systems.py",
+        "max(limit, second.specification if second else 0.0)",
+        "second.specification if second else 0.0",
+        "test/formalism/test_large_systems.py::"
+        "test_a_noisy_system_has_too_many_states_to_evaluate",
     ),
-    "subtract rounded scores for a close margin": Fault(
-        "formalism/iit4/__init__.py",
-        "replay.margin(mip_sia, others) if replay else max(0.0, gap)",
-        "max(0.0, gap)",
-        "test/formalism/test_partition_scores.py::"
-        "test_cycle_minimum_agrees_across_searches_and_strides[13]",
+    "rank nearly tied partitions by rounded values": Fault(
+        "formalism/iit4/_minimum.py",
+        "self._refine(uncertain)",
+        "pass",
+        "test/formalism/test_selection_margins.py::"
+        "test_partitions_that_differ_by_less_than_rounding_are_ranked",
     ),
     "normalize by peak": Fault(
         "distribution.py",
@@ -92,40 +89,40 @@ FAULTS = {
     ),
     "reverse state bits": Fault(
         "convert.py",
-        "index |= bit << shift",
-        "index |= bit << (len(state) - shift - 1)",
+        "index |= int(unit_state) << shift",
+        "index |= int(unit_state) << (len(state) - shift - 1)",
         SCIENCE + "test_first_unit_varies_fastest",
     ),
-    "reverse loss sign": Fault(
-        KERNELS,
-        "return np.asarray(selectivity) * pointwise_mutual_information_vector(",
-        "return -np.asarray(selectivity) * pointwise_mutual_information_vector(",
-        SCIENCE + "test_signed_losses_before_clipping",
+    "reverse the sign of φ": Fault(
+        PHI_TERMS,
+        "np.log2(factors[:, -1:] / factors)",
+        "np.log2(factors / factors[:, -1:])",
+        "test/formalism/test_phi_terms.py::test_mechanisms[binary4]",
+    ),
+    "round a very small φ to zero": Fault(
+        PHI_TERMS,
+        "size = max(size, numerics.SMALLEST_NORMAL)",
+        "pass",
+        "test/formalism/test_ranking.py::test_tiny_phi_is_not_zero",
     ),
     "exclude a float tie at integer zero": Fault(
         "resolve_ties.py",
         "if _is_inexact(extremum) or any(_is_inexact(k) for k in keys):",
         "if _is_inexact(extremum):",
-        "test/test_resolve_ties_precision.py::TestMixedIntegerAndFloatKeys"
-        "::test_integer_extremum_ties_float_keys_within_tolerance",
+        "test/test_resolve_ties.py::TestTiedKeys::test_which_objects_tie",
     ),
-    "prune ambiguous runners-up": Fault(
-        KERNELS,
-        "normalized <= least + roundoff + 1e-12 * abs(least)",
-        "normalized <= least",
-        "test/formalism/test_partition_kernels.py::test_nearest_rows_exclude_the_winner_and_keep_possible_ties",
+    "compare rounded values of possible ties": Fault(
+        SEARCH,
+        "near = normalized <= least + rounding + self.tie_width(least)",
+        "near = normalized <= least",
+        "test/formalism/test_search.py::"
+        "test_ties_that_rounding_would_break[cause-3x3-121]",
     ),
     "admit an unsplit cause": Fault(
-        "formalism/iit4/_lagrangian_mip.py",
-        "not cause or slots[0] == 0 or any(slot != slots[0] for slot in slots)",
-        "not cause or slots[0] == 0 or any(slots)",
-        SCIENCE + "test_assignment_must_split_the_mechanism",
-    ),
-    "certify a rounded product": Fault(
-        "formalism/iit4/_product_bounds.py",
-        "if odd_prod.bit_length() > 53:",
-        "if odd_prod.bit_length() > 54:",
-        SCIENCE + "test_exact_product_requires_every_significand_bit",
+        SEARCH,
+        "(rows[:, 0] == 0) | (rows != rows[:, :1]).any(axis=1)",
+        "(rows[:, 0] == 0) | rows.any(axis=1)",
+        "test/formalism/test_search.py::test_lists_every_partition_once[cause-3x3-121]",
     ),
     "use the larger relation density": Fault(
         "relations.py",

@@ -1,81 +1,75 @@
-# visualize/dynamics.py
-"""Visualize state trajectories."""
+"""Plots of a sequence of states."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from pyphi.visualize._deps import require_matplotlib
-from pyphi.visualize._mpl_style import apply_theme_to_mpl
-from pyphi.visualize._mpl_style import resolve_mpl_cmap
+from pyphi._optional import plt
+from pyphi.visualize._matplotlib import colormap
+from pyphi.visualize._matplotlib import finish
+from pyphi.visualize._matplotlib import name_positions
+from pyphi.visualize._matplotlib import new_axes
 from pyphi.visualize.theme import Theme
 
-# The colorbar a call drew for an axes, so that a later call into the same
-# axes replaces it and does not add a second one.
+# The color bar that was drawn for some axes, so that a later call for the same axes
+# replaces it and does not add a second one.
 _COLORBAR_ATTRIBUTE = "_pyphi_dynamics_colorbar"
 
 
 def plot_dynamics(
     data: ArrayLike,
-    unit_labels: Any = None,
-    title: str = "",
-    fig: Any = None,
-    ax: Any = None,
-    figsize: tuple[float, float] = (25, 5),
-    num_states: int | None = None,
     *,
+    unit_labels: Sequence[str] | None = None,
+    num_states: int | None = None,
+    title: str | None = None,
+    figsize: tuple[float, float] | None = None,
     theme: Theme | None = None,
+    ax: Any = None,
 ) -> tuple[Any, Any]:
-    """Plot an array of states over time.
+    """Plot how the state of each unit changes over time.
 
-    States are shown as an image with time on the horizontal axis and substrate
-    units on the vertical axis; cell color encodes each unit's state, with one
-    color per state.
+    Each row is a unit, with the first at the top, and each column a time step. Color
+    shows the state.
 
     Parameters
     ----------
-    data : ArrayLike
-        An array of states with shape ``(timesteps, units)``, each entry a
-        state index (0 or 1 for a binary unit, 0 to k − 1 for a unit with k
-        states).
-    unit_labels : optional
-        Labels for the substrate units, used as y-axis tick labels.
-    title : str, optional
-        Axes title.
-    fig : matplotlib.figure.Figure, optional
-        Existing figure to draw into.
-    ax : matplotlib.axes.Axes, optional
-        Existing axes to draw into.
-    figsize : tuple of float, optional
-        Figure size, used only when a new figure is created.
+    data : array_like
+        The states, one per row: an array of shape ``(time steps, units)``, such as
+        :func:`pyphi.dynamics.simulate` returns.
+    unit_labels : Sequence of str, optional
+        Labels of the units. By default they are numbered.
     num_states : int, optional
-        The number of states of the unit with the most states, which fixes
-        the color scale. Defaults to the largest state index in ``data`` plus
-        one, and to no fewer than 2. Pass it so that several trajectories
-        share one scale even when one of them never visits the highest state.
+        How many states the color scale covers. By default it ends at the highest state
+        in ``data``, or at 1 if that is higher. Give the number of states of the units if
+        several plots are to have the same colors.
+    title : str, optional
+        Title of the plot.
+    figsize : tuple of float, optional
+        Width and height of a new figure, in inches. By default, it is higher for more
+        units.
     theme : Theme, optional
-        Visual theme applied to the figure background, colormap, and typography.
+        Colors and fonts. The default is Matplotlib's settings.
+    ax : matplotlib.axes.Axes, optional
+        Axes to draw in. By default, a new figure is made.
 
     Returns
     -------
-    tuple
-        The matplotlib figure and axes.
+    tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]
+        The figure and its axes.
 
     Raises
     ------
     ValueError
-        If ``data`` holds a negative state, or a state index at or above
-        ``num_states``.
+        If a state is negative, or is ``num_states`` or higher.
     """
-    plt = require_matplotlib()
-    # Plot time horizontally.
-    arr = np.transpose(np.asarray(data))
-    if arr.size and arr.min() < 0:
+    states = np.transpose(np.asarray(data))
+    if states.size and states.min() < 0:
         raise ValueError("states must be non-negative state indices")
-    highest = int(arr.max()) if arr.size else 1
+    highest = int(states.max()) if states.size else 1
     if num_states is None:
         num_states = max(highest + 1, 2)
     elif highest >= num_states:
@@ -83,39 +77,29 @@ def plot_dynamics(
             f"data holds the state {highest}, but num_states is {num_states}; "
             f"state indices run from 0 to num_states - 1"
         )
-    if ax is None:
-        figure = plt.figure(figsize=figsize) if fig is None else fig
-        axes = figure.gca()
-    else:
-        axes = ax
-        figure = fig if fig is not None else axes.figure
-    # One color per state, each state centered in its own band of the scale,
-    # so a unit with more than two states is not clipped to the binary range.
-    cmap_name = (
-        resolve_mpl_cmap(theme.colorscale)
-        if theme is not None
-        else plt.rcParams["image.cmap"]
-    )
-    cmap = plt.get_cmap(cmap_name).resampled(num_states)
-    im = axes.imshow(
-        arr,
+    ax = new_axes(ax, figsize or (10, min(12, 1.2 + 0.3 * len(states))))
+    # One color per state, each state centered in its own band of the scale.
+    colors = plt.get_cmap(colormap(theme, plt.rcParams["image.cmap"]))
+    image = ax.imshow(
+        states,
         aspect="auto",
         interpolation="none",
-        cmap=cmap,
+        cmap=colors.resampled(num_states),
         vmin=-0.5,
         vmax=num_states - 0.5,
     )
-    axes.grid(False)
-    axes.set_title(title)
-    axes.set_ylabel("Substrate state")
-    axes.set_xlabel("Time")
-    if unit_labels is not None:
-        axes.set_yticks(range(len(unit_labels)), unit_labels)
-    previous = getattr(axes, _COLORBAR_ATTRIBUTE, None)
+    ax.grid(False)
+    ax.set_xlabel("time step")
+    steps = plt.MaxNLocator("auto", integer=True)  # pyright: ignore[reportPrivateImportUsage]
+    ax.xaxis.set_major_locator(steps)
+    ax.set_ylabel("unit")
+    names = range(len(states)) if unit_labels is None else unit_labels
+    name_positions(ax.yaxis, [str(name) for name in names])
+    if title is not None:
+        ax.set_title(title)
+    previous = getattr(ax, _COLORBAR_ATTRIBUTE, None)
     if previous is not None:
         previous.remove()
-    colorbar = figure.colorbar(im, ax=axes, ticks=range(num_states))
-    colorbar.set_label("state")
-    setattr(axes, _COLORBAR_ATTRIBUTE, colorbar)
-    apply_theme_to_mpl(figure, axes, theme)
-    return figure, axes
+    colorbar = ax.figure.colorbar(image, ax=ax, ticks=range(num_states), label="state")
+    setattr(ax, _COLORBAR_ATTRIBUTE, colorbar)
+    return finish(ax, theme)

@@ -28,7 +28,6 @@ EXPECTED_REGISTRY_CONTENTS = {
         "NEGATIVE_NORMALIZED_PHI",
         "NEGATIVE_PHI",
         "NEGATIVE_PURVIEW_SIZE",
-        "NONE",
         "NORMALIZED_PHI",
         "PARTITION_LEX",
         "PHI",
@@ -42,22 +41,14 @@ EXPECTED_REGISTRY_CONTENTS = {
     "measures.ces.measures": {"EMD", "SUM_SMALL_PHI"},
     "measures.distribution.distribution_measures": {
         "AID",
-        "BLD",
         "EMD",
         "ENTROPY_DIFFERENCE",
         "ID",
         "KLD",
-        "KLM",
         "L1",
         "MP2Q",
         "PSQ2",
     },
-    "measures.distribution.stateful_distribution_measures": {
-        "APMI",
-        "IIT_4.0_SMALL_PHI",
-        "IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE",
-    },
-    "measures.distribution.state_aware_measures": {"INTRINSIC_DIFFERENTIATION"},
     "measures.distribution.composite_measures": {
         "GENERALIZED_INTRINSIC_DIFFERENCE",
         "INTRINSIC_INFORMATION",
@@ -66,7 +57,6 @@ EXPECTED_REGISTRY_CONTENTS = {
     "measures.distribution.actual_causation_measures": {"PMI", "WPMI"},
     "formalism.actual_causation.compute.partitioned_repertoire_schemes": {"PRODUCT"},
     "formalism.FORMALISM_REGISTRY": {"IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"},
-    "formalism.ACTUAL_CAUSATION_FORMALISM_REGISTRY": {"AC_2019"},
 }
 
 

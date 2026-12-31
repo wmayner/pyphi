@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import struct
+
 import pytest
 
 from pyphi import System
 from pyphi import examples
+from pyphi import serialize
 from pyphi.cache import disk
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.warnings import PyPhiWarning
 
 
 def _fresh_cache(tmp_path, monkeypatch):
@@ -45,6 +49,26 @@ def test_ces_disk_hit_equals_recompute(tmp_path, monkeypatch):
     assert warm == cold
 
 
+def test_a_damaged_file_is_not_used(tmp_path, monkeypatch):
+    _fresh_cache(tmp_path, monkeypatch)
+    with config.override(**presets.iit4_2023, disk_cache_results=True):
+        system = examples.iit4_2023_fig1a_system()
+        phi = system.sia().phi
+        assert phi > 0
+        (file,) = (tmp_path / "results").iterdir()
+        data = file.read_bytes()
+        encoded = struct.pack(">d", float(phi))
+        position = data.find(encoded)
+        assert position >= 0
+        while position >= 0:
+            damaged = bytearray(data)
+            damaged[position + 2] ^= 1
+            file.write_bytes(damaged)
+            assert system.sia().phi == phi
+            position = data.find(encoded, position + 1)
+    assert disk._RESULT_DISK_CACHE.hits == 0
+
+
 def test_xor_disk_hit_preserves_alternative_partition_groups(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
     with config.override(**presets.iit4_2026, disk_cache_results=True):
@@ -58,11 +82,8 @@ def test_xor_disk_hit_preserves_alternative_partition_groups(tmp_path, monkeypat
         cause = ces[(0, 1)].cause
         other = next(t for t in cause.state_ties if t.specified_state.state == (1, 1, 1))
         assert other.num_purview_ties == 0
-        assert other.purview_ties[0] is cause
-        assert len(other.ria.partition_ties) == 2
-        assert all(
-            t.specified_state.state == (1, 1, 1) for t in other.ria.partition_ties
-        )
+        assert len(other.partition_ties) == 2
+        assert all(t.specified_state.state == (1, 1, 1) for t in other.partition_ties)
 
 
 def test_kwargs_bypass_the_cache(tmp_path, monkeypatch):
@@ -109,7 +130,7 @@ def test_cache_write_failure_does_not_destroy_the_result(monkeypatch):
     monkeypatch.setattr(disk_module.DiskCache, "put", failing_put)
     monkeypatch.setattr(disk_module.DiskCache, "get", lambda *_args: None)
     monkeypatch.setattr(disk_module, "result_cache_key", lambda *_a, **_k: "test-key")
-    monkeypatch.setattr(disk_module.serialize, "dumps", lambda *_a, **_k: b"blob")
+    monkeypatch.setattr(serialize, "dumps", lambda *_a, **_k: b"blob")
     with config.override(disk_cache_results=True):
         result = disk_module.maybe_disk_cached(
             system=None, kind="sia", compute=lambda: "computed", user_kwargs={}
@@ -128,9 +149,7 @@ def test_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     with config.override(**presets.iit4_2023, disk_cache_results=True):
         cold = examples.basic_system().sia()
         sub = examples.basic_substrate()
-        twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
-        )
+        twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
         warm = System(twin_sub, examples.basic_state()).sia()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     assert warm.phi == cold.phi
@@ -146,9 +165,7 @@ def test_ces_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     with config.override(**presets.iit4_2023, disk_cache_results=True):
         examples.basic_system().ces()
         sub = examples.basic_substrate()
-        twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
-        )
+        twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
         warm = System(twin_sub, examples.basic_state()).ces()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     d = next(iter(warm.distinctions))
@@ -164,9 +181,7 @@ def test_iit3_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
     with IIT_3_CONFIG, config.override(disk_cache_results=True):
         cold = examples.basic_system().sia()
         sub = examples.basic_substrate()
-        twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
-        )
+        twin_sub = Substrate(sub.tpm, cm=sub.cm, unit_labels=("X", "Y", "Z"))
         warm = System(twin_sub, examples.basic_state()).sia()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     assert warm.phi == cold.phi
@@ -189,7 +204,7 @@ def test_serialization_failure_does_not_destroy_result(monkeypatch, tmp_path):
 
     monkeypatch.setattr(disk, "result_cache_key", _fixed_key, raising=True)
     monkeypatch.setattr(disk._RESULT_DISK_CACHE, "get", _always_miss)
-    monkeypatch.setattr(disk.serialize, "dumps", _unserializable)
+    monkeypatch.setattr(serialize, "dumps", _unserializable)
 
     class _System:
         unit_labels = None
@@ -257,11 +272,12 @@ def test_sia_warm_cache_still_rejects_invalid_options(tmp_path, monkeypatch):
         assert disk._RESULT_DISK_CACHE.hits == 1
 
 
-def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, caplog):
+def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch):
     from pyphi import partition
     from test.conftest import IIT_4_CONFIG
 
     _fresh_cache(tmp_path, monkeypatch)
+    disk._warn_bypass.cache_clear()
     registry = partition.system_partition_types.store
     monkeypatch.setitem(registry, "W2A", partition.directed_set_partitions)
 
@@ -275,8 +291,8 @@ def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, 
         system = examples.iit4_2023_fig1a_system()
         original = system.sia()
         monkeypatch.setitem(registry, "W2A", custom)
-        assert disk.result_cache_key(system, "sia", config.snapshot()) is None
-        assert "persistent implementation ID" in caplog.text
+        with pytest.warns(PyPhiWarning, match="__pyphi_cache_id__"):
+            assert disk.result_cache_key(system, "sia", config.snapshot()) is None
         replacement = system.sia()
         assert replacement.phi != original.phi
         with config.override(disk_cache_results=False):
@@ -291,12 +307,15 @@ def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, 
         assert disk._RESULT_DISK_CACHE.get(second) is None
 
 
-def test_dirty_tree_bypass_is_visible(tmp_path, monkeypatch, caplog):
+def test_a_warning_says_once_why_the_cache_is_not_used(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
     disk._warn_bypass.cache_clear()
     monkeypatch.setattr(disk, "_git_info", lambda: ("head", True))
-    with config.override(disk_cache_results=True):
-        system = examples.basic_system()
+    with (
+        config.override(**presets.iit4_2023, disk_cache_results=True),
+        pytest.warns(PyPhiWarning, match="changed since the last commit") as warned,
+    ):
         for _ in range(2):
-            assert disk.maybe_disk_cached(system, "sia", {}, lambda: 42) == 42
-    assert caplog.text.count("modified PyPhi working tree") == 1
+            examples.basic_system().sia()
+    (warning,) = warned
+    assert warning.filename == __file__

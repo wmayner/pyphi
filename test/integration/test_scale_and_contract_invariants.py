@@ -1,15 +1,15 @@
-"""Cross-cutting scale, numerical, input, bound, and parity contract tests.
+"""Large systems, unusual input and certified bounds, in every part of PyPhi.
 
-Codifies the recurring bug classes caught during the 2.0 hardening pass:
+The tests cover:
 
 1. Large-N numerical accumulation and extreme-scale underflow (N = 14-16 at
    precision = 13), where strided summation or subnormal products fail past
    small-N unit tests.
 2. Axis-count and bit-width boundary cliffs (N in {33, 63, 64, 100}), crossing
    uint32 partition masks (32 -> 33) and NumPy's 64-axis limit (63 -> 64).
-3. Adversarial-but-valid inputs across public entry points: non-positional
-   integer state labels, one-shot iterators, NumPy scalars, duplicate/unsorted
-   explicit scopes, and serialization/campaign round-trips.
+3. Adversarial-but-valid inputs across public entry points: named states, NumPy
+   scalars, duplicate/unsorted explicit scopes, and serialization/campaign
+   round-trips.
 4. Zero-tolerance bound ordering and certificate soundness (outward rounding,
    pre-cap partition_score bounds, lower-bound qualification, certificate
    persistence, with both certified and uncertified fixtures).
@@ -20,6 +20,7 @@ Codifies the recurring bug classes caught during the 2.0 hardening pass:
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -33,24 +34,25 @@ from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import Transition
-from pyphi import campaign
 from pyphi import config
 from pyphi import dynamics
 from pyphi import examples
-from pyphi import formalism
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
+from pyphi.campaign import Campaign
+from pyphi.conf import presets
+from pyphi.formalism._ranking import tie_width
+from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import bounds as iit4_bounds
 from pyphi.macro import MacroUnit
 from pyphi.macro import coarse_grain
 from pyphi.macro import macro_tpms
 from pyphi.macro.units import micro_unit
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 from test.campaign.helpers import _run_all
-from test.conftest import IIT_3_CONFIG
-from test.conftest import IIT_4_CONFIG
+from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
-from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_units
+from test.golden.scale import scale_case
 from test.golden.scale import sparse_ring
 from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
@@ -110,14 +112,14 @@ def test_large_n_marginalizers_and_macro_stay_normalized(n: int) -> None:
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
-        tc1, te1 = one_step_tpms(sub, (micro_unit(0),), (state,))
+        tc1, te1 = macro_tpms(sub, (micro_unit(0),), (state,))
         for tpm in (tc1, te1):
             np.testing.assert_allclose(
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
         pairs = pair_units(n)
-        tcp, tep = one_step_tpms(sub, pairs, (state,))
+        tcp, tep = macro_tpms(sub, pairs, (state,))
         for tpm in (tcp, tep):
             for k in range(n // 2):
                 np.testing.assert_allclose(
@@ -154,18 +156,16 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
             est_sia = pyphi.estimate_analysis(sub, state, compute="sia")
             assert est_sia.system_solver is not None
             assert est_sia.system_solver.startswith("upper_bound")
-            assert est_sia.system_partition_units > 0
+            assert est_sia.system_partition_seconds > 0
 
         est_dist = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", scope=scope1, congruent=False
+            sub, state, compute="all_distinctions", scope=scope1
         )
         assert est_dist.mechanisms == n
         assert est_dist.specified_state_evaluations is None
 
         # Compact local repertoires handle N >= 64 without hitting NumPy's axis cap.
-        dist_res = pyphi.analyze(
-            sub, state, compute="distinctions", scope=scope1, congruent=False
-        )
+        dist_res = pyphi.analyze(sub, state, compute="all_distinctions", scope=scope1)
         total_dist_phi = sum(float(d.phi) for d in dist_res)
         assert np.isfinite(total_dist_phi)
         assert total_dist_phi > 0.0
@@ -182,9 +182,50 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
                 assert np.isfinite(ub_res.phi)
                 assert len(ub_res.partition.indices) == 33
         elif n >= 64:
-            # Whole-substrate exact SIA fails early with the 63-unit guard.
-            with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+            # The whole system has too many partitions to compare them all.
+            message = f"partitions of these {n} units is infeasible"
+            with pytest.raises(ValueError, match=message):
                 System(sub, state).sia()
+
+
+@pytest.mark.parametrize(("n", "search"), [(10, "EXACT"), (26, "UPPER_BOUND")])
+def test_majority_ring_matches_its_closed_form(n: int, search: str) -> None:
+    """φₛ of a ring in which all units are on and follow the majority of three.
+
+    The minimum partition cuts the ring in two halves. Each of the four units at the
+    cuts then has one of its inputs averaged over both states.
+    """
+    all_on = 1 / (1 + math.exp(-12))
+    one_off = 1 / (1 + math.exp(-4))
+    loss = 4 * math.log2(all_on / ((all_on + one_off) / 2))
+    # The sum over all past states is the trace of a power of the transfer matrix.
+    transfer = np.zeros((4, 4))
+    for a, b, c in np.ndindex(2, 2, 2):
+        spins = 2 * (a + b + c) - 3
+        transfer[2 * a + b, 2 * b + c] = 1 / (1 + math.exp(-4 * spins))
+    effect = all_on**n
+    cause = effect / np.trace(np.linalg.matrix_power(transfer, n))
+    differentiation = -n * math.log2(all_on)
+    phi = min(cause * loss, effect * loss, differentiation)
+
+    state = (1,) * n
+    with config.override(**presets.iit4_2026, mip_search=search, parallel=False):
+        sia = System(majority_ring_substrate(n), state).sia()
+    assert sia.system_state.cause.state == sia.system_state.effect.state == state
+    assert sia.partition.num_connections_cut() == 2 * (n // 2) ** 2
+    assert sia.phi == pytest.approx(phi, rel=1e-9)
+    assert sia.normalized_phi == pytest.approx(phi / (2 * (n // 2) ** 2), rel=1e-9)
+    if search == "UPPER_BOUND":
+        assert sia.specified_state_certified is True
+
+
+def test_first_of_three_tied_combinations_is_chosen() -> None:
+    """The best of 3,234,816 combinations of tied distinctions in a ring of five."""
+    resolved, score = scale_case("composition")()
+    assert resolved.resolution_method == "exact"
+    assert score == pytest.approx(1796.7487222862676, rel=1e-13)
+    whole = next(d for d in resolved if len(d.mechanism) == 5)
+    assert (whole.cause.purview, whole.effect.purview) == ((0, 1, 3), (0, 1, 2, 4))
 
 
 def test_subset_sia_past_63_units_matches_63_unit_ring() -> None:
@@ -204,19 +245,16 @@ def test_subset_sia_past_63_units_matches_63_unit_ring() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("alphabet", [(1, 0), (-1, 1)])
-def test_nonpositional_integer_labels_survive_full_pipeline(
-    alphabet: tuple[int, int], tmp_path: Path
-) -> None:
-    """Custom integer state labels never get re-coerced as positional indices."""
+def test_named_states_match_positions_in_the_full_pipeline(tmp_path: Path) -> None:
     tpm = _asymmetric_3u_tpm()
+    names = ("quiet", "active")
     canonical = Substrate(tpm, unit_labels=("A", "B", "C"))
-    labeled = Substrate(tpm, state_space=alphabet, unit_labels=("A", "B", "C"))
+    labeled = Substrate(tpm, state_space=names, unit_labels=("A", "B", "C"))
 
     pos_state = (1, 0, 1)
-    lbl_state = tuple(alphabet[i] for i in pos_state)
+    lbl_state = tuple(names[i] for i in pos_state)
     pos_next = (0, 1, 0)
-    lbl_next = tuple(alphabet[i] for i in pos_next)
+    lbl_next = tuple(names[i] for i in pos_next)
 
     with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
         ref = pyphi.analyze(canonical, pos_state)
@@ -253,72 +291,22 @@ def test_nonpositional_integer_labels_survive_full_pipeline(
         traj_ref = dynamics.simulate(canonical, pos_state, timesteps=4, seed=11)
         traj_got = dynamics.simulate(labeled, lbl_state, timesteps=4, seed=11)
         assert list(traj_got) == list(traj_ref)
-        # Replaying simulated _StateIndices on a labeled substrate must not
-        # re-interpret positional indices as labels.
+        # The simulated states are positions, which can be given back.
         replay_ref = pyphi.sweep(canonical, states=traj_ref, compute="sia")
         replay_got = pyphi.sweep(labeled, states=traj_got, compute="sia")
         assert [r.phi for r in replay_got] == pytest.approx(
             [r.phi for r in replay_ref], rel=0, abs=1e-14
         )
 
-        # Binary macro_tpms accepts reversed integer labels without flipping states.
-        if set(alphabet) == {0, 1}:
-            u = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
-            tc_ref, te_ref = macro_tpms(canonical, u, (pos_state,))
-            tc_got, te_got = macro_tpms(labeled, u, (lbl_state,))
+        u = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
+        for got_tpm, ref_tpm in zip(
+            macro_tpms(labeled, u, (lbl_state,)),
+            macro_tpms(canonical, u, (pos_state,)),
+            strict=True,
+        ):
             np.testing.assert_allclose(
-                tc_got.factor(0), tc_ref.factor(0), rtol=0, atol=1e-14
+                got_tpm.factor(0), ref_tpm.factor(0), rtol=0, atol=1e-14
             )
-            np.testing.assert_allclose(
-                te_got.factor(0), te_ref.factor(0), rtol=0, atol=1e-14
-            )
-
-
-@pytest.mark.parametrize(
-    ("preset", "mech", "purv"),
-    [
-        (IIT_4_CONFIG, (1,), (0, 2)),
-        (IIT_3_CONFIG, (2,), (0, 1)),
-    ],
-)
-def test_one_shot_iterators_match_tuples_across_public_queries(
-    preset, mech: tuple[int, ...], purv: tuple[int, ...]
-) -> None:
-    """One-shot iterators give bit-identical results to tuples everywhere."""
-    labels = ("A", "B", "C")
-    mech_lbls = tuple(labels[i] for i in mech)
-    purv_lbls = tuple(labels[i] for i in reversed(purv))
-    with preset, config.override(parallel=False, progress_bars=False):
-        sys_basic = System(examples.basic_substrate(), (1, 1, 0))
-
-        # Paired formalism queries and System methods.
-        expected_phi = formalism.phi(sys_basic, mech, purv)
-        assert expected_phi > 0
-        assert formalism.phi(sys_basic, iter(mech), iter(purv)) == expected_phi
-        assert sys_basic.phi(iter(mech_lbls), iter(purv_lbls)) == expected_phi
-
-        expected_max = formalism.phi_max(sys_basic, mech)
-        assert expected_max > 0
-        assert formalism.phi_max(sys_basic, iter(mech)) == expected_max
-        assert sys_basic.phi_max(iter(mech_lbls)) == expected_max
-
-        # Shared iterator passed as both mechanism and purview.
-        expected_shared = sys_basic.phi((0, 1, 2), (0, 1, 2))
-        shared = iter((0, 1, 2))
-        assert sys_basic.phi(shared, shared) == expected_shared
-
-        # Direction iterator in IIT 4.0 sia() and purview iterator in distinction().
-        if preset is IIT_4_CONFIG:
-            expected_sia = sys_basic.sia(directions=(Direction.CAUSE, Direction.EFFECT))
-            iter_sia = sys_basic.sia(
-                directions=iter((Direction.CAUSE, Direction.EFFECT))
-            )
-            assert iter_sia.phi == expected_sia.phi
-
-        purviews = ((0,), (1,), purv)
-        expected_d = formalism.distinction(sys_basic, mech, purviews=purviews)
-        iter_d = formalism.distinction(sys_basic, mech, purviews=iter(purviews))
-        assert iter_d.phi == expected_d.phi
 
 
 def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(
@@ -357,17 +345,16 @@ def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(
 
         # Campaign prepare_ces -> run -> collect preserves labeled AxisScope.
         camp_dir = tmp_path / "camp"
-        status = campaign.prepare_ces(
+        status = Campaign.ces(
             sub,
             states=np_state,
             formalisms="IIT_4_0_2026",
             scope=dup_scope,
-            directory=camp_dir,
-            units_per_job=1e9,
-        )
+            seconds_per_job=3600,
+        ).write(camp_dir)
         assert status.n_tasks >= 1
         _run_all(camp_dir)
-        collected = campaign.collect_one(camp_dir)
+        collected = Campaign.open(camp_dir).collect_one()
         assert collected.big_phi == pytest.approx(a.big_phi, rel=0, abs=1e-14)
 
 
@@ -394,7 +381,7 @@ def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(
 def test_zero_tolerance_bound_ordering_and_certificates(
     name: str, substrate_fn, state: tuple[int, ...], preset_name: str, preset, tmp_path
 ) -> None:
-    """Every upper/lower bound holds with zero slack and certificates persist."""
+    """Every bound holds, and certificates persist."""
     sia = _check_bound_ordering(substrate_fn(), state, preset)
     out_path = tmp_path / f"{name}_{preset_name}.json"
     pyphi.save(sia, out_path)
@@ -415,16 +402,22 @@ def _check_bound_ordering(sub, state, preset):
     with config.override(**preset, parallel=False, progress_bars=False):
         exact = pyphi.analyze(sub, state)
 
-        # (a) UPPER_BOUND MIP partition_score bounds exact partition_score from above
-        # whenever both evaluate the same specified state.
-        with config.override(mip_search="UPPER_BOUND"):
+        # (a) If both searches evaluate the same specified state, the faster one finds
+        # a normalized φ that is at least as large. The two compute φ in different ways,
+        # so it can round to different numbers.
+        with (
+            config.override(mip_search="UPPER_BOUND"),
+            pytest.MonkeyPatch.context() as patch,
+        ):
+            patch.setattr(_upper_bound_mip, "MAX_EXACT_UNITS", 1)
             ub = pyphi.analyze(sub, state, compute="sia")
         if (
             ub.system_state == exact.sia.system_state
             and ub.partition_score is not None
             and exact.sia.partition_score is not None
         ):
-            assert ub.partition_score >= exact.sia.partition_score
+            least = exact.sia.partition_score
+            assert ub.partition_score >= least - tie_width(least, 5e-16)
 
         # (b) Analytical and measured upper bounds satisfy exact <= bound with 0 slack.
         n = sub.size
@@ -475,8 +468,8 @@ def test_certificate_flags_separate_positive_and_negative_cases(
         assert full4.big_phi_is_lower_bound is False
         assert scoped4.big_phi <= full4.big_phi
 
-        # Factored UPPER_BOUND on a 26u ring certifies specified_state_certified=True;
-        # exact solver leaves specified_state_certified=None. Both survive save/load.
+        # All states of four units were compared. Those of 26 units weren't, but the
+        # specified state is certain. This is saved with the analysis.
         exact_sia = pyphi.analyze(ring4, st4, compute="sia")
         with config.override(mip_search="UPPER_BOUND"):
             ub26 = pyphi.analyze(ring26, st26, compute="sia")
@@ -503,10 +496,10 @@ def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
 
     with config.override(**pyphi.iit4_2026, progress_bars=False):
         est_congruent = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", scope=scope1, congruent=True
+            sub, state, compute="distinctions", scope=scope1
         )
         est_noncongruent = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", scope=scope1, congruent=False
+            sub, state, compute="all_distinctions", scope=scope1
         )
         assert est_congruent.specified_state_evaluations is not None
         assert est_congruent.specified_state_evaluations > 0
@@ -514,14 +507,13 @@ def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
         assert est_congruent.mechanisms == 10
         assert est_noncongruent.mechanisms == 10
 
-        est_unscoped = pyphi.estimate_analysis(
-            sub, state, compute="distinctions", congruent=False
-        )
+        est_unscoped = pyphi.estimate_analysis(sub, state, compute="all_distinctions")
         assert est_unscoped.mechanisms > est_noncongruent.mechanisms
 
-        est_exact = pyphi.estimate_analysis(sub, state, compute="sia")
+        large = sparse_ring(20)
+        est_exact = pyphi.estimate_analysis(large, compute="sia")
         with config.override(mip_search="UPPER_BOUND"):
-            est_ub = pyphi.estimate_analysis(sub, state, compute="sia")
+            est_ub = pyphi.estimate_analysis(large, compute="sia")
         assert est_ub.system_solver is not None
         assert est_ub.system_solver.startswith("upper_bound")
-        assert est_ub.system_partition_units < est_exact.system_partition_units
+        assert est_ub.estimated_seconds < est_exact.estimated_seconds

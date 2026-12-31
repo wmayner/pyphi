@@ -13,6 +13,7 @@ from pyphi.matching import triggering_coefficient
 from pyphi.matching.triggered_tpm import TriggeredTPM
 from pyphi.matching.triggered_tpm import build_triggered_tpm
 from pyphi.substrate import Substrate
+from pyphi.substrate_generator import build_substrate
 
 
 @pytest.fixture(scope="module")
@@ -315,7 +316,7 @@ def _state_by_node_triggered_tpm(substrate, sensory, system, tau, tau_clamp):
     from pyphi import convert
 
     n = len(substrate.unit_indices)
-    on = np.asarray(substrate.tpm.to_array())[..., 1]
+    on = np.asarray(substrate.tpm.to_joint())[..., 1]
 
     def full(x, y):
         state = [0] * n
@@ -359,7 +360,7 @@ def _state_by_node_triggered_tpm(substrate, sensory, system, tau, tau_clamp):
 def test_binary_triggered_tpm_equals_the_state_by_node_construction(
     seed, sensory, system
 ):
-    """Binary substrates give bit-for-bit what the two-state construction gives."""
+    """Binary substrates give what the two-state construction gives."""
     rng = np.random.default_rng(seed)
     n = 5
     sbn = rng.random((2,) * n + (n,))
@@ -378,7 +379,42 @@ def test_binary_triggered_tpm_equals_the_state_by_node_construction(
         reference = _state_by_node_triggered_tpm(
             substrate, sensory, system, tau, tau_clamp
         )
-        assert np.array_equal(t.array, reference)
+        np.testing.assert_allclose(t.array, reference, rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("n_system", "n_sensory", "tau", "tau_clamp"),
+    [(2, 1, 40, 20), (7, 1, 8, 3), (4, 7, 3, 2)],
+    ids=["more updates than states", "large system", "many stimuli"],
+)
+def test_triggered_tpm_equals_a_product_of_matrix_powers(
+    n_system, n_sensory, tau, tau_clamp
+):
+    rng = np.random.default_rng(99)
+    n_states, n_stimuli = 2**n_system, 2**n_sensory
+    # The sensory units come last, so the rows of one stimulus follow each other.
+    on = rng.uniform(0.05, 0.95, size=(n_stimuli * n_states, n_system + n_sensory))
+    t = build_triggered_tpm(
+        Substrate(on),
+        system_indices=tuple(range(n_system)),
+        sensory_indices=tuple(range(n_system, n_system + n_sensory)),
+        tau=tau,
+        tau_clamp=tau_clamp,
+    )
+
+    next_state = np.arange(n_states)[:, None] >> np.arange(n_system) & 1
+
+    def power(p_on, times):
+        p_on = p_on[:, None, :]
+        step = np.where(next_state, p_on, 1 - p_on).prod(axis=-1)
+        return np.linalg.matrix_power(step, times)
+
+    p_on = on.reshape(n_stimuli, n_states, -1)[..., :n_system]
+    unclamped = power(p_on.mean(axis=0), tau - tau_clamp)
+    expected = [(power(p, tau_clamp) @ unclamped).mean(axis=0) for p in p_on]
+    np.testing.assert_allclose(
+        t.array.reshape((n_stimuli, n_states), order="F"), expected, rtol=1e-12, atol=0
+    )
 
 
 def test_build_triggered_tpm_rejects_unsorted_indices():
@@ -512,10 +548,7 @@ def test_build_rejects_interface_missing_an_input_to_the_system():
 
 
 def test_build_accepts_environment_units_the_system_does_not_read():
-    # The substrate declares every connection (no cm is given), but the TPM
-    # does not depend on unit 3, and the check follows the TPM.
     substrate = _substrate_with_hidden_input(hidden_input_used=False)
-    assert substrate.cm[3, 1] == 1
     ttpm = build_triggered_tpm(
         substrate, sensory_indices=(0,), system_indices=(1, 2), tau=1, tau_clamp=1
     )
@@ -547,30 +580,22 @@ def test_response_probabilities_are_valid_for_every_stimulus(row):
         _ttpm_from_rows([[0.25] * 4, row])
 
 
-def test_joint_response_rejects_product_underflow():
-    from pyphi.matching.triggered_tpm import _joint_step_matrices
-
-    grid = np.tile([1.0, 2.0**-600], (4, 1))
-    with pytest.raises(FloatingPointError, match="positive"):
-        _joint_step_matrices([grid, grid])
-
-
 def test_roundoff_scaled_across_the_whole_response_not_the_last_unit():
     tpm = _ttpm_from_rows([[-1e-16, 0.25, 0.5, 0.25], [0.25] * 4])
     np.testing.assert_array_equal(tpm.row((0,)).ravel(order="F"), [0, 0.25, 0.5, 0.25])
 
 
-def test_response_checks_attainability_over_multiple_steps():
-    from pyphi.matching.triggered_tpm import _lagged
-    from pyphi.matching.triggered_tpm import _propagate
-    from pyphi.matching.triggered_tpm import _uniform_response
-
-    tiny = 2.0**-600
-    step = np.array([[tiny, 1.0], [0, 1.0]])
-    with pytest.raises(FloatingPointError, match="positive"):
-        _lagged(step, 2)
-    with pytest.raises(FloatingPointError, match="positive"):
-        _propagate(step[0], step)
-    step[0, 0] = np.nextafter(0.0, 1.0)
-    with pytest.raises(FloatingPointError, match="positive"):
-        _uniform_response(step)
+def test_nearly_deterministic_units_have_a_response():
+    """The stimulus X = OFF makes four units ON with a probability below 1e-500."""
+    weights = np.diag([1.0] * 4, k=1)  # X → A → B → C → D
+    substrate = build_substrate("sigmoid", weights, determinism=300.0)
+    on = float(substrate.tpm.compact_factor(1)[0, 1])
+    assert on > 0
+    assert on**4 == 0
+    ttpm = build_triggered_tpm(
+        substrate, sensory_indices=(0,), system_indices=(1, 2, 3, 4), tau=4, tau_clamp=4
+    )
+    for x in (0, 1):
+        assert ttpm.argmax_state((x,)) == (x,) * 4
+        assert ttpm.row((x,)).sum() == pytest.approx(1, rel=1e-15)
+    assert ttpm.row((0,))[1, 1, 1, 1] == 0

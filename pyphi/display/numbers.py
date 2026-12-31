@@ -1,43 +1,90 @@
-"""Display-time formatting of numeric values."""
+# pyright: strict
+"""How numbers are written in summaries of results."""
 
 import math
+from collections.abc import Iterable
 from numbers import Integral
 from numbers import Real
+from typing import Any
 
 SIG_FIGS = 6
-_EXACT_COUNT_LIMIT = 10**12
 
 
 def format_count(n: int) -> str:
-    """Format a nonnegative integer count; huge counts use scientific notation.
+    """Return a count as text, in scientific notation if it is very large.
 
-    Exact decimal below ``10**12``; at or above that, ``~m.mme+exp`` via
-    :func:`math.log10` so counts like ``2**1000`` stay readable and never hit
-    float overflow or Python's integer-to-string digit limit.
+    Parameters
+    ----------
+    n : int
+        A non-negative integer of any size.
+
+    Returns
+    -------
+    str
+        All the digits, as in ``"1,061"``, if ``n`` is less than 10¹². Otherwise a
+        rounded form, such as ``"~1.07e+301"``.
     """
-    if n < _EXACT_COUNT_LIMIT:
-        return str(int(n))
-    log10 = math.log10(n)
-    exp = int(log10)
-    mant = 10.0 ** (log10 - exp)
-    return f"~{mant:.2f}e+{exp}"
+    if n < 10**12:
+        return f"{n:,}"
+    # The number of possible relations can have millions of digits, and converting all of
+    # them to text takes minutes.
+    exponent, fraction = divmod(math.log10(n), 1)
+    digits, carry = f"{10**fraction:.2e}".split("e")
+    return f"~{digits}e+{int(exponent) + int(carry)}"
 
 
-def format_value(value, sig_figs: int = SIG_FIGS) -> str:
-    """Format a value for display.
+def format_duration(seconds: float) -> str:
+    """Return an approximate duration as text, with two significant figures.
 
-    Real (non-integer) numbers are rounded to ``sig_figs`` significant figures
-    and always keep a decimal point (so continuous quantities read
-    consistently). Integers — counts, indices — render without one. Everything
-    else is rendered with ``str``. The exact numeric value remains available on
-    the source object's attribute.
+    Parameters
+    ----------
+    seconds : float
+        The duration in seconds.
+
+    Returns
+    -------
+    str
+        The duration in the largest unit of which there are at least two, such as
+        ``"0.35 seconds"``, ``"2.5 hours"`` or ``"12,000 years"``. One second is in
+        the singular.
+    """
+    unit, size = "seconds", 1
+    for name, length in (
+        ("minutes", 60),
+        ("hours", 3_600),
+        ("days", 86_400),
+        ("years", 31_557_600),
+    ):
+        if seconds >= 2 * length:
+            unit, size = name, length
+    number = f"{float(f'{seconds / size:.1e}'):,g}"
+    return "1 second" if number == "1" else f"{number} {unit}"
+
+
+def format_value(value: Any, sig_figs: int = SIG_FIGS) -> str:
+    """Return a value as text.
+
+    Parameters
+    ----------
+    value : Any
+        The value.
+    sig_figs : int, optional
+        The number of significant figures for a number that is not an integer.
+
+    Returns
+    -------
+    str
+        A number that is not an integer is rounded, and keeps its decimal point
+        even if it is whole, as in ``"3.0"``. Anything else is written by
+        ``str()``.
     """
     if isinstance(value, bool):
         return str(value)
     if isinstance(value, Integral):
         return str(int(value))
     if isinstance(value, Real):
-        fval = float(value)
+        # Adding 0 turns -0.0 into 0.0.
+        fval = float(value) + 0.0
         formatted = f"{fval:.{sig_figs}g}"
         # Keep a decimal point on whole-valued finite floats (3.0 -> "3.0");
         # leave scientific notation, inf, and nan untouched.
@@ -47,14 +94,21 @@ def format_value(value, sig_figs: int = SIG_FIGS) -> str:
     return str(value)
 
 
-def format_column(values, sig_figs: int = SIG_FIGS) -> list[str]:
-    """Format one table column, aligning numbers on the decimal point.
+def format_column(values: Iterable[Any], sig_figs: int = SIG_FIGS) -> list[str]:
+    """Return the cells of a table column as text, with the decimal points aligned.
 
-    If every value is a real number, each formatted string is padded with
-    spaces so that the decimal points (or the ends of integers) share a
-    character position and all strings have equal length; in a monospace font
-    the column then reads as decimal-aligned under any text alignment. A column
-    containing any non-numeric value is formatted cell by cell, unpadded.
+    Parameters
+    ----------
+    values : Iterable
+        The values in the column.
+    sig_figs : int, optional
+        The number of significant figures for numbers that are not integers.
+
+    Returns
+    -------
+    list[str]
+        The cells. If all values are numbers, spaces are added so that all cells
+        have the same length and their decimal points are in the same position.
     """
     strings: list[str] = []
     all_numeric = True

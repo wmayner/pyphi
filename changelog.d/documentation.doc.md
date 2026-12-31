@@ -1,0 +1,1 @@
+The documentation is rewritten. It has tutorials, how-to guides, explanations of the theory, of the algorithms and of their running times, a reference with a glossary, and a guide for users of a release candidate. Its examples run each time it is built, so their output comes from the present code.

@@ -1,51 +1,41 @@
-"""Partition and edge-cut value types.
+"""Partitions of a system, and of a mechanism with its purview.
 
-Two distinct mathematical concepts share this module's
-:class:`_PartitionBase` interface:
+To measure irreducibility, IIT cuts some of the connections, replaces the
+inputs they carried with independent noise, and asks how much difference that
+makes. A partition says which connections are cut. The *minimum partition* is
+the one that makes the least difference; results hold it as ``partition``.
 
-**Vertex partitions** (IIT 4.0 paper terminology):
+Partitions of a system:
 
-- :class:`DirectedBipartition` — a directed bipartition of an index set
-  (Θ(S), Eq. 14-18). Stores ``(direction, from_units, to_units)``.
-- :class:`JointPartition` — a sequence of :class:`Part` blocks, each a
-  ``(mechanism, purview)`` pair (Θ(M,Z), Albantakis et al. 2023, Eq. 38). Subclasses
-  :class:`JointBipartition` (k=2) and :class:`JointTripartition` (k=3,
-  wedge constraint).
-- :class:`DirectedJointPartition` — a :class:`JointPartition` together
-  with a :class:`Direction`, used for AC (Ψ, Eq. 7 of Albantakis et al.
-  2019) and for disintegrating partitions (Θ(M,Z), Eq. 38 of IIT 4.0).
-- :class:`DirectedSetPartition` — a k-way set partition with per-part
-  direction.
+- :class:`DirectedSetPartition` divides the units into two or more parts and
+  cuts the inputs, the outputs or both of each part. IIT 4.0 searches these
+  (Albantakis et al. 2023, Eqs. 14-16).
+- :class:`TotalCut` cuts every connection, including self-connections. Under
+  IIT 4.0 it is the only partition of a single unit.
+- :class:`DirectedBipartition` cuts the connections from one set of units to
+  another. IIT 3.0 searches these.
+- :class:`EdgeCut` cuts any set of connections, given as a matrix.
+- :class:`NullCut` cuts nothing, and stands for an unpartitioned system.
 
-**Edge cuts** (graph theory terminology):
+Partitions of a mechanism and its purview:
 
-- :class:`EdgeCut` — an explicit n by n binary severance matrix.
-- :class:`TotalCut` — all edges severed (boundary).
-- :class:`NullCut` — no edges severed (identity).
+- :class:`JointPartition` pairs each part of the mechanism with a part of the
+  purview, and cuts it from the rest of the purview (Albantakis et al. 2023,
+  Eq. 38).
+- :class:`DirectedJointPartition` adds a direction, for actual causation
+  (Albantakis et al. 2019, Eqs. 7 and 9).
 
-A vertex partition *induces* an edge cut: every concrete
-:class:`_PartitionBase` exposes :meth:`cut_matrix(n)` returning the
-binary matrix of severed connections. :meth:`apply_cut(cm)` applies
-the induced cut to a connectivity matrix.
-
-The boundary classes (:class:`CompleteJointPartition`,
-:class:`AtomicJointPartition`) live in :mod:`pyphi.partition` alongside
-the partition generators.
-
-**Use-case mapping:**
-
-- IIT 3.0 / IIT 4.0 SIA partitioning → :class:`DirectedBipartition` and
-  :class:`DirectedSetPartition` (via the ``DIRECTED_BI``, ``SET_UNI/BI``,
-  etc. scheme registries).
-- IIT 4.0 system SIA general scheme → :class:`EdgeCut` (matrix-based).
-- IIT 4.0 mechanism MIP search → :class:`JointPartition` and subclasses
-  (via the ``BI``, ``TRI``, ``ALL`` mechanism partition schemes).
-- Actual causation distinction finding → :class:`DirectedJointPartition`.
+All of them have the methods ``removed_edges()``, which lists the connections
+that are cut, ``cut_matrix(n)``, which gives them as a matrix, and
+``num_connections_cut()``. The functions that enumerate partitions are in
+:mod:`pyphi.partition`.
 """
 
 from __future__ import annotations
 
 import math
+from collections import Counter
+from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
@@ -53,6 +43,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from itertools import chain
 from itertools import pairwise
+from itertools import product
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Self
@@ -61,7 +52,6 @@ from typing import overload
 import numpy as np
 from numpy.typing import NDArray
 
-from pyphi import connectivity
 from pyphi import utils
 from pyphi.direction import Direction
 from pyphi.display import Description
@@ -91,27 +81,40 @@ _NO_CUT_MARK = "·"
 
 
 def _cut_grid(partition: _PartitionBase) -> Table:
-    """Labeled grid of severed connections: rows = from-node, cols = to-node.
+    """Return a labeled table of the connections that a partition cuts.
 
-    A cell is ``✕`` when the directed edge from→to is severed, ``·`` otherwise.
-    Built from :meth:`removed_edges`; capped to 16×16 for large partitions.
+    Rows are the units that connections leave and columns the units they reach. A
+    :class:`JointPartition` doesn't know whether its purview is a cause or an effect,
+    so there the rows are the units of the mechanism and the columns those of the
+    purview. A cell is ``✕`` if the connection is cut and ``·`` otherwise. At most 16
+    rows and columns are shown.
     """
     from pyphi.core.tpm import _display
 
-    indices = list(partition.indices)
+    if isinstance(partition, JointPartition):
+        rows, columns = sorted(set(partition.mechanism)), partition.purview
+        corner = "mechanism \\ purview"
+    else:
+        rows = columns = partition.indices
+        corner = ""
     removed = partition.removed_edges()
-    labels = [fmt.fmt_units((i,), partition.unit_labels) for i in indices]
+    row_labels, column_labels = (
+        [fmt.fmt_units((i,), partition.unit_labels) for i in units]
+        for units in (rows, columns)
+    )
     return _display.matrix_grid(
-        labels,
-        lambda r, c: _CUT_MARK if (indices[r], indices[c]) in removed else _NO_CUT_MARK,
+        row_labels,
+        lambda r, c: _CUT_MARK if (rows[r], columns[c]) in removed else _NO_CUT_MARK,
+        column_labels=column_labels,
+        corner=corner,
     )
 
 
 def _partition_description(partition: _PartitionBase, concise: str) -> Description:
-    """Universal rich card for a partition: shorthand headline + cut grid.
+    """Return the display card of a partition: its shorthand and its table of cuts.
 
-    ``concise`` is the per-type one-line shorthand (also used as ``compact``
-    for embedding and low-verbosity display).
+    ``concise`` is the one-line shorthand, also used where a partition is shown
+    inside another card.
     """
     direction = getattr(partition, "direction", None)
     title = type(partition).__name__
@@ -140,8 +143,23 @@ def _partition_description(partition: _PartitionBase, concise: str) -> Descripti
     return Description(title=title, sections=tuple(sections), compact=concise, tone=tone)
 
 
-def concise_partition(partition: _PartitionBase) -> str:
-    """One-line shorthand for a partition (for embedding in other cards)."""
+def concise_partition(partition: _PartitionBase | None) -> str:
+    """Return a one-line description of a partition.
+
+    Parameters
+    ----------
+    partition : JointPartition, DirectedSetPartition or other partition, or None
+        An instance of any partition class in this module.
+
+    Returns
+    -------
+    str
+        For example ``"A/∅ × ∅/B"`` for a partition of the mechanism A and the
+        purview B. ``"none"`` if there is no partition, as in a result that needed
+        none.
+    """
+    if not partition or partition.is_null:
+        return "none"
     return partition._concise()
 
 
@@ -195,14 +213,11 @@ def _ascending_order(unit_indices: tuple[int, ...]) -> list[int] | None:
 
 
 class _PartitionBase(Frozen, ToPandasMixin):
-    """Base class for partitions and edge cuts.
+    """The methods shared by all partitions.
 
-    Concrete subclasses implement :meth:`cut_matrix` and the
-    :attr:`indices` property. :meth:`apply_cut`, :meth:`cuts_connections`,
-    :meth:`splits_mechanism`, and :meth:`all_cut_mechanisms` are derived.
-
-    Partitions are immutable: assigning to an attribute of one raises
-    :class:`dataclasses.FrozenInstanceError`.
+    Subclasses implement :attr:`indices` and :meth:`removed_edges`, from which the
+    other methods are derived. Partitions are immutable: assigning to an
+    attribute of one raises :class:`dataclasses.FrozenInstanceError`.
     """
 
     unit_labels: UnitLabels | None
@@ -213,36 +228,41 @@ class _PartitionBase(Frozen, ToPandasMixin):
         indices = list(self.indices)
         n = (max(indices) + 1) if indices else 0
         matrix = self.cut_matrix(n)
-        labels = [str(fmt.fmt_units((i,), self.unit_labels)) for i in indices]
+        labels = [fmt.fmt_units((i,), self.unit_labels) for i in indices]
         sub = matrix[np.ix_(indices, indices)] if indices else matrix
         return pd.DataFrame(sub, index=pd.Index(labels), columns=pd.Index(labels))
 
     def _severed(self) -> str:
-        """The severed connections, as ``A→B, B→A`` in index order."""
-        n_cut = self.num_connections_cut()
-        if n_cut > 24:
-            return f"{n_cut:,} connections"
+        """Return the connections that are cut, as ``AB→C | C→A``.
 
-        def label(i: int) -> str:
-            return fmt.fmt_units((i,), self.unit_labels)
-
-        return ", ".join(
-            f"{label(a)}→{label(b)}" for a, b in sorted(self.removed_edges())
+        Units that lose their connections to the same units are written together. If
+        this takes more than 80 characters, only the number of connections is given.
+        """
+        targets: dict[int, list[int]] = defaultdict(list)
+        for source, target in sorted(self.removed_edges()):
+            targets[source].append(target)
+        sources: dict[tuple[int, ...], list[int]] = defaultdict(list)
+        for source, reached in targets.items():
+            sources[tuple(reached)].append(source)
+        text = " | ".join(
+            f"{fmt.fmt_units(group, self.unit_labels)}"
+            f"→{fmt.fmt_units(reached, self.unit_labels)}"
+            for reached, group in sources.items()
         )
+        return text if len(text) <= 80 else f"{self.num_connections_cut():,} connections"
 
     def _concise(self) -> str:
-        """One-line shorthand for embedding; overridden by each concrete type."""
+        """Return the one-line description; each subclass has its own."""
         raise NotImplementedError
 
     def __lt__(self, other: object) -> bool:
-        """Total order by induced-cut bytes (:meth:`lex_key`).
+        """Order partitions by their :meth:`lex_key`.
 
-        This is the deterministic order already used for tie-breaking
-        (``PARTITION_LEX``, the SIA sort key). ``__eq__``/``__hash__`` are
-        defined per subclass and unchanged; partitions with identical induced
-        cuts but distinct structure sort as equal-rank, so all four
-        comparison operators are defined on ``lex_key`` directly. For the
-        refinement relation use :meth:`refines`/:meth:`coarsens`, NOT ``<``.
+        This fixed order is the one used to break ties between partitions
+        (``PARTITION_LEX``). Partitions that cut the same connections have equal
+        rank even if they are written differently and are not equal. To ask
+        whether one partition cuts everything that another does, use
+        :meth:`refines` or :meth:`coarsens`, not ``<``.
         """
         if not isinstance(other, _PartitionBase):
             return NotImplemented
@@ -265,61 +285,122 @@ class _PartitionBase(Frozen, ToPandasMixin):
 
     @property
     def indices(self) -> tuple[int, ...]:
-        """Indices of the partitioned nodes."""
+        """The indices of the units that are partitioned."""
+        raise NotImplementedError
+
+    def removed_edges(self) -> frozenset[tuple[int, int]]:
+        """Return the set of connections that are cut.
+
+        Returns
+        -------
+        frozenset[tuple[int, int]]
+            Pairs ``(a, b)`` of unit indices, for a connection from ``a`` to
+            ``b``.
+        """
         raise NotImplementedError
 
     def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        """Return the binary edge-cut matrix induced by this partition.
-
-        ``cut_matrix[a, b] == 1`` iff the directed connection a→b is
-        severed.
+        """Return the connections that are cut, as a matrix.
 
         Parameters
         ----------
         n : int
-            The size of the substrate.
+            The number of units in the substrate.
+
+        Returns
+        -------
+        numpy.ndarray
+            An ``n`` × ``n`` matrix. Entry ``[a, b]`` is 1 if the connection from
+            unit ``a`` to unit ``b`` is cut, and 0 otherwise.
+
+        Examples
+        --------
+        >>> from pyphi.direction import Direction
+        >>> partition = DirectedBipartition(Direction.EFFECT, (1,), (0, 2))
+        >>> partition.cut_matrix(3)
+        array([[0, 0, 0],
+               [1, 0, 1],
+               [0, 0, 0]])
         """
-        raise NotImplementedError
+        matrix = np.zeros((n, n), dtype=int)
+        if edges := self.removed_edges():
+            sources, targets = zip(*edges, strict=True)
+            matrix[sources, targets] = 1
+        return matrix
 
     @property
     def is_null(self) -> bool:
-        """``True`` if this partition severs no connections."""
+        """Whether this partition cuts no connections."""
         return False
 
     def apply_cut(self, cm: NDArray[np.int_]) -> NDArray[np.int_]:
-        """Return ``cm`` with the partition's induced edge cut removed.
+        """Return a connectivity matrix without the connections that are cut.
 
         Parameters
         ----------
         cm : numpy.ndarray
-            A connectivity matrix.
+            A connectivity matrix of the substrate.
+
+        Returns
+        -------
+        numpy.ndarray
+            A copy of ``cm`` in which the entries for those connections are 0.
         """
         inverse = np.logical_not(self.cut_matrix(cm.shape[0])).astype(int)
         return cm * inverse
 
     def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        """Whether this partition severs any connection from ``a`` to ``b``."""
-        if not a or not b:
-            return False
-        n = max(self.indices + a + b) + 1
-        return bool(self.cut_matrix(n)[np.ix_(a, b)].any())
+        """Return whether any connection from one set of units to another is cut.
+
+        Parameters
+        ----------
+        a : tuple[int, ...]
+            The indices of the units that the connections leave.
+        b : tuple[int, ...]
+            The indices of the units that the connections reach.
+
+        Returns
+        -------
+        bool
+            True if at least one connection from ``a`` to ``b`` is cut.
+        """
+        return not self.removed_edges().isdisjoint(product(a, b))
 
     def splits_mechanism(self, mechanism: tuple[int, ...]) -> bool:
-        """Whether this partition splits ``mechanism`` across its parts."""
+        """Return whether any connection within a mechanism is cut.
+
+        Parameters
+        ----------
+        mechanism : tuple[int, ...]
+            The indices of the units in the mechanism.
+
+        Returns
+        -------
+        bool
+            True if a connection between two of its units, or from one of them
+            to itself, is cut.
+        """
         return self.cuts_connections(mechanism, mechanism)
 
     def all_cut_mechanisms(self) -> Iterator[tuple[int, ...]]:
-        """Yield all mechanisms with elements split by this partition."""
+        """Yield every mechanism in which a connection is cut.
+
+        Every nonempty subset of :attr:`indices` is tested, so the time taken
+        doubles with each unit.
+        """
         for mechanism in utils.powerset(self.indices, nonempty=True):
             if self.splits_mechanism(mechanism):
                 yield mechanism
 
     def lex_key(self) -> bytes:
-        """Canonical sortable bytes representation of the induced edge cut.
+        """Return a key that sorts partitions in a fixed order.
 
-        Two partitions producing the same edge cut on the same node set
-        sort identically. For an empty edge cut, returns ``b""`` so it
-        sorts before any non-empty cut.
+        Returns
+        -------
+        bytes
+            The bytes of the cut matrix. Partitions of the same units that cut
+            the same connections have the same key. It is empty for a partition
+            that cuts nothing, which therefore comes first.
         """
         if self.is_null:
             return b""
@@ -328,25 +409,12 @@ class _PartitionBase(Frozen, ToPandasMixin):
             return b""
         return self.cut_matrix(max(indices) + 1).astype(np.uint8).tobytes()
 
-    def removed_edges(self) -> frozenset[tuple[int, int]]:
-        """The set of directed edges ``(from, to)`` this partition severs.
-
-        Default derivation from :meth:`cut_matrix`; concrete subclasses
-        override with an equivalent structural form that avoids materializing
-        the full ``n x n`` matrix. The two forms agree.
-        """
-        indices = self.indices
-        if not indices:
-            return frozenset()
-        matrix = self.cut_matrix(max(indices) + 1)
-        return frozenset((int(a), int(b)) for a, b in np.argwhere(matrix))
-
     def num_connections_cut(self) -> int:
-        """Number of directed connections severed.
+        """Return the number of connections that are cut.
 
-        Over binary units this is the denominator of the φ normalization
-        (Albantakis et al. 2023, Eqs. 23 and 43); see
-        :meth:`max_possible_phi` for units with any number of states.
+        Between binary units, φ is divided by this number when partitions are
+        compared (Albantakis et al. 2023, Eqs. 23 and 43). For units with more
+        states, see :meth:`max_possible_phi`.
         """
         return len(self.removed_edges())
 
@@ -354,64 +422,61 @@ class _PartitionBase(Frozen, ToPandasMixin):
         self,
         direction: Direction | None,  # noqa: ARG002
     ) -> Iterable[tuple[int, int]]:
-        """Pairs ``(unit, count)``: each unit at the earlier end of a severed
-        connection, with the number of severed connections that leave it."""
-        counts: dict[int, int] = {}
-        for source, _ in self.removed_edges():
-            counts[source] = counts.get(source, 0) + 1
-        return counts.items()
+        """Return how many connections are cut from each unit that they leave.
+
+        Returns
+        -------
+        Iterable[tuple[int, int]]
+            Pairs ``(unit, count)``. The unit is the one at the earlier end of
+            the connections.
+        """
+        return Counter(source for source, _ in self.removed_edges()).items()
 
     def max_possible_phi(
         self,
         alphabet_sizes: Sequence[int] | None = None,
         direction: Direction | None = None,
     ) -> int | float:
-        """The maximum possible integrated information over this partition.
+        """Return the capacity of the partition, the largest φ possible over it.
 
-        This is the denominator by which φ is normalized when partitions
-        are compared (Albantakis et al. 2023, Eqs. 23 and 43): the largest
-        value φ can take over this partition for any transition probability
-        matrix.
+        φ is divided by this value when partitions are compared (Albantakis et
+        al. 2023, Eqs. 23 and 43).
 
         Parameters
         ----------
         alphabet_sizes : Sequence[int], optional
-            The number of states of each unit, indexed by unit index. When
-            omitted, every unit is taken to be binary.
+            The number of states of each unit, indexed by unit index. By default
+            every unit is taken to be binary.
         direction : Direction, optional
-            The causal direction in which the partition is evaluated.
-            Required, when ``alphabet_sizes`` is given, by partitions of a
-            mechanism-purview pair, whose severed connections run from the
-            mechanism to the purview in the effect direction and from the
-            purview to the mechanism in the cause direction. Partitions
-            that store their connections with a fixed orientation ignore
-            it.
+            The direction in which φ is evaluated. Needed for a partition of a
+            mechanism and purview when ``alphabet_sizes`` is given, because the
+            connections run from the mechanism to the purview for an effect and
+            from the purview to the mechanism for a cause. Ignored by other
+            partitions.
 
         Returns
         -------
         int or float
-            ``Σ log₂ k_a`` over the severed connections a→b, in bits, where
-            ``k_a`` is the number of states of the unit a at the earlier
-            end of the connection. Over binary units this is the number of
-            severed connections, returned as an ``int``.
+            The sum, over the connections that are cut, of log₂ of the number of
+            states of the unit at the earlier end. Between binary units this is
+            the number of connections cut, as an ``int``.
+
+        Raises
+        ------
+        ValueError
+            If ``direction`` is needed and not given.
 
         Notes
         -----
-        Marshall et al. (2023), Theorem 1, give the maximum over a
-        directional partition θ of a system as ``Σᵢ |S⁽ⁱ⁾||X⁽ⁱ⁾|``, the
-        number of severed connections. Their proof (Appendix B) first
-        bounds φ by ``Σᵢ Σ_{Sⱼ ∈ S⁽ⁱ⁾} log|Ω_{X⁽ⁱ⁾}|``, where ``Ω_{X⁽ⁱ⁾}``
-        is the set of joint states of the units whose outputs to part
-        ``S⁽ⁱ⁾`` are cut, and then uses ``log₂|Ω_X| = |X|``, which holds
-        only for binary units. For units with any number of states
-        ``log₂|Ω_X| = Σ_{a ∈ X} log₂ k_a``, so each severed connection
-        contributes the log₂ of the number of states of its source unit.
-        The bound is attained by a deterministic unit whose specified state
-        follows from exactly one joint state of its severed inputs.
-
-        The same argument applies to a mechanism and purview, where the
-        unit that is noised by the partition is also the earlier one: the
-        mechanism unit for effects and the purview unit for causes.
+        Marshall et al. (2023) [1]_, Theorem 1, give the maximum over a directional
+        partition of a system as the number of connections cut. Their proof
+        (Appendix B) bounds φ by log₂ of the number of joint states of the units
+        whose outputs are cut, which equals the number of those units only when
+        they are binary. In general each connection contributes log₂ of the
+        number of states of the unit it leaves. The bound is attained by a
+        deterministic unit whose specified state follows from exactly one joint
+        state of the inputs that are cut. The same argument applies to a
+        mechanism and purview.
 
         References
         ----------
@@ -423,25 +488,76 @@ class _PartitionBase(Frozen, ToPandasMixin):
             return self.num_connections_cut()
         return _summed_log2_alphabet(self._severed_sources(direction), alphabet_sizes)
 
-    def refines(self, other: _PartitionBase) -> bool:
-        """Whether this is *finer-or-equal* to ``other``.
+    def normalization_factor(
+        self,
+        alphabet_sizes: Sequence[int] | None = None,
+        direction: Direction | None = None,
+    ) -> float:
+        """Return the number by which φ is multiplied when partitions are compared.
 
-        A partition is finer when it severs more connections, so refinement
-        is **superset** of :meth:`removed_edges`. This is a *partial* order:
-        two partitions can be incomparable (neither refines the other). It is
-        NOT a total order and must not be used as a ``sorted``/``min`` key —
-        use ``<`` (the ``lex_key`` total order) for that.
+        More φ can be lost over a partition that cuts more connections. So φ is divided
+        by the largest value possible over the partition (Albantakis et al. 2023, Eqs.
+        23 and 43).
+
+        Parameters
+        ----------
+        alphabet_sizes, direction : optional
+            The same as for :meth:`max_possible_phi`.
+
+        Returns
+        -------
+        float
+            1 divided by :meth:`max_possible_phi`, or 1 if nothing is cut.
+        """
+        maximum = self.max_possible_phi(alphabet_sizes, direction)
+        return 1 / maximum if maximum else 1.0
+
+    def refines(self, other: _PartitionBase) -> bool:
+        """Return whether this partition cuts every connection that another cuts.
+
+        Of two partitions, it is possible that neither refines the other, so
+        this cannot be used to sort them. Use ``<`` for a fixed order.
+
+        Parameters
+        ----------
+        other : JointPartition, DirectedSetPartition or other partition
+            The partition to compare with.
+
+        Returns
+        -------
+        bool
+            True if it cuts the same connections as ``other``, or those and more.
         """
         return self.removed_edges() >= other.removed_edges()
 
     def coarsens(self, other: _PartitionBase) -> bool:
-        """Whether this is *coarser-or-equal* to ``other`` (inverse of
-        :meth:`refines`)."""
+        """Return whether this partition cuts only connections that another cuts.
+
+        Parameters
+        ----------
+        other : JointPartition, DirectedSetPartition or other partition
+            The partition to compare with.
+
+        Returns
+        -------
+        bool
+            True if ``other`` :meth:`refines` this partition.
+        """
         return other.refines(self)
 
 
 class NullCut(Displayable, _PartitionBase):
-    """The empty edge cut: no connections severed."""
+    """A partition that cuts nothing.
+
+    An unpartitioned :class:`~pyphi.system.System` has one as its ``partition``.
+
+    Parameters
+    ----------
+    indices : tuple[int, ...]
+        The indices of the units.
+    unit_labels : UnitLabels, optional
+        The labels to show for them.
+    """
 
     _indices: tuple[int, ...]
     unit_labels: UnitLabels | None
@@ -454,30 +570,20 @@ class NullCut(Displayable, _PartitionBase):
 
     @property
     def is_null(self) -> bool:
+        """True, since nothing is cut."""
         return True
 
     @property
     def indices(self) -> tuple[int, ...]:
+        """The indices of the units."""
         return self._indices
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        return np.zeros((n, n), dtype=int)
-
-    def cuts_connections(
-        self,
-        a: tuple[int, ...],  # noqa: ARG002
-        b: tuple[int, ...],  # noqa: ARG002
-    ) -> bool:
-        return False
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
+        """Return an empty set, since nothing is cut."""
         return frozenset()
 
-    def num_connections_cut(self) -> int:
-        return 0
-
     def _concise(self) -> str:
-        return f"NullCut({self.indices})"
+        return f"NullCut({fmt.fmt_units(self.indices, self.unit_labels)})"
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         return _partition_description(self, self._concise())
@@ -492,22 +598,21 @@ class NullCut(Displayable, _PartitionBase):
 
 
 class DirectedBipartition(Displayable, _PartitionBase):
-    """A directed bipartition of an index set.
+    """A partition that cuts the connections from one set of units to another.
 
-    Severs connections from ``from_units`` to ``to_units`` in a causal
-    ``direction`` (CAUSE or EFFECT). Corresponds to θ ∈ Θ(S) in IIT 4.0
-    Eq. 14-18 in the bipartite case.
+    IIT 3.0 finds the minimum information partition of a system among these.
 
-    Attributes
+    Parameters
     ----------
     direction : Direction
-        The causal direction of the cut.
+        A direction to record and show with the partition. It does not change
+        which connections are cut.
     from_units : tuple[int, ...]
-        Source side; connections from these to ``to_units`` are severed.
+        The indices of the units whose outputs to ``to_units`` are cut.
     to_units : tuple[int, ...]
-        Target side; connections from ``from_units`` to these are severed.
-    unit_labels : UnitLabels or None
-        Optional labels for pretty-printing.
+        The indices of the units whose inputs from ``from_units`` are cut.
+    unit_labels : UnitLabels, optional
+        The labels to show for the units.
     """
 
     __slots__ = ("direction", "from_units", "to_units", "unit_labels")
@@ -531,45 +636,12 @@ class DirectedBipartition(Displayable, _PartitionBase):
 
     @property
     def indices(self) -> tuple[int, ...]:
+        """The indices of the units in ``from_units`` and ``to_units``, in order."""
         return tuple(sorted(set(self.from_units + self.to_units)))
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        """Connections from ``from_units`` to ``to_units`` are severed.
-
-        Examples
-        --------
-        >>> from pyphi.direction import Direction
-        >>> sp = DirectedBipartition(Direction.EFFECT, (1,), (2,))
-        >>> sp.cut_matrix(3)
-        array([[0, 0, 0],
-               [0, 0, 1],
-               [0, 0, 0]])
-        """
-        return connectivity.relevant_connections(
-            n, self.from_units, self.to_units
-        ).astype(np.int_)
-
-    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        if not a or not b:
-            return False
-        return not set(a).isdisjoint(self.from_units) and not set(b).isdisjoint(
-            self.to_units
-        )
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
-        # relevant_connections sets cm[f, t] = 1 for f in from_units,
-        # t in to_units (see connectivity.relevant_connections).
-        return frozenset((f, t) for f in self.from_units for t in self.to_units)
-
-    def num_connections_cut(self) -> int:
-        return len(set(self.from_units)) * len(set(self.to_units))
-
-    def _severed_sources(
-        self,
-        direction: Direction | None,  # noqa: ARG002
-    ) -> Iterable[tuple[int, int]]:
-        targets = len(set(self.to_units))
-        return [(source, targets) for source in set(self.from_units)]
+        """Return the set of connections from ``from_units`` to ``to_units``."""
+        return frozenset(product(self.from_units, self.to_units))
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -587,27 +659,33 @@ class DirectedBipartition(Displayable, _PartitionBase):
         return 2
 
     def _concise(self) -> str:
-        return fmt.fmt_partition_arrow(self, direction=self.direction)
+        # The arrow points the way that the connections it cuts run.
+        return (
+            f"{type(self).__name__} ({self.direction.name.lower()}) "
+            f"{fmt.fmt_units(self.from_units, self.unit_labels)} ━━/ /━━▶ "
+            f"{fmt.fmt_units(self.to_units, self.unit_labels)}"
+        )
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         return _partition_description(self, self._concise())
 
 
 class DirectedJointPartition(Displayable, _PartitionBase):
-    """A joint partition with a causal direction.
+    """A partition of an occurrence and its candidate cause or effect.
 
-    Wraps a :class:`JointPartition` with a :class:`Direction`. Corresponds
-    to disintegrating partitions Θ(M,Z) in IIT 4.0 Eq. 38 and to AC
-    partitions ψ in Albantakis et al. 2019 Eq. 7.
+    Actual causation finds the minimum information partition of an occurrence
+    among these (Albantakis et al. 2019, Eqs. 7 and 9). The direction fixes which
+    way the connections run: from the purview to the mechanism for a cause, and
+    from the mechanism to the purview for an effect.
 
-    Attributes
+    Parameters
     ----------
     direction : Direction
-        Causal direction of the induced edge cut.
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
     partition : JointPartition
-        The joint partition (sequence of (mechanism, purview) parts).
-    unit_labels : UnitLabels or None
-        Optional labels for pretty-printing.
+        The parts of the mechanism, each paired with a part of the purview.
+    unit_labels : UnitLabels, optional
+        The labels to show for the units.
     """
 
     direction: Direction
@@ -626,23 +704,20 @@ class DirectedJointPartition(Displayable, _PartitionBase):
 
     @property
     def indices(self) -> tuple[int, ...]:
+        """The indices of all units in the mechanism or the purview, in order."""
         return tuple(sorted(set(self.partition.mechanism + self.partition.purview)))
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        # Severed edges run only into the whole partition's receiving side
-        # (the purview under ψ's direction ordering), not into every index
-        # the partition touches.
-        _, whole_to = self.direction.order(
-            self.partition.mechanism, self.partition.purview
-        )
-        cm = np.zeros((n, n), dtype=int)
-        for part in self.partition:
-            from_, to = self.direction.order(part.mechanism, part.purview)
-            external = tuple(set(whole_to) - set(to))
-            cm[np.ix_(from_, external)] = 1
-        return cm
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
+        """Return the set of connections that are cut.
+
+        Returns
+        -------
+        frozenset[tuple[int, int]]
+            Pairs ``(a, b)`` of unit indices, for a connection from ``a`` to
+            ``b`` in the partition's direction.
+        """
+        # The connections run to the units of the purview for an effect, and to those
+        # of the mechanism for a cause; not to every unit that the partition contains.
         _, whole_to = self.direction.order(
             self.partition.mechanism, self.partition.purview
         )
@@ -663,28 +738,31 @@ class DirectedJointPartition(Displayable, _PartitionBase):
         return hash((self.direction, self.partition))
 
     def _concise(self) -> str:
-        return f"DirectedJointPartition {self.direction} ({self._severed()})"
+        return f"cut {self._severed()} ({self.direction.name.lower()})"
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         return _partition_description(self, self._concise())
 
 
 class EdgeCut(Displayable, _PartitionBase):
-    """An edge cut specified by an explicit binary severance matrix.
+    """A partition that cuts any given set of connections.
 
-    Stores ``(unit_indices, _cut_matrix)`` where ``_cut_matrix[i, j] == 1``
-    indicates that the connection from node ``unit_indices[i]`` to
-    ``unit_indices[j]`` is severed. The full n by n cut matrix is produced
-    by embedding ``_cut_matrix`` at the rows/cols corresponding to
-    ``unit_indices``.
+    Parameters
+    ----------
+    unit_indices : tuple[int, ...]
+        The indices of the units.
+    cut_matrix : numpy.ndarray
+        A square matrix with a row and a column for each unit, in the order of
+        ``unit_indices``. Entry ``[i, j]`` is 1 if the connection from
+        ``unit_indices[i]`` to ``unit_indices[j]`` is cut, and 0 otherwise.
+    unit_labels : UnitLabels, optional
+        The labels to show for the units.
 
     Notes
     -----
-    The stored form is canonical: ``unit_indices`` is ascending, and the
-    rows and columns of the matrix follow it. A cut given with its indices
-    in another order is reordered on construction, so two descriptions of
-    the same severed connections are equal and hash equally. The stored
-    matrix is a read-only copy of the one given.
+    The units are stored in ascending order, with the rows and columns of the
+    matrix rearranged to match. Two descriptions of the same cuts are therefore
+    equal, whatever order they were given in.
     """
 
     unit_indices: tuple[int, ...]
@@ -721,26 +799,27 @@ class EdgeCut(Displayable, _PartitionBase):
         unit_indices: tuple[int, ...],
         unit_labels: UnitLabels | None = None,
     ) -> EdgeCut:
-        """Return this cut with its nodes renamed.
+        """Return this partition with its units renumbered.
 
         Parameters
         ----------
         unit_indices : tuple[int, ...]
-            The new index of each node, aligned with :attr:`unit_indices`:
-            the node at position ``k`` is renamed to ``unit_indices[k]``.
+            The new index of each unit, in the order of the ``unit_indices`` of
+            this partition.
         unit_labels : UnitLabels, optional
-            Labels for the renamed nodes. Defaults to this cut's labels.
+            The labels to use with the new indices. By default the current ones
+            are kept.
 
         Returns
         -------
         EdgeCut
-            The cut that severs the same connections between the renamed
-            nodes, in canonical form.
+            A partition that cuts the same connections between the renumbered
+            units.
 
         Raises
         ------
         ValueError
-            If ``unit_indices`` does not have one entry per node.
+            If ``unit_indices`` does not have one entry for each unit.
         """
         return EdgeCut(
             self._relabeled_indices(unit_indices),
@@ -750,90 +829,32 @@ class EdgeCut(Displayable, _PartitionBase):
 
     def _relabeled_indices(self, unit_indices: tuple[int, ...]) -> tuple[int, ...]:
         if len(unit_indices) != len(self.unit_indices):
-            raise ValueError("New node indices must have same length as the old.")
-        return tuple(unit_indices)
-
-    def normalization_factor(self, alphabet_sizes: Sequence[int] | None = None) -> float:
-        """Return the factor that normalizes φ over this cut.
-
-        Parameters
-        ----------
-        alphabet_sizes : Sequence[int], optional
-            The number of states of each unit, indexed by unit index. When
-            omitted, every unit is taken to be binary.
-
-        Returns
-        -------
-        float
-            One over :meth:`max_possible_phi`; over binary units, one over
-            the number of severed connections.
-        """
-        if alphabet_sizes is None:
-            total = self.num_connections_cut()
-            return float(1 / total) if total else 1.0
-        maximum = self.max_possible_phi(alphabet_sizes)
-        return float(1 / maximum) if maximum else 1.0
-
-    def _severed_sources(
-        self,
-        direction: Direction | None,  # noqa: ARG002
-    ) -> Iterable[tuple[int, int]]:
-        # Row ``i`` of the matrix lists the connections leaving
-        # ``unit_indices[i]``.
-        return [
-            (unit, int(count))
-            for unit, count in zip(
-                self.unit_indices, self._cut_matrix.sum(axis=1), strict=True
+            raise ValueError(
+                f"expected one new index for each of the {len(self.unit_indices)} "
+                f"units, got {len(unit_indices)}"
             )
-            if count
-        ]
+        return tuple(unit_indices)
 
     @property
     def indices(self) -> tuple[int, ...]:
+        """The indices of the units, in ascending order."""
         return self.unit_indices
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        cm = np.zeros([n, n], dtype=int)
-        cm[np.ix_(self.unit_indices, self.unit_indices)] = self._cut_matrix
-        return cm
-
-    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        idx = self.unit_indices
-        if not a or not b or not idx:
-            return False
-        n = len(idx)
-        if idx[0] == 0 and idx[-1] == n - 1 and idx == tuple(range(n)):
-            rows = [u for u in a if 0 <= u < n]
-            cols = [v for v in b if 0 <= v < n]
-        else:
-            pos = {u: i for i, u in enumerate(idx)}
-            rows = [pos[u] for u in a if u in pos]
-            cols = [pos[v] for v in b if v in pos]
-        if not rows or not cols:
-            return False
-        cm = self._cut_matrix
-        if len(rows) * len(cols) <= 64:
-            return any(cm.item(r, c) for r in rows for c in cols)
-        return bool(cm[np.ix_(rows, cols)].any())
-
-    def lex_key(self) -> bytes:
-        idx = self.unit_indices
-        if not idx:
-            return b""
-        n = len(idx)
-        if idx[0] == 0 and idx[-1] == n - 1 and idx == tuple(range(n)):
-            return self._cut_matrix.astype(np.uint8, order="C").tobytes()
-        size = idx[-1] + 1
-        cm = np.zeros((size, size), dtype=np.uint8)
-        cm[np.ix_(idx, idx)] = self._cut_matrix
-        return cm.tobytes()
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
-        idx = self.unit_indices
-        return frozenset((idx[i], idx[j]) for i, j in np.argwhere(self._cut_matrix))
+        """Return the set of connections that are cut.
 
-    def num_connections_cut(self) -> int:
-        return int(np.count_nonzero(self._cut_matrix))
+        Returns
+        -------
+        frozenset[tuple[int, int]]
+            Pairs ``(a, b)`` of unit indices, for a connection from ``a`` to
+            ``b``.
+        """
+        units = self.unit_indices
+        rows, columns = self._cut_matrix.nonzero()
+        return frozenset(
+            (units[i], units[j])
+            for i, j in zip(rows.tolist(), columns.tolist(), strict=True)
+        )
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -866,23 +887,19 @@ class EdgeCut(Displayable, _PartitionBase):
 
 
 class TotalCut(EdgeCut):
-    """The total cut: every connection severed, self-loops included.
+    """The partition that cuts every connection, including self-connections.
 
-    Represents total unconstraining of the system's cause-effect power —
-    every unit's inputs, including its own past state, are marginalized.
-    This is stronger than the all-singletons member of the directional
-    partition family (which the set-partition enumeration yields with
-    self-loops intact): a single unit is severed from itself only here.
-    It is therefore the sole irreducibility test for a single-unit
-    system, and an optional MIP candidate for larger systems (via
-    ``system_partition_include_total`` and the edge-cut schemes).
+    Under IIT 4.0 it is the only partition of a single unit. Larger systems are
+    divided by a :class:`DirectedSetPartition`, which never cuts a unit from
+    itself; ``config.formalism.iit.system_partition_include_total`` adds the total
+    partition to those.
 
-    Normalized by the inherited rule: one over the maximum φ the cut could
-    achieve (Marshall et al. 2023, Theorem 1), which is log₂ of the number
-    of states of the source unit for each severed connection. All ``n**2``
-    connections are severed, so over binary units the maximum is ``n**2``
-    bits, one bit per connection; in general it is ``n · Σ log₂ k_a`` over
-    the units a (see :meth:`max_possible_phi`).
+    Parameters
+    ----------
+    unit_indices : tuple[int, ...]
+        The indices of the units.
+    unit_labels : UnitLabels, optional
+        The labels to show for the units.
     """
 
     def __init__(
@@ -896,24 +913,26 @@ class TotalCut(EdgeCut):
         _set(self, "_cut_matrix", matrix)
         _set(self, "_hash", None)
 
-    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        if not a or not b or not self.unit_indices:
-            return False
-        idx = set(self.unit_indices)
-        return not idx.isdisjoint(a) and not idx.isdisjoint(b)
-
-    def num_connections_cut(self) -> int:
-        n = len(self.unit_indices)
-        return n * n
-
     def relabel(
         self,
         unit_indices: tuple[int, ...],
         unit_labels: UnitLabels | None = None,
     ) -> TotalCut:
-        """Return the total cut over the renamed nodes.
+        """Return the total partition of the renumbered units.
 
-        See :meth:`EdgeCut.relabel`.
+        Parameters
+        ----------
+        unit_indices : tuple[int, ...]
+            The new index of each unit, in the order of the ``unit_indices`` of
+            this partition.
+        unit_labels : UnitLabels, optional
+            The labels to use with the new indices. By default the current ones
+            are kept.
+
+        Returns
+        -------
+        TotalCut
+            The partition that cuts every connection among those units.
         """
         return TotalCut(
             self._relabeled_indices(unit_indices),
@@ -925,19 +944,26 @@ class TotalCut(EdgeCut):
 
 
 class DirectedSetPartition(EdgeCut):
-    """A k-way set partition of nodes with per-part directional cuts.
+    """A division of a system into parts, each with its inputs or outputs cut.
 
-    Stores both the explicit severance matrix (inherited from
-    :class:`EdgeCut`) and the semantic set-partition structure
-    (``set_partition``: which positions of ``unit_indices`` group together;
-    ``parts``: the corresponding node indices). Both are tuples of tuples.
+    IIT 4.0 finds the minimum partition of a system among these. The units are
+    divided into two or more parts, and each part has its inputs from the other
+    parts, its outputs to them, or both cut (Albantakis et al. 2023, Eqs. 14-16).
+
+    Attributes
+    ----------
+    parts : tuple[tuple[int, ...], ...]
+        The indices of the units in each part.
+    unit_indices : tuple[int, ...]
+        The indices of all the units, in ascending order.
+    set_partition : tuple[tuple[int, ...], ...]
+        The parts as positions in ``unit_indices`` instead of unit indices.
 
     Notes
     -----
-    As for :class:`EdgeCut`, the stored form has ascending ``unit_indices``.
-    When the indices are given in another order, the blocks of
-    ``set_partition`` are rewritten to the new positions, each block
-    ascending and the blocks ordered by their smallest member.
+    The parts alone do not identify the partition, because the same parts can be
+    cut in different directions. The direction of each part is not stored; use
+    :meth:`~EdgeCut.removed_edges` or ``cut_matrix(n)`` for the connections that are cut.
     """
 
     set_partition: tuple[tuple[int, ...], ...]
@@ -967,6 +993,7 @@ class DirectedSetPartition(EdgeCut):
 
     @property
     def num_parts(self) -> int:
+        """The number of parts."""
         return len(self.set_partition)
 
     def _concise(self) -> str:
@@ -975,29 +1002,31 @@ class DirectedSetPartition(EdgeCut):
                 f"{self.num_parts} parts ({len(self.unit_indices)} units); "
                 f"cut {self._severed()}"
             )
-        if self.unit_labels is not None:
-            parts = map(self.unit_labels.coerce_to_labels, self.parts)
-        else:
-            parts = (str(list(part)) for part in self.parts)
         # The blocks alone do not identify a directed partition: the parts'
         # directions decide which connections between them are severed.
-        return (
-            f"{self.num_parts} parts: "
-            + "{"
-            + ",".join("".join(str(x) for x in part) for part in parts)
-            + "}; cut "
-            + self._severed()
-        )
+        parts = fmt.fmt_groups(self.parts, self.unit_labels)
+        return f"{self.num_parts} parts: {parts}; cut {self._severed()}"
 
     def relabel(
         self,
         unit_indices: tuple[int, ...],
         unit_labels: UnitLabels | None = None,
     ) -> DirectedSetPartition:
-        """Return this partition with its nodes renamed.
+        """Return this partition with its units renumbered.
 
-        See :meth:`EdgeCut.relabel`. The blocks are carried to the renamed
-        nodes along with the severed connections.
+        Parameters
+        ----------
+        unit_indices : tuple[int, ...]
+            The new index of each unit, in the order of the ``unit_indices`` of
+            this partition.
+        unit_labels : UnitLabels, optional
+            The labels to use with the new indices. By default the current ones
+            are kept.
+
+        Returns
+        -------
+        DirectedSetPartition
+            A partition with the same parts and cuts among the renumbered units.
         """
         return DirectedSetPartition(
             self._relabeled_indices(unit_indices),
@@ -1009,26 +1038,20 @@ class DirectedSetPartition(EdgeCut):
 
 @dataclass(order=True, frozen=True)
 class Part:
-    """One block of a :class:`JointPartition`.
+    """One part of a :class:`JointPartition`.
 
-    A block pairs a subset of mechanism nodes with a subset of purview nodes.
+    It pairs some of the mechanism's units with some of the purview's units.
+    After the partition, those mechanism units are connected only to those
+    purview units. Either side can be empty.
 
-    Attributes
+    Parameters
     ----------
     mechanism : tuple[int, ...]
-        Nodes on the mechanism side of this block.
+        The indices of the mechanism units in this part.
     purview : tuple[int, ...]
-        Nodes on the purview side of this block.
-    unit_labels : UnitLabels or None
-        Optional labels used when formatting the block.
-
-    Examples
-    --------
-    For a φ computation on a 3-node system, a 2-block partition could be::
-
-        mechanism:  A,C    B
-                    ─── ✕ ───
-          purview:   B    A,C
+        The indices of the purview units in this part.
+    unit_labels : UnitLabels, optional
+        The labels to show for the units.
     """
 
     mechanism: tuple[int, ...]
@@ -1045,22 +1068,45 @@ class Part:
         return (self.mechanism == other.mechanism) and (self.purview == other.purview)
 
     def __repr__(self) -> str:
-        m = fmt.fmt_units(self.mechanism, unit_labels=self.unit_labels)
-        p = fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
+        m = fmt.fmt_units(self.mechanism, self.unit_labels)
+        p = fmt.fmt_units(self.purview, self.unit_labels)
         return f"Part({m}/{p})"
 
 
 class JointPartition(Displayable, Sequence[Part], _PartitionBase):
-    """A joint partition of a (mechanism, purview) pair into k matched parts.
+    """A partition of a mechanism together with its purview.
 
-    Stores a sequence of :class:`Part` blocks. Each Part pairs a
-    mechanism subset with a purview subset; the mechanism subsets across
-    all Parts form a partition of the union mechanism, and likewise for
-    the purview subsets. The two side-partitions are matched index-by-index.
+    Each :class:`Part` pairs some of the mechanism's units with some of the
+    purview's units, and the connections between units in different parts are
+    cut (Albantakis et al. 2023, Eq. 38). The minimum partition of a mechanism
+    over a purview, as in ``distinction.cause.partition``, is one of these.
+    Indexing and iteration give the parts.
 
-    Corresponds to Θ(M,Z) in IIT 4.0 (Albantakis et al. 2023, Eq. 38). Subclasses
-    :class:`JointBipartition` (k=2) and :class:`JointTripartition` (k=3)
-    add semantic markers.
+    In text, each part is shown as its mechanism units, a slash and its purview
+    units. For example, ``AC/B × B/AC`` leaves A and C connected only to B, and B
+    only to A and C.
+
+    Parameters
+    ----------
+    *parts : Part
+        The parts. Every unit of the mechanism, and every unit of the purview,
+        is in exactly one of them.
+    unit_labels : UnitLabels, optional
+        The labels to show for the units.
+
+    Attributes
+    ----------
+    parts : tuple[Part, ...]
+        The parts, in the order given.
+
+    Notes
+    -----
+    A partition of this class does not record whether the purview is a cause or
+    an effect. :meth:`cut_matrix`, :meth:`removed_edges` and
+    ``cuts_connections()`` describe every connection as running from the
+    mechanism to the purview.
+
+    Two partitions are equal if they have the same parts, in any order.
     """
 
     __slots__ = ["_mechanism", "_purview", "parts", "unit_labels"]
@@ -1092,10 +1138,10 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, JointPartition):
             return NotImplemented
-        return self.parts == other.parts
+        return self.parts == other.parts or sorted(self.parts) == sorted(other.parts)
 
     def __hash__(self) -> int:
-        return hash(self.parts)
+        return hash(tuple(sorted(self.parts)))
 
     def _concise(self) -> str:
         if not self.parts:
@@ -1112,6 +1158,7 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
 
     @property
     def mechanism(self) -> tuple[int, ...]:
+        """The indices of the units in the mechanism, in the order of the parts."""
         if self._mechanism is None:
             _set(
                 self,
@@ -1122,6 +1169,7 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
 
     @property
     def purview(self) -> tuple[int, ...]:
+        """The indices of the units in the purview, in ascending order."""
         if self._purview is None:
             # Sort because downstream callers index by sorted purview
             # (e.g., System.partitioned_repertoire pairs state with purview
@@ -1135,39 +1183,28 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
 
     @property
     def indices(self) -> tuple[int, ...]:
+        """The indices of all units in the mechanism or the purview, in order."""
         return tuple(sorted(set(self.mechanism + self.purview)))
 
     def normalize(self) -> Self:
-        """Return a copy with parts sorted into a canonical order."""
+        """Return the same partition with its parts in a fixed order."""
         return type(self)(*sorted(self), unit_labels=self.unit_labels)
 
-    def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        cm = np.zeros((n, n), dtype=int)
-        for part in self.parts:
-            outside_part = tuple(set(self.purview) - set(part.purview))
-            cm[np.ix_(part.mechanism, outside_part)] = 1
-        return cm
-
     def removed_edges(self) -> frozenset[tuple[int, int]]:
+        """Return the set of connections that are cut.
+
+        Returns
+        -------
+        frozenset[tuple[int, int]]
+            Pairs ``(a, b)`` of a mechanism unit ``a`` and a purview unit ``b``
+            in different parts.
+        """
         purview = set(self.purview)
         edges: set[tuple[int, int]] = set()
         for part in self.parts:
             outside = purview - set(part.purview)
             edges.update((m, o) for m in part.mechanism for o in outside)
         return frozenset(edges)
-
-    def num_connections_cut(self) -> int:
-        n_purview = len(set(self.purview))
-        seen_mechs: set[int] = set()
-        total = 0
-        for part in self.parts:
-            mechs = set(part.mechanism)
-            if not seen_mechs.isdisjoint(mechs):
-                # Overlapping mechanism blocks across parts: fall back to exact edge set.
-                return len(self.removed_edges())
-            seen_mechs.update(mechs)
-            total += len(mechs) * (n_purview - len(set(part.purview)))
-        return total
 
     def _severed_sources(self, direction: Direction | None) -> Iterable[tuple[int, int]]:
         # ``removed_edges`` lists each severed connection as (mechanism unit,
@@ -1180,22 +1217,15 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
                 "purview depends on the causal direction when alphabet sizes "
                 "are given; pass direction=Direction.CAUSE or Direction.EFFECT"
             )
-        purview = set(self.purview)
-        counts: dict[int, int] = {}
-        for part in self.parts:
-            outside = purview - set(part.purview)
-            mechanism = set(part.mechanism)
-            if direction == Direction.CAUSE:
-                for unit in outside:
-                    counts[unit] = counts.get(unit, 0) + len(mechanism)
-            else:
-                for unit in mechanism:
-                    counts[unit] = counts.get(unit, 0) + len(outside)
-        return counts.items()
+        earlier = 1 if direction == Direction.CAUSE else 0
+        return Counter(edge[earlier] for edge in self.removed_edges()).items()
 
 
 class JointBipartition(JointPartition):
-    """A :class:`JointPartition` with exactly two parts."""
+    """A :class:`JointPartition` with exactly two parts.
+
+    IIT 3.0 finds the minimum information partition of a mechanism among these.
+    """
 
     __slots__ = ()
 
@@ -1203,8 +1233,14 @@ class JointBipartition(JointPartition):
 class JointTripartition(JointPartition):
     """A :class:`JointPartition` with exactly three parts.
 
-    Typically the "wedge" partition where the mechanism is strictly split
-    across the first two parts.
+    It is used by the ``"WEDGE_TRIPARTITION"`` scheme (see
+    :func:`~pyphi.partition.wedge_tripartitions`). Two of the parts divide the
+    mechanism, and the other can hold purview units that are cut from all of it.
+    A part can be empty.
     """
 
     __slots__ = ()
+
+
+type SystemPartition = DirectedBipartition | DirectedJointPartition | EdgeCut | NullCut
+"""A partition of a system or a transition, or a :class:`NullCut` if it has none."""

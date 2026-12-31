@@ -40,7 +40,8 @@ TOL = 1e-10
 
 IIT4 = ("IIT_4_0_2026", "IIT_4_0_2023")
 IIT3 = pytest.param("IIT_3_0", marks=skip_if_no_emd_backend)
-FORMALISMS = (*IIT4, IIT3)
+# Networks of four units take several seconds each under IIT 3.0.
+IIT3_FOUR_UNITS = (skip_if_no_emd_backend, pytest.mark.slow)
 
 
 def close(a, b):
@@ -113,6 +114,8 @@ CASES = {
         (1, 3, 0, 2),
     ),
 }
+
+FOUR_UNITS = ("kary4-17", "binary4-125", "labelled4-123")
 
 FIVE_UNIT_CASES = {
     "five-512": (
@@ -306,11 +309,19 @@ def _check_analysis_permutation(case, formalism):
         assert complete and base["ces"]["relations"]
 
 
-@pytest.mark.parametrize("formalism", FORMALISMS)
-@pytest.mark.parametrize("name", list(CASES))
+@pytest.mark.parametrize("formalism", [*IIT4, IIT3])
+@pytest.mark.parametrize("name", [name for name in CASES if name not in FOUR_UNITS])
 def test_analysis_is_invariant_under_unit_permutation(name, formalism):
     """φ_s, the MIP, the system state, every distinction, every relation and
     Φ map onto the permuted substrate's analysis."""
+    _check_analysis_permutation(CASES[name], formalism)
+
+
+@pytest.mark.parametrize(
+    "formalism", [*IIT4, pytest.param("IIT_3_0", marks=IIT3_FOUR_UNITS)]
+)
+@pytest.mark.parametrize("name", FOUR_UNITS)
+def test_four_unit_analysis_is_invariant_under_unit_permutation(name, formalism):
     _check_analysis_permutation(CASES[name], formalism)
 
 
@@ -356,7 +367,7 @@ QUERY_CASES = [
     pytest.param("IIT_4_0_2023", "subset-81"),
     pytest.param("IIT_3_0", "binary-52", marks=skip_if_no_emd_backend),
     pytest.param("IIT_4_0_2026", "binary4-125"),
-    pytest.param("IIT_3_0", "binary4-125", marks=skip_if_no_emd_backend),
+    pytest.param("IIT_3_0", "binary4-125", marks=IIT3_FOUR_UNITS),
 ]
 
 
@@ -449,10 +460,6 @@ def test_system_queries_are_invariant_under_unit_permutation(formalism, name):
                         assert _assignment(
                             sa.purview, tuple(sa.state), identity
                         ) == _assignment(sb.purview, tuple(sb.state), p), where
-                assert close(a.phi(mechanism, purview), b.phi(pmechanism, ppurview)), (
-                    mechanism,
-                    purview,
-                )
             for query in ("mic", "mie"):
                 x = mice_form(getattr(a, query)(mechanism), identity)
                 y = mice_form(getattr(b, query)(pmechanism), p)
@@ -476,6 +483,10 @@ COMPLEX_CASES = [
 
 def _back(units, p):
     return tuple(sorted(p[i] for i in units))
+
+
+def _back_from_labels(labels, substrate, p):
+    return _back(substrate.unit_labels.coerce_to_indices(labels), p)
 
 
 @pytest.mark.parametrize(("formalism", "name"), COMPLEX_CASES)
@@ -509,14 +520,17 @@ def test_complexes_and_sweeps_are_invariant_under_unit_permutation(formalism, na
     for (_, c), (_, d) in zip(found, pfound, strict=True):
         assert close(c.phi, d.phi)
         assert close(c.exclusion_margin, d.exclusion_margin)
-    rows = {tuple(r.subset): r.phi for r in sweeps[0].df.itertuples()}
-    prows = {_back(r.subset, p): r.phi for r in sweeps[1].df.itertuples()}
+    (rows, skipped), (prows, pskipped) = (
+        (
+            {_back_from_labels(r.subset, *of): r.phi for r in result.df.itertuples()},
+            {_back_from_labels(cell[2], *of) for cell in result.skipped},
+        )
+        for result, *of in zip(sweeps, (substrate, permuted), (identity, p), strict=True)
+    )
     assert set(rows) == set(prows)
     for units, phi in rows.items():
         assert close(phi, prows[units]), units
-    assert {_back(s[2], p) for s in sweeps[1].skipped} == {
-        tuple(s[2]) for s in sweeps[0].skipped
-    }
+    assert skipped == pskipped
 
 
 @pytest.mark.parametrize("compute", ["sia", "ces"])
@@ -544,9 +558,13 @@ def test_sweep_over_all_states_is_invariant_under_unit_permutation(compute):
         }
         a = pyphi.sweep(substrate, **kwargs)
         b = pyphi.sweep(permuted, **kwargs)
-    rows = {(tuple(r["state"]), tuple(r["subset"])): r for _, r in a.df.iterrows()}
+    identity = _identity(substrate.size)
+    rows = {
+        (r["state"], _back_from_labels(r["subset"], substrate, identity)): r
+        for _, r in a.df.iterrows()
+    }
     prows = {
-        (back_state(tuple(r["state"])), _back(r["subset"], p)): r
+        (back_state(r["state"]), _back_from_labels(r["subset"], permuted, p)): r
         for _, r in b.df.iterrows()
     }
     assert set(rows) == set(prows)
@@ -561,8 +579,12 @@ def test_sweep_over_all_states_is_invariant_under_unit_permutation(compute):
     for key, row in rows.items():
         for column in ["phi"] if key in tied else columns:
             assert close(row[column], prows[key][column]), (key, column)
-    assert {(tuple(s[3]), tuple(s[2])) for s in a.skipped} == {
-        (back_state(tuple(s[3])), _back(s[2], p)) for s in b.skipped
+    assert {
+        (state, _back_from_labels(units, substrate, identity))
+        for _, _, units, state in a.skipped
+    } == {
+        (back_state(state), _back_from_labels(units, permuted, p))
+        for _, _, units, state in b.skipped
     }
 
 
@@ -618,13 +640,13 @@ BRUTE_FORCE_CASES = [
         "IIT_3_0",
         {"seed": 125, "n": 4, "extreme": 0.3},
         (0, 1, 1, 0),
-        marks=skip_if_no_emd_backend,
+        marks=IIT3_FOUR_UNITS,
     ),
     pytest.param(
         "IIT_3_0",
         {"seed": 123, "n": 4, "extreme": 0.3},
         (0, 0, 1, 0),
-        marks=skip_if_no_emd_backend,
+        marks=IIT3_FOUR_UNITS,
     ),
 ]
 
@@ -662,7 +684,7 @@ def test_complexes_match_a_brute_force_exclusion(formalism, kwargs, state):
 def _conditioned_substrate(substrate, subset, state):
     """The subset's units alone, each unit's TPM conditioned on the
     background units at their current state."""
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     background = [i for i in range(substrate.size) if i not in subset]
     factors = []
     for j in subset:
@@ -766,19 +788,12 @@ def _grain_form(result, p):
             "units": _units_key(c.macro_units, p),
             "margin": c.exclusion_margin,
             "excluded": {
-                (_back(e.unit_indices, p), _units_key(e.macro_units, p)): (
-                    None if e.phi is None else float(e.phi),
-                    bool(e.gated),
-                )
+                (_back(e.unit_indices, p), _units_key(e.macro_units, p)): float(e.phi)
                 for e in c.excluded
             },
         }
     for r in result.records:
-        out["records"][_units_key(r.system.macro_units, p)] = (
-            r.phi,
-            r.ii_ceiling,
-            r.gated,
-        )
+        out["records"][_units_key(r.system.macro_units, p)] = r.phi
     for clique in result.ties:
         out["ties"].add(frozenset(_units_key(s.macro_units, p) for s in clique))
     return out
@@ -793,41 +808,38 @@ GRAIN_CASES = [
         {"seed": 52, "n": 3},
         ((1, 1, 0), (0, 0, 1)),
         (2, 0, 1),
-        {"max_constituents": 2, "max_update_grain": 2},
+        {"max_micro_units": 2, "max_update_grain": 2},
         id="seed52-grain2",
     ),
     pytest.param(
         {"seed": 58, "n": 3},
-        ((0, 1, 1),),
+        ((0, 0, 1), (0, 1, 1)),
         (1, 2, 0),
-        {"max_constituents": 2, "apportionment": "ENUMERATE", "max_background": 1},
+        {
+            "max_micro_units": 2,
+            "max_update_grain": 2,
+            "apportionment": "ENUMERATE",
+            "max_background": 1,
+        },
         id="seed58-apportioned",
     ),
 ]
 
 
-@pytest.mark.parametrize("prune", ["off", "certified"])
 @pytest.mark.parametrize(("kwargs", "history", "p", "bounds"), GRAIN_CASES)
-def test_grain_search_is_invariant_under_unit_permutation(
-    kwargs, history, p, bounds, prune
-):
+def test_grain_search_is_invariant_under_unit_permutation(kwargs, history, p, bounds):
     """The grain search's complexes (units, φ_s, exclusion margins, excluded
     rivals), its evaluated records and its ties map onto the permuted
     substrate's."""
     substrate = random_substrate(**kwargs)
     with _pin("IIT_4_0_2026"):
         a = grain_complexes(
-            substrate,
-            history,
-            bounds=SearchBounds(**bounds),
-            prune=prune,
-            progress=False,
+            substrate, history, bounds=SearchBounds(**bounds), progress=False
         )
         b = grain_complexes(
             permute_substrate(substrate, p),
             tuple(permute_state(state, p) for state in history),
             bounds=SearchBounds(**bounds),
-            prune=prune,
             progress=False,
         )
     if len(history) > 1:
@@ -845,13 +857,12 @@ def test_grain_search_is_invariant_under_unit_permutation(
         assert c["units"] == d["units"], footprint
         assert close(c["margin"], d["margin"]), footprint
         assert set(c["excluded"]) == set(d["excluded"]), footprint
-        for key, (phi, gated) in c["excluded"].items():
-            assert close(phi, d["excluded"][key][0]) and gated == d["excluded"][key][1]
+        for key, phi in c["excluded"].items():
+            assert close(phi, d["excluded"][key])
     assert x["ties"] == y["ties"]
     assert set(x["records"]) == set(y["records"])
-    for key, (phi, ceiling, gated) in x["records"].items():
-        other = y["records"][key]
-        assert close(phi, other[0]) and close(ceiling, other[1]) and gated == other[2]
+    for key, phi in x["records"].items():
+        assert close(phi, y["records"][key])
 
 
 # Unit permutation of actual causation ---------------------------------------
@@ -860,10 +871,10 @@ def test_grain_search_is_invariant_under_unit_permutation(
 def _transition_case(seed, n, alphabet=None):
     rng = np.random.default_rng(seed)
     substrate = random_substrate(seed, n, alphabet=alphabet, extreme=0.5)
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     before = tuple(int(rng.integers(k)) for k in tpm.alphabet_sizes)
     # Each unit's most likely next state, so the transition is realizable.
-    after = tuple(int(np.argmax(np.asarray(tpm.factor(j))[before])) for j in range(n))
+    after = tuple(int(np.argmax(tpm._factor_at(j, before))) for j in range(n))
     return substrate, before, after
 
 

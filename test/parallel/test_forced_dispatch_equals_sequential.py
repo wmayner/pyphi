@@ -15,8 +15,7 @@ import pyphi
 from pyphi import actual
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.parallel.backends import local_process
-from pyphi.parallel.backends import local_thread
+from pyphi.parallel import _workers
 from test.conftest import skip_if_no_emd_backend
 from test.hypothesis_utils import random_substrate
 from test.integration.test_metamorphic import TOL
@@ -32,7 +31,6 @@ ALL_LEVELS = (
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
-    "parallel_relation_evaluation",
 )
 
 
@@ -144,9 +142,9 @@ def test_explicit_candidates_keep_individual_background_settings(backend):
 def _transition(seed, alphabet=None):
     rng = np.random.default_rng(seed)
     substrate = random_substrate(seed, 3, alphabet=alphabet, extreme=0.5)
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     before = tuple(int(rng.integers(k)) for k in tpm.alphabet_sizes)
-    after = tuple(int(np.argmax(np.asarray(tpm.factor(j))[before])) for j in range(3))
+    after = tuple(int(np.argmax(tpm._factor_at(j, before))) for j in range(3))
     return actual.Transition(substrate, before, after, (0, 1, 2), (0, 1, 2))
 
 
@@ -189,12 +187,12 @@ def test_actual_zero_partition_ties_and_ordered_account_dispatch(backend):
         [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
     )
     t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(**presets.iit4_2026, shortcircuit_sia=False):
         seq = actual.sia(t, parallel=False, progress=False)
         expected = actual.account(t, mechanisms=[1, 0], parallel=False)
         with config.override(**_forced(backend)):
             par = actual.sia(t, parallel=True, progress=False)
-            observed = actual.account(t, mechanisms=iter([1, 0, 1]), parallel=True)
+            observed = actual.account(t, mechanisms=[1, 0, 1], parallel=True)
     assert tuple(observed) == tuple(expected)
     assert par.alpha == seq.alpha == 0
     assert len(par.partition_ties) == 4
@@ -209,24 +207,14 @@ def test_forced_configuration_dispatches_to_workers(backend, monkeypatch):
     """The forced configuration used above really sends work to workers, for
     the CES, for complexes and for actual causation."""
     dispatched = []
-    if backend == "local":
-        run_parallel = local_process.LocalMapReduce._run_parallel
+    workers = {"local": _workers.ProcessWorkers, "thread": _workers.ThreadWorkers}
+    submit = workers[backend].submit
 
-        def counting_run_parallel(self):
-            dispatched.append(self.total)
-            return run_parallel(self)
+    def counting_submit(self, chunk):
+        dispatched.append(1)
+        return submit(self, chunk)
 
-        monkeypatch.setattr(
-            local_process.LocalMapReduce, "_run_parallel", counting_run_parallel
-        )
-    else:
-        submit = local_thread.ThreadPoolExecutor.submit
-
-        def counting_submit(self, fn, *args, **kwargs):
-            dispatched.append(1)
-            return submit(self, fn, *args, **kwargs)
-
-        monkeypatch.setattr(local_thread.ThreadPoolExecutor, "submit", counting_submit)
+    monkeypatch.setattr(workers[backend], "submit", counting_submit)
 
     kwargs, state = CES_CASES["binary-52"]
     substrate = random_substrate(**kwargs)

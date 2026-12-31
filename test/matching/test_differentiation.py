@@ -11,11 +11,19 @@ import pyphi
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
+from pyphi.direction import Direction
 from pyphi.matching import Differentiation
 from pyphi.matching import PerceptualSystem
 from pyphi.matching.perception import Perception
+from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
+from pyphi.models.mice import MaximallyIrreducibleCause
+from pyphi.models.mice import MaximallyIrreducibleEffect
+from pyphi.models.partitions import JointPartition
+from pyphi.models.partitions import Part
+from pyphi.models.state_specification import StateSpecification
+from pyphi.relations import relations as compute_relations
 
 # --- Hand-computed checks on duck-typed stand-ins ---------------------------
 # The grid3 fixture's two structures share no components, so the
@@ -171,17 +179,30 @@ def test_relations_are_identified_by_their_relata():
 def _real_distinction(phi, cause_repertoire=(0.75, 0.25)):
     """A ``Distinction`` over mechanism (0,) with disjoint purviews."""
 
-    def side(unit, repertoire):
-        return SimpleNamespace(
-            phi=phi,
+    def side(mice_class, direction, unit, repertoire):
+        return mice_class(
+            direction=direction,
+            mechanism=(0,),
             purview=(unit,),
+            partition=JointPartition(Part((0,), (unit,))),
+            signed_phi=phi,
             mechanism_state=(0,),
             repertoire=np.array(repertoire),
-            purview_units=frozenset({(unit, 0)}),
-            specified_state=SimpleNamespace(state=(0,)),
+            specified_state=StateSpecification(
+                direction=direction,
+                purview=(unit,),
+                state=(0,),
+                intrinsic_specification=1.0,
+                repertoire=None,
+                unconstrained_repertoire=None,
+            ),
         )
 
-    return Distinction((0,), side(0, cause_repertoire), side(1, (0.75, 0.25)))  # pyright: ignore[reportArgumentType]
+    return Distinction(
+        (0,),
+        side(MaximallyIrreducibleCause, Direction.CAUSE, 0, cause_repertoire),
+        side(MaximallyIrreducibleEffect, Direction.EFFECT, 1, (0.75, 0.25)),
+    )
 
 
 def _single_distinction_perception(distinction, perception=None):
@@ -210,7 +231,6 @@ def test_repertoires_are_not_part_of_component_identity():
         assert len(d.projection) == 1
         assert d.differentiation == 0.5
         assert d.perceptual_differentiation == 0.3
-        assert d.analytical_differentiation == 0.5
 
 
 def test_results_do_not_depend_on_the_order_of_the_structures():
@@ -235,13 +255,12 @@ def test_results_do_not_depend_on_the_order_of_the_structures():
                     len(d.projection),
                     d.differentiation,
                     d.perceptual_differentiation,
-                    d.analytical_differentiation,
                 )
             )
         # One component, joined by the chain of equalities, carrying the
         # largest φ and the largest perception among its instances.
         largest = float(c.phi)
-        assert results == {(1, largest, largest, largest)}
+        assert results == {(1, largest, largest)}
 
 
 def test_perceptual_differentiation_never_exceeds_differentiation():
@@ -338,137 +357,7 @@ def test_perceptual_differentiation_at_most_sum_of_richness(perceptions):
     assert d.perceptual_differentiation <= total + 1e-12
 
 
-# --- Analytical differentiation (closed-form D) -----------------------------
-
-
-def test_analytical_matches_concrete_disjoint(perceptions):
-    # grid3's two structures are disjoint: the |T|>=2 cross terms vanish, so
-    # analytical D = sum of each structure's big_phi, same as concrete.
-    d = Differentiation(tuple(perceptions.values()))
-    assert d.analytical_differentiation == pytest.approx(d.differentiation)
-
-
-def test_analytical_single_structure_is_big_phi(perceptions):
-    p = perceptions[(0,)]
-    d = Differentiation((p,))
-    assert d.analytical_differentiation == pytest.approx(float(p.ces.big_phi))
-
-
-def test_analytical_duplicate_structure_is_idempotent(perceptions):
-    p = perceptions[(0,)]
-    once = Differentiation((p,))
-    twice = Differentiation((p, p))
-    assert twice.analytical_differentiation == pytest.approx(
-        once.analytical_differentiation
-    )
-
-
-def test_analytical_empty_is_zero():
-    assert Differentiation(()).analytical_differentiation == 0.0
-
-
-def _concrete_ces_subset(ces, n_keep=None, indices=None):
-    """A CES over a subset of ``ces``'s distinctions, concrete relations.
-
-    Selects the first ``n_keep`` distinctions, or the given ``indices``.
-    """
-    from pyphi.models.ces import CauseEffectStructure
-    from pyphi.models.distinctions import ResolvedDistinctions
-    from pyphi.relations import relations as compute_relations
-
-    all_distinctions = list(ces.distinctions)
-    if indices is None:
-        selected = all_distinctions[:n_keep]
-    else:
-        selected = [all_distinctions[i] for i in indices]
-    sub_distinctions = ResolvedDistinctions(selected)
-    sub_relations = compute_relations(sub_distinctions, "CONCRETE")
-    return CauseEffectStructure(
-        sia=ces.sia, distinctions=sub_distinctions, relations=sub_relations
-    )
-
-
-def test_analytical_partial_overlap_matches_concrete(perceptions):
-    # A structure and a strict sub-structure of it: the union is the full
-    # structure, so D = big_phi(full). The |T|=2 term restricts to the shared
-    # (sub) distinctions, exercising the common-distinction restriction + sign.
-    full = perceptions[(0,)]
-    sub_ces = _concrete_ces_subset(full.ces, len(full.ces.distinctions) - 1)
-    sub = Perception(ces=sub_ces, triggered_tpm=full.triggered_tpm, stimulus=(0,))
-    d = Differentiation((full, sub))
-    assert d.analytical_differentiation == pytest.approx(d.differentiation)
-    assert d.analytical_differentiation == pytest.approx(float(full.ces.big_phi))
-
-
-def test_analytical_non_nested_overlap_matches_concrete(perceptions):
-    """Non-nested pair: each structure has distinctions the other lacks.
-
-    The nested case above cannot catch a cross-term sign or restriction
-    error that cancels when one structure contains the other; here the
-    intersection is a strict subset of both.
-    """
-    full = perceptions[(0,)]
-    n = len(full.ces.distinctions)
-    assert n >= 3, "fixture must have >= 3 distinctions for a non-nested pair"
-    ces_a = _concrete_ces_subset(full.ces, indices=range(n - 1))  # drop last
-    ces_b = _concrete_ces_subset(full.ces, indices=range(1, n))  # drop first
-    pa = Perception(ces=ces_a, triggered_tpm=full.triggered_tpm, stimulus=(0,))
-    pb = Perception(ces=ces_b, triggered_tpm=full.triggered_tpm, stimulus=(0,))
-    d = Differentiation((pa, pb))
-    assert d.analytical_differentiation == pytest.approx(d.differentiation)
-
-
-def test_analytical_three_structure_inclusion_exclusion_matches_concrete(perceptions):
-    """Three overlapping structures exercise the |T|=3 inclusion-exclusion
-    term, which the pairwise cases never reach."""
-    full = perceptions[(0,)]
-    n = len(full.ces.distinctions)
-    assert n >= 3
-    subsets = [range(n - 1), range(1, n), [0, n - 1]]
-    ps = tuple(
-        Perception(
-            ces=_concrete_ces_subset(full.ces, indices=idx),
-            triggered_tpm=full.triggered_tpm,
-            stimulus=(0,),
-        )
-        for idx in subsets
-    )
-    d = Differentiation(ps)
-    assert d.analytical_differentiation == pytest.approx(d.differentiation)
-    # Genuine-difference guard: the union differs from every member, so the
-    # cross terms carry real mass.
-    assert d.differentiation > 0
-
-
-def test_differentiation_agrees_with_analytical_on_analytical_relations(perceptions):
-    from pyphi.models.ces import CauseEffectStructure
-    from pyphi.relations import AnalyticalRelations
-
-    concrete = perceptions[(0,)]
-    analytical_ces = CauseEffectStructure(
-        sia=concrete.ces.sia,
-        distinctions=concrete.ces.distinctions,
-        relations=AnalyticalRelations(concrete.ces.distinctions),
-    )
-    analytical_p = Perception(
-        ces=analytical_ces,
-        triggered_tpm=concrete.triggered_tpm,
-        stimulus=(0,),
-    )
-    d_analytical = Differentiation((analytical_p,))
-    d_concrete = Differentiation((concrete,))
-    # Both paths run and agree, since analytical relations materialize transparently.
-    assert d_analytical.analytical_differentiation == pytest.approx(
-        d_concrete.differentiation
-    )
-    # The concrete path also works with analytical relations.
-    assert d_analytical.differentiation == pytest.approx(d_concrete.differentiation)
-
-
-# --- Analytical differentiation at its limits --------------------------------
-
-
-def test_analytical_handles_structures_without_relations():
+def test_structures_without_relations_sum_their_distinctions():
     """IIT 3.0 concepts specify no purview states and have no relations."""
     substrate = examples.grid3_substrate()
     sensory, system = (0,), (1, 2)
@@ -484,60 +373,46 @@ def test_analytical_handles_structures_without_relations():
             structures.append(Perception(ces=ces, triggered_tpm=ttpm, stimulus=stimulus))
         d = Differentiation(tuple(structures))
         assert d.differentiation > 0
-        assert d.analytical_differentiation == pytest.approx(d.differentiation)
-        assert d.analytical_differentiation == pytest.approx(
+        assert d.differentiation == pytest.approx(
             sum(float(c.phi) for p in structures for c in p.ces.distinctions)
         )
 
 
-class _OverlappingStub:
-    """A distinction of φ = 1 whose purview is one unit shared by all stubs."""
-
-    def __init__(self, index, *, with_states=True):
-        self.mechanism = (index,)
-        self.mechanism_state = (1,)
-        self.cause_purview = (0,)
-        self.effect_purview = (0,)
-        self.phi = 1.0
-        self.purview_union = {("unit", 0)}
-        specification = SimpleNamespace(state=(1,)) if with_states else None
-        # No self-relation: the sides list no purview units of their own.
-        side = SimpleNamespace(purview_units=frozenset(), specified_state=specification)
-        self.cause = side
-        self.effect = side
+# --- Structures that hold every relation -------------------------------------
 
 
-def _stub_structures(*groups):
-    return tuple(
-        SimpleNamespace(ces=SimpleNamespace(distinctions=tuple(group)))
-        for group in groups
+def _cut(perception, part, relation_computation):
+    """The structure of some of the distinctions, with all their relations."""
+    distinctions = ResolvedDistinctions(list(perception.ces.distinctions)[part])
+    return Perception(
+        ces=CauseEffectStructure(
+            sia=perception.ces.sia,
+            distinctions=distinctions,
+            relations=compute_relations(distinctions, relation_computation),
+        ),
+        triggered_tpm=perception.triggered_tpm,
+        stimulus=perception.stimulus,
     )
 
 
-def test_analytical_inclusion_exclusion_hand_count():
-    # Every subset of two or more distinctions is a relation with φ = 1, so a
-    # structure of n distinctions has 2**n − n − 1 relations.
-    stubs = [_OverlappingStub(i) for i in range(16)]
-    d = Differentiation(_stub_structures(stubs[:12], stubs[4:]))  # pyright: ignore[reportArgumentType]
-    relations = 2 * (2**12 - 13) - (2**8 - 9)
-    assert d.analytical_differentiation == 16 + relations
-
-
-def test_analytical_is_infinite_not_nan_when_relation_sums_overflow():
-    # Two structures of 1,100 distinctions sharing 1,050: each relation sum
-    # is about 2**1100, beyond the floating-point range.
-    stubs = [_OverlappingStub(i) for i in range(1150)]
-    d = Differentiation(_stub_structures(stubs[:1100], stubs[50:]))  # pyright: ignore[reportArgumentType]
-    assert d.analytical_differentiation == math.inf
-    alone = Differentiation(_stub_structures(stubs[:1100]))  # pyright: ignore[reportArgumentType]
-    assert alone.analytical_differentiation == math.inf
-
-
-def test_analytical_rejects_a_mix_of_structures_with_and_without_states():
-    stubs = [
-        _OverlappingStub(0),
-        _OverlappingStub(1, with_states=False),
-    ]
-    d = Differentiation(_stub_structures(stubs))  # pyright: ignore[reportArgumentType]
-    with pytest.raises(ValueError, match=r"IIT 4\.0.*IIT 3\.0"):
-        _ = d.analytical_differentiation
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [slice(None), slice(-1)],
+        [slice(-1), slice(1, None)],
+        [slice(-1), slice(1, None), slice(None, None, 2)],
+    ],
+    ids=["one inside the other", "two", "three"],
+)
+def test_structures_with_a_common_part_equal_the_listed_ones(perceptions, parts):
+    """D and D_p are the same whether the relations are listed or not."""
+    whole = max(perceptions.values(), key=lambda p: len(p.ces.distinctions))
+    assert len(whole.ces.distinctions) >= 3
+    closed, listed = (
+        Differentiation(tuple(_cut(whole, part, computation) for part in parts))
+        for computation in ("ANALYTICAL", "CONCRETE")
+    )
+    assert closed.differentiation == pytest.approx(listed.differentiation, rel=1e-14)
+    assert closed.perceptual_differentiation == pytest.approx(
+        listed.perceptual_differentiation, rel=1e-14
+    )

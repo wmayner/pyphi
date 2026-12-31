@@ -1,21 +1,25 @@
 import itertools
 
+import numpy as np
 import pytest
 
 from pyphi import Direction
 from pyphi import config
+from pyphi import examples
+from pyphi.combinatorics import directed_set_partition_count
+from pyphi.combinatorics import joint_partition_count
 from pyphi.combinatorics import set_partitions as partitions
+from pyphi.conf import presets
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import JointBipartition
 from pyphi.models import JointPartition
 from pyphi.models import JointTripartition
 from pyphi.models import Part
+from pyphi.partition import _direction_chunks
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_bipartition
 from pyphi.partition import directed_set_partitions
-from pyphi.partition import directed_tripartition_indices
 from pyphi.partition import joint_bipartitions
-from pyphi.partition import k_partitions
 from pyphi.partition import partition_types
 from pyphi.partition import system_partition_types
 from pyphi.partition import wedge_tripartitions
@@ -67,174 +71,6 @@ def test_directed_bipartition():
     assert answer == directed_bipartition((1, 2, 3))
     # Test with empty input
     assert directed_bipartition(()) == []
-
-
-def test_directed_tripartition_indices():
-    assert directed_tripartition_indices(0) == []
-    assert directed_tripartition_indices(2) == [
-        ((0, 1), (), ()),
-        ((0,), (1,), ()),
-        ((0,), (), (1,)),
-        ((1,), (0,), ()),
-        ((), (0, 1), ()),
-        ((), (0,), (1,)),
-        ((1,), (), (0,)),
-        ((), (1,), (0,)),
-        ((), (), (0, 1)),
-    ]
-
-
-def test_k_partition():
-    # Special/edge cases
-    for n, k in list(itertools.product(range(-1, 2), repeat=2))[:-1]:
-        assert list(k_partitions(range(n), k)) == []
-    assert list(k_partitions(range(1), 1)) == [[[0]]]
-    assert list(k_partitions(range(3), 1)) == [[[0, 1, 2]]]
-    assert list(k_partitions(range(3), 3)) == [[[0], [1], [2]]]
-    assert list(k_partitions(range(4), 3)) == [
-        [[0, 1], [2], [3]],
-        [[0], [1, 2], [3]],
-        [[0, 2], [1], [3]],
-        [[0], [1], [2, 3]],
-        [[0], [1, 3], [2]],
-        [[0, 3], [1], [2]],
-    ]
-    assert list(k_partitions(range(5), 2)) == [
-        [[0, 1, 2, 3], [4]],
-        [[0, 2, 3], [1, 4]],
-        [[0, 3], [1, 2, 4]],
-        [[0, 1, 3], [2, 4]],
-        [[0, 1], [2, 3, 4]],
-        [[0], [1, 2, 3, 4]],
-        [[0, 2], [1, 3, 4]],
-        [[0, 1, 2], [3, 4]],
-        [[0, 1, 2, 4], [3]],
-        [[0, 2, 4], [1, 3]],
-        [[0, 4], [1, 2, 3]],
-        [[0, 1, 4], [2, 3]],
-        [[0, 1, 3, 4], [2]],
-        [[0, 3, 4], [1, 2]],
-        [[0, 2, 3, 4], [1]],
-    ]
-    assert list(k_partitions(range(5), 3)) == [
-        [[0, 1, 2], [3], [4]],
-        [[0, 1], [2, 3], [4]],
-        [[0], [1, 2, 3], [4]],
-        [[0, 2], [1, 3], [4]],
-        [[0, 2, 3], [1], [4]],
-        [[0, 3], [1, 2], [4]],
-        [[0, 1, 3], [2], [4]],
-        [[0, 1], [2], [3, 4]],
-        [[0], [1, 2], [3, 4]],
-        [[0, 2], [1], [3, 4]],
-        [[0], [1], [2, 3, 4]],
-        [[0], [1, 3], [2, 4]],
-        [[0, 3], [1], [2, 4]],
-        [[0, 3], [1, 4], [2]],
-        [[0], [1, 3, 4], [2]],
-        [[0], [1, 4], [2, 3]],
-        [[0, 2], [1, 4], [3]],
-        [[0], [1, 2, 4], [3]],
-        [[0, 1], [2, 4], [3]],
-        [[0, 1, 4], [2], [3]],
-        [[0, 4], [1, 2], [3]],
-        [[0, 2, 4], [1], [3]],
-        [[0, 4], [1], [2, 3]],
-        [[0, 4], [1, 3], [2]],
-        [[0, 3, 4], [1], [2]],
-    ]
-    assert list(k_partitions(range(6), 3)) == [
-        [[0, 1, 2, 3], [4], [5]],
-        [[0, 1, 2], [3, 4], [5]],
-        [[0, 2], [1, 3, 4], [5]],
-        [[0], [1, 2, 3, 4], [5]],
-        [[0, 1], [2, 3, 4], [5]],
-        [[0, 1, 3], [2, 4], [5]],
-        [[0, 3], [1, 2, 4], [5]],
-        [[0, 2, 3], [1, 4], [5]],
-        [[0, 2, 3, 4], [1], [5]],
-        [[0, 3, 4], [1, 2], [5]],
-        [[0, 1, 3, 4], [2], [5]],
-        [[0, 1, 4], [2, 3], [5]],
-        [[0, 4], [1, 2, 3], [5]],
-        [[0, 2, 4], [1, 3], [5]],
-        [[0, 1, 2, 4], [3], [5]],
-        [[0, 1, 2], [3], [4, 5]],
-        [[0, 1], [2, 3], [4, 5]],
-        [[0], [1, 2, 3], [4, 5]],
-        [[0, 2], [1, 3], [4, 5]],
-        [[0, 2, 3], [1], [4, 5]],
-        [[0, 3], [1, 2], [4, 5]],
-        [[0, 1, 3], [2], [4, 5]],
-        [[0, 1], [2], [3, 4, 5]],
-        [[0], [1, 2], [3, 4, 5]],
-        [[0, 2], [1], [3, 4, 5]],
-        [[0], [1], [2, 3, 4, 5]],
-        [[0], [1, 3], [2, 4, 5]],
-        [[0, 3], [1], [2, 4, 5]],
-        [[0, 3], [1, 4], [2, 5]],
-        [[0], [1, 3, 4], [2, 5]],
-        [[0], [1, 4], [2, 3, 5]],
-        [[0, 2], [1, 4], [3, 5]],
-        [[0], [1, 2, 4], [3, 5]],
-        [[0, 1], [2, 4], [3, 5]],
-        [[0, 1, 4], [2], [3, 5]],
-        [[0, 4], [1, 2], [3, 5]],
-        [[0, 2, 4], [1], [3, 5]],
-        [[0, 4], [1], [2, 3, 5]],
-        [[0, 4], [1, 3], [2, 5]],
-        [[0, 3, 4], [1], [2, 5]],
-        [[0, 3, 4], [1, 5], [2]],
-        [[0, 4], [1, 3, 5], [2]],
-        [[0, 4], [1, 5], [2, 3]],
-        [[0, 2, 4], [1, 5], [3]],
-        [[0, 4], [1, 2, 5], [3]],
-        [[0, 1, 4], [2, 5], [3]],
-        [[0, 1], [2, 4, 5], [3]],
-        [[0], [1, 2, 4, 5], [3]],
-        [[0, 2], [1, 4, 5], [3]],
-        [[0], [1, 4, 5], [2, 3]],
-        [[0], [1, 3, 4, 5], [2]],
-        [[0, 3], [1, 4, 5], [2]],
-        [[0, 3], [1, 5], [2, 4]],
-        [[0], [1, 3, 5], [2, 4]],
-        [[0], [1, 5], [2, 3, 4]],
-        [[0, 2], [1, 5], [3, 4]],
-        [[0], [1, 2, 5], [3, 4]],
-        [[0, 1], [2, 5], [3, 4]],
-        [[0, 1, 3], [2, 5], [4]],
-        [[0, 3], [1, 2, 5], [4]],
-        [[0, 2, 3], [1, 5], [4]],
-        [[0, 2], [1, 3, 5], [4]],
-        [[0], [1, 2, 3, 5], [4]],
-        [[0, 1], [2, 3, 5], [4]],
-        [[0, 1, 2], [3, 5], [4]],
-        [[0, 1, 2, 5], [3], [4]],
-        [[0, 1, 5], [2, 3], [4]],
-        [[0, 5], [1, 2, 3], [4]],
-        [[0, 2, 5], [1, 3], [4]],
-        [[0, 2, 3, 5], [1], [4]],
-        [[0, 3, 5], [1, 2], [4]],
-        [[0, 1, 3, 5], [2], [4]],
-        [[0, 1, 5], [2], [3, 4]],
-        [[0, 5], [1, 2], [3, 4]],
-        [[0, 2, 5], [1], [3, 4]],
-        [[0, 5], [1], [2, 3, 4]],
-        [[0, 5], [1, 3], [2, 4]],
-        [[0, 3, 5], [1], [2, 4]],
-        [[0, 3, 5], [1, 4], [2]],
-        [[0, 5], [1, 3, 4], [2]],
-        [[0, 5], [1, 4], [2, 3]],
-        [[0, 2, 5], [1, 4], [3]],
-        [[0, 5], [1, 2, 4], [3]],
-        [[0, 1, 5], [2, 4], [3]],
-        [[0, 1, 4, 5], [2], [3]],
-        [[0, 4, 5], [1, 2], [3]],
-        [[0, 2, 4, 5], [1], [3]],
-        [[0, 4, 5], [1], [2, 3]],
-        [[0, 4, 5], [1, 3], [2]],
-        [[0, 3, 4, 5], [1], [2]],
-    ]
 
 
 def test_joint_bipartitions():
@@ -333,7 +169,7 @@ def test_joint_partition_order_and_labels(mechanism, purview):
     for grouping in partitions(mechanism):
         blocks = (*map(tuple, grouping), ())
         for r in range(1, min(len(blocks), len(purview)) + 1):
-            for split in k_partitions(purview, r):
+            for split in (x for x in partitions(purview) if len(x) == r):
                 slots = tuple(map(tuple, split)) + ((),) * (len(blocks) - r)
                 for assignment in sorted(set(itertools.permutations(slots))):
                     if blocks[0] == mechanism and assignment[0]:
@@ -399,12 +235,6 @@ def test_bidirectional_cut_matrices_symmetric_and_complete():
         assert len(distinct) == expected, (n, len(distinct), expected)
 
 
-def test_k_partitions_more_blocks_than_elements_is_empty():
-    # There are no partitions of an n-set into k > n nonempty blocks.
-    assert list(k_partitions(range(3), 4)) == []
-    assert list(k_partitions(range(2), 5)) == []
-
-
 @pytest.mark.parametrize(
     ("m", "p"),
     [(1, 1), (2, 1), (2, 2), (3, 2), (3, 3), (4, 2), (4, 3)],
@@ -446,14 +276,28 @@ def test_system_partition_schemes_yield_unique_cuts(scheme, n):
     assert len(keys) == len(set(keys))
 
 
+@pytest.mark.parametrize(
+    ("n", "count"), [(1, 1), (2, 3), (3, 22), (4, 150), (5, 1_061), (6, 7_896)]
+)
+def test_number_of_directed_set_partitions(n, count):
+    assert sum(1 for _ in directed_set_partitions(range(n))) == count
+    assert directed_set_partition_count(n) == count
+
+
+@pytest.mark.parametrize(("m", "p", "count"), [(6, 4, 40_341), (11, 1, 2_047)])
+def test_number_of_joint_partitions(m, p, count):
+    assert sum(1 for _ in all_joint_partitions(range(m), range(p))) == count
+    assert joint_partition_count(m, p) == count
+
+
 def test_directed_bipartition_of_one_single_element_yields_nothing():
     """A single-element sequence has no bipartition with two nonempty parts,
     so no cut exists; the empty-part (no-op) splits must not be yielded."""
     from pyphi.partition import directed_bipartition_of_one
 
-    assert list(directed_bipartition_of_one((0,))) == []
+    assert directed_bipartition_of_one((0,)) == []
     # Multi-element sequences are unaffected.
-    assert list(directed_bipartition_of_one((0, 1))) == [((0,), (1,)), ((1,), (0,))]
+    assert directed_bipartition_of_one((0, 1)) == [((0,), (1,)), ((1,), (0,))]
 
 
 def test_directed_bipartition_cut_one_scheme_empty_for_single_node():
@@ -461,24 +305,36 @@ def test_directed_bipartition_cut_one_scheme_empty_for_single_node():
     assert parts == []
 
 
-def test_edge_cut_schemes_marked_as_possibly_non_disconnecting():
-    """Both edge-cut schemes can yield cuts that leave the system strongly
-    connected, so SIA searches key the Eq. 14 disconnection filter on this
-    attribute."""
+def test_what_keeps_a_system_connected_is_left_out():
+    """φₛ doesn't change if a scheme also yields what is no partition of the system.
 
-    for scheme in ("EDGE_CUT_ALL", "EDGE_CUT_BIDIRECTIONAL"):
-        assert getattr(
-            system_partition_types[scheme], "may_yield_non_disconnecting_cuts", False
-        )
-    for scheme in (
-        "DIRECTED_BIPARTITION",
-        "DIRECTED_BIPARTITION_CUT_ONE",
-        "DIRECTED_BIPARTITION_SEQUENTIAL",
-        "DIRECTED_SET_PARTITION",
-    ):
-        assert not getattr(
-            system_partition_types[scheme], "may_yield_non_disconnecting_cuts", False
-        )
+    A partition leaves some part of the system without outputs to the rest (Albantakis
+    et al. 2023, Eqs. 14-16). Severing a single connection often doesn't, and a loss of
+    zero over it says nothing about the system.
+    """
+    from pyphi.models.partitions import EdgeCut
+
+    name = "DIRECTED_SET_PARTITION_OR_ONE_CONNECTION"
+
+    @system_partition_types.register(name)
+    def scheme(units, unit_labels=None):
+        for connection in np.argwhere(~np.eye(len(units), dtype=bool)):
+            severed = np.zeros((len(units), len(units)), dtype=int)
+            severed[tuple(connection)] = 1
+            yield EdgeCut(units, severed, unit_labels=unit_labels)
+        yield from directed_set_partitions(units, unit_labels=unit_labels)
+
+    system = examples.iit4_2023_fig1a_system()
+    try:
+        with config.override(**presets.iit4_2023):
+            expected = system.sia()
+            with config.override(system_partition_scheme=name):
+                found = system.sia()
+    finally:
+        del system_partition_types.store[name]
+    assert expected.phi > 0
+    assert found.phi == pytest.approx(expected.phi, abs=1e-12)
+    assert found.partition == expected.partition
 
 
 def test_complete_edge_cut_normalization_matches_connections_cut():
@@ -492,7 +348,7 @@ def test_complete_edge_cut_normalization_matches_connections_cut():
     for n in (1, 2, 3, 4):
         cut = TotalCut(tuple(range(n)))
         assert cut.num_connections_cut() == n**2
-        assert cut.normalization_factor() == 1 / n**2
+        assert 1 / cut.max_possible_phi() == 1 / n**2
 
 
 def test_part_ordering_ignores_node_labels():
@@ -620,28 +476,13 @@ def test_asymmetric_cut_matrices_complete_and_unique():
         assert all((m.diagonal() == 0).all() for m in mats)
 
 
-def test_complete_joint_partition_handles_empty_and_list_schemes(monkeypatch):
-    from pyphi.partition import complete_joint_partition
-
-    with pytest.raises(ValueError, match="no mechanism partitions exist"):
-        complete_joint_partition((), (0,))
-
-    monkeypatch.setattr(partition_types, "store", partition_types.store.copy())
-
-    @partition_types.register("LIST_SCHEME")
-    def list_scheme(m, p, unit_labels=None):
-        return [JointBipartition(Part(m, ()), Part((), p), unit_labels=unit_labels)]
-
-    with config.override({"iit.mechanism_partition_scheme": "LIST_SCHEME"}):
-        part = complete_joint_partition((0,), (1,))
-        assert part.mechanism == (0,) and part.purview == (1,)
-
-
-def test_part_directions_cache_is_registered():
-    import pyphi
-    from pyphi.partition import _part_directions
-
-    _part_directions(3)
-    assert "partition.part_directions" in pyphi.cache.info()
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["partition.part_directions"].currsize == 0
+@pytest.mark.parametrize("cache_limit", [2, 11])
+def test_directions_of_the_parts_in_chunks(cache_limit):
+    for n_parts in range(2, 7):
+        every = np.array(list(itertools.product((0, 1, 2), repeat=n_parts)))
+        distinct = (every == 0).any(axis=1) & (every == 1).any(axis=1)
+        distinct[0] = True
+        for max_rows in (1, 7, 13, 50):
+            chunks = list(_direction_chunks(n_parts, max_rows, cache_limit=cache_limit))
+            assert all(0 < len(chunk) <= max_rows for chunk in chunks)
+            np.testing.assert_array_equal(np.concatenate(chunks), every[distinct])

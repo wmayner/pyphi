@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
+from pathlib import Path
 
 import pytest
 
+import pyphi
 from pyphi.conf import config
-from pyphi.conf._field_routing import ConfigurationError
+from pyphi.exceptions import ConfigurationError
 
 
 class TestNestedYAMLLoader:
@@ -53,10 +56,9 @@ class TestNestedYAMLLoader:
             config.alpha_measure = original
 
     def test_load_colliding_subnamespace_fields_route_by_nesting(self, tmp_path):
-        # ``version`` and ``mechanism_partition_scheme`` exist in both the
-        # iit and actual_causation sub-namespaces. A nested YAML must route
-        # each to the sub-namespace it is nested under, not raise on the
-        # ambiguous bare name.
+        # ``mechanism_partition_scheme`` exists in both the iit and
+        # actual_causation sub-namespaces. A nested YAML must route it to the
+        # sub-namespace it is nested under, not raise on the ambiguous bare name.
         path = tmp_path / "config.yml"
         path.write_text(
             textwrap.dedent("""\
@@ -74,8 +76,6 @@ class TestNestedYAMLLoader:
             config.load_yaml(str(path))
             assert config.formalism.iit.version == "IIT_3_0"
             assert config.formalism.iit.mechanism_partition_scheme == "JOINT_BIPARTITION"
-            # The AC sub-namespace keeps its default version.
-            assert config.formalism.actual_causation.version == "AC_2019"
         finally:
             config.install_snapshot(original)
 
@@ -119,63 +119,61 @@ class TestNestedYAMLLoader:
                 assert new in config, f"{old!r} points at unknown option {new!r}"
             assert old not in FIELD_TO_LAYER, f"{old!r} is still a live field"
 
-    def test_every_1x_option_in_the_migration_table_is_known(self):
-        """Each 1.x option in the migration guide's table is a live option
-        (spelled in uppercase), renamed, or removed, so its error names it."""
+    def test_migration_tables_cover_released_options_and_match_routing(self):
+        """Both 1.2.0 and 1.2.1 declare these Option fields in pyphi/conf.py."""
         from pyphi.conf._field_routing import former_option_location
 
-        table = [
-            "IIT_VERSION",
-            "MEASURE",
-            "REPERTOIRE_DISTANCE",
-            "REPERTOIRE_DISTANCE_SPECIFICATION",
-            "REPERTOIRE_DISTANCE_DIFFERENTIATION",
-            "CES_DISTANCE",
-            "ACTUAL_CAUSATION_MEASURE",
-            "PARTITION_TYPE",
-            "SYSTEM_PARTITION_TYPE",
-            "SYSTEM_PARTITION_INCLUDE_COMPLETE",
-            "SYSTEM_CUTS",
-            "DISTINCTION_PHI_NORMALIZATION",
-            "RELATION_COMPUTATION",
-            "STATE_TIE_RESOLUTION",
-            "MIP_TIE_RESOLUTION",
-            "PURVIEW_TIE_RESOLUTION",
-            "PICK_SMALLEST_PURVIEW",
+        released = {
             "ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS",
-            "SHORTCIRCUIT_SIA",
-            "SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI",
-            "PRECISION",
-            "PARALLEL",
-            "PARALLEL_WORKERS",
-            "PARALLEL_BACKEND",
-            "PARALLEL_COMPLEX_EVALUATION",
-            "PARALLEL_PURVIEW_EVALUATION",
-            "PARALLEL_MECHANISM_PARTITION_EVALUATION",
-            "PARALLEL_RELATION_EVALUATION",
-            "PARALLEL_CUT_EVALUATION",
-            "PARALLEL_CONCEPT_EVALUATION",
-            "MAXIMUM_CACHE_MEMORY_PERCENTAGE",
-            "CACHE_REPERTOIRES",
             "CACHE_POTENTIAL_PURVIEWS",
+            "CACHE_REPERTOIRES",
+            "CACHE_SIAS",
+            "CACHING_BACKEND",
             "CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA",
-            "REDIS_CACHE",
-            "REDIS_CONFIG",
-            "RAY_CONFIG",
+            "CUT_ONE_APPROXIMATION",
+            "FS_CACHE_DIRECTORY",
+            "FS_CACHE_VERBOSITY",
             "LOG_FILE",
             "LOG_FILE_LEVEL",
             "LOG_STDOUT_LEVEL",
-            "PROGRESS_BARS",
-            "WELCOME_OFF",
-            "REPR_VERBOSITY",
+            "MAXIMUM_CACHE_MEMORY_PERCENTAGE",
+            "MEASURE",
+            "MONGODB_CONFIG",
+            "NUMBER_OF_CORES",
+            "PARALLEL_COMPLEX_EVALUATION",
+            "PARALLEL_CONCEPT_EVALUATION",
+            "PARALLEL_CUT_EVALUATION",
+            "PARTITION_TYPE",
+            "PICK_SMALLEST_PURVIEW",
+            "PRECISION",
             "PRINT_FRACTIONS",
-            "LABEL_SEPARATOR",
-            "VALIDATE_SUBSYSTEM_STATES",
+            "PROGRESS_BARS",
+            "REDIS_CACHE",
+            "REDIS_CONFIG",
+            "REPR_VERBOSITY",
+            "SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI",
+            "SYSTEM_CUTS",
+            "USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE",
             "VALIDATE_CONDITIONAL_INDEPENDENCE",
-            "VALIDATE_JSON_VERSION",
-        ]
-        unknown = [name for name in table if former_option_location(name) is None]
-        assert unknown == []
+            "VALIDATE_SUBSYSTEM_STATES",
+            "WELCOME_OFF",
+        }
+        guide = Path(__file__).resolve().parents[2] / "docs/migration/migration-2.0.md"
+        text = guide.read_text(encoding="utf-8")
+
+        def options(header: str) -> set[str]:
+            table = text.split(f"| {header} option | 2.0 option |", 1)[1].split("\n\n")[
+                0
+            ]
+            return {
+                name
+                for row in table.splitlines()[2:]
+                for name in re.findall(r"`([A-Z_0-9]+)`", row.split("|")[1])
+            }
+
+        assert options("PyPhi 1.2.x") == released
+        for name in released | options("Development"):
+            assert former_option_location(name) is not None, name
 
     def test_unknown_top_level_key_raises(self, tmp_path):
         path = tmp_path / "config.yml"
@@ -184,25 +182,26 @@ class TestNestedYAMLLoader:
             config.load_yaml(str(path))
 
 
-class TestNestedYAMLWriter:
-    def test_round_trip(self, tmp_path):
-        path = tmp_path / "config.yml"
-        config.to_yaml(str(path))
-        # Read back and verify the structure has the three layer keys.
-        import yaml
+def test_settings_print_as_the_file_that_sets_them(tmp_path):
+    path = tmp_path / "config.yml"
+    with config.override(**pyphi.iit3, repr_verbosity=1):
+        settings = config.snapshot()
+        config.to_yaml(path)
+        assert path.read_text() == f"{config!r}\n" == f"{settings!r}\n"
+    with config.override():
+        assert config.snapshot() != settings
+        config.load_yaml(path)
+        assert config.snapshot() == settings
 
-        with open(path) as f:
-            data = yaml.safe_load(f)
-        assert set(data) == {"formalism", "infrastructure", "numerics"}
-        assert data["numerics"]["precision"] == config.numerics.precision
-        assert (
-            data["formalism"]["iit"]["mechanism_phi_measure"]
-            == config.formalism.iit.mechanism_phi_measure
-        )
-        assert (
-            data["formalism"]["actual_causation"]["alpha_measure"]
-            == config.formalism.actual_causation.alpha_measure
-        )
+
+def test_a_file_with_settings_is_replaced_in_one_step(tmp_path):
+    """Another process that reads it at the same time never finds a part of it."""
+    path = tmp_path / "config.yml"
+    config.to_yaml(path)
+    before = path.stat().st_ino
+    config.to_yaml(path)
+    assert path.stat().st_ino != before
+    assert list(tmp_path.iterdir()) == [path]
 
 
 class TestImportTimeValidation:
@@ -429,44 +428,42 @@ class TestAFileThatSetsNothing:
                 "infrastructure: {}\nnumerics: {}\n",
                 id="empty-sections",
             ),
-            pytest.param("numerics:\n  precision: 13\n", id="default-value"),
+            pytest.param("numerics:\n  precision: 6\n", id="precision"),
+            pytest.param("formalism:\n  iit:\n    mip_search: EXACT\n", id="default"),
         ],
     )
-    def test_a_file_that_changes_no_option_is_not_checked(
+    def test_a_file_that_leaves_the_formalism_as_it_is_is_not_checked(
         self, tmp_path, text, monkeypatch
     ):
-        # Checking a configuration imports every module that holds a registry
-        # of option values, so it is skipped when the file changed nothing.
-        from pyphi.conf import constraints
+        # The check imports every module that holds a registry of option values.
+        from pyphi.conf import _global
 
         def fail(_config):
             raise AssertionError("the constraints were checked")
 
         path = tmp_path / "config.yml"
         path.write_text(text)
-        before = config.snapshot()
-        assert before.numerics.precision == 13
-        monkeypatch.setattr(constraints, "check_config_constraints", fail)
-        config.load_yaml(path)
-        assert config.snapshot() == before
+        monkeypatch.setattr(_global, "check_config_constraints", fail)
+        with config.override():
+            config.load_yaml(path)
 
     def test_a_file_that_changes_an_option_is_checked(self, tmp_path, monkeypatch):
-        from pyphi.conf import constraints
+        from pyphi.conf import _global
 
         calls = []
-        check = constraints.check_config_constraints
+        check = _global.check_config_constraints
 
         def record(checked):
             calls.append(checked)
             return check(checked)
 
         path = tmp_path / "config.yml"
-        path.write_text("numerics:\n  precision: 6\n")
-        monkeypatch.setattr(constraints, "check_config_constraints", record)
+        path.write_text("formalism:\n  iit:\n    shortcircuit_sia: false\n")
+        monkeypatch.setattr(_global, "check_config_constraints", record)
         with config.override():
             config.load_yaml(path)
-            assert config.numerics.precision == 6
-        assert len(calls) >= 1
+            assert config.shortcircuit_sia is False
+        assert len(calls) == 1
 
     def test_a_file_that_sets_an_unregistered_name_is_rejected(self, tmp_path):
         path = tmp_path / "config.yml"
@@ -625,118 +622,21 @@ class TestAFileThatCannotBeApplied:
         assert "yaml." not in last_line
 
 
-class TestRemovedActualCausationOptions:
-    """``background_scheme`` and ``alpha_aggregation`` are not options, and a
-    file that still sets them under ``formalism.actual_causation`` loads."""
-
-    LEGACY = textwrap.dedent("""\
-        formalism:
-          actual_causation:
-            background_scheme: UNIFORM
-            alpha_aggregation: SUBTRACTIVE
-            alpha_measure: WPMI
-        """)
-
-    def test_a_file_that_sets_them_loads_and_applies_the_rest(self, tmp_path):
-        path = tmp_path / "config.yml"
-        path.write_text(self.LEGACY)
-        before = config.snapshot()
-        try:
-            config.load_yaml(path)
-            assert config.formalism.actual_causation.alpha_measure == "WPMI"
-            assert config.snapshot() == before.__class__(
-                formalism=before.formalism.__class__(
-                    iit=before.formalism.iit,
-                    actual_causation=before.formalism.actual_causation.__class__(
-                        alpha_measure="WPMI"
-                    ),
-                ),
-                infrastructure=before.infrastructure,
-                numerics=before.numerics,
-            )
-        finally:
-            config.install_snapshot(before)
-
-    @pytest.mark.parametrize("value", ["UNIFORM", "ANYTHING", 3, [1, 2], None])
-    def test_the_value_is_not_inspected(self, tmp_path, value):
-        import yaml
-
-        path = tmp_path / "config.yml"
-        path.write_text(
-            yaml.safe_dump(
-                {
-                    "formalism": {
-                        "actual_causation": {
-                            "background_scheme": value,
-                            "alpha_aggregation": value,
-                        }
-                    }
-                }
-            )
-        )
-        before = config.snapshot()
+@pytest.mark.parametrize(
+    ("text", "hint"),
+    [
+        ("infrastructure:\n  cache_repertoires: true\n", "PyPhi 2.0 removed it: to"),
+        ("formalism:\n  iit:\n    background_scheme: UNIFORM\n", "removed it: it had"),
+        (
+            "formalism:\n  actual_causation:\n    version: AC_2019\n",
+            "Did you mean 'formalism.iit.version'",
+        ),
+    ],
+)
+def test_a_file_with_an_option_that_does_not_exist_is_refused(tmp_path, text, hint):
+    path = tmp_path / "config.yml"
+    path.write_text(f"numerics:\n  precision: 6\n{text}")
+    before = config.snapshot()
+    with pytest.raises(ConfigurationError, match=hint):
         config.load_yaml(path)
-        assert config.snapshot() == before
-
-    def test_pyphi_imports_with_such_a_file_in_the_working_directory(self, tmp_path):
-        (tmp_path / "pyphi_config.yml").write_text(self.LEGACY)
-        result = _import_pyphi_in(tmp_path)
-        assert result.returncode == 0, result.stderr
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "formalism:\n  iit:\n    background_scheme: UNIFORM\n",
-            "infrastructure:\n  alpha_aggregation: SUBTRACTIVE\n",
-        ],
-    )
-    def test_they_are_dropped_only_where_they_used_to_be(self, tmp_path, text):
-        path = tmp_path / "config.yml"
-        path.write_text(text)
-        before = config.snapshot()
-        with pytest.raises(ConfigurationError, match="removed it"):
-            config.load_yaml(path)
-        assert config.snapshot() == before
-
-    def test_the_removed_names_are_registered_as_removed_and_are_not_fields(self):
-        from dataclasses import fields
-
-        from pyphi.conf import ActualCausationConfig
-        from pyphi.conf._field_routing import FIELD_TO_LAYER
-        from pyphi.conf._field_routing import REMOVED_FIELDS
-        from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
-
-        removed = set(REMOVED_ACTUAL_CAUSATION_FIELDS)
-        assert removed == {"background_scheme", "alpha_aggregation"}
-        assert removed <= set(REMOVED_FIELDS)
-        assert not removed & {field.name for field in fields(ActualCausationConfig)}
-        assert not removed & set(FIELD_TO_LAYER)
-
-    def test_a_written_file_does_not_contain_them(self, tmp_path):
-        import yaml
-
-        path = tmp_path / "config.yml"
-        config.to_yaml(path)
-        written = yaml.safe_load(path.read_text())
-        assert set(written["formalism"]["actual_causation"]) == {
-            "version",
-            "alpha_measure",
-            "mechanism_partition_scheme",
-            "partitioned_repertoire_scheme",
-        }
-        assert not [path for path in config if "background_scheme" in path]
-        assert not [path for path in config if "alpha_aggregation" in path]
-        before = config.snapshot()
-        config.load_yaml(path)
-        assert config.snapshot() == before
-
-    def test_a_saved_configuration_that_names_them_is_rebuilt(self):
-        from dataclasses import asdict
-
-        from pyphi.conf import ConfigSnapshot
-
-        snapshot = config.snapshot()
-        data = asdict(snapshot)
-        data["formalism"]["actual_causation"]["background_scheme"] = "UNIFORM"
-        data["formalism"]["actual_causation"]["alpha_aggregation"] = "SUBTRACTIVE"
-        assert ConfigSnapshot.from_builtins(data) == snapshot
+    assert config.snapshot() == before

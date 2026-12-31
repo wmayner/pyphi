@@ -1,5 +1,5 @@
 # pyright: strict
-"""The progress bar PyPhi uses."""
+"""The progress bar that PyPhi uses."""
 
 import warnings
 from typing import Any
@@ -7,18 +7,19 @@ from typing import Any
 from tqdm import TqdmWarning
 
 with warnings.catch_warnings():
-    # In a notebook without ipywidgets, tqdm.auto warns and falls back to the
-    # console bar; the console bar is the right choice there, so say nothing.
+    # This chooses between the bar for notebooks and the one for terminals. In a notebook
+    # it warns that the choice is experimental, or that ipywidgets is missing. Neither
+    # matters here. `tqdm.auto` makes the same choice, but takes longer to import.
     warnings.simplefilter("ignore", TqdmWarning)
-    from tqdm.auto import tqdm as _tqdm
+    from tqdm.autonotebook import tqdm as _tqdm
 
 #: Seconds of work before a bar is drawn. A computation that finishes sooner
 #: prints nothing.
 DELAY: float = 1.0
 
 
-class tqdm(_tqdm):
-    """``tqdm.auto.tqdm`` that appears only once work has run for ``DELAY``."""
+class tqdm(_tqdm):  # pyright: ignore[reportMissingTypeArgument]
+    """A progress bar that appears only if the work takes more than ``DELAY`` seconds."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("delay", DELAY)

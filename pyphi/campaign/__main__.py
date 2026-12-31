@@ -1,5 +1,9 @@
 # pyright: strict
-"""CLI entry point for campaigns (``pyphi-campaign`` / ``python -m pyphi.campaign``)."""
+"""The ``pyphi-campaign`` command, for running and checking campaigns from a shell.
+
+``python -m pyphi.campaign`` does the same. ``pyphi-campaign --help`` lists the
+subcommands.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +22,9 @@ from pyphi.campaign.campaign import Campaign
 from pyphi.campaign.runner import run_task
 from pyphi.sweeps import SweepResult
 
+_SCHEDULERS = {"htcondor": HTCondorBackend, "slurm": SlurmBackend}
+_STAGE_ARGUMENTS = ("command", "directory", "backend")
+
 
 def _emit(text: str, *, end: str = "\n") -> None:
     sys.stdout.write(f"{text}{end}")
@@ -32,12 +39,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="execute one serialized campaign task file")
     p_run.add_argument("task_file", help="path to task-XXXX.json.gz")
-    p_run.add_argument("--substrates", default="substrates", help="substrates directory")
+    for option, meaning in (
+        ("--substrates", "directory with the substrates"),
+        ("--outputs", "directory to write the output to"),
+        ("--shared", "file with the shared arguments of a map"),
+    ):
+        p_run.add_argument(option, help=f"{meaning} (default: in the task's campaign)")
     p_run.add_argument(
-        "--outputs", default=".", help="directory where task output is written"
-    )
-    p_run.add_argument(
-        "--shared", default=None, help="optional path to shared.msgpack.gz"
+        "--workers",
+        type=int,
+        default=1,
+        help="number of processes that divide the work of the task (default: 1)",
     )
 
     p_rem = sub.add_parser(
@@ -76,7 +88,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     p_sync = sub.add_parser(
-        "sync", help="promote incoming transfers and refresh remaining.txt"
+        "sync", help="update remaining.txt, the list of tasks for the next submission"
     )
     p_sync.add_argument("directory", help="campaign directory")
     p_sync.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
@@ -93,46 +105,49 @@ def _build_parser() -> argparse.ArgumentParser:
     p_met.add_argument("--csv", action="store_true", help="emit CSV")
 
     p_cal = sub.add_parser(
-        "calibrate", help="derive empirical seconds/unit from completed outputs"
+        "calibrate", help="compare the time of completed tasks with the estimate"
     )
     p_cal.add_argument("directory", help="campaign directory")
     p_cal.add_argument("--json", dest="as_json", action="store_true", help="emit JSON")
 
     p_stage = sub.add_parser(
-        "stage", help="write scheduler submission files for a campaign directory"
+        "stage",
+        help="write scheduler submission files for a campaign directory",
+        epilog="HTCondorBackend and SlurmBackend in the reference explain the options.",
+        argument_default=argparse.SUPPRESS,  # The backends have the default values.
     )
     p_stage.add_argument("directory", help="campaign directory")
     p_stage.add_argument(
         "--backend",
-        choices=("htcondor", "slurm"),
+        choices=tuple(_SCHEDULERS),
         required=True,
         help="target batch scheduler",
     )
-    p_stage.add_argument("--container-image", default=None)
-    p_stage.add_argument("--request-disk", default="4GB")
-    p_stage.add_argument("--retry-request-memory", default=None)
-    p_stage.add_argument("--auto-memory-retry", action="store_true")
-    p_stage.add_argument("--max-retries", type=int, default=None)
-    p_stage.add_argument("--batch-name", default=None)
-    p_stage.add_argument("--partition", default=None)
-    p_stage.add_argument("--account", default=None)
-    p_stage.add_argument("--time", default="24:00:00")
-    p_stage.add_argument("--memory", default=None)
-    p_stage.add_argument("--cpus-per-task", type=int, default=1)
+    p_stage.add_argument("--container-image")
     p_stage.add_argument(
         "--code-file",
         dest="code_files",
         action="append",
-        default=[],
         help="local Python module or package to stage on PYTHONPATH (repeatable)",
     )
     p_stage.add_argument(
         "--extra-file",
         dest="extra_files",
         action="append",
-        default=[],
         help="extra data file to stage for workers (repeatable)",
     )
+    htcondor = p_stage.add_argument_group("options for htcondor")
+    htcondor.add_argument("--request-disk")
+    htcondor.add_argument("--retry-request-memory")
+    htcondor.add_argument("--auto-memory-retry", action="store_true")
+    htcondor.add_argument("--max-retries", type=int)
+    htcondor.add_argument("--batch-name")
+    slurm = p_stage.add_argument_group("options for slurm")
+    slurm.add_argument("--partition")
+    slurm.add_argument("--account")
+    slurm.add_argument("--time")
+    slurm.add_argument("--memory")
+    slurm.add_argument("--cpus-per-task", type=int)
 
     p_col = sub.add_parser("collect", help="reassemble completed campaign outputs")
     p_col.add_argument("directory", help="campaign directory")
@@ -160,7 +175,7 @@ def _cmd_run_remaining(camp: Campaign, args: argparse.Namespace) -> int:
         task_ids=args.task_ids,
         workers=args.workers,
         mode=args.mode,
-        progress=not args.no_progress,
+        progress=False if args.no_progress else None,
     )
     _emit(str(st))
     return 0 if not st.failed else 1
@@ -200,30 +215,13 @@ def _cmd_calibrate(camp: Campaign, args: argparse.Namespace) -> int:
 
 
 def _cmd_stage(camp: Campaign, args: argparse.Namespace) -> int:
-    backend: HTCondorBackend | SlurmBackend
-    if args.backend == "htcondor":
-        backend = HTCondorBackend(
-            container_image=args.container_image or "pyphi.sif",
-            request_disk=args.request_disk,
-            code_files=tuple(args.code_files),
-            extra_files=tuple(args.extra_files),
-            retry_request_memory=args.retry_request_memory,
-            auto_memory_retry=args.auto_memory_retry,
-            max_retries=args.max_retries,
-            batch_name=args.batch_name,
-        )
-    else:
-        backend = SlurmBackend(
-            container_image=args.container_image,
-            time=args.time,
-            partition=args.partition,
-            account=args.account,
-            cpus_per_task=args.cpus_per_task,
-            memory=args.memory,
-            code_files=tuple(args.code_files),
-            extra_files=tuple(args.extra_files),
-        )
-    for path in camp.stage(backend):
+    backend = _SCHEDULERS[args.backend]
+    options = {k: v for k, v in vars(args).items() if k not in _STAGE_ARGUMENTS}
+    names = {field.name for field in dataclasses.fields(backend)}
+    if foreign := sorted(options.keys() - names):
+        option = foreign[0].replace("_", "-")
+        raise ValueError(f"--{option} is not an option for {args.backend}")
+    for path in camp.stage(backend(**options)):
         _emit(str(path))
     return 0
 
@@ -253,6 +251,26 @@ def _cmd_sync(camp: Campaign, args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the ``pyphi-campaign`` command.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        The arguments. By default, those of the current process.
+
+    Returns
+    -------
+    int
+        The exit code. ``run`` and ``run-remaining`` return 1 if a task failed,
+        and ``errors`` returns 1 if there are any errors.
+
+    Raises
+    ------
+    SystemExit
+        With code 2, after a message, if the arguments are wrong, the directory does
+        not have a campaign that this version of PyPhi can read, or the command isn't
+        possible, such as ``collect`` before all tasks are done.
+    """
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command == "run":
@@ -261,9 +279,9 @@ def main(argv: list[str] | None = None) -> int:
             args.substrates,
             args.outputs,
             shared_path=args.shared,
+            workers=args.workers,
         )
 
-    camp = Campaign.open(args.directory)
     handlers: dict[str, Callable[[Campaign, argparse.Namespace], int]] = {
         "run-remaining": _cmd_run_remaining,
         "status": _cmd_status,
@@ -274,7 +292,10 @@ def main(argv: list[str] | None = None) -> int:
         "stage": _cmd_stage,
         "collect": _cmd_collect,
     }
-    return handlers[args.command](camp, args)
+    try:
+        return handlers[args.command](Campaign.open(args.directory), args)
+    except (OSError, ValueError, RuntimeError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

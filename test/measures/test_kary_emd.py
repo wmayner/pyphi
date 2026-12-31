@@ -1,10 +1,7 @@
 """Tests for k-ary (non-binary) Earth Mover's Distance.
 
-The EMD repertoire-distance was historically binary-only (its ground metric
-hard-coded a ``2^N`` Hamming matrix). These tests cover the generalization to
-arbitrary, possibly heterogeneous, alphabets:
+These tests cover units with any numbers of states, which can differ between units:
 
-* binary results are byte-identical (the binary path is untouched);
 * the cause-direction full EMD (``hamming_emd``) matches hand-computed values
   and is a metric (symmetric, zero on the diagonal);
 * the effect-direction analytic shortcut (``effect_emd``) equals the full EMD on
@@ -23,8 +20,6 @@ import pytest
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.measures.distribution import _ground_metric
-from pyphi.measures.distribution import _hamming_matrix
 from pyphi.measures.distribution import effect_emd
 from pyphi.measures.distribution import hamming_emd
 from pyphi.system import System
@@ -40,21 +35,6 @@ def _product(marginals: list[np.ndarray]) -> np.ndarray:
     for m in marginals[1:]:
         joint = np.tensordot(joint, m, axes=0)
     return joint
-
-
-def test_ground_metric_binary_is_byte_identical():
-    """The binary ground metric still delegates to the cached ``_hamming_matrix``."""
-    for n in range(1, 5):
-        assert np.array_equal(_ground_metric((2,) * n), _hamming_matrix(n))
-
-
-def test_kary_ground_metric_counts_differing_positions():
-    """The k-ary ground metric is the number of nodes whose state differs."""
-    # Single ternary node: all distinct states are Hamming distance 1 apart.
-    assert np.array_equal(
-        _ground_metric((3,)),
-        np.array([[0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0]]),
-    )
 
 
 @pytest.mark.parametrize(
@@ -112,14 +92,3 @@ def test_kary_emd_runs_as_iit3_mechanism_measure():
     ):
         system = System(examples.gomez_p53_mdm2_substrate(), (0, 0, 1), subset=(0, 1, 2))
         assert float(system.sia().phi) == pytest.approx(0.5, abs=1e-3)
-
-
-def test_small_kary_ground_metric_is_memoized_in_memory():
-    """Repeated EMD calls on a small non-binary state space must reuse the
-    in-memory ground metric instead of reloading it from the joblib
-    filesystem cache on every call (~500x slower than the binary path)."""
-    from pyphi.measures.distribution import _ground_metric
-
-    first = _ground_metric((3, 2))
-    second = _ground_metric((3, 2))
-    assert first is second

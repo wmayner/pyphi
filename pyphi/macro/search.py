@@ -1,82 +1,82 @@
-"""Bounded search for intrinsic units and complexes (Marshall et al.
-2026, "Applying the postulates to units").
+"""The search for intrinsic units, and for complexes, across grains.
 
-The recursion starts from the micro units, which are axiomatically
-valid (Eqs. 16-17 gate macroing only). Each level derives candidate
-decompositions ``V`` from the previous level's pool of valid units and
-judges each ``(V, W)`` pair once per update grain τ_J the candidate can
-take, counted in micro updates. The candidate's mapping does not enter
-the criteria, but τ_J bounds its competitor set. Each update grain at
-which a decomposition is valid emits that grain's mapped variants into
-the pool. Footprints are processed smallest-first, so the competitor
-set ``f(U^J, W^J, τ_J)`` always draws on every unit already validated
-at strictly finer footprints.
+:func:`complexes` runs the whole search. ``pyphi.analyze(..., grains=True)``
+calls it. :func:`intrinsic_units` and :func:`valid_systems` return its
+intermediate results, and :func:`is_intrinsic_unit` checks a single macro unit.
 
-``f(U^J, W^J, τ_J)`` is the set of valid systems whose total micro
-constituents are a subset (not necessarily strict) of ``U^J``, whose
-background apportionments are non-overlapping subsets of ``W^J``, and
-whose units all have a micro grain of at most τ_J, excluding the
-candidate ``v^J`` itself (the comparison in Eq. 17 is over
-``v' != v^J``). Members are assembled from units validated at
-strictly finer footprints, so a system whose constituents equal ``U^J``
-competes only when it splits them into several smaller meso/micro units
-(a same-union reorganization), while a single unit spanning all of
-``U^J`` -- the candidate's own grain -- never enters ``f``. The set
-``P(u)`` extends the same assembly to the whole universe (Eq. 19), and
-a member is a complex if
-it strictly beats every other member whose micro constituents overlap
-its own (Eq. 20). Candidate systems whose state is unreachable under
-their own TPM specify no cause and cannot exist; they are dropped, and
-the search issues one warning that counts them.
+The search starts from the micro units and builds macro units out of them, one
+level at a time. It keeps a macro unit if the system of its constituents has φₛ
+> 0, and a higher φₛ than every competing system (Marshall et al. 2026, Eqs. 16
+and 17). The candidate systems are all the combinations of the units it kept in
+which no micro unit is used twice (Eq. 19). The candidate with the highest φₛ is
+a complex and excludes the candidates that share micro units with it, and this
+is repeated among the rest (Eq. 20).
 
-All φₛ evaluations within one driver run share a memo keyed on
-the hashable :class:`~pyphi.macro.system.MacroSystem`. Beneath it, φₛ
-is shared between systems whose kernel content is identical (the same
-macro TPMs, state and partition, whatever micro units they are built
-from), so evaluating the candidates of a run takes one system
-irreducibility analysis per distinct kernel.
+There are far too many possible macro units to try them all.
+:class:`SearchBounds` says which ones are considered, so a search with other
+bounds can find other complexes.
+
+A candidate in a state that no earlier state could have led to specifies no
+cause, so it is left out. A warning says how many were.
 """
 
 from __future__ import annotations
 
 import itertools
-import math
 import operator
 import os
 import warnings
 from collections import Counter
+from collections import defaultdict
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import cache
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import NamedTuple
 
 import numpy as np
 
 from pyphi import exceptions
-from pyphi import validate
+from pyphi import numerics
+from pyphi.condensation import Candidate
+from pyphi.condensation import find_complexes
+from pyphi.conf import config
+from pyphi.conf import parallel_kwargs
+from pyphi.conf._helpers import check_parallel_flag
+from pyphi.conf._helpers import check_progress_flag
+from pyphi.conf.formalism import IITConfig
+from pyphi.core.tpm._support import has_predecessor
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import capped_table
 from pyphi.display.numbers import format_value
-from pyphi.display.tables import capped_table
 from pyphi.macro.criteria import Reason
 from pyphi.macro.criteria import UnitVerdict
 from pyphi.macro.criteria import _as_unit
 from pyphi.macro.criteria import canonical_units
 from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.system import MacroSystem
-from pyphi.macro.system import _require_marginalized_background
+from pyphi.macro.system import _require_macro_formalism
 from pyphi.macro.tpm import _normalized_history
 from pyphi.macro.tpm import _system_micro_indices
 from pyphi.macro.tpm import _validate_units
 from pyphi.macro.units import MacroUnit
+from pyphi.macro.units import _canonical_table
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
+from pyphi.models import fmt
+from pyphi.models.complex import Complex
+from pyphi.models.complex import _rows_about_equals
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
+from pyphi.models.sia import NullSystemIrreducibilityAnalysis
+from pyphi.parallel import map_reduce
 from pyphi.provenance import _recorded_formalism
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
@@ -90,60 +90,105 @@ _APPORTIONMENT_POLICIES = ("NONE", "ENUMERATE")
 _PACKAGE_PREFIX = f"{Path(__file__).parents[1]}{os.sep}"
 
 
-def _require_macro_formalism() -> None:
-    """The intrinsic-units macro formalism is defined for IIT 4.0 only, with
-    the cause-side background causally marginalized."""
-    from pyphi.conf import config as _config
-
-    version = _config.formalism.iit.version
-    if version == "IIT_3_0":
-        raise ValueError(
-            "the intrinsic-units macro framework is not defined for "
-            f"IIT_3_0; got config.formalism.iit.version={version!r}"
-        )
-    _require_marginalized_background()
-
-
 _INT_BOUNDS = (
-    "max_constituents",
+    "max_micro_units",
     "max_update_grain",
     "max_depth",
     "exhaustive_cap",
     "max_background",
+    "max_systems",
 )
 
 
 @dataclass(frozen=True)
 class SearchBounds:
-    """Bounds on the intrinsic-unit search space.
+    """Which macro units a search across grains considers.
 
-    Attributes
+    Pass it as the ``grains`` argument of :func:`pyphi.analyze`, or as the ``bounds``
+    argument of the functions of this package. With the defaults, a search considers
+    macro units made of two to four micro units, over a single update.
+
+    A search finds the complexes among the systems within its bounds, so changing the
+    bounds can change the result. With wider bounds, the number of candidates grows very
+    fast. :meth:`estimate` counts them.
+
+    Parameters
     ----------
-    max_constituents : int
-        Cap on ``|U^J|`` per candidate unit.
+    max_micro_units : int
+        The largest number of micro units that one macro unit can be made of. The
+        default is 4.
     max_update_grain : int
-        Largest update grain ``tau'`` per level.
+        The largest update grain, which is the number of updates of its constituents
+        that make up one update of a macro unit. The default is 1. A search with a
+        higher value needs the states of the substrate at several updates (see
+        :attr:`max_micro_grain`).
     max_depth : int
-        Macroing levels above micro.
-    mappings : str
-        ``"FAMILIES"`` (coarse-grainings and black-boxings) or
-        ``"EXHAUSTIVE"`` (every surjective table, capped).
+        The number of levels of macro units. With 1, the default, macro units are made
+        only of micro units. With 2, they can also be made of macro units of the first
+        level, and so on. With 0, there are only micro units.
+    mappings : {"FAMILIES", "EXHAUSTIVE"}
+        Which mappings to try from the states of the constituents to that of the macro
+        unit. ``"FAMILIES"``, the default, tries those of
+        :func:`~pyphi.macro.units.coarse_grain` (for an update grain of 1) and
+        :func:`~pyphi.macro.units.blackbox`. ``"EXHAUSTIVE"`` tries every mapping.
     exhaustive_cap : int
-        Largest sequence-state count for EXHAUSTIVE.
-    apportionment : str
-        ``"NONE"`` or ``"ENUMERATE"`` (assign background micro units to
-        derived candidates).
+        The largest number of sequences of constituent states for which ``"EXHAUSTIVE"``
+        can be used. The search raises an error if it needs the mappings of a unit with
+        more. A unit with n constituents and an update grain of τ′ has N = 2^(n·τ′)
+        sequences and 2^(N−1) − 1 mappings, not counting those that only exchange its
+        two states. The default, 8, is enough for three constituents with an update
+        grain of 1.
+    apportionment : {"NONE", "ENUMERATE"}
+        Whether to try macro units with a background apportionment (see
+        :class:`~pyphi.macro.units.MacroUnit`). ``"NONE"``, the default, tries none.
+        ``"ENUMERATE"`` tries every one that ``max_background`` allows. Micro units are
+        always tried without one.
     max_background : int
-        Cap on apportioned units when enumerating.
+        The largest number of background units that can be apportioned in one system. It
+        must be 0, the default, with ``"NONE"``, and at least 1 with ``"ENUMERATE"``.
+    max_systems : int
+        The largest number of candidate systems. Once the search knows the intrinsic
+        units, it counts the systems that they can form. If there are more than this, it
+        raises an error before it builds any of them. The default is one million, which
+        need about 15 GB of memory and more than an hour on one core.
+
+    Raises
+    ------
+    TypeError
+        If one of the numbers is not an integer.
+    ValueError
+        If a value is out of range, or ``apportionment`` and ``max_background`` do not
+        agree.
+
+    Notes
+    -----
+    A macro unit counts once, even if it can be divided into constituents in several
+    ways. What matters is which micro units it is made of, over how many micro updates,
+    and what state it has for each sequence of their states.
+
+    In the same way, systems count as one if they differ only in their background
+    apportionment and have the same TPMs. The search keeps the one with the fewest
+    apportioned background units, or the first of them if there are several. If no unit
+    can take more than one micro update, the apportionment never matters (see
+    :class:`~pyphi.macro.units.MacroUnit`), so none is tried.
+
+    Examples
+    --------
+    Macro units over one or two updates, instead of only one:
+
+    >>> bounds = SearchBounds(max_update_grain=2)
+    >>> bounds.max_micro_grain
+    2
     """
 
-    max_constituents: int = 4
+    max_micro_units: int = 4
     max_update_grain: int = 1
     max_depth: int = 1
     mappings: str = "FAMILIES"
     exhaustive_cap: int = 8
     apportionment: str = "NONE"
     max_background: int = 0
+    max_systems: int = 1_000_000
 
     def __post_init__(self) -> None:
         for name in _INT_BOUNDS:
@@ -153,10 +198,8 @@ class SearchBounds:
                 object.__setattr__(self, name, value)
             if not isinstance(value, int) or isinstance(value, bool):
                 raise TypeError(f"{name} must be an integer; got {value!r}")
-        if self.max_constituents < 1:
-            raise ValueError(
-                f"max_constituents must be >= 1; got {self.max_constituents}"
-            )
+        if self.max_micro_units < 1:
+            raise ValueError(f"max_micro_units must be >= 1; got {self.max_micro_units}")
         if self.max_update_grain < 1:
             raise ValueError(
                 f"max_update_grain must be >= 1; got {self.max_update_grain}"
@@ -183,11 +226,17 @@ class SearchBounds:
                 f"(got apportionment={self.apportionment!r}, "
                 f"max_background={self.max_background})"
             )
+        if self.max_systems < 1:
+            raise ValueError(f"max_systems must be >= 1; got {self.max_systems}")
 
     @property
     def max_micro_grain(self) -> int:
-        """Largest micro grain a derived unit can reach (grains compose
-        down the hierarchy)."""
+        """The largest number of micro updates that one update of a unit can take.
+
+        Update grains multiply from level to level, so it is
+        ``max_update_grain ** max_depth``. A search needs the states of the substrate at
+        this many successive updates.
+        """
         return self.max_update_grain**self.max_depth
 
     def estimate(
@@ -195,49 +244,63 @@ class SearchBounds:
         substrate,
         *,
         formalism: str | None = None,
-        limit: int = 1_000_000,
     ) -> SearchEstimate:
-        """Pre-flight estimate of the sweep these bounds define over
-        ``substrate``, by pure counting; see
-        :func:`pyphi.macro.estimate.estimate_search`. Only the
-        substrate's size is read — no TPM is constructed and no φₛ is
-        computed."""
+        """Count the candidate systems within these bounds, without running the search.
+
+        It is the same as
+        :func:`pyphi.macro.estimate_search <pyphi.macro.estimate.estimate_search>` with
+        these bounds.
+
+        Parameters
+        ----------
+        substrate : Substrate
+            The substrate to search. Only its number of units matters.
+        formalism : str, optional
+            The version of IIT to count for, such as ``"IIT_4_0_2023"``. By default, the
+            configuration decides.
+
+        Returns
+        -------
+        SearchEstimate
+            The counts.
+        """
         from pyphi.macro.estimate import estimate_search
 
-        return estimate_search(substrate, bounds=self, formalism=formalism, limit=limit)
+        return estimate_search(substrate, bounds=self, formalism=formalism)
 
 
 _DEFAULT_BOUNDS = SearchBounds()
 
 
-def _canonical_table(table: tuple[int, ...]) -> tuple[int, ...]:
-    """The representative of ``{table, complement}``.
-
-    A mapping and its complement define the same partition of the
-    constituents' sequence-states into two classes; the macro unit's
-    two state labels are conventional and the analysis is invariant
-    under relabeling. The representative maps the all-OFF sequence to
-    macro state 0.
-    """
-    if table[0] == 1:
-        return tuple(1 - entry for entry in table)
-    return table
-
-
 def candidate_mappings(
     num_constituents: int, update_grain: int, bounds: SearchBounds
 ) -> tuple[tuple[int, ...], ...]:
-    """Deduplicated candidate truth tables for a unit shape.
+    """List the mappings that a search tries for a macro unit of a given shape.
 
-    FAMILIES: every non-degenerate ``coarse_grain`` on-count set
-    (update grain 1 only, by the family's definition) plus every
-    nonempty ``blackbox`` output subset (any grain). EXHAUSTIVE: every
-    surjective table when the sequence-state count is within
-    ``exhaustive_cap``; ``ValueError`` above it.
+    Exchanging the two states of a macro unit does not change the analysis. So of a
+    mapping and its opposite only one is listed, the one that gives 0 when every
+    constituent is 0 at every update.
 
-    Tables are canonicalized up to state-label complementation (the
-    all-OFF sequence maps to macro state 0) and deduplicated,
-    preserving first-seen order.
+    Parameters
+    ----------
+    num_constituents : int
+        The number of constituents of the unit.
+    update_grain : int
+        The update grain of the unit.
+    bounds : SearchBounds
+        The bounds of the search, of which ``mappings`` and ``exhaustive_cap`` matter
+        here.
+
+    Returns
+    -------
+    tuple[tuple[int, ...], ...]
+        The mappings, each in the form that :class:`~pyphi.macro.units.MacroUnit` takes.
+
+    Raises
+    ------
+    ValueError
+        If ``bounds.mappings`` is ``"EXHAUSTIVE"`` and there are more than
+        ``bounds.exhaustive_cap`` sequences of constituent states.
     """
     num_constituents = operator.index(num_constituents)
     update_grain = operator.index(update_grain)
@@ -260,421 +323,47 @@ def candidate_mappings(
             for outputs in itertools.combinations(range(num_constituents), size):
                 add(blackbox(num_constituents, update_grain, outputs))
     else:  # EXHAUSTIVE
-        num_states = (2**num_constituents) ** update_grain
-        if num_states > bounds.exhaustive_cap:
-            raise ValueError(
-                f"EXHAUSTIVE mappings for {num_constituents} constituents "
-                f"at update grain {update_grain} require {num_states} "
-                f"sequence-states, above exhaustive_cap={bounds.exhaustive_cap}"
-            )
+        num_states = _num_sequences(num_constituents, update_grain, bounds)
         for index in range(1, 2**num_states - 1):
             add(tuple((index >> k) & 1 for k in range(num_states)))
     return tuple(tables)
 
 
-def _system_of(substrate, units, micro_history) -> MacroSystem | None:
-    """The system of ``units`` over the full universe, or None.
+def _num_sequences(
+    num_constituents: int, update_grain: int, bounds: SearchBounds
+) -> int:
+    """Return the number of sequences of constituent states over one update of a unit.
 
-    Returns None when the system's state is unreachable under its own
-    TPM: such a system specifies no cause and cannot exist (φₛ = 0).
+    Raises a ``ValueError`` if it is above ``bounds.exhaustive_cap``.
     """
-    units = canonical_units(units)
-    needed = max(unit.micro_grain for unit in units)
-    window = micro_history[len(micro_history) - needed :]
+    number = 2 ** (num_constituents * update_grain)
+    if number > bounds.exhaustive_cap:
+        raise ValueError(
+            f"EXHAUSTIVE mappings for {num_constituents} constituents "
+            f"at update grain {update_grain} require {number} "
+            f"sequence-states, above exhaustive_cap={bounds.exhaustive_cap}"
+        )
+    return number
+
+
+def _build(units, substrate, micro_history) -> MacroSystem | None:
+    """Return the system of some units, or None if no earlier state leads to its state.
+
+    Such a system specifies no cause, so it cannot exist.
+    """
+    window = micro_history[-max(unit.micro_grain for unit in units) :]
     try:
-        return MacroSystem.from_micro(substrate, units, window)
+        system = MacroSystem.from_micro(substrate, units, window)
     except exceptions.StateUnreachableError:
         return None
+    # The system keeps this hash of its TPMs, so a worker can compute it.
+    _ = system._fingerprint
+    return system
 
 
-def _system_of_cached(substrate, units, micro_history, system_cache):
-    """``_system_of`` memoized on canonical unit order for one run.
-
-    Sharing constructions between the collect and judge phases avoids
-    rebuilding the same macro TPMs twice.
-    """
-    key = canonical_units(units)
-    if key not in system_cache:
-        system_cache[key] = _system_of(substrate, units, micro_history)
-    return system_cache[key]
-
-
-def _warn_dropped(system_cache) -> None:
-    """Issue one warning for the unreachable candidates of a finished run.
-
-    ``system_cache`` maps each candidate's units to its system, or to None
-    when the candidate was dropped (see :func:`_system_of`).
-    """
-    dropped = Counter(
-        max(unit.micro_grain for unit in units)
-        for units, system in system_cache.items()
-        if system is None
-    )
-    if not dropped:
-        return
-    counts = ", ".join(
-        f"{count} with longest micro grain {grain}"
-        for grain, count in sorted(dropped.items())
-    )
-    warnings.warn(
-        f"{dropped.total()} candidate systems were dropped from the search "
-        f"because their state is unreachable under their own TPM ({counts}). "
-        "The result covers only the remaining candidates.",
-        PyPhiWarning,
-        skip_file_prefixes=(_PACKAGE_PREFIX,),
-    )
-
-
-class _PhiMemo(dict):
-    """φₛ of the systems evaluated in one driver run.
-
-    Maps each evaluated :class:`~pyphi.macro.system.MacroSystem` to its
-    φₛ, in evaluation order.
-
-    Attributes
-    ----------
-    by_kernel : dict
-        The same φₛ values keyed on :func:`_kernel_key`. A system whose
-        key is present takes its φₛ from here, with no analysis of its
-        own.
-
-    Notes
-    -----
-    Systems built from different units can have the same macro TPMs in
-    the same state: two mappings over one pair of exchangeable micro
-    units that each read out one of the pair, for example. Such systems
-    are distinct keys of the mapping, because they differ in their units,
-    and one key of ``by_kernel``. Equality is of the stored bytes, so
-    systems whose TPMs agree only up to rounding are analyzed separately.
-
-    Sharing is exact. The system irreducibility analysis reads a macro
-    system only through what the kernel fingerprint digests (the effect
-    TPM and connectivity of the macro substrate, the cause TPM, the
-    state, the unit indices and the partition) and through the active
-    configuration, which is fixed for the duration of a run, so two
-    systems with equal fingerprints undergo the same computation on the
-    same numbers.
-    """
-
-    __slots__ = ("by_kernel",)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.by_kernel: dict[Any, float] = {}
-
-
-def _kernel_key(system: MacroSystem) -> Any:
-    """The key under which a system's φₛ is shared: its kernel
-    fingerprint (:attr:`~pyphi.macro.system.MacroSystem._fingerprint`)."""
-    return system._fingerprint
-
-
-def _kernel_phis(memo) -> dict[Any, float]:
-    """The φₛ-by-kernel table that goes with ``memo``.
-
-    A plain mapping carries none, and sharing is then confined to the
-    systems of one call.
-    """
-    return memo.by_kernel if isinstance(memo, _PhiMemo) else {}
-
-
-def _phi(substrate, units, micro_history, memo, system_cache):
-    """Memoized ``(system, φₛ)`` of the system of ``units``."""
-    system = _system_of_cached(substrate, units, micro_history, system_cache)
-    if system is None:
-        return None, None
-    if system not in memo:
-        kernel_phis = _kernel_phis(memo)
-        key = _kernel_key(system)
-        if key not in kernel_phis:
-            kernel_phis[key] = float(system.sia().phi)
-        memo[system] = kernel_phis[key]
-    return system, memo[system]
-
-
-def _evaluate_one(item) -> float:
-    """Worker entry: φₛ of one ``(system, system_state)`` pair.
-
-    ``system_state`` may be ``None``; when given, it is the precomputed
-    intrinsic-information state specification, forwarded to ``sia`` so
-    it is not recomputed. The inner ``sia`` runs sequentially: the
-    dispatcher enters ``config.override(parallel=False)`` around the
-    ``map_reduce`` call (see :func:`_evaluate_systems`), so process
-    workers inherit it via the config snapshot and thread workers see
-    the parent's single override. The worker body opens no override of its
-    own.
-    """
-    system, system_state = item
-    kwargs = {} if system_state is None else {"system_state": system_state}
-    return float(system.sia(**kwargs).phi)
-
-
-def _evaluate_systems(systems, memo, parallel_kwargs=None, system_states=None) -> None:
-    """Evaluate ``systems`` and merge φₛ into ``memo`` in order.
-
-    Systems already in the memo, duplicates within the batch, and
-    ``None`` (unreachable) entries are skipped. Of the surviving
-    systems, one per kernel not yet analyzed in this run (the first, in
-    dispatch order) is evaluated -- in parallel when the macro option is
-    enabled, otherwise in-process under the ambient config -- and the
-    others take the φₛ of their kernel (see :class:`_PhiMemo`). Every
-    surviving system is inserted into the memo in dispatch order, so a
-    parallel run's memo (and every result derived from it) is identical
-    to a sequential one's. ``system_states`` optionally maps systems to
-    precomputed intrinsic-information state specifications, forwarded
-    to each ``sia`` call.
-    """
-    from pyphi import conf as _conf
-    from pyphi.conf import config as _config
-    from pyphi.parallel import map_reduce
-
-    pending: list[MacroSystem] = []
-    seen: set[MacroSystem] = set()
-    for system in systems:
-        if system is None or system in memo or system in seen:
-            continue
-        seen.add(system)
-        pending.append(system)
-    if not pending:
-        return
-    states = system_states or {}
-    kernel_phis = _kernel_phis(memo)
-    keys = [_kernel_key(system) for system in pending]
-    # The first system of each kernel that has no φₛ yet, in dispatch order.
-    representatives: dict[Any, MacroSystem] = {}
-    for system, key in zip(pending, keys, strict=True):
-        if key not in kernel_phis:
-            representatives.setdefault(key, system)
-    to_evaluate = list(representatives.values())
-    pkwargs = _conf.parallel_kwargs(
-        _config.infrastructure.parallel_macro_system_evaluation,
-        **(parallel_kwargs or {}),
-    )
-    if not to_evaluate:
-        phis = []
-    elif pkwargs.get("parallel"):
-        pkwargs["ordered"] = True
-        pkwargs["total"] = len(to_evaluate)
-        pkwargs.setdefault("desc", "Evaluating macro systems")
-        # Force the inner ``sia`` calls sequential so search-level
-        # parallelism stays one pool deep (nested pools merely
-        # oversubscribe). The override is entered once here, after the
-        # dispatch decision: process workers inherit it through the
-        # config snapshot captured at dispatch, and thread workers read
-        # the parent's live config directly. Opening the override inside
-        # each worker body instead would interleave enter/exit pairs on
-        # the shared global under the thread backend.
-        with _config.override(parallel=False):
-            phis = map_reduce(
-                _evaluate_one,
-                [(system, states.get(system)) for system in to_evaluate],
-                **pkwargs,
-            )
-    else:
-        phis = []
-        for system in to_evaluate:
-            state = states.get(system)
-            kwargs = {} if state is None else {"system_state": state}
-            phis.append(float(system.sia(**kwargs).phi))
-    kernel_phis.update(zip(representatives, phis, strict=True))
-    for system, key in zip(pending, keys, strict=True):
-        memo[system] = kernel_phis[key]
-
-
-def _certified_ceiling_modes() -> tuple[bool, bool]:
-    """Return ``(use_ii, use_perturbation)`` for the active configuration.
-
-    ``use_ii`` holds when the active system measure applies the
-    intrinsic-information requirement (φₛ ≤ ii, Mayner et al. 2026, Eq. 23).
-    ``use_perturbation`` holds when the single-sender effect-perturbation
-    chord bound certifies φₛ for binary systems under the active partition
-    scheme and tie-resolution rule (both IIT 4.0 2023 and 2026).
-    """
-    from pyphi.conf import config as _config
-    from pyphi.formalism.iit4 import bounds as _bounds
-    from pyphi.measures.distribution import resolve_system_measure
-
-    measure = resolve_system_measure(_config.formalism.iit.system_phi_measure)
-    use_ii = bool(getattr(measure, "applies_intrinsic_information_requirement", False))
-    tol = 10.0 ** (-int(_config.numerics.precision))
-    use_perturbation = tol < 0.5 and _bounds._effect_perturbation_applicable()
-    return use_ii, use_perturbation
-
-
-def _resolve_prune(prune: str | None) -> str:
-    """Resolve the ``prune`` mode against the active formalism configuration.
-
-    ``None`` selects ``"certified"`` whenever at least one certified φₛ
-    ceiling applies (the intrinsic-information requirement and/or the
-    single-sender effect-perturbation bound), and ``"off"`` otherwise.
-    Requesting ``"certified"`` when no certified ceiling applies raises
-    :class:`~pyphi.conf.ConfigurationError`.
-    """
-    from pyphi.conf import ConfigurationError
-    from pyphi.conf import config as _config
-
-    if prune not in (None, "certified", "off"):
-        raise ValueError(f"prune must be 'certified', 'off', or None; got {prune!r}")
-    if prune == "off":
-        return "off"
-    use_ii, use_perturbation = _certified_ceiling_modes()
-    supported = use_ii or use_perturbation
-    if prune == "certified" and not supported:
-        raise ConfigurationError(
-            "prune='certified' requires either the intrinsic-information "
-            "requirement (system_phi_measure='INTRINSIC_INFORMATION') or "
-            "IIT 4.0 with DIRECTED_SET_PARTITION and a minimizing "
-            "NORMALIZED_PHI/PHI tie strategy; neither holds under "
-            f"(version={_config.formalism.iit.version!r}, "
-            f"system_phi_measure={_config.formalism.iit.system_phi_measure!r}, "
-            f"system_partition_scheme={_config.formalism.iit.system_partition_scheme!r})"
-        )
-    return "certified" if supported else "off"
-
-
-def _strictly_below(x: float, y: float) -> bool:
-    """True when ``x < y`` beyond ``config.numerics.precision``."""
-    from pyphi import numerics as _numerics
-
-    return x < y and not _numerics.eq(x, y)
-
-
-def _ii_ceiling(system):
-    """``(ceiling, system_state)``: the intrinsic-information φₛ upper bound.
-
-    The ceiling is the minimum across directions of the maximum
-    intrinsic specification among the retained states in each direction,
-    bounded below by zero.
-    It bounds ii(s), and through Eq. 23 also φₛ.
-    The returned state specification is the same object ``sia`` computes
-    before its partition sweep, so callers can pass it back to ``sia``
-    to avoid recomputation. A missing direction contributes 0.0 (no
-    specified cause or effect certifies φₛ = 0).
-    """
-    from pyphi.conf import config as _config
-    from pyphi.formalism.iit4 import system_intrinsic_specification
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
-    state = system_intrinsic_specification(
-        system,
-        specification_measure=resolve_mechanism_measure(
-            _config.formalism.iit.specification_measure
-        ),
-    )
-    ceilings = (
-        # numerics: exact — certified upper bound across tied states, not tie selection.
-        max(float(tie.intrinsic_specification) for tie in (spec, *spec.ties))
-        if spec is not None
-        else 0.0
-        for spec in (state.cause, state.effect)
-    )
-    return max(0.0, min(ceilings)), state
-
-
-def _certified_ceiling(system, *, floor_phi: float | None = None):
-    """``(ceiling, system_state)``: tightest active certified φₛ upper bound.
-
-    Combines :func:`_ii_ceiling` (when the intrinsic-information requirement
-    applies) with the O(m²) single-sender effect-perturbation ceiling (when
-    applicable). Under IIT 4.0 (2023) without the requirement, or whenever
-    the perturbation ceiling alone certifies ``φₛ = 0`` or ``φₛ < floor_phi``,
-    returns the perturbation ceiling with ``system_state=None`` without
-    computing repertoires or specified states.
-    """
-    from pyphi import numerics as _numerics
-    from pyphi.formalism.iit4 import bounds as _bounds
-
-    use_ii, use_perturbation = _certified_ceiling_modes()
-    pert = (
-        _bounds._effect_perturbation_gating_ceiling(system) if use_perturbation else None
-    )
-    if not use_ii:
-        return (math.inf if pert is None else pert), None
-    if pert is not None and (
-        pert == 0.0
-        or (
-            floor_phi is not None
-            and _numerics.strictly_positive(floor_phi)
-            and _strictly_below(pert, floor_phi)
-        )
-    ):
-        return pert, None
-    ii, state = _ii_ceiling(system)
-    ceiling = min(ii, pert) if pert is not None else ii
-    return ceiling, state
-
-
-def _compute_ceilings(systems, ceilings, parallel_kwargs=None, *, floors=None) -> None:
-    """Merge ``(ceiling, system_state)`` for ``systems`` into
-    ``ceilings`` in dispatch order, skipping entries already present,
-    duplicates, and ``None`` systems (mirrors
-    :func:`_evaluate_systems`).
-
-    When ``floors`` maps a system to a positive incumbent φₛ and the cheap
-    effect-perturbation bound already certifies ``φₛ < floor_phi``, the
-    perturbation ceiling is recorded directly without invoking
-    :func:`_ii_ceiling`.
-    """
-    from pyphi import conf as _conf
-    from pyphi import numerics as _numerics
-    from pyphi.conf import config as _config
-    from pyphi.formalism.iit4 import bounds as _bounds
-    from pyphi.parallel import map_reduce
-
-    pending = []
-    seen = set()
-    for system in systems:
-        if system is None or system in ceilings or system in seen:
-            continue
-        seen.add(system)
-        pending.append(system)
-    if not pending:
-        return
-    use_ii, use_perturbation = _certified_ceiling_modes()
-    results: list[tuple[float, Any] | None] = [None] * len(pending)
-    need_ii: list[tuple[int, MacroSystem, float | None]] = []
-    for i, system in enumerate(pending):
-        pert = (
-            _bounds._effect_perturbation_gating_ceiling(system)
-            if use_perturbation
-            else None
-        )
-        if not use_ii:
-            results[i] = (math.inf if pert is None else pert, None)
-            continue
-        floor_phi = floors.get(system) if floors is not None else None
-        if pert is not None and (
-            pert == 0.0
-            or (
-                floor_phi is not None
-                and _numerics.strictly_positive(floor_phi)
-                and _strictly_below(pert, floor_phi)
-            )
-        ):
-            results[i] = (pert, None)
-        else:
-            need_ii.append((i, system, pert))
-    if need_ii:
-        pkwargs = _conf.parallel_kwargs(
-            _config.infrastructure.parallel_macro_system_evaluation,
-            **(parallel_kwargs or {}),
-        )
-        ii_systems = [system for _, system, _ in need_ii]
-        if pkwargs.get("parallel"):
-            pkwargs["ordered"] = True
-            pkwargs["total"] = len(ii_systems)
-            pkwargs.setdefault("desc", "Computing certified ceilings")
-            # Single parent-side override; see the note in _evaluate_systems.
-            with _config.override(parallel=False):
-                ii_results = map_reduce(_ii_ceiling, ii_systems, **pkwargs)
-        else:
-            ii_results = [_ii_ceiling(system) for system in ii_systems]
-        for (i, _system, pert), (ii, state) in zip(need_ii, ii_results, strict=True):
-            ceiling = min(ii, pert) if pert is not None else ii
-            results[i] = (ceiling, state)
-    for system, result in zip(pending, results, strict=True):
-        assert result is not None
-        ceilings[system] = result
+def _compute_phi(system: MacroSystem) -> float:
+    """Return φₛ of a system."""
+    return float(system.sia().phi)
 
 
 def _as_constituent(unit: MacroUnit) -> MacroUnit | int:
@@ -691,57 +380,91 @@ def _as_constituent(unit: MacroUnit) -> MacroUnit | int:
     return unit
 
 
-def _presentation(unit: MacroUnit) -> tuple[MacroUnit, bool]:
-    """Represent a supplied unit in the conventions of the generated pool.
+def _canonical_labels(unit: MacroUnit) -> MacroUnit:
+    """The unit, with its two states exchanged if it is 1 when all its micro units were
+    0 throughout. The units that the search makes are never 1 then."""
+    quiet = ((0,) * len(unit.micro_constituents),) * unit.micro_grain
+    if unit.state_from(quiet) == 0:
+        return unit
+    return replace(unit, mapping=tuple(1 - state for state in unit.mapping))
 
-    Return the representative and whether its output labels are swapped.
-    Reorder siblings, propagate each child's label change through every
-    time step and put the all-OFF input in class zero. Preserve the
-    hierarchy, all update grains and the background at each node.
+
+def _same_system(a: MacroSystem, b: MacroSystem) -> bool:
+    """Whether two systems are the same up to how their units are described.
+
+    The units are the same in micro terms, except for their background apportionment,
+    which makes no difference to the TPMs beyond rounding error.
     """
-    children = []
-    flips = []
-    for child in unit.constituents:
-        if isinstance(child, MacroUnit):
-            representative, swap = _presentation(child)
-            children.append(_as_constituent(representative))
-            flips.append(swap)
-        else:
-            children.append(child)
-            flips.append(False)
 
-    def first(i: int) -> int:
-        child = children[i]
-        return child.micro_constituents[0] if isinstance(child, MacroUnit) else child
+    def windows(system):
+        return [(u.micro_constituents, u.micro_grain) for u in system.macro_units]
 
-    k = len(children)
-    order = sorted(range(k), key=first)
-    table = unit.mapping
-    if any(flips) or order != list(range(k)):
-        # The first constituent of the earliest frame varies fastest.
-        frames = range(0, k * unit.update_grain, k)
-        axes = tuple(t + i for t in frames for i in order)
-        invert = tuple(t + i for t in frames for i in order if flips[i])
-        raw = np.asarray(table).reshape((2,) * len(axes), order="F")
-        table = tuple(
-            np.flip(raw, axis=invert).transpose(axes).ravel(order="F").tolist()
-        )
+    # The mappings come last because one over a long window takes long to compose.
     return (
-        MacroUnit(
-            tuple(children[i] for i in order),
-            unit.update_grain,
-            _canonical_table(table),
-            tuple(sorted(unit.background_apportionment)),
-        ),
-        bool(table[0]),
+        windows(a) == windows(b)
+        and all(
+            np.allclose(x.factor(i), y.factor(i), rtol=0.0, atol=numerics.tolerance())
+            for x, y in (
+                (a.cause_marginal, b.cause_marginal),
+                (a.effect_marginal, b.effect_marginal),
+            )
+            for i in range(len(a.macro_units))
+        )
+        and all(
+            u._micro_terms == v._micro_terms
+            for u, v in zip(a.macro_units, b.macro_units, strict=True)
+        )
     )
 
 
-def _assemble_systems(pool, background_cap: int):
-    """Nonempty unit sets with pairwise-disjoint stakes (Eq. 19).
+def _other_systems(own: MacroSystem | None, systems) -> list[MacroSystem]:
+    """The systems that are not the same as ``own``, up to how it is described."""
+    return [s for s in systems if own is None or not _same_system(s, own)]
 
-    Yields tuples in depth-first inclusion order over ``pool``.
+
+def _num_systems(pool, max_background: int) -> int:
+    """Count the sets that :func:`_assemble_systems` lists, without listing them."""
+    # How many units use the same micro units, by the lowest of these. The micro units
+    # that a macro unit uses, as constituents or as background, are the bits of a number.
+    alike: defaultdict[int, Counter] = defaultdict(Counter)
+    everything = 0
+    for unit in pool:
+        background = unit.background_apportionment
+        used = sum(1 << index for index in (*unit.micro_constituents, *background))
+        alike[used & -used][used, len(background)] += 1
+        everything |= used
+
+    @cache
+    def count(free: int, spare: int) -> int:
+        """Count the sets, including the empty one, that use only the ``free`` units."""
+        if not free:
+            return 1
+        lowest = free & -free
+        return count(free ^ lowest, spare) + sum(
+            number * count(free ^ used, spare - apportioned)
+            for (used, apportioned), number in alike[lowest].items()
+            if used & free == used and apportioned <= spare
+        )
+
+    return count(everything, max_background) - 1
+
+
+def _assemble_systems(pool, bounds: SearchBounds) -> list[tuple[MacroUnit, ...]]:
+    """List the sets of units of a pool that can form a system (Eq. 19).
+
+    No two units of a set have a micro constituent or an apportioned background unit in
+    common, and at most ``bounds.max_background`` background units are apportioned in
+    all. Raises an error if there are more than ``bounds.max_systems`` sets.
     """
+    number = _num_systems(pool, bounds.max_background)
+    if number > bounds.max_systems:
+        raise exceptions.WorkLimitExceeded(
+            "candidate systems",
+            number,
+            bounds.max_systems,
+            "Set a lower max_micro_units in SearchBounds, or a higher max_systems if "
+            "there is enough memory: each system takes about 15 kB.",
+        )
     out: list[tuple[MacroUnit, ...]] = []
 
     def extend(start, partial, claimed, apportioned):
@@ -751,7 +474,7 @@ def _assemble_systems(pool, background_cap: int):
             if claimed & stake:
                 continue
             total = apportioned + len(unit.background_apportionment)
-            if total > background_cap:
+            if total > bounds.max_background:
                 continue
             current = (*partial, unit)
             out.append(current)
@@ -803,10 +526,11 @@ def _apportionments(n, footprint, inherited, bounds: SearchBounds):
 
     Always contains the union of the constituents' apportionments
     (Eq. 13). Under ENUMERATE, extends it with subsets of the remaining
-    background up to ``max_background`` total.
+    background up to ``max_background`` total, unless no unit can take more
+    than one micro update. Apportionment makes no difference then.
     """
     inherited = tuple(sorted(inherited))
-    if bounds.apportionment == "NONE":
+    if bounds.apportionment == "NONE" or bounds.max_micro_grain == 1:
         return (inherited,)
     if len(inherited) > bounds.max_background:
         return ()
@@ -833,71 +557,12 @@ def _competitor_members(pool, footprint, W, tau):
     ]
 
 
-def _f(
-    substrate,
-    V,
-    W,
-    footprint,
-    tau,
-    pool,
-    micro_history,
-    bounds,
-    memo,
-    system_cache,
-    ceilings,
-    gates,
-    mode,
-    *,
-    own=None,
-):
-    """``f(U^J, W^J, τ_J)``: competitor entries ``(system, φₛ)`` (Eq. 17).
+def _update_grains(num_constituents: int, bounds: SearchBounds) -> range:
+    """The update grains to try for a unit with some number of constituents.
 
-    Under the certified prune, a competitor whose certified φₛ ceiling is
-    strictly below the candidate's φₛ at precision carries ``None`` in
-    place of φₛ: it cannot beat or tie the candidate, so its partition
-    sweep is skipped.
+    A unit with a single constituent and an update grain of 1 would be that constituent.
     """
-    from pyphi import numerics as _numerics
-
-    members = _competitor_members(pool, footprint, W, tau)
-    if own is None:
-        own = canonical_units(V)
-    phi_V = None
-    if mode == "certified":
-        _, phi_V = _phi(substrate, V, micro_history, memo, system_cache)
-    entries = []
-    for combo in _assemble_systems(members, bounds.max_background):
-        if canonical_units(combo) == own:
-            continue
-        system = _system_of_cached(substrate, combo, micro_history, system_cache)
-        if system is None:
-            continue
-        if (
-            mode == "certified"
-            and system not in memo
-            and phi_V is not None
-            and _numerics.strictly_positive(phi_V)
-        ):
-            if system not in ceilings:
-                ceilings[system] = _certified_ceiling(system, floor_phi=phi_V)
-            ceiling = ceilings[system][0]
-            if _strictly_below(ceiling, phi_V):
-                gates[system] = ceiling
-                entries.append((system, None))
-                continue
-        _, phi = _phi(substrate, combo, micro_history, memo, system_cache)
-        entries.append((system, phi))
-    return entries
-
-
-def _update_grains(V, bounds: SearchBounds) -> range:
-    """The update grains a decomposition's variants take.
-
-    A single-constituent decomposition is pure grain raising, so its
-    variants start at update grain 2 (a grain-1 wrap is the constituent
-    relabeled).
-    """
-    return range(2 if len(V) == 1 else 1, bounds.max_update_grain + 1)
+    return range(2 if num_constituents == 1 else 1, bounds.max_update_grain + 1)
 
 
 def _variants(V, W, bounds: SearchBounds, update_grain: int) -> list[MacroUnit]:
@@ -909,52 +574,11 @@ def _variants(V, W, bounds: SearchBounds, update_grain: int) -> list[MacroUnit]:
     ]
 
 
-def _max_tau(V, bounds: SearchBounds) -> int:
-    """The largest micro grain τ_J among a decomposition's variants."""
-    return bounds.max_update_grain * V[0].micro_grain
-
-
-def _judge(
-    substrate,
-    V,
-    W,
-    footprint,
-    tau,
-    micro_history,
-    bounds,
-    pool,
-    memo,
-    system_cache,
-    ceilings,
-    gates,
-    mode,
-):
-    _, phi = _phi(substrate, V, micro_history, memo, system_cache)
-    entries = _f(
-        substrate,
-        V,
-        W,
-        footprint,
-        tau,
-        pool,
-        micro_history,
-        bounds,
-        memo,
-        system_cache,
-        ceilings,
-        gates,
-        mode,
-    )
-    competitors = [(s, p) for s, p in entries if p is not None]
-    num_gated = sum(1 for _, p in entries if p is None)
-    return judge_candidate(0.0 if phi is None else phi, competitors, num_gated=num_gated)
-
-
 def _trivial_verdict(phi) -> UnitVerdict:
     return UnitVerdict(
         valid=True,
         reason=Reason.VALID,
-        phi=0.0 if phi is None else float(phi),
+        phi=phi,
         witness=None,
         witness_phi=None,
         num_competitors=0,
@@ -962,37 +586,66 @@ def _trivial_verdict(phi) -> UnitVerdict:
 
 
 def _is_micro(unit: MacroUnit) -> bool:
-    """Micro for gating purposes: one micro constituent at grain 1.
-
-    Eqs. 16-17 gate macroing only; micro units are axiomatically valid.
-    """
+    """Whether a unit is a micro unit, which does not have to meet Eqs. 16 and 17."""
     return len(unit.micro_constituents) == 1 and unit.micro_grain == 1
 
 
-def _unit_history_requirement(unit: MacroUnit, bounds: SearchBounds) -> int:
-    if unit.micro_grain > bounds.max_micro_grain:
-        raise ValueError(
-            f"unit micro_grain {unit.micro_grain} exceeds bounds.max_micro_grain "
-            f"{bounds.max_micro_grain}; increase max_update_grain or max_depth"
+class _Decomposition(NamedTuple):
+    """What a macro unit is, apart from its mapping.
+
+    The requirements for a unit of a complex do not depend on the mapping.
+    """
+
+    constituents: tuple[MacroUnit, ...]
+    background_apportionment: tuple[int, ...]
+    update_grain: int
+
+    @property
+    def scope(self) -> tuple[tuple[int, ...], tuple[int, ...], int]:
+        """Uᴶ, Wᴶ and τ_J, on which the competing systems depend (Eq. 17)."""
+        return (
+            _system_micro_indices(self.constituents),
+            self.background_apportionment,
+            self.update_grain * self.constituents[0].micro_grain,
         )
-    return bounds.max_micro_grain
+
+
+def _decomposition_of(unit: MacroUnit) -> _Decomposition:
+    """The decomposition of a given unit, described in the same way as in a search."""
+    return _Decomposition(
+        canonical_units(_canonical_labels(_as_unit(c)) for c in unit.constituents),
+        unit.background_apportionment,
+        unit.update_grain,
+    )
+
+
+def _candidates(footprint, pool, n: int, bounds: SearchBounds):
+    """The decompositions of macro units over ``footprint`` into units of a pool."""
+    temporal = bounds.max_update_grain > 1
+    for V in _decompositions(footprint, pool, allow_singleton=temporal):
+        inherited = set().union(*(unit.background_apportionment for unit in V))
+        for W in _apportionments(n, footprint, inherited, bounds):
+            for update_grain in _update_grains(len(V), bounds):
+                yield _Decomposition(V, W, update_grain)
 
 
 @dataclass(frozen=True)
 class DecompositionVerdict:
-    """A judged candidate decomposition ``(V^J, W^J)`` at update grain τ_J.
+    """Whether macro units with given constituents meet the requirements, and why.
+
+    The requirements do not depend on the mapping, so one verdict applies to all the
+    macro units that differ only in their mapping.
 
     Attributes
     ----------
     constituents : tuple[MacroUnit | int, ...]
-        The direct constituents ``V^J``.
+        The constituents, each of which is a macro unit or the index of a micro unit.
     background_apportionment : tuple[int, ...]
-        The background apportionment ``W^J``.
+        The indices of the background units apportioned to the macro units.
     micro_grain : int
-        τ_J, the candidate's update grain in micro updates. Competitors
-        are built only from units whose micro grain is at most τ_J.
+        The number of micro updates in one update of the macro units.
     verdict : UnitVerdict
-        The outcome of Eqs. 16-17.
+        The verdict.
     """
 
     constituents: tuple[MacroUnit | int, ...]
@@ -1001,338 +654,220 @@ class DecompositionVerdict:
     verdict: UnitVerdict
 
 
-def _class_combos(candidates, pool_at_class_start, bounds):
-    """Unit-combos a size class needs, in sequential-first-need order.
+class _Search:
+    """One search, with the systems that it has built and what it knows of their φₛ.
 
-    For each candidate ``(footprint, V, W)``: the constituent units
-    ``V``, then each competitor combo at the candidate's largest update
-    grain in ``_assemble_systems`` order. The competitor sets of smaller
-    grains are subsets of that one. This mirrors the order in which the
-    judge phase requests systems lazily, so batch evaluation warms the
-    memo identically to a sequential run.
+    The parameters are those of :func:`complexes`. Each system is built once. Systems
+    with the same TPMs in the same state have the same φₛ, which is computed once.
+
+    The work is done in batches, because a batch can be divided among workers. Results
+    do not depend on how it is divided.
     """
-    for footprint, V, W in candidates:
-        yield V
-        members = _competitor_members(
-            pool_at_class_start, footprint, W, _max_tau(V, bounds)
+
+    def __init__(self, substrate, micro_history, bounds, parallel, progress):
+        self.options = {
+            "parallel": check_parallel_flag(parallel),
+            "progress": check_progress_flag(progress),
+        }
+        _require_macro_formalism()
+        self.substrate = substrate
+        self.micro_history = _normalized_history(
+            substrate, micro_history, bounds.max_micro_grain
         )
-        own = canonical_units(V)
-        for combo in _assemble_systems(members, bounds.max_background):
-            if canonical_units(combo) == own:
-                continue
-            yield combo
+        first = self.micro_history[0]
+        if bounds.max_micro_grain == 1 and not has_predecessor(substrate.tpm, first):
+            # Every candidate would be left out, as if none were irreducible.
+            raise exceptions.StateUnreachableForwardsError(first)
+        self.bounds = bounds
+        # The systems by their units, with None for those in an unreachable state.
+        self._systems: dict[tuple[MacroUnit, ...], MacroSystem | None] = {}
+        # φₛ by the TPMs and the state.
+        self._phis: dict[bytes, float] = {}
 
-
-def _warm_certified_class(
-    candidates,
-    pool_at_class_start,
-    substrate,
-    micro_history,
-    bounds,
-    memo,
-    system_cache,
-    ceilings,
-    parallel_kwargs,
-) -> None:
-    """Staged memo/ceiling warm-up for one size-class depth under certified pruning.
-
-    Evaluates candidate systems first (providing gate incumbents), computes
-    competitor ceilings using each competitor's permutation-invariant minimum
-    incumbent floor, and evaluates only surviving competitors.
-    """
-    from pyphi import numerics as _numerics
-
-    v_systems = [
-        _system_of_cached(substrate, V, micro_history, system_cache)
-        for _fp, V, _W in candidates
-    ]
-    _evaluate_systems(v_systems, memo, parallel_kwargs)
-    combo_systems: list = []
-    combo_gate_phi: list = []
-    for (footprint, V, W), v_system in zip(candidates, v_systems, strict=True):
-        phi_V = None if v_system is None else memo.get(v_system)
-        members = _competitor_members(
-            pool_at_class_start, footprint, W, _max_tau(V, bounds)
+    def _map(self, description: str, function, items) -> list:
+        """Apply a function to each item, in workers if the configuration says so."""
+        if not items:
+            return []
+        options = parallel_kwargs(
+            config.infrastructure.parallel_macro_system_evaluation, **self.options
         )
-        own = canonical_units(V)
-        for combo in _assemble_systems(members, bounds.max_background):
-            if canonical_units(combo) == own:
-                continue
-            system = _system_of_cached(substrate, combo, micro_history, system_cache)
-            if system is None or system in memo:
-                continue
-            combo_systems.append(system)
-            combo_gate_phi.append(phi_V)
-    min_gate_phi: dict = {}
-    for system, phi_V in zip(combo_systems, combo_gate_phi, strict=True):
-        if system in ceilings:
-            continue
-        if phi_V is None or not _numerics.strictly_positive(phi_V):
-            min_gate_phi[system] = None
-        elif system not in min_gate_phi or (
-            min_gate_phi[system] is not None and phi_V < min_gate_phi[system]
-        ):
-            min_gate_phi[system] = phi_V
-    _compute_ceilings(min_gate_phi, ceilings, parallel_kwargs, floors=min_gate_phi)
-    survivors = []
-    survivor_seen: set = set()
-    for system, phi_V in zip(combo_systems, combo_gate_phi, strict=True):
-        if system in survivor_seen or system in memo:
-            continue
-        if (
-            phi_V is not None
-            and _numerics.strictly_positive(phi_V)
-            and _strictly_below(ceilings[system][0], phi_V)
-        ):
-            continue
-        survivor_seen.add(system)
-        survivors.append(system)
-    _evaluate_systems(
-        survivors,
-        memo,
-        parallel_kwargs,
-        system_states={s: ceilings[s][1] for s in survivors},
-    )
+        return map_reduce(function, items, desc=description, **options)
 
+    def systems(self, unit_sets) -> list[MacroSystem | None]:
+        """Return the system of each set of units, or None for an unreachable state."""
+        keys = [canonical_units(units) for units in unit_sets]
+        new = [key for key in dict.fromkeys(keys) if key not in self._systems]
+        build = partial(
+            _build, substrate=self.substrate, micro_history=self.micro_history
+        )
+        systems = self._map("Building macro systems", build, new)
+        self._systems.update(zip(new, systems, strict=True))
+        return [self._systems[key] for key in keys]
 
-def _derive_units(
-    substrate,
-    micro_history,
-    bounds,
-    memo,
-    system_cache,
-    *,
-    within=None,
-    proper=False,
-    parallel_kwargs=None,
-    ceilings=None,
-    gates=None,
-    mode="off",
-):
-    """The intrinsic-unit recursion (paper p. 9), bounded by ``bounds``.
+    def distinct_systems(self, unit_sets) -> list[MacroSystem]:
+        """Return the systems of some sets of units, each once.
 
-    Level 0 is the micro units. Each footprint-size class is completed
-    to the maximum depth before the next class begins. This supplies the
-    full pool of strict-subset competitors to each candidate. Within a
-    size class, each level derives candidates from shallower constituents
-    and batches their φₛ evaluations before the judgments run
-    sequentially over the warm memo. Under the certified prune the
-    batching runs in stages — candidate systems first (their φₛ values
-    are the gate incumbents), then competitor ceilings, then only the
-    surviving competitors — warming ``memo`` and ``ceilings`` so the
-    judge walk makes identical decisions. Returns ``(pool, verdicts)``.
-    """
-    if ceilings is None:
-        ceilings = {}
-    if gates is None:
-        gates = {}
-    n = substrate.size
-    indices = tuple(range(n)) if within is None else tuple(sorted(within))
-    pool: list[MacroUnit] = [micro_unit(i) for i in indices]
-    _evaluate_systems(
-        [_system_of_cached(substrate, (u,), micro_history, system_cache) for u in pool],
-        memo,
-        parallel_kwargs,
-    )
-    verdicts: list[DecompositionVerdict] = []
-    for unit in pool:
-        _, phi = _phi(substrate, (unit,), micro_history, memo, system_cache)
-        verdicts.append(
-            DecompositionVerdict(
-                constituents=(unit.constituents[0],),
-                background_apportionment=(),
-                micro_grain=1,
-                verdict=_trivial_verdict(phi),
+        Of the systems that are the same (see :func:`_same_system`), one with the fewest
+        apportioned background units is kept. Those in an unreachable state are left out.
+        """
+        systems = [system for system in self.systems(unit_sets) if system is not None]
+
+        def background(system):
+            return sum(len(u.background_apportionment) for u in system.macro_units)
+
+        # No two units of a pool are the same, so without background no systems are.
+        if not any(map(background, systems)):
+            return systems
+        kept: dict[tuple, list[MacroSystem]] = {}
+        for system in sorted(systems, key=background):
+            same_units = kept.setdefault(
+                tuple(unit._micro_terms for unit in system.macro_units), []
             )
+            if not any(_same_system(system, other) for other in same_units):
+                same_units.append(system)
+        chosen = set(itertools.chain.from_iterable(kept.values()))
+        return [system for system in systems if system in chosen]
+
+    def evaluate(self, systems) -> list[float]:
+        """Return φₛ of each system, which is computed if it is not known.
+
+        It is 0 for None, which stands for a system in an unreachable state.
+        """
+        systems = list(systems)
+        new: dict[bytes, MacroSystem] = {}
+        for system in systems:
+            if system is not None and system._fingerprint not in self._phis:
+                new.setdefault(system._fingerprint, system)
+        phis = self._map("Evaluating macro systems", _compute_phi, list(new.values()))
+        self._phis.update(zip(new, phis, strict=True))
+        return [
+            0.0 if system is None else self._phis[system._fingerprint]
+            for system in systems
+        ]
+
+    def judge(self, candidates, pool) -> list[UnitVerdict]:
+        """Decide for each :class:`_Decomposition` whether it meets Eqs. 16 and 17.
+
+        ``pool`` has all the intrinsic units over fewer micro units.
+        """
+        constituents = [candidate.constituents for candidate in candidates]
+        scopes = [candidate.scope for candidate in candidates]
+        rivals = {
+            scope: _assemble_systems(_competitor_members(pool, *scope), self.bounds)
+            for scope in dict.fromkeys(scopes)
+        }
+        # All of them are built here, in one batch. After that they are only looked up.
+        self.systems(itertools.chain(constituents, *rivals.values()))
+        own = self.systems(constituents)
+        competitors = {
+            scope: self.distinct_systems(unit_sets)
+            for scope, unit_sets in rivals.items()
+        }
+        phis = self.evaluate(own)
+        # A candidate with φₛ = 0 fails, so φₛ of its competitors is not needed.
+        self.evaluate(
+            system
+            for scope, phi in zip(scopes, phis, strict=True)
+            if numerics.strictly_positive(phi)
+            for system in competitors[scope]
         )
-    seen: set = set()
-    unit_depth = dict.fromkeys(pool, 0)
-    min_size = 1 if bounds.max_update_grain > 1 else 2
-    max_size = min(len(indices) - (1 if proper else 0), bounds.max_constituents)
-    for size in range(min_size, max_size + 1):
-        pool_at_class_start = tuple(pool)
-        for depth in range(1, bounds.max_depth + 1):
-            constituents = tuple(u for u in pool if unit_depth[u] < depth)
-            candidates: list[tuple[tuple[int, ...], tuple, tuple[int, ...]]] = []
-            for footprint in itertools.combinations(indices, size):
-                for V in _decompositions(
-                    footprint, constituents, allow_singleton=bounds.max_update_grain > 1
-                ):
-                    if max(unit_depth[u] for u in V) != depth - 1:
-                        continue
-                    inherited = set().union(
-                        *(set(u.background_apportionment) for u in V)
+        verdicts = []
+        for phi, system, scope in zip(phis, own, scopes, strict=True):
+            others = _other_systems(system, competitors[scope])
+            other_phis = [self._phis.get(s._fingerprint, np.nan) for s in others]
+            verdicts.append(judge_candidate(phi, zip(others, other_phis, strict=True)))
+        return verdicts
+
+    def units(self, within=None, *, proper=False):
+        """Find the intrinsic units within the bounds, level by level.
+
+        This is the recursion of Marshall et al. (2026), "Applying the postulates to
+        units". Level 0 is the micro units. All the levels are completed for units of one
+        size (their number of micro constituents) before the next size begins, because
+        the competitors of a unit are made of smaller units.
+
+        A unit that can be divided into constituents in several ways enters the pool
+        once, with the first of them that meets the requirements. That is one with the
+        fewest levels.
+
+        ``within`` limits the search to some micro units. If ``proper`` is true, no unit
+        has all of them. Returns ``(pool, verdicts)``.
+        """
+        bounds = self.bounds
+        indices = tuple(range(self.substrate.size)) if within is None else within
+        pool = [micro_unit(index) for index in indices]
+        phis = self.evaluate(self.systems((unit,) for unit in pool))
+        verdicts = [
+            DecompositionVerdict((index,), (), 1, _trivial_verdict(phi))
+            for index, phi in zip(indices, phis, strict=True)
+        ]
+        level_of = dict.fromkeys(pool, 0)
+        known: set[tuple] = {(unit._micro_terms, ()) for unit in pool}
+        smallest = 1 if bounds.max_update_grain > 1 else 2
+        largest = min(len(indices) - proper, bounds.max_micro_units)
+        for size in range(smallest, largest + 1):
+            for level in range(1, bounds.max_depth + 1):
+                lower = [unit for unit in pool if level_of[unit] < level]
+                # Candidates made only of units from lower levels have been judged.
+                candidates = [
+                    candidate
+                    for footprint in itertools.combinations(indices, size)
+                    for candidate in _candidates(
+                        footprint, lower, self.substrate.size, bounds
                     )
-                    for W in _apportionments(n, footprint, inherited, bounds):
-                        key = (canonical_units(V), W)
-                        if key in seen:
-                            continue
-                        seen.add(key)
-                        candidates.append((footprint, V, W))
-            if mode == "certified":
-                _warm_certified_class(
-                    candidates,
-                    pool_at_class_start,
-                    substrate,
-                    micro_history,
-                    bounds,
-                    memo,
-                    system_cache,
-                    ceilings,
-                    parallel_kwargs,
-                )
-            else:
-                _evaluate_systems(
-                    [
-                        _system_of_cached(substrate, units, micro_history, system_cache)
-                        for units in _class_combos(
-                            candidates, pool_at_class_start, bounds
-                        )
-                    ],
-                    memo,
-                    parallel_kwargs,
-                )
-            new_units: list[MacroUnit] = []
-            for footprint, V, W in candidates:
-                for update_grain in _update_grains(V, bounds):
-                    tau = update_grain * V[0].micro_grain
-                    verdict = _judge(
-                        substrate,
-                        V,
-                        W,
-                        footprint,
-                        tau,
-                        micro_history,
-                        bounds,
-                        pool_at_class_start,
-                        memo,
-                        system_cache,
-                        ceilings,
-                        gates,
-                        mode,
-                    )
+                    if max(level_of[u] for u in candidate.constituents) == level - 1
+                ]
+                found = self.judge(candidates, pool)
+                for candidate, verdict in zip(candidates, found, strict=True):
+                    V, W, update_grain = candidate
+                    _, _, micro_grain = candidate.scope
                     verdicts.append(
                         DecompositionVerdict(
-                            constituents=tuple(
-                                _as_constituent(u) for u in canonical_units(V)
-                            ),
+                            constituents=tuple(map(_as_constituent, V)),
                             background_apportionment=W,
-                            micro_grain=tau,
+                            micro_grain=micro_grain,
                             verdict=verdict,
                         )
                     )
-                    if verdict.valid:
-                        new_units.extend(_variants(V, W, bounds, update_grain))
-            pool.extend(new_units)
-            unit_depth.update(dict.fromkeys(new_units, depth))
-    return tuple(pool), tuple(verdicts)
+                    if not verdict.valid:
+                        continue
+                    for unit in _variants(V, W, bounds, update_grain):
+                        if (unit._micro_terms, W) not in known:
+                            known.add((unit._micro_terms, W))
+                            pool.append(unit)
+                            level_of[unit] = level
+        return tuple(pool), tuple(verdicts)
 
-
-def _f_for_unit(
-    substrate,
-    unit,
-    V,
-    micro_history,
-    bounds,
-    memo,
-    system_cache,
-    ceilings,
-    gates,
-    mode,
-    parallel_kwargs=None,
-    *,
-    pool=None,
-):
-    """Return the admitted units and the candidate's own competitor entries.
-
-    A pool for a larger footprint also contains all strict-subset
-    competitors of its constituents. Each call applies the candidate's
-    own grain and apportionment limits below.
-    """
-    if pool is None:
-        pool, _ = _derive_units(
-            substrate,
-            micro_history,
-            bounds,
-            memo,
-            system_cache,
-            within=unit.micro_constituents,
-            proper=True,
-            parallel_kwargs=parallel_kwargs,
-            ceilings=ceilings,
-            gates=gates,
-            mode=mode,
+    def warn_dropped(self) -> None:
+        """Say how many candidates were left out because their state is unreachable."""
+        dropped = Counter(
+            max(unit.micro_grain for unit in units)
+            for units, system in self._systems.items()
+            if system is None
         )
-    members = _competitor_members(
-        pool, unit.micro_constituents, unit.background_apportionment, unit.micro_grain
-    )
-    # Discovery already uses these conventions. Compare the supplied
-    # description to them only when removing the candidate itself.
-    own = canonical_units(_presentation(c)[0] for c in V)
-    v_system = _system_of_cached(substrate, V, micro_history, system_cache)
-    combos = []
-    for combo in _assemble_systems(members, bounds.max_background):
-        if canonical_units(combo) == own:
-            continue
-        combos.append(_system_of_cached(substrate, combo, micro_history, system_cache))
-    if mode == "certified":
-        from pyphi import numerics as _numerics
-
-        _evaluate_systems([v_system], memo, parallel_kwargs)
-        phi_V = None if v_system is None else memo.get(v_system)
-        to_ceiling = [s for s in combos if s is not None and s not in memo]
-        _compute_ceilings(
-            to_ceiling,
-            ceilings,
-            parallel_kwargs,
-            floors=dict.fromkeys(to_ceiling, phi_V) if phi_V is not None else None,
+        if not dropped:
+            return
+        counts = ", ".join(
+            f"{count} with longest micro grain {grain}"
+            for grain, count in sorted(dropped.items())
         )
-        if phi_V is not None and _numerics.strictly_positive(phi_V):
-            survivors = [
-                s for s in to_ceiling if not _strictly_below(ceilings[s][0], phi_V)
-            ]
-        else:
-            survivors = to_ceiling
-        _evaluate_systems(
-            survivors,
-            memo,
-            parallel_kwargs,
-            system_states={s: ceilings[s][1] for s in survivors},
+        warnings.warn(
+            f"{dropped.total()} candidate systems were dropped from the search "
+            f"because their state is unreachable under their own TPM ({counts}). "
+            "The result covers only the remaining candidates.",
+            PyPhiWarning,
+            skip_file_prefixes=(_PACKAGE_PREFIX,),
         )
-    else:
-        _evaluate_systems([v_system, *combos], memo, parallel_kwargs)
-    return pool, _f(
-        substrate,
-        V,
-        unit.background_apportionment,
-        unit.micro_constituents,
-        unit.micro_grain,
-        pool,
-        micro_history,
-        bounds,
-        memo,
-        system_cache,
-        ceilings,
-        gates,
-        mode,
-        own=own,
-    )
 
 
-def _parallel_options(parallel: bool | None, progress: bool | None) -> dict:
-    """The candidate-evaluation overrides a public search function forwards:
-    ``parallel`` and ``progress``, where given."""
-    from pyphi.conf._helpers import check_parallel_flag
-    from pyphi.conf._helpers import check_progress_flag
-
-    return {
-        name: value
-        for name, value in (
-            ("parallel", check_parallel_flag(parallel)),
-            ("progress", check_progress_flag(progress)),
+def _check_unit(substrate, unit: MacroUnit, bounds: SearchBounds) -> None:
+    """Raise an error if a unit cannot be in the substrate or needs a longer history."""
+    _validate_units(substrate, (unit,))
+    if unit.micro_grain > bounds.max_micro_grain:
+        raise ValueError(
+            f"unit micro_grain {unit.micro_grain} exceeds bounds.max_micro_grain "
+            f"{bounds.max_micro_grain}; increase max_update_grain or max_depth"
         )
-        if value is not None
-    }
 
 
 def competing_systems(
@@ -1342,62 +877,69 @@ def competing_systems(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> tuple[MacroSystem, ...]:
-    """``f(U^J, W^J, τ_J)`` materialized within the unit's footprint (Eq. 17).
+    """List the systems that a macro unit must exceed in φₛ to be an intrinsic unit.
 
-    τ_J is the unit's micro grain: every unit of a returned system has a
-    micro grain of at most τ_J. The candidate's own constituent
-    system is excluded across sibling permutations and consistent
-    binary label changes, including inside a nested unit.
+    They are the set f(Uᴶ, Wᴶ, τ_J) of Marshall et al. (2026), Eq. 17, within
+    ``bounds``. They consist of intrinsic units that use only the micro constituents of
+    ``unit`` and the background units apportioned to it, and whose micro grain is no
+    longer than its own. :func:`is_intrinsic_unit` does the comparison.
 
-    ``prune="certified"`` skips partition sweeps whose outcome is
-    certified by an active φₛ upper bound (the intrinsic-information
-    requirement and/or the single-sender effect-perturbation bound);
-    ``"off"`` evaluates everything; ``None`` (default) selects
-    ``"certified"`` whenever at least one certified bound applies under
-    the active configuration. The returned systems are identical under
-    every mode.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate of the micro units, all of which must be binary.
+    unit : MacroUnit
+        The macro unit. A micro unit has no competing systems.
+    micro_history : sequence
+        The states of the substrate, as for :func:`complexes`.
+    bounds : SearchBounds, optional
+        Which macro units the competing systems can have. By default,
+        ``SearchBounds()``.
+    parallel : bool, optional
+        As for :func:`complexes`.
+    progress : bool, optional
+        As for :func:`complexes`.
 
-    ``parallel`` and ``progress`` govern the evaluation of candidate
-    systems; ``None`` defers to
-    ``config.infrastructure.parallel_macro_system_evaluation``.
+    Returns
+    -------
+    tuple[MacroSystem, ...]
+        The competing systems, without those in a state that no earlier state could have
+        led to.
 
     Raises
     ------
     ValueError
-        If the unit's micro grain exceeds ``bounds.max_micro_grain``
-        or the hierarchy has invalid indices or apportionments.
+        If the micro grain of ``unit`` is above ``bounds.max_micro_grain``, or ``unit``
+        cannot be a unit of a system in ``substrate``. The errors for ``substrate``,
+        ``micro_history`` and the number of systems are those of :func:`complexes`.
+
+    Notes
+    -----
+    The system of the constituents of ``unit`` is not its own competitor, even if the
+    search describes it differently: with its units in another order, with their states 0
+    and 1 exchanged, or with their micro units divided in another way (see
+    :class:`SearchBounds`). A system made of all the micro constituents of ``unit``
+    competes only if it divides them among several units.
+
+    This departs from the wording of Eq. 17, which includes single units made of all
+    these micro constituents if their micro grain is no longer. ``unit`` itself is one of
+    them. In Example 1 of the paper, its φₛ (0.788) is higher than that of its
+    constituents (0.005), and the paper still counts it as an intrinsic unit. PyPhi
+    treats single units with a shorter micro grain in the same way. They are compared
+    with ``unit`` later, as parts of systems that overlap (Eq. 20).
     """
-    parallel_kwargs = _parallel_options(parallel, progress)
-    _require_macro_formalism()
-    mode = _resolve_prune(prune)
-    _validate_units(substrate, (unit,))
-    history = _normalized_history(
-        substrate, micro_history, _unit_history_requirement(unit, bounds)
-    )
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
+    _check_unit(substrate, unit, bounds)
     if _is_micro(unit):
         return ()
-    memo = _PhiMemo()
-    system_cache: dict[tuple, MacroSystem | None] = {}
-    ceilings: dict = {}
-    gates: dict = {}
-    V = canonical_units(_as_unit(c) for c in unit.constituents)
-    _, entries = _f_for_unit(
-        substrate,
-        unit,
-        V,
-        history,
-        bounds,
-        memo,
-        system_cache,
-        ceilings,
-        gates,
-        mode,
-        parallel_kwargs,
-    )
-    return tuple(system for system, _ in entries)
+    pool, _ = search.units(unit.micro_constituents, proper=True)
+    candidate = _decomposition_of(unit)
+    (own,) = search.systems([candidate.constituents])
+    members = _competitor_members(pool, *candidate.scope)
+    systems = search.distinct_systems(_assemble_systems(members, bounds))
+    return tuple(_other_systems(own, systems))
 
 
 def is_intrinsic_unit(
@@ -1407,88 +949,74 @@ def is_intrinsic_unit(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> UnitVerdict:
-    """Eqs. 16-17 for one candidate; micro units return VALID trivially.
+    """Check whether a macro unit meets the requirements for a unit of a complex.
 
-    Each macro constituent must itself qualify as an intrinsic unit
-    (Marshall et al. 2026, Fig. 3). If the local comparison succeeds but
-    a constituent fails, the verdict has reason ``INVALID_CONSTITUENT``
-    and ``failed_constituent`` holds that unit and its verdict.
+    The system of its constituents must have φₛ > 0 (Marshall et al. 2026, Eq. 16), and
+    a higher φₛ than every competing system (Eq. 17; see :func:`competing_systems`). If
+    some of its constituents are macro units, they must meet the same requirements (Fig.
+    3). The mapping of the unit does not matter. A micro unit always meets the
+    requirements.
 
-    The rival set is generated under ``bounds``. Supplying a mapping
-    outside that search does not add it to the set. A positive verdict
-    need not correspond to a hierarchy generated by discovery.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate of the micro units, all of which must be binary.
+    unit : MacroUnit
+        The unit to check.
+    micro_history : sequence
+        The states of the substrate, as for :func:`complexes`.
+    bounds : SearchBounds, optional
+        Which macro units the competing systems can have. By default,
+        ``SearchBounds()``.
+    parallel : bool, optional
+        As for :func:`complexes`.
+    progress : bool, optional
+        As for :func:`complexes`.
 
-    The unit's own mapping is ignored (Eqs. 16-17 do not depend on it);
-    its micro grain τ_J bounds the grains of its competitors. The
-    recursion is run restricted to the unit's footprint to build
-    ``f(U^J, W^J, τ_J)``. ``prune="certified"`` skips
-    competitor partition sweeps whose outcome is certified by an active
-    φₛ upper bound (the intrinsic-information requirement and/or the
-    single-sender effect-perturbation bound); ``"off"`` evaluates
-    everything; ``None`` (default) selects ``"certified"`` whenever at
-    least one certified bound applies under the active configuration. The
-    verdict is identical under every mode.
-
-    ``parallel`` and ``progress`` govern the evaluation of candidate
-    systems; ``None`` defers to
-    ``config.infrastructure.parallel_macro_system_evaluation``.
+    Returns
+    -------
+    UnitVerdict
+        Whether the unit meets the requirements (``valid``), and if not, the reason and
+        the strongest competing system.
 
     Raises
     ------
     ValueError
-        If the unit's micro grain exceeds ``bounds.max_micro_grain``
-        or the hierarchy has invalid indices or apportionments.
-    """
-    parallel_kwargs = _parallel_options(parallel, progress)
-    _require_macro_formalism()
-    mode = _resolve_prune(prune)
-    _validate_units(substrate, (unit,))
-    history = _normalized_history(
-        substrate, micro_history, _unit_history_requirement(unit, bounds)
-    )
-    memo = _PhiMemo()
-    system_cache: dict[tuple, MacroSystem | None] = {}
-    ceilings: dict = {}
-    gates: dict = {}
-    if _is_micro(unit):
-        _, phi = _phi(substrate, (unit,), history, memo, system_cache)
-        return _trivial_verdict(phi)
+        If the micro grain of ``unit`` is above ``bounds.max_micro_grain``, or ``unit``
+        cannot be a unit of a system in ``substrate``. The errors for ``substrate``,
+        ``micro_history`` and the number of systems are those of :func:`complexes`.
 
-    def check(candidate: MacroUnit, pool=None) -> UnitVerdict:
-        V = canonical_units(_as_unit(c) for c in candidate.constituents)
-        pool, entries = _f_for_unit(
-            substrate,
-            candidate,
-            V,
-            history,
-            bounds,
-            memo,
-            system_cache,
-            ceilings,
-            gates,
-            mode,
-            parallel_kwargs,
-            pool=pool,
-        )
-        _, phi = _phi(substrate, V, history, memo, system_cache)
-        competitors = [(s, p) for s, p in entries if p is not None]
-        verdict = judge_candidate(
-            0.0 if phi is None else phi,
-            competitors,
-            num_gated=len(entries) - len(competitors),
-        )
+    Notes
+    -----
+    Apart from its micro grain, ``unit`` does not have to be within ``bounds``. So a
+    unit can meet the requirements although a search with the same bounds would not
+    consider it.
+
+    The verdict is about the constituents that are given. If the same unit can be
+    divided into constituents in several ways, a search keeps it if one of them meets
+    the requirements.
+    """
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
+    _check_unit(substrate, unit, bounds)
+    if _is_micro(unit):
+        (phi,) = search.evaluate(search.systems([(unit,)]))
+        return _trivial_verdict(phi)
+    # This also contains all the competitors of the constituents of the unit.
+    pool, _ = search.units(unit.micro_constituents, proper=True)
+
+    def check(candidate: MacroUnit) -> UnitVerdict:
+        (verdict,) = search.judge([_decomposition_of(candidate)], pool)
         if not verdict.valid:
             return verdict
-        for child in V:
+        for child in canonical_units(_as_unit(c) for c in candidate.constituents):
             # Membership proves admission. Absence does not disprove it.
             # A temporal parent may have the very same footprint, and
             # hand-supplied mappings need not be generated by the search.
             if _is_micro(child) or child in pool:
                 continue
-            result = check(child, pool)
+            result = check(child)
             if not result.valid:
                 return replace(
                     verdict,
@@ -1503,23 +1031,31 @@ def is_intrinsic_unit(
 
 @dataclass(frozen=True, repr=False)
 class IntrinsicUnitsResult(Displayable, ToPandasMixin):
-    """The recursion's output: the valid-unit pool and every verdict.
+    """The intrinsic units that a search found, and the verdict on every candidate.
+
+    :func:`intrinsic_units` returns one. ``to_pandas()`` makes a table of the units.
 
     Attributes
     ----------
     units : tuple[MacroUnit, ...]
-        All derived intrinsic units, micro units included, in derivation
-        order (footprint size first, then depth).
+        The intrinsic units, including the micro units, in order of their number of
+        micro constituents.
     verdicts : tuple[DecompositionVerdict, ...]
-        One :class:`DecompositionVerdict` per judged ``(V^J, W^J)``
-        candidate and update grain τ_J, micro units included.
+        A verdict for every micro unit, and for every combination of constituents,
+        background apportionment and micro grain that the search tried.
     """
 
     units: tuple[MacroUnit, ...]
     verdicts: tuple[DecompositionVerdict, ...]
 
     def units_by_footprint(self) -> dict[tuple[int, ...], tuple[MacroUnit, ...]]:
-        """The unit pool grouped by micro footprint."""
+        """Group the units by the micro units that they are made of.
+
+        Returns
+        -------
+        dict[tuple[int, ...], tuple[MacroUnit, ...]]
+            For each set of micro units, the units made of exactly those.
+        """
         grouped: dict[tuple[int, ...], list[MacroUnit]] = {}
         for unit in self.units:
             grouped.setdefault(unit.micro_constituents, []).append(unit)
@@ -1548,13 +1084,7 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
         return records_to_frame(rows, columns=columns)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        n_micro = sum(
-            len(u.constituents) == 1
-            and isinstance(u.constituents[0], int)
-            and u.update_grain == 1
-            and u.mapping == (0, 1)
-            for u in self.units
-        )
+        n_micro = sum(map(_is_micro, self.units))
         n_derived = len(self.units) - n_micro
         n_valid = sum(v.verdict.valid for v in self.verdicts)
         rows = (
@@ -1571,7 +1101,7 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
                             ("Footprint", "Grain", "Mapping"),
                             self.units,
                             lambda u: (
-                                "{" + ",".join(map(str, u.micro_constituents)) + "}",
+                                fmt.fmt_units(u.micro_constituents),
                                 u.micro_grain,
                                 "".join(map(str, u.mapping)),
                             ),
@@ -1596,49 +1126,36 @@ def intrinsic_units(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> IntrinsicUnitsResult:
-    """The recursion's fixed point: the valid-unit pool plus all verdicts.
+    """Find the units of a substrate that meet the requirements for units of a complex.
 
-    ``prune="certified"`` skips competitor partition sweeps whose outcome
-    is certified by an active φₛ upper bound (the intrinsic-information
-    requirement and/or the single-sender effect-perturbation bound);
-    ``"off"`` evaluates everything; ``None`` (default) selects
-    ``"certified"`` whenever at least one certified bound applies under
-    the active configuration. Units and verdicts are identical under
-    every mode.
+    They are the micro units, and the macro units within ``bounds`` that
+    :func:`is_intrinsic_unit` accepts. :func:`complexes` goes on to find out which of
+    them are the units of a complex. The errors and the warning are the same as for that
+    function.
 
-    ``parallel`` and ``progress`` govern the evaluation of candidate
-    systems; ``None`` defers to
-    ``config.infrastructure.parallel_macro_system_evaluation``.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate of the micro units, all of which must be binary.
+    micro_history : sequence
+        The states of the substrate, as for :func:`complexes`.
+    bounds : SearchBounds, optional
+        Which macro units to consider. By default, ``SearchBounds()``.
+    parallel : bool, optional
+        As for :func:`complexes`.
+    progress : bool, optional
+        As for :func:`complexes`.
 
-    Warns
-    -----
-    PyPhiWarning
-        If candidate systems were dropped because their state is unreachable
-        under their own TPM.
+    Returns
+    -------
+    IntrinsicUnitsResult
+        The units, and the verdict on every candidate.
     """
-    parallel_kwargs = _parallel_options(parallel, progress)
-    _require_macro_formalism()
-    mode = _resolve_prune(prune)
-    history = _normalized_history(substrate, micro_history, bounds.max_micro_grain)
-    memo = _PhiMemo()
-    system_cache: dict[tuple, MacroSystem | None] = {}
-    ceilings: dict = {}
-    gates: dict = {}
-    units, verdicts = _derive_units(
-        substrate,
-        history,
-        bounds,
-        memo,
-        system_cache,
-        parallel_kwargs=parallel_kwargs,
-        ceilings=ceilings,
-        gates=gates,
-        mode=mode,
-    )
-    _warn_dropped(system_cache)
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
+    units, verdicts = search.units()
+    search.warn_dropped()
     return IntrinsicUnitsResult(units=units, verdicts=verdicts)
 
 
@@ -1648,102 +1165,76 @@ def valid_systems(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> tuple[MacroSystem, ...]:
-    """The bounded ``P(u)``: every Eq-19-compatible system of intrinsic
-    units, evaluated over the full universe with everything else as
-    background. Systems whose state is unreachable are dropped.
-    ``prune`` gates the unit derivation's competitor sweeps as in
-    :func:`intrinsic_units`; the returned systems are identical under
-    every mode.
+    """List the systems that can be formed from the intrinsic units of a substrate.
 
-    ``parallel`` and ``progress`` govern the evaluation of candidate
-    systems; ``None`` defers to
-    ``config.infrastructure.parallel_macro_system_evaluation``.
+    They are the set P(u) of Marshall et al. (2026), Eq. 20, within ``bounds``. No two
+    units of a system have a micro constituent or an apportioned background unit in
+    common (Eq. 19). :func:`complexes` goes on to compute the φₛ of these systems. The
+    errors and the warning are the same as for that function.
 
-    Warns
-    -----
-    PyPhiWarning
-        If candidate systems were dropped because their state is unreachable
-        under their own TPM.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate of the micro units, all of which must be binary.
+    micro_history : sequence
+        The states of the substrate, as for :func:`complexes`.
+    bounds : SearchBounds, optional
+        Which macro units to consider. By default, ``SearchBounds()``.
+    parallel : bool, optional
+        As for :func:`complexes`.
+    progress : bool, optional
+        As for :func:`complexes`.
+
+    Returns
+    -------
+    tuple[MacroSystem, ...]
+        The systems, without those in a state that no earlier state could have led to.
     """
-    parallel_kwargs = _parallel_options(parallel, progress)
-    _require_macro_formalism()
-    mode = _resolve_prune(prune)
-    history = _normalized_history(substrate, micro_history, bounds.max_micro_grain)
-    memo = _PhiMemo()
-    system_cache: dict[tuple, MacroSystem | None] = {}
-    units, _ = _derive_units(
-        substrate,
-        history,
-        bounds,
-        memo,
-        system_cache,
-        parallel_kwargs=parallel_kwargs,
-        mode=mode,
-    )
-    systems = []
-    for combo in _assemble_systems(list(units), bounds.max_background):
-        system = _system_of_cached(substrate, combo, history, system_cache)
-        if system is not None:
-            systems.append(system)
-    _warn_dropped(system_cache)
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
+    units, _ = search.units()
+    systems = search.distinct_systems(_assemble_systems(units, bounds))
+    search.warn_dropped()
     return tuple(systems)
 
 
 @dataclass(frozen=True)
 class EvaluationRecord:
-    """One candidate system and what the search established about it.
+    """A candidate system of a search, with its φₛ.
 
     Attributes
     ----------
     system : MacroSystem
         The candidate system.
-    phi : float or None
-        The exact φₛ, or ``None`` for a gated candidate — one whose
-        partition sweep was skipped because its certified φₛ ceiling is
-        strictly below an overlapping accepted complex's φₛ.
-    ii_ceiling : float or None
-        The certified upper bound on φₛ (tightest of the active
-        intrinsic-information and single-sender effect-perturbation
-        ceilings), when the certified prune computed one.
-    gated : bool
-        Whether the candidate was gated; ``phi`` is ``None`` exactly
-        when this is True.
+    phi : float
+        Its φₛ.
     """
 
     system: MacroSystem
-    phi: float | None
-    ii_ceiling: float | None = None
-    gated: bool = False
+    phi: float
 
 
 @dataclass(frozen=True, repr=False)
 class ComplexesResult(Displayable, ToPandasMixin, Serializable):
-    """The complexes of the bounded candidate space (Eq. 20, applied
-    recursively).
+    """The complexes that a search across grains found.
+
+    :func:`complexes` returns one, and so does :func:`pyphi.analyze` with ``grains``. It
+    is a sequence of its complexes, so ``len(result)``, ``result[0]`` and iteration
+    work. ``to_pandas()`` makes a table of them, and ``save()`` writes the result to a
+    file.
 
     Attributes
     ----------
     complexes : tuple[Complex, ...]
-        The complexes identified by the recursive exclusion cascade over
-        the candidates in ``P(u)`` with φₛ > 0, in descending-φₛ order,
-        each carrying its macro unit structure and exclusion records.
-        Mutually disjoint in micro footprint by construction; empty when
-        every candidate is reducible.
+        The complexes, from the highest φₛ to the lowest. No two share a micro unit. The
+        ``macro_units`` of each one are its units, and its ``excluded`` are the
+        candidates that overlap it.
     records : tuple[EvaluationRecord, ...]
-        One entry per candidate the run considered (criteria checks
-        included): evaluated systems first, in evaluation order, with
-        exact φₛ (and their certified ceiling when the
-        certified prune computed one), followed by gated candidates
-        carrying ``phi=None`` and their ceiling. A candidate is gated
-        only when its φₛ is certifiably below an overlapping accepted
-        complex's at precision.
+        All the candidate systems.
     ties : tuple[tuple[MacroSystem, ...], ...]
-        Cliques of overlapping candidate systems that tied at φₛ and
-        still tied at Φ under Composition escalation, failing the
-        exclusion postulate; none of their members is a complex.
+        Groups of overlapping candidates that have the same φₛ and also the same Φ, so
+        that none of them is a complex.
     """
 
     complexes: tuple[Any, ...]
@@ -1752,20 +1243,21 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
 
     @property
     def maximal_complex(self):
-        """The φₛ-maximal complex, or a falsy null Complex when none exists."""
+        """The complex with the highest φₛ, or the first of them if several have it.
+
+        If there is no complex, this is a :class:`~pyphi.models.complex.Complex` without
+        units, which is false in a boolean test.
+        """
         if self.complexes:
             return self.complexes[0]
-        from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-        from pyphi.models.complex import Complex
 
         substrate = self.records[0].system.micro_substrate if self.records else None
         return Complex(
             sia=NullSystemIrreducibilityAnalysis(),
             substrate=substrate,
-            is_maximal=True,
-            excluded=(),
-            macro_units=(),
             unit_indices=(),
+            is_maximal=True,
+            macro_units=(),
         )
 
     def __len__(self) -> int:
@@ -1778,7 +1270,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         return self.complexes[index]
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot identified complexes with :func:`pyphi.visualize.plot_complexes`.
+        """Plot the complexes with :func:`pyphi.visualize.plot_complexes`.
 
         Parameters
         ----------
@@ -1788,7 +1280,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_complexes`.
+            The Plotly figure.
         """
         from pyphi.visualize import plot_complexes
 
@@ -1826,21 +1318,17 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         return records_to_frame(rows, columns=columns)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        from pyphi.conf.formalism import IITConfig
-
         cls = type(self).__name__
-        n_gated = sum(record.gated for record in self.records)
         rows = [
             Row("Complexes", len(self.complexes)),
             Row("Candidate systems", len(self.records)),
+            Row("Unresolved ties", len(self.ties)),
         ]
-        if n_gated:
-            rows.append(Row("Gated", n_gated))
-        rows.append(Row("Tied cliques", len(self.ties)))
         # As on an Analysis card, the version of IIT is shown only when it is
         # not the default. It is read from the complexes' analyses, so a
         # result with no complex has none to show.
         if self.complexes:
+            rows.extend(_rows_about_equals(self.complexes, "φ_s"))
             formalism = _recorded_formalism(self.complexes[0].sia)
             if formalism != IITConfig.version:
                 rows.append(Row("Formalism", formalism))
@@ -1884,8 +1372,8 @@ def _complex_row(complex_) -> tuple[str, str, str, str]:
     units, grains = _complex_units(complex_)
     return (
         format_value(complex_.phi),
-        str(complex_.unit_indices),
-        " ".join("{" + ",".join(map(str, unit)) + "}" for unit in units),
+        complex_._units(),
+        fmt.fmt_groups(units, getattr(complex_.substrate, "unit_labels", None)),
         " ".join(map(str, grains)),
     )
 
@@ -1896,242 +1384,99 @@ def complexes(
     *,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
-    prune: str | None = None,
     progress: bool | None = None,
 ) -> ComplexesResult:
-    """Identify the complexes of the bounded candidate space -- the
-    one-call driver.
+    """Find the complexes of a substrate across grains.
 
-    Every admissible system of intrinsic units (Eq. 19) is evaluated over
-    the full universe, then condensed by the recursive exclusion cascade:
-    candidates with φₛ = 0 are reducible and dropped, and Eq. 20's
-    comparison is applied to the rest tier by tier, so a candidate
-    excluded by an accepted complex has no standing to exclude other
-    candidates.
-    φₛ ties between overlapping candidates escalate to Composition (Φ);
-    cliques that still tie fail exclusion and are reported in ``ties``.
+    The candidates are the systems of intrinsic units within ``bounds`` (see
+    :func:`valid_systems`). The one with the highest φₛ is a complex. Every candidate
+    that shares micro units with it is excluded, and the rule is repeated among the rest
+    (Marshall et al. 2026, Eq. 20).
 
-    ``prune="certified"`` skips partition sweeps whose outcome is
-    certified by an active φₛ upper bound (the intrinsic-information
-    requirement and/or the single-sender effect-perturbation bound);
-    ``"off"`` evaluates everything; ``None`` (default) selects
-    ``"certified"`` whenever at least one certified bound applies under
-    the active configuration.
+    ``pyphi.analyze(substrate, state, grains=True)`` calls this function. For micro
+    units alone, use
+    :meth:`Substrate.complexes() <pyphi.substrate.Substrate.complexes>`.
 
-    ``parallel`` and ``progress`` govern the evaluation of candidate
-    systems; ``None`` defers to
-    ``config.infrastructure.parallel_macro_system_evaluation``.
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate of the micro units, all of which must be binary.
+    micro_history : sequence
+        The current state of the whole substrate. If ``bounds`` allows update grains
+        above 1, it must be a sequence of states at successive updates, oldest first and
+        ending with the current one. At least ``bounds.max_micro_grain`` of them are
+        needed.
+    bounds : SearchBounds, optional
+        Which macro units to consider. By default, ``SearchBounds()``, which considers
+        those made of up to four micro units, over a single update.
+    parallel : bool, optional
+        Whether to evaluate the candidate systems in parallel. By default,
+        ``config.infrastructure.parallel_macro_system_evaluation`` decides.
+    progress : bool, optional
+        Whether to show a progress bar. By default, the configuration decides.
+
+    Returns
+    -------
+    ComplexesResult
+        The complexes, all the candidates and any ties.
+
+    Raises
+    ------
+    ValueError
+        If the substrate is not binary, ``micro_history`` is too short or has an invalid
+        state, or the active settings are those of IIT 3.0.
+    pyphi.exceptions.StateUnreachableError
+        If a state in ``micro_history`` cannot follow the one before it, or if nothing
+        leads to the current state and ``bounds`` allows no unit with several updates.
+    pyphi.exceptions.WorkLimitExceeded
+        If there are more than ``bounds.max_systems`` candidate systems.
 
     Warns
     -----
     PyPhiWarning
-        If candidate systems were dropped because their state is unreachable
-        under their own TPM.
+        If candidates were left out because no earlier state could have led to their
+        current state.
 
     Notes
     -----
-    Under the certified prune the identified complexes, φₛ values, ties,
-    verdicts and exclusion margins are identical to a full evaluation: a
-    gated candidate whose ceiling could exceed a complex's best rival is
-    evaluated to settle the margin. The candidates the
-    prune gated appear in ``records`` with ``gated=True``, and those with
-    a positive ceiling that overlap a complex also appear in its
-    ``excluded`` list, with ``phi=None``. A gated candidate's φₛ is bounded by its
-    certified ceiling but never computed, so it may be
-    reducible (φₛ = 0); a full evaluation lists only rivals with φₛ > 0.
+    If overlapping candidates have the same φₛ, the one with the higher Φ is the
+    complex. If Φ is the same too, none of them is, and they are listed in ``ties``.
+
+    The number of candidates grows extremely fast with the size of the substrate. Count
+    them first with :func:`~pyphi.macro.estimate.estimate_search`.
+
+    Examples
+    --------
+    Two units that are rarely 1 unless both were 1 before. The complex is not the system
+    of the two units, but a single macro unit that is 1 when at least one of them is:
+
+    >>> from pyphi import examples
+    >>> substrate = examples.marshall_2026_fig4_substrate()
+    >>> result = complexes(substrate, (0, 0))
+    >>> [round(float(found.phi), 3) for found in result]
+    [0.148]
+    >>> unit = result[0].macro_units[0]
+    >>> unit.micro_constituents, unit.mapping
+    ((0, 1), (0, 1, 1, 1))
     """
-    parallel_kwargs = _parallel_options(parallel, progress)
-    _require_macro_formalism()
-    from pyphi.condensation import Candidate
-    from pyphi.condensation import exclusion_cascade
-    from pyphi.condensation import exclusion_records
-    from pyphi.models.complex import Complex
-
-    mode = _resolve_prune(prune)
-    history = _normalized_history(substrate, micro_history, bounds.max_micro_grain)
-    memo = _PhiMemo()
-    system_cache: dict[tuple, MacroSystem | None] = {}
-    ceilings: dict = {}
-    gates: dict = {}
-    units, _ = _derive_units(
-        substrate,
-        history,
-        bounds,
-        memo,
-        system_cache,
-        parallel_kwargs=parallel_kwargs,
-        ceilings=ceilings,
-        gates=gates,
-        mode=mode,
-    )
-    sweep_systems = [
-        _system_of_cached(substrate, combo, history, system_cache)
-        for combo in _assemble_systems(list(units), bounds.max_background)
-    ]
-    if mode == "certified":
-        from pyphi.condensation import PendingCandidate
-        from pyphi.condensation import gated_exclusion_cascade
-
-        _compute_ceilings(sweep_systems, ceilings, parallel_kwargs)
-        pending = [
-            PendingCandidate(
-                footprint=frozenset(_system_micro_indices(system.macro_units)),
-                ceiling=ceilings[system][0],
-                payload=system,
-            )
-            for system in sweep_systems
-            if system is not None
-        ]
-        candidates: list[Candidate] = []
-        by_candidate: dict = {}
-
-        def _evaluate_band(band):
-            _evaluate_systems(
-                [p.payload for p in band],
-                memo,
-                parallel_kwargs,
-                system_states={p.payload: ceilings[p.payload][1] for p in band},
-            )
-            batch = []
-            for p in band:
-                candidate = Candidate(
-                    footprint=p.footprint,
-                    phi=memo[p.payload],
-                    sia_provider=lambda system=p.payload: system.sia(),
-                    system_provider=lambda system=p.payload: system,
-                    macro_units=p.payload.macro_units,
-                )
-                candidates.append(candidate)
-                by_candidate[candidate] = p.payload
-                batch.append(candidate)
-            return batch
-
-        outcome, gated = gated_exclusion_cascade(pending, _evaluate_band)
-        # A candidate the cascade gated may already have been evaluated while
-        # deriving the units; its exact φₛ makes it an ordinary rival.
-        sweep_gated = []
-        for p in gated:
-            if p.payload in memo:
-                candidate = Candidate(
-                    footprint=p.footprint,
-                    phi=memo[p.payload],
-                    sia_provider=lambda system=p.payload: system.sia(),
-                    system_provider=lambda system=p.payload: system,
-                    macro_units=p.payload.macro_units,
-                )
-                candidates.append(candidate)
-                by_candidate[candidate] = p.payload
-            else:
-                sweep_gated.append(p)
-                gates.setdefault(p.payload, p.ceiling)
-        # A complex's exclusion margin is set by its best overlapping rival
-        # at or below its φₛ. Evaluate the gated rivals that could be that
-        # rival, highest ceiling first, until no remaining ceiling exceeds the
-        # best rival found; the rest cannot change the margin.
-        from pyphi import numerics as _numerics
-
-        for accepted_candidate in outcome.accepted:
-            phi = accepted_candidate.phi
-
-            def _best_rival(accepted_candidate=accepted_candidate, phi=phi):
-                # numerics: exact — the reported margin's rival, not a selection.
-                return max(
-                    (
-                        c.phi
-                        for c in candidates
-                        if c is not accepted_candidate
-                        and c.footprint & accepted_candidate.footprint
-                        # numerics: exact — composed with eq into a tolerant ≤
-                        and (c.phi < phi or _numerics.eq(c.phi, phi))
-                    ),
-                    default=0.0,
-                )
-
-            overlapping = sorted(
-                (
-                    p
-                    for p in sweep_gated
-                    if p.footprint & accepted_candidate.footprint
-                    and _numerics.strictly_positive(p.ceiling)
-                ),
-                key=lambda p: -p.ceiling,
-            )
-            for p in overlapping:
-                best = _best_rival()
-                # numerics: exact — composed with eq into a tolerant ≤
-                if p.ceiling < best or _numerics.eq(p.ceiling, best):
-                    break
-                _evaluate_band([p])
-                sweep_gated.remove(p)
-        # List rivals in the sweep's order, as a full evaluation does.
-        position = {system: i for i, system in enumerate(sweep_systems)}
-        candidates.sort(key=lambda c: position[by_candidate[c]])
-    else:
-        _evaluate_systems(sweep_systems, memo, parallel_kwargs)
-        evaluated: list[tuple[MacroSystem, float]] = [
-            (system, memo[system]) for system in sweep_systems if system is not None
-        ]
-        candidates = [
-            Candidate(
-                footprint=frozenset(_system_micro_indices(system.macro_units)),
-                phi=phi,
-                sia_provider=lambda system=system: system.sia(),
-                system_provider=lambda system=system: system,
-                macro_units=system.macro_units,
-            )
-            for system, phi in evaluated
-        ]
-        by_candidate = dict(zip(candidates, (s for s, _ in evaluated), strict=True))
-        outcome = exclusion_cascade(candidates)
-        sweep_gated = []
-    records_map = exclusion_records(outcome.accepted, candidates)
-    if sweep_gated:
-        from pyphi import numerics as _numerics
-        from pyphi.models.complex import ExcludedCandidate
-
-        # A ceiling of 0 certifies φₛ = 0: the candidate is reducible and is
-        # not a rival of any complex.
-        for accepted_candidate in outcome.accepted:
-            key = tuple(sorted(accepted_candidate.footprint))
-            extra = tuple(
-                ExcludedCandidate(
-                    tuple(sorted(p.footprint)),
-                    None,
-                    macro_units=p.payload.macro_units,
-                    ii_ceiling=p.ceiling,
-                    gated=True,
-                )
-                for p in sweep_gated
-                if accepted_candidate.footprint & p.footprint
-                and _numerics.strictly_positive(p.ceiling)
-            )
-            records_map[key] = records_map[key] + extra
-    winners = tuple(
-        Complex(
-            sia=cand.sia_provider(),
-            substrate=substrate,
-            is_maximal=(i == 0),
-            excluded=records_map[tuple(sorted(cand.footprint))],
-            macro_units=cand.macro_units,
-            unit_indices=tuple(sorted(cand.footprint)),
-        )
-        for i, cand in enumerate(outcome.accepted)
-    )
-    ties = tuple(
-        tuple(by_candidate[c] for c in clique) for clique in outcome.failed_cliques
-    )
-    records = tuple(
-        EvaluationRecord(
-            system=system,
+    search = _Search(substrate, micro_history, bounds, parallel, progress)
+    units, _ = search.units()
+    systems = search.distinct_systems(_assemble_systems(units, bounds))
+    phis = search.evaluate(systems)
+    candidates = [
+        Candidate(
+            footprint=frozenset(_system_micro_indices(system.macro_units)),
             phi=phi,
-            ii_ceiling=(ceilings[system][0] if system in ceilings else None),
+            sia_provider=system.sia,
+            system_provider=lambda system=system: system,
+            macro_units=system.macro_units,
         )
-        for system, phi in memo.items()
-    ) + tuple(
-        EvaluationRecord(system=system, phi=None, ii_ceiling=ceiling, gated=True)
-        for system, ceiling in gates.items()
-        if system not in memo
+        for system, phi in zip(systems, phis, strict=True)
+    ]
+    found, ties = find_complexes(substrate, candidates)
+    search.warn_dropped()
+    return ComplexesResult(
+        complexes=found,
+        records=tuple(map(EvaluationRecord, systems, phis)),
+        ties=tuple(tuple(c.system_provider() for c in tied) for tied in ties),
     )
-    validate.non_overlapping(winners)
-    _warn_dropped(system_cache)
-    return ComplexesResult(complexes=winners, records=records, ties=ties)

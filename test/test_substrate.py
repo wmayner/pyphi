@@ -3,11 +3,13 @@ import pytest
 
 import pyphi
 from pyphi import Direction
+from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi import exceptions
-from pyphi import substrate as substrate_mod
+from pyphi.conf import presets
 from pyphi.substrate import Substrate
+from pyphi.substrate import reachable_systems
 
 
 @pytest.fixture()
@@ -46,7 +48,7 @@ def test_substrate_init_validation(substrate):
 
 
 def test_substrate_rejects_2d_tpm_with_wrong_row_count():
-    # 8 rows with 2 columns is not a state-by-unit TPM (2 binary nodes need
+    # 8 rows with 2 columns is not a state-by-unit TPM (2 binary units need
     # 2**2 = 4 rows); the reshape heuristic previously re-associated it into
     # a scrambled 2-unit substrate.
     rng = np.random.default_rng(0)
@@ -54,6 +56,21 @@ def test_substrate_rejects_2d_tpm_with_wrong_row_count():
     bad = bad / bad.sum(axis=1, keepdims=True)
     with pytest.raises(ValueError, match=r"2\*\*2 = 4 rows"):
         Substrate(bad)
+
+
+@pytest.mark.parametrize(
+    ("tpm", "cm", "message"),
+    [
+        (np.zeros((3, 8)), None, "Give its transpose"),
+        (np.zeros((8, 3)), np.ones((2, 2)), r"\(2, 2\), .* 3 units, .* \(3, 3\)"),
+        (np.zeros((8, 3)), np.ones((3, 2)), r"square; got shape \(3, 2\)"),
+        ("tpm.csv", None, "not an array of probabilities: .*'tpm.csv'"),
+        ([[0, 1], [0], [1, 1], [1, 0]], None, "not an array of probabilities"),
+    ],
+)
+def test_an_error_says_what_is_wrong_with_the_arrays(tpm, cm, message):
+    with pytest.raises(ValueError, match=message):
+        Substrate(tpm, cm=cm)
 
 
 def test_substrate_2d_tpm_shape_controls():
@@ -65,21 +82,26 @@ def test_substrate_2d_tpm_shape_controls():
         Substrate(np.zeros((9, 2)), alphabet=3)
 
 
-def test_substrate_creates_fully_connected_cm_by_default():
-    tpm = np.zeros((2 * 2 * 2, 3))
-    substrate = Substrate(tpm, cm=None)
-    target_cm = np.ones((3, 3))
-    assert np.array_equal(substrate.cm, target_cm)
+@pytest.mark.parametrize("cm", [None, [[0, 1], [1, 0]], np.ones((2, 2), dtype=bool)])
+def test_the_connectivity_matrix_shows_what_the_probabilities_depend_on(cm):
+    """An additional connection in ``cm`` has no effect."""
+    copies = [[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]
+    substrate = Substrate(copies, cm=cm)
+    assert substrate.cm.tolist() == [[0, 1], [1, 0]]
+    assert [substrate.tpm.parents(unit) for unit in (0, 1)] == [(1,), (0,)]
+    assert substrate == Substrate(copies)
+    with config.override(repr_verbosity=0):
+        assert repr(substrate) == "Substrate(u0,u1, edges=2)"
+    with pytest.raises(ValueError, match="read-only"):
+        substrate.cm[0, 0] = 1
 
 
 def test_potential_purviews(s):
     mechanism = (0,)
-    assert s.substrate.potential_purviews(Direction.CAUSE, mechanism) == [
-        (1,),
-        (2,),
-        (1, 2),
-    ]
-    assert s.substrate.potential_purviews(Direction.EFFECT, mechanism) == [(2,)]
+    # Tuples, so a caller can't change what the next call returns.
+    causes = s.substrate.potential_purviews(Direction.CAUSE, mechanism)
+    assert causes == ((1,), (2,), (1, 2))
+    assert s.substrate.potential_purviews(Direction.EFFECT, mechanism) == ((2,),)
 
 
 def test_node_labels(standard):
@@ -100,12 +122,9 @@ def test_num_states(standard):
     assert standard.num_states == 8
 
 
-def test_repr(standard):
-    print(repr(standard))
-
-
-def test_str(standard):
-    print(str(standard))
+def test_a_substrate_is_one_line_when_results_are_printed_briefly():
+    with config.override(repr_verbosity=0):
+        assert repr(examples.basic_substrate()) == "Substrate(ABC, edges=5)"
 
 
 def test_len(standard):
@@ -116,116 +135,21 @@ def test_size(standard):
     assert standard.size == 3
 
 
-class _StubSia:
-    """Minimal SIA stub for iit3_exclusion_cascade tests.
+def test_overlapping_iit3_systems_with_the_same_phi_are_not_complexes():
+    """In the basic network, (1, 2) and (0, 2) both have Φ = 1 and share unit 2.
 
-    Supports ``phi`` (for tier grouping) and ``unit_indices`` (for
-    overlap detection and the cascade key). ``__lt__`` keys on
-    ``(phi, unit_indices)`` so sorted(...) produces a deterministic
-    ordering.
-    """
-
-    def __init__(self, phi, unit_indices):
-        self.phi = phi
-        self.unit_indices = tuple(unit_indices)
-
-    def __lt__(self, other):
-        return (self.phi, self.unit_indices) < (other.phi, other.unit_indices)
-
-    def __repr__(self):
-        return f"_StubSia(phi={self.phi}, unit_indices={self.unit_indices})"
-
-
-def _iit3_cascade(sias):
-    """Run the IIT 3.0 cascade over stub SIAs; return the accepted SIAs."""
-    from pyphi.condensation import Candidate
-    from pyphi.condensation import iit3_exclusion_cascade
-
-    candidates = [
-        Candidate(
-            footprint=frozenset(sia.unit_indices),
-            phi=float(sia.phi),
-            sia_provider=lambda sia=sia: sia,
-            system_provider=lambda: None,
-        )
-        for sia in sias
-    ]
-    outcome = iit3_exclusion_cascade(candidates)
-    return [candidate.sia_provider() for candidate in outcome.accepted]
-
-
-def test_iit3_cascade_single_tier_non_overlapping_accepts_all():
-    """Tied phi, non-overlapping units: both accepted as complexes."""
-    a = _StubSia(phi=1.0, unit_indices=(0, 1))
-    b = _StubSia(phi=1.0, unit_indices=(2, 3))
-    result = _iit3_cascade(sorted([a, b], reverse=True))
-    assert set(result) == {a, b}
-
-
-def test_iit3_cascade_single_tier_overlapping_yields_no_complex():
-    """Tied phi, overlapping units: indeterminate clique, no complex."""
-    a = _StubSia(phi=1.0, unit_indices=(0, 2))
-    b = _StubSia(phi=1.0, unit_indices=(1, 2))
-    result = _iit3_cascade(sorted([a, b], reverse=True))
-    assert result == []
-
-
-def test_iit3_cascade_multi_tier_lower_phi_accepted_when_higher_is_indeterminate():
-    """If the top tier is indeterminate, the next tier still gets evaluated."""
-    a = _StubSia(phi=2.0, unit_indices=(0, 2))
-    b = _StubSia(
-        phi=2.0, unit_indices=(1, 2)
-    )  # ties with a; overlaps; clique indeterminate
-    c = _StubSia(
-        phi=1.0, unit_indices=(0, 1)
-    )  # different tier; the indeterminate clique
-    # didn't cover any units (no winner accepted),
-    # so c is evaluated and accepted.
-    result = _iit3_cascade(sorted([a, b, c], reverse=True))
-    assert result == [c]
-
-
-def test_iit3_cascade_solo_candidate_accepted():
-    """A solo high-phi SIA is accepted without ambiguity."""
-    a = _StubSia(phi=3.0, unit_indices=(0, 1, 2))
-    result = _iit3_cascade([a])
-    assert result == [a]
-
-
-def test_iit3_cascade_empty_input_returns_empty():
-    """No candidates → no complexes."""
-    result = _iit3_cascade([])
-    assert result == []
-
-
-def test_complexes_dispatches_to_iit3_cascade_under_iit3_version():
-    """Integration: complexes() routes IIT_3_0 through _iit3_exclusion_cascade.
-
-    Worked example: ``basic_substrate`` at ``current_state=(0,0,1)`` has
-    two SIAs over ``(1,2)`` and ``(0,2)`` tied at ``phi=1.0`` that
-    overlap on node 2 — these form one indeterminate clique, so the
-    top tier produces no complex. The cascade then continues to the
-    next tier, where the full subsystem ``(0,1,2)`` at ``phi=0.1875``
-    has no overlap with the (empty) covered set and is accepted as
-    the sole complex. This mirrors IIT 4.0's exclusion-cascade
-    behavior: indeterminate cliques skip without poisoning their
-    overlap region.
+    Neither is a complex, so they exclude nothing. The whole network, with the
+    lower Φ = 0.1875, is the only complex.
     """
     from pyphi import examples
-    from pyphi.conf import presets
 
     substrate = examples.basic_substrate()
     state = (0, 0, 1)
     with config.override(**presets.iit3):
-        result = substrate_mod.complexes(substrate, state)
+        result = substrate.complexes(state)
     assert len(result) == 1
     assert tuple(result[0].unit_indices) == (0, 1, 2)
     assert abs(float(result[0].phi) - 0.1875) < 1e-4
-
-
-def test_greedy_condensation_no_longer_exists():
-    """_greedy_condensation was unreachable after the dispatch change; removed."""
-    assert not hasattr(substrate_mod, "_greedy_condensation")
 
 
 def _sigmoid_substrate(W):
@@ -262,28 +186,8 @@ def test_potential_purviews_max_order_matches_filtered_unbounded():
                     if max_order is None:
                         assert bounded == unbounded
                     else:
-                        assert bounded == [p for p in unbounded if len(p) <= max_order]
-
-
-@config.override(cache_potential_purviews=True)
-def test_potential_purviews_max_order_never_aliases_cache():
-    """A bounded call must never poison the cache for an unbounded caller,
-    in either call order."""
-    W, _ = _dense_and_sparse_weights(5, seed=42)
-    sub = _sigmoid_substrate(W)
-
-    # Bounded first, then unbounded: the unbounded caller sees the full list.
-    bounded = sub.potential_purviews(Direction.CAUSE, (0,), max_order=1)
-    unbounded = sub.potential_purviews(Direction.CAUSE, (0,))
-    assert all(len(p) <= 1 for p in bounded)
-    assert any(len(p) > 1 for p in unbounded)
-    assert bounded == [p for p in unbounded if len(p) <= 1]
-
-    # Unbounded first, then bounded: the bounded caller sees the capped list.
-    full = sub.potential_purviews(Direction.EFFECT, (0, 1))
-    capped = sub.potential_purviews(Direction.EFFECT, (0, 1), max_order=1)
-    assert any(len(p) > 1 for p in full)
-    assert capped == [p for p in full if len(p) <= 1]
+                        expected = tuple(p for p in unbounded if len(p) <= max_order)
+                        assert bounded == expected
 
 
 def test_conditional_independence_gate_uses_configured_precision():
@@ -308,28 +212,39 @@ def test_conditional_independence_gate_uses_configured_precision():
 
 
 class TestInactivate:
-    def test_matches_manual_conditioning(self):
-        substrate = examples.iit4_2023_fig7_substrate()
-        cm = np.array(substrate.cm)
-        cm[4, :] = 0  # a frozen unit's input axis is constant: no dependence
-        manual = Substrate.from_factored(
-            substrate.factored_tpm.condition({4: 0}),
-            cm=cm,
-            unit_labels=("A", "B", "C", "D", "E"),
-        )
-        assert substrate.inactivate({4: 0}) == manual
-        assert substrate.inactivate({"E": 0}) == manual
+    @pytest.mark.parametrize("seed", range(4))
+    @pytest.mark.parametrize("state", [0, 1])
+    def test_the_others_are_as_without_the_unit(self, seed, state):
+        """Nothing about the inactivated unit C can matter for A and B, not even what
+        its probabilities were or which units it was connected with."""
+        on = np.random.default_rng(seed).uniform(0.1, 0.9, (2, 2, 2, 3))
+        alone = Substrate(on[:, :, state, :2])
+        inactivated = Substrate(on, unit_labels="ABC").inactivate({"C": state})
+        with config.override(**presets.iit4_2023):
+            for now in np.ndindex(2, 2):
+                for units in [(0,), (1,), (0, 1)]:
+                    expected = System(alone, now, subset=units)
+                    actual = System(inactivated, (*now, state), subset=units)
+                    np.testing.assert_allclose(
+                        actual.cause_repertoire(units, units).squeeze(),
+                        expected.cause_repertoire(units, units).squeeze(),
+                        rtol=1e-12,
+                    )
+                    assert actual.sia().phi == pytest.approx(expected.sia().phi)
 
-    def test_labels_preserved(self):
+    def test_the_unit_has_no_connections_and_keeps_its_state(self):
         substrate = examples.iit4_2023_fig7_substrate()
-        assert tuple(substrate.inactivate({"E": 0}).unit_labels) == tuple(
-            substrate.unit_labels
-        )
-
-    def test_frozen_unit_no_longer_inputs_to_others(self):
-        substrate = examples.iit4_2023_fig7_substrate()
-        cm = np.asarray(substrate.inactivate({"E": 0}).cm)
-        assert not cm[4, :4].any()
+        inactivated = substrate.inactivate({"E": 0})
+        assert inactivated == substrate.inactivate({4: 0})
+        assert tuple(inactivated.unit_labels) == tuple(substrate.unit_labels)
+        cm = inactivated.tpm.infer_cm()
+        assert not cm[4].any() and not cm[:, 4].any()
+        assert inactivated.tpm.factor(4).squeeze().tolist() == [1, 0]
+        with (
+            config.override(**presets.iit4_2023),
+            pytest.raises(exceptions.StateUnreachableError),
+        ):
+            System(inactivated, (0, 0, 0, 0, 1))
 
     def test_unknown_unit_and_bad_state_raise(self):
         substrate = examples.iit4_2023_fig7_substrate()
@@ -347,8 +262,6 @@ class TestInactivate:
 
 
 def test_candidates_may_be_subsets_by_index_or_label():
-    from pyphi.conf import presets
-
     substrate = examples.iit4_2023_fig1a_substrate()
     state = (1, 0, 0)
     with config.override(**presets.iit4_2023):
@@ -376,13 +289,11 @@ def test_a_string_of_candidates_is_rejected(candidates):
 
 def test_a_string_subset_is_rejected():
     substrate = examples.iit4_2023_fig1a_substrate()
-    with pytest.raises(TypeError, match="sequence of node indices or labels"):
+    with pytest.raises(TypeError, match="list or tuple of unit indices or labels"):
         pyphi.analyze(substrate, (1, 0, 0), subset="AB", compute="sia")
 
 
 def test_a_candidate_system_in_another_state_is_rejected():
-    from pyphi.system import System
-
     substrate = examples.iit4_2023_fig1a_substrate()
     with pytest.raises(ValueError, match="not a system of this substrate"):
         substrate.complexes((1, 0, 0), candidates=[System(substrate, (0, 0, 0))])
@@ -399,7 +310,6 @@ def test_a_candidate_system_in_another_state_is_rejected():
 def test_candidates_naming_one_system_twice_are_evaluated_once(candidates):
     """Two spellings of one system would tie with each other in the exclusion
     cascade and exclude each other, hiding the true complex."""
-    from pyphi.conf import presets
 
     substrate = examples.basic_substrate()
     state = (1, 0, 0)
@@ -416,8 +326,6 @@ def test_candidates_naming_one_system_twice_are_evaluated_once(candidates):
 def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
     """A System built under IIT 4.0 in a state IIT 3.0 cannot analyze must be
     rejected as the same candidate given as a subset is, not scored 0."""
-    from pyphi.conf import presets
-    from pyphi.system import System
 
     substrate = examples.marshall_2023_fig1_substrate()
     state = (0, 0, 0, 1)
@@ -429,9 +337,18 @@ def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
         substrate.all_sias(state, candidates=[system], formalism="IIT_3_0")
 
 
+@pytest.mark.parametrize(
+    "search", ["all_sias", "irreducible_sias", "complexes", "maximal_complex"]
+)
+def test_a_state_that_cannot_occur_is_an_error(search):
+    """An empty result would mean that no system of the substrate is irreducible."""
+    always_off = Substrate([[0.0], [0.0]])
+    with pytest.raises(exceptions.StateUnreachableForwardsError):
+        getattr(always_off, search)((1,))
+
+
 def test_a_duplicate_candidate_system_in_another_state_is_rejected():
     """The state check runs before duplicates are skipped."""
-    from pyphi.system import System
 
     substrate = examples.iit4_2023_fig1a_substrate()
     with pytest.raises(ValueError, match="not a system of this substrate"):
@@ -445,14 +362,21 @@ def _little_endian_states(n):
     return [tuple((i >> k) & 1 for k in range(n)) for i in range(2**n)]
 
 
+def _tables(substrate):
+    """Each unit's probabilities, with an axis for the state of every unit."""
+    sizes = substrate.tpm.alphabet_sizes
+    factors = substrate.tpm.factors
+    return [np.broadcast_to(f, (*sizes, f.shape[-1])) for f in factors]
+
+
 def _construction_routes(substrate):
     """The same binary substrate built through every TPM spelling the
     constructor accepts."""
     from pyphi.core.tpm.factored import FactoredTPM
 
     n = substrate.size
-    factors = [np.asarray(substrate.factored_tpm.factor(j)) for j in range(n)]
-    space = tuple(tuple(s) for s in substrate.factored_tpm.state_space)
+    factors = _tables(substrate)
+    space = tuple(tuple(s) for s in substrate.tpm.state_space)
     cm = np.asarray(substrate.cm)
     states = _little_endian_states(n)
     by_node = np.array([[factors[j][s][1] for j in range(n)] for s in states])
@@ -472,7 +396,7 @@ def _construction_routes(substrate):
         "marginals_alphabet_per_unit": Substrate(
             marginals=factors, alphabet=[2] * n, cm=cm
         ),
-        "from_factored": Substrate.from_factored(
+        "factored_tpm": Substrate(
             FactoredTPM(factors=factors, state_space=space), cm=cm
         ),
     }
@@ -489,14 +413,13 @@ def test_every_construction_route_gives_the_same_substrate_and_analysis(kwargs, 
     """Marginals, state-by-unit, multidimensional and explicit-alphabet TPMs
     and a FactoredTPM describing the same dynamics build equal substrates,
     and a state-by-state TPM builds one with the same analysis."""
-    from pyphi.conf import presets
     from test.hypothesis_utils import random_substrate
 
     substrate = random_substrate(**kwargs)
     routes = _construction_routes(substrate)
     n = substrate.size
     states = _little_endian_states(n)
-    factors = [np.asarray(substrate.factored_tpm.factor(j)) for j in range(n)]
+    factors = _tables(substrate)
     by_state = np.array(
         [
             [np.prod([factors[j][s][t[j]] for j in range(n)]) for t in states]
@@ -519,12 +442,11 @@ def test_a_kary_explicit_alphabet_tpm_builds_the_marginals_substrate():
     """A padded k-ary TPM with its state space, and marginals with a
     per-unit alphabet, build the substrate the marginals and state space
     build, with the same analysis."""
-    from pyphi.conf import presets
     from test.hypothesis_utils import random_substrate
 
     alphabet = (3, 2, 2)
     substrate = random_substrate(18, 3, alphabet=alphabet)
-    factors = [np.asarray(substrate.factored_tpm.factor(j)) for j in range(3)]
+    factors = _tables(substrate)
     explicit = np.zeros((*alphabet, 3, max(alphabet)))
     for s in np.ndindex(*alphabet):
         for j in range(3):
@@ -542,6 +464,49 @@ def test_a_kary_explicit_alphabet_tpm_builds_the_marginals_substrate():
             assert got.phi == pytest.approx(expected.phi, rel=1e-10, abs=1e-10)
             assert got.big_phi == pytest.approx(expected.big_phi, rel=1e-10, abs=1e-10)
     assert expected.phi > 0
+
+
+@pytest.mark.parametrize("sizes", [(2, 2, 2, 2), (3, 3, 3), (3, 2, 3, 2)])
+def test_inputs_without_an_effect_leave_every_digit_as_it_is(sizes):
+    """Tables over all units give the same numbers as tables over the inputs only.
+
+    Averaging over an input that makes no difference, or adding up its states in another
+    order, can change the last digit. Such inputs are therefore left out from the start.
+    """
+    from pyphi.core.tpm.factored import FactoredTPM
+
+    rng = np.random.default_rng(1)
+    n = len(sizes)
+    parents = [tuple(sorted({(i - 1) % n, i})) for i in range(n)]
+    tables = [
+        rng.dirichlet(np.ones(k), size=[sizes[p] for p in own])
+        for k, own in zip(sizes, parents, strict=True)
+    ]
+    over_inputs = FactoredTPM.from_factors(tables, parents)
+    over_all = FactoredTPM(
+        [
+            np.broadcast_to(over_inputs.factor(i), (*sizes, k))
+            for i, k in enumerate(sizes)
+        ]
+    )
+    assert over_all.parents(0) == tuple(range(n))
+    units = tuple(range(n - 1))
+    with config.override(**presets.iit4_2026):
+        few, many = (
+            pyphi.System(Substrate(tpm), (0,) * n, subset=units)
+            for tpm in (over_inputs, over_all)
+        )
+        assert few.sia().phi == many.sia().phi
+        for direction in Direction.both():
+            for purview in (units, units[:1]):
+                np.testing.assert_array_equal(
+                    few.repertoire(direction, units, purview),
+                    many.repertoire(direction, units, purview),
+                )
+                assert (
+                    few.find_mip(direction, units, purview).phi
+                    == many.find_mip(direction, units, purview).phi
+                )
 
 
 def test_create_substrate_specs_build_the_numpy_substrate():
@@ -574,14 +539,14 @@ def test_create_substrate_specs_build_the_numpy_substrate():
 
 
 @pytest.mark.parametrize("dtype", [bool, int, float])
-def test_binary_cm_preserves_connectivity(dtype):
-    sub = Substrate(np.array([[0.5], [0.5]]), cm=np.array([[1]], dtype=dtype))
+def test_a_connectivity_matrix_of_zeros_and_ones_can_have_any_type(dtype):
+    sub = Substrate(np.array([[0.5], [0.6]]), cm=np.array([[1]], dtype=dtype))
     assert sub.cm.tolist() == [[1]]
 
 
 @pytest.mark.parametrize("value", [0.5, -1, 2, float("nan"), "1"])
 def test_nonbinary_cm_fails_before_conversion(value):
-    with pytest.raises(ValueError, match="binary"):
+    with pytest.raises(ValueError, match="only 0 and 1"):
         Substrate(np.array([[0.5], [0.5]]), cm=[[value]])
 
 
@@ -589,7 +554,6 @@ def test_nonbinary_cm_fails_before_conversion(value):
     "route",
     [
         Substrate,
-        Substrate.from_factored,
         lambda tpm, **kw: Substrate(marginals=tpm, **kw),
     ],
 )
@@ -620,7 +584,7 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
     sub = Substrate(
         FactoredTPM(
             [np.stack([1 - a, a], axis=-1), b],
-            state_space=(("off", "on"), (-1, 0, 1)),
+            state_space=(("off", "on"), ("low", "mid", "high")),
             unit_labels=("A", "B"),
         )
     )
@@ -638,7 +602,7 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
     np.testing.assert_array_equal(
         both.tpm.compact_factor(1), sub.tpm.marginalize_out((0, 1)).compact_factor(1)
     )
-    clamped = lesion.intervene({"B": -1})
+    clamped = lesion.intervene({"B": "low"})
     assert clamped.tpm.parents(1) == ()
     assert clamped.cm.tolist() == [[1, 0], [0, 0]]
     for current in pyphi.utils.all_states((2, 3)):
@@ -650,7 +614,8 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
     np.testing.assert_array_equal(sub.tpm.compact_factor(1), b)
     assert clamped.tpm.unit_labels == sub.tpm.unit_labels
     assert clamped.state_space == sub.state_space
-    assert clamped.intervene({1: 1}).tpm.compact_factor(1).tolist() == [0, 0, 1]
+    for high in ("high", 2):
+        assert clamped.intervene({1: high}).tpm.compact_factor(1).tolist() == [0, 0, 1]
 
 
 def test_intervention_matches_dynamics_with_a_fixed_clamp():
@@ -658,42 +623,40 @@ def test_intervention_matches_dynamics_with_a_fixed_clamp():
     from pyphi.dynamics import simulate
 
     sub = Substrate(
-        np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), unit_labels="AB", state_space=(1, 2)
+        np.array([[0, 0], [0, 1], [1, 0], [1, 1]]),
+        unit_labels="AB",
+        state_space=("off", "on"),
     )
-    clamp = sub.intervene({"A": 2})
+    clamp = sub.intervene({"A": "on"})
     opts = {"initial_state": (1, 0), "timesteps": 5, "seed": 13}
     assert simulate(clamp.joint_tpm(), **opts) == simulate(
         sub.joint_tpm(), clamp={0: 1}, **opts
     )
-    assert clamp.cm.tolist() == [[0, 1], [0, 1]]
-    with pytest.raises(ValueError, match="state labels"):
-        sub.intervene({0: 0})
+    assert clamp.cm.tolist() == [[0, 1], [0, 0]]
+    with pytest.raises(ValueError, match="unit 0 has no state 2"):
+        sub.intervene({0: 2})
     with pytest.raises(ValueError, match="more than once"):
-        sub.inactivate({0: 1, "A": 2})
+        sub.inactivate({0: 1, "A": "on"})
     with pytest.raises(ValueError, match="unknown unit"):
         sub.lesion([("Q", "B")])
 
 
 def test_substrate_equality_and_hash_ignore_nonessential_parents():
-    """Dense and compact factored Substrates with identical dynamics and CM
-    compare equal and hash equal."""
+    """A table can have axes for units that make no difference."""
     from pyphi.core.tpm.factored import FactoredTPM
 
-    cm = np.array([[0, 1], [1, 0]])
     # Unit 0 copies unit 1; unit 1 copies unit 0 (exact dyadic probabilities
     # so dense ``1 - p`` matches the table bit-for-bit).
     table = np.array([[0.75, 0.25], [0.125, 0.875]])
-    compact = Substrate.from_factored(
-        FactoredTPM.from_factors([table, table], [(1,), (0,)]), cm=cm
-    )
+    compact = Substrate(FactoredTPM.from_factors([table, table], [(1,), (0,)]))
     dense_sbn = np.array(
         [[0.25, 0.25], [0.25, 0.875], [0.875, 0.25], [0.875, 0.875]], dtype=np.float64
     )
-    dense = Substrate(dense_sbn, cm=cm)
+    dense = Substrate(dense_sbn)
     assert compact == dense
     assert hash(compact) == hash(dense)
     different = Substrate(
-        np.array([[0.25, 0.25], [0.25, 0.5], [0.875, 0.25], [0.875, 0.5]]), cm=cm
+        np.array([[0.25, 0.25], [0.25, 0.5], [0.875, 0.25], [0.875, 0.5]])
     )
     assert compact != different
     assert dense != different
@@ -724,3 +687,12 @@ def test_substrate_from_factors_auto_cm_and_large_sparse_operations():
     assert generated.size == n
     traj = generated.simulate((0,) * n, timesteps=10, seed=0)
     assert len(traj) == 10 and len(traj[0]) == n
+
+
+def test_reachable_systems_takes_state_then_subset():
+    substrate = examples.basic_substrate()
+    systems = list(reachable_systems(substrate, (1, 0, 0), subset=(0, 1)))
+    assert {s.unit_indices for s in systems} <= {(0, 1), (0,), (1,)}
+    assert all(s.state == (1, 0, 0) for s in systems)
+    with pytest.raises(TypeError):
+        list(reachable_systems(substrate, (0, 1), (1, 0, 0)))

@@ -11,6 +11,7 @@ import pyphi
 from pyphi import examples
 from pyphi import macro
 from pyphi.actual import Transition
+from pyphi.campaign import Campaign
 from pyphi.conf import config
 from test.conftest import skip_if_no_emd_backend
 
@@ -42,7 +43,6 @@ def test_shared_arguments_are_keyword_only_and_named_alike():
             "progress",
             "seed",
             "bounds",
-            "prune",
         ):
             if name in params and f is not pyphi.optimize:
                 assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, (f, name)
@@ -66,9 +66,7 @@ def test_shared_arguments_are_keyword_only_and_named_alike():
 
 
 def test_campaigns_take_no_provenance_only_seed():
-    from pyphi import campaign
-
-    for f in (campaign.prepare, campaign.prepare_ces):
+    for f in (Campaign.sweep, Campaign.ces):
         assert "seed" not in inspect.signature(f).parameters, f
 
 
@@ -85,7 +83,7 @@ def test_campaigns_take_no_provenance_only_seed():
 def test_macro_search_options_are_keyword_only(f):
     params = inspect.signature(f).parameters
     assert "parallel_kwargs" not in params
-    for name in ("bounds", "parallel", "prune", "progress"):
+    for name in ("bounds", "parallel", "progress"):
         assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, name
 
 
@@ -98,7 +96,7 @@ def test_transition_options_are_keyword_only():
 def test_compute_vocabulary_is_shared():
     s = examples.basic_substrate()
     with config.override(**pyphi.iit4_2026, progress_bars=False):
-        for compute in (None, "sia", "ces", "distinctions"):
+        for compute in (None, "sia", "ces", "distinctions", "all_distinctions"):
             pyphi.analyze(s, (1, 0, 0), compute=compute)
             pyphi.sweep(s, states=[(1, 0, 0)], compute=compute, progress=False)
             pyphi.estimate_analysis(s, compute=compute)
@@ -114,7 +112,7 @@ def test_estimate_analysis_takes_formalism():
 
 
 def test_estimate_analysis_says_a_callable_cannot_be_priced():
-    with pytest.raises(ValueError, match="cannot price a callable"):
+    with pytest.raises(ValueError, match="cost of a function cannot be estimated"):
         pyphi.estimate_analysis(
             examples.basic_substrate(), compute=lambda system: system.sia()
         )
@@ -179,7 +177,6 @@ def test_analysis_rows_line_up_with_sweep_rows_for_a_subset():
     )
 
 
-@pytest.mark.usefixtures("parquet")
 def test_callable_structure_sweep_round_trips_unchanged():
     # A callable returning structures leaves no Analysis columns to backfill.
     with config.override(**pyphi.iit4_2026):
@@ -213,7 +210,7 @@ def test_sweep_accepts_numpy_states_and_validates_axes():
     assert list(one.df["state"]) == [(1, 0, 0)]
     assert all(type(x) is int for x in one.df["state"][0])
     sub = pyphi.sweep(s, states=[(1, 0, 0)], subsets=(0, 1, 2), progress=False)
-    assert list(sub.df["subset"]) == [(0, 1, 2)]
+    assert list(sub.df["subset"]) == [("A", "B", "C")]
     pyphi.sweep(
         s, states=[(1, 0, 0)], subsets=np.array([[0, 1, 2], [0, 1]], dtype=object)
     )
@@ -235,10 +232,10 @@ def test_sweep_repr_is_compact():
 
 
 def test_landscape_reprs_are_compact():
-    builder = pyphi.weight_axis(
+    builder = pyphi.weight_axes(
         "sigmoid",
         np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]]),
-        (0, 1),
+        [(0, 1)],
     )
     section = pyphi.landscape_section(
         builder, (1, 0, 0), np.linspace(0.1, 1.0, 6), progress=False
@@ -270,7 +267,7 @@ def test_analyze_parallel_and_progress_do_not_change_the_result(forced_dispatch)
             sia = pyphi.analyze(
                 s, (0, 1, 1), compute="sia", parallel=True, progress=False
             )
-            assert sia.phi == expected.phi
+            assert sia == expected
 
 
 @pytest.mark.parametrize("value", [1, "yes", "partitions"])
@@ -364,13 +361,13 @@ def test_analyze_parallel_reaches_the_grain_search(monkeypatch):
     from pyphi.macro import search
 
     seen = []
-    evaluate = search._evaluate_systems
+    map_reduce = search.map_reduce
 
-    def recording(systems, memo, parallel_kwargs=None, system_states=None):
-        seen.append((parallel_kwargs or {}).get("parallel"))
-        return evaluate(systems, memo, parallel_kwargs, system_states)
+    def recording(*args, parallel, **kwargs):
+        seen.append(parallel)
+        return map_reduce(*args, parallel=parallel, **kwargs)
 
-    monkeypatch.setattr(search, "_evaluate_systems", recording)
+    monkeypatch.setattr(search, "map_reduce", recording)
     s = examples.basic_substrate()
     results = {}
     with config.override(**pyphi.iit4_2026, progress_bars=False):
@@ -455,22 +452,14 @@ def test_mechanism_queries_do_not_depend_on_unit_order(formalism):
 
     system = examples.basic_system()
     with config.override(**pyphi.conf.presets.by_name[formalism]):
-        for method in ("cause_mip", "effect_mip", "phi_cause_mip", "phi_effect_mip"):
-            query = getattr(system, method)
-            sorted_value = query((0, 2), (0, 1, 2))
-            shuffled_value = query((2, 0), (2, 1, 0))
-            assert getattr(shuffled_value, "phi", shuffled_value) == getattr(
-                sorted_value, "phi", sorted_value
-            )
-        assert system.cause_mip((0, 2), (2, 1, 0)).phi > 0
-        assert system.phi((0, 2), (2, 1, 0)) == system.phi((0, 2), (0, 1, 2))
-        assert system.find_mip(Direction.EFFECT, (0,), (1, 0)) == system.find_mip(
-            Direction.EFFECT, (0,), (0, 1)
-        )
+        for direction in Direction.both():
+            in_order = system.find_mip(direction, (0, 2), (0, 1, 2))
+            assert system.find_mip(direction, (2, 0), (2, 1, 0)) == in_order
+        assert system.find_mip(Direction.CAUSE, (2, 0), (2, 1, 0)).phi > 0
         with pytest.raises(TypeError, match="got None"):
-            system.phi((0,), None)
+            system.find_mip(Direction.CAUSE, (0,), None)
         with pytest.raises(TypeError, match="got None"):
-            system.cause_mip(None, (0,))
+            system.find_mip(Direction.CAUSE, None, (0,))
 
 
 def test_transition_queries_do_not_depend_on_unit_order():
@@ -490,3 +479,17 @@ def test_transition_queries_do_not_depend_on_unit_order():
         transition.find_mip(Direction.CAUSE, (0,), None)
     with pytest.raises(TypeError, match="got None"):
         transition.find_actual_cause(None)
+
+
+def test_compute_full_alias_across_entry_points():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        full = pyphi.analyze(sub, (1, 0, 0), compute="full")
+        none = pyphi.analyze(sub, (1, 0, 0), compute=None)
+        assert full == none
+        sw_full = pyphi.sweep(sub, states=[(1, 0, 0)], compute="full")
+        sw_none = pyphi.sweep(sub, states=[(1, 0, 0)], compute=None)
+        assert sw_full == sw_none
+        tr_full = pyphi.analyze_trajectory(sub, [(1, 0, 0)], compute="full")
+        tr_none = pyphi.analyze_trajectory(sub, [(1, 0, 0)], compute=None)
+        assert tr_full.to_pandas().equals(tr_none.to_pandas())

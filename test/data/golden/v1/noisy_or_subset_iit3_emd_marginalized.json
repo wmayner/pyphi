@@ -1,7 +1,7 @@
 {
   "fixture_name": "noisy_or_subset_iit3_emd_marginalized",
   "schema_version": 1,
-  "generated_from_commit": "250f7951cee34bf8a0c382c18bfa2ad81016a05a",
+  "generated_from_commit": "d53af436042997dfde43f7e073707c64ade689df",
   "description": "Same system under IIT 4.0 Eq. 4 causal marginalization of the background (SIA phi = 0.41607); companion to noisy_or_subset_iit3_emd.",
   "config_overrides": {
     "actual_causation": {
@@ -22,13 +22,14 @@
       "mechanism_partition_scheme": "JOINT_BIPARTITION",
       "system_partition_scheme": "DIRECTED_BIPARTITION",
       "system_partition_include_total": false,
+      "mip_search": "EXACT",
       "distinction_phi_normalization": "NONE",
       "background_conditioning": "CAUSAL_MARGINALIZATION",
       "relation_computation": "ANALYTICAL",
       "assume_partitions_cannot_create_new_concepts": false,
       "shortcircuit_sia": true,
       "shortcircuit_distinctions": true,
-      "single_micro_nodes_with_selfloops_have_phi": false,
+      "single_micro_units_with_selfloops_have_phi": false,
       "state_tie_resolution": "PHI",
       "mip_tie_resolution": [
         "PHI",
@@ -50,7 +51,7 @@
     0,
     0
   ],
-  "node_indices": [
+  "unit_indices": [
     0,
     1
   ],
@@ -290,9 +291,9 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.09434,
-      "normalized_phi": 0.09434,
-      "signed_normalized_phi": 0.09434,
+      "phi": 0.09433962264150947,
+      "normalized_phi": 0.09433962264150947,
+      "signed_normalized_phi": 0.09433962264150947,
       "partition": [
         [
           [],
@@ -349,9 +350,9 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.0,
-      "normalized_phi": 0.0,
-      "signed_normalized_phi": 0.0,
+      "phi": 2.7755575615628914e-17,
+      "normalized_phi": 2.7755575615628914e-17,
+      "signed_normalized_phi": 2.7755575615628914e-17,
       "partition": [
         [
           [],
@@ -784,7 +785,7 @@
     }
   ],
   "sia": {
-    "phi": 0.41607,
+    "phi": 0.4160697757208972,
     "partitioned_distinctions_size": 0,
     "partitioned_distinctions_phi_sum": 0.0
   }

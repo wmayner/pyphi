@@ -1,10 +1,5 @@
 # pyright: strict
-"""Frozen snapshot of the three config layers, attached to result objects.
-
-A :class:`ConfigSnapshot` mirrors the live ``pyphi.config`` shape but is
-immutable: once a result object carries a snapshot, mutating the live
-global doesn't change the snapshot's view of what produced the result.
-"""
+"""A read-only copy of PyPhi's options, which each result keeps in ``result.config``."""
 
 from __future__ import annotations
 
@@ -14,6 +9,7 @@ from dataclasses import fields
 from dataclasses import replace
 from typing import Any
 
+from pyphi.conf._helpers import yaml_repr
 from pyphi.conf.formalism import ActualCausationConfig
 from pyphi.conf.formalism import FormalismConfig
 from pyphi.conf.formalism import IITConfig
@@ -37,21 +33,35 @@ _LAYER_FIELD_SETS: dict[type, frozenset[str]] = {
 
 @dataclass(frozen=True)
 class ConfigSnapshot:
-    """Immutable snapshot of the three config layers at construction time.
+    """A read-only copy of all of PyPhi's options.
 
-    Result objects carry one of these so reproducibility is self-contained:
-    rerunning a saved result is ``pyphi.config.override(snap)`` (or
-    ``pyphi.config.override(**snap.as_overrides())``), which restores every
-    field — including the formalism version and other fields whose bare
-    names collide between the IIT and actual-causation sub-namespaces.
+    The ``config`` attribute of a result is a snapshot of the options with which
+    it was computed. ``pyphi.config.snapshot()`` returns one of the current
+    options. To compute something else with the same options, pass the snapshot
+    to ``override``::
+
+        with pyphi.config.override(analysis.config):
+            other = pyphi.analyze(substrate, other_state)
+
+    Attributes
+    ----------
+    formalism : FormalismConfig
+        What was computed: the version of IIT, its measures and partitions, and
+        the rules for ties.
+    infrastructure : InfrastructureConfig
+        How PyPhi ran: speed, memory, printed output and checks.
+    numerics : NumericsConfig
+        How close two numbers had to be to count as equal.
     """
 
     formalism: FormalismConfig
     infrastructure: InfrastructureConfig
     numerics: NumericsConfig
 
+    __repr__ = yaml_repr
+
     def without_parallelism(self) -> ConfigSnapshot:
-        """Return a worker snapshot with every parallel evaluation disabled."""
+        """Return a copy of the options in which nothing runs in parallel."""
         settings = {
             name: {**getattr(self.infrastructure, name), "parallel": False}
             for name in _PARALLEL_LEVEL_FIELDS
@@ -61,11 +71,26 @@ class ConfigSnapshot:
         )
 
     def diff(self, other: ConfigSnapshot) -> dict[str, tuple[Any, Any]]:
-        """Return ``{dotted-path: (self_value, other_value)}`` for fields that differ.
+        """Return the options whose values differ from those of another snapshot.
 
-        Walks one level deeper into ``formalism`` so nested IIT and AC
-        sub-namespace fields surface with their qualified paths
-        (``formalism.iit.mechanism_phi_measure``, ...).
+        Parameters
+        ----------
+        other : ConfigSnapshot
+            The snapshot to compare with.
+
+        Returns
+        -------
+        dict[str, tuple]
+            For each option that differs, its path and its value here and in
+            ``other``.
+
+        Examples
+        --------
+        >>> import pyphi
+        >>> before = pyphi.config.snapshot()
+        >>> with pyphi.config.override(precision=6):
+        ...     before.diff(pyphi.config.snapshot())
+        {'numerics.precision': (13, 6)}
         """
         result: dict[str, tuple[Any, Any]] = {}
         if self.infrastructure != other.infrastructure:
@@ -95,15 +120,17 @@ class ConfigSnapshot:
         return result
 
     def as_overrides(self) -> dict[str, Any]:
-        """Return a full-fidelity override mapping for this snapshot.
+        """Return the options as a dictionary that ``pyphi.config.override`` accepts.
 
-        Infrastructure and numerics fields appear under their flat names;
-        every formalism field appears under its qualified dotted path
-        (``iit.version``, ``actual_causation.mechanism_partition_scheme``,
-        ...), so fields whose bare names collide between the two formalism
-        sub-namespaces are included. ``pyphi.config.override(snap)`` or
-        ``pyphi.config.override(**snap.as_overrides())`` reproduces the
-        snapshotted configuration exactly.
+        ``pyphi.config.override(**snapshot.as_overrides())`` has the same effect
+        as ``pyphi.config.override(snapshot)``. The dictionary can be edited
+        first.
+
+        Returns
+        -------
+        dict[str, object]
+            The value of every option. Options of ``formalism`` have a path as
+            the key, such as ``iit.version``, and the others have their name.
         """
         result: dict[str, Any] = {}
         for name in _INFRA_FIELDS:
@@ -120,12 +147,21 @@ class ConfigSnapshot:
 
     @classmethod
     def from_builtins(cls, data: Mapping[str, Any]) -> ConfigSnapshot:
-        """Rehydrate a snapshot from its plain-builtins (dict) form.
+        """Return the snapshot that nested dictionaries describe.
 
-        Inverse of ``msgspec.to_builtins`` on a snapshot, as used by the
-        serialization layer. Unknown field names are ignored and missing
-        fields take their defaults, so payloads written by other PyPhi
-        versions still load.
+        Saved results contain this form.
+
+        Parameters
+        ----------
+        data : mapping
+            The groups of options, each a dictionary. Options that PyPhi does
+            not have are ignored, and options that are missing get their default
+            values, so results that another version of PyPhi saved can be read.
+
+        Returns
+        -------
+        ConfigSnapshot
+            The snapshot.
         """
 
         def build(layer_cls: type, layer_data: Mapping[str, Any]) -> Any:

@@ -18,6 +18,7 @@ import pytest
 from pyphi import relations as R
 from pyphi.models.ces import CauseEffectStructure
 from test.relations.oracle import Oracle
+from test.relations.oracle import enumerate_relations
 from test.relations.oracle import make_distinctions
 from test.relations.oracle import mechanisms
 from test.relations.oracle import random_specs
@@ -72,19 +73,16 @@ def check_fold(distinctions, listed, oracle, seeds):
     """Compare every sum-valued and count-valued fold query with the
     oracle restricted to the relations that contain a seed."""
     view = oracle.incident(seeds)
-    fold = R.AnalyticalFoldRelations(distinctions, [listed[i] for i in seeds])
+    fold = R.AnalyticalFoldRelations(
+        R.AnalyticalRelations(distinctions), [listed[i] for i in seeds]
+    )
     context = (oracle.mechanisms, seeds)
 
     assert fold.num_relations() == view.num_relations(), context
     assert fold.num_faces() == view.num_faces(), context
     assert_close(fold.sum_phi(), view.sum_phi(), ONE_ROUNDING, context)
-    assert_close(
-        fold.apportioned_sum_phi(), view.apportioned_sum_phi(), FEW_ROUNDINGS, context
-    )
-    assert fold.share_weighted_sum_phi() == float(view.share_weighted_sum_phi(seeds)), (
-        context
-    )
-    assert_close(fold.sum_phi_moment(2), view.sum_phi_moment(2), FEW_ROUNDINGS, context)
+    shares = fold._sum_shares([oracle.mechanisms[i] for i in seeds])
+    assert shares == float(view.share_weighted_sum_phi(seeds)), context
     for degree in range(oracle.n + 2):
         assert fold.num_relations_of_degree(degree) == view.num_relations_of_degree(
             degree
@@ -139,7 +137,7 @@ def test_sum_phi_by_distinction_matches_enumeration(phis):
         exact = oracle.sum_phi_by_distinction()
         analytical = R.AnalyticalRelations(distinctions)
         assert analytical.sum_phi_by_distinction() == tuple(map(float, exact)), specs
-        enumerated = R.ConcreteRelations(R.all_relations(distinctions))
+        enumerated = enumerate_relations(distinctions)
         for got, want in zip(
             enumerated.sum_phi_by_distinction(distinctions), exact, strict=True
         ):
@@ -153,16 +151,34 @@ def test_a_fold_of_every_distinction_is_the_whole_structure():
         specs = random_specs(rng, rng.randint(1, 7), rng.randint(2, 4), uniform_phi)
         distinctions = make_distinctions(specs)
         full = R.AnalyticalRelations(distinctions)
-        fold = R.AnalyticalFoldRelations(distinctions, list(distinctions))
+        fold = R.AnalyticalFoldRelations(
+            R.AnalyticalRelations(distinctions), list(distinctions)
+        )
         assert fold.sum_phi_scaled() == full.sum_phi_scaled()
         assert fold.sum_phi() == full.sum_phi()
-        assert fold.apportioned_sum_phi() == full.apportioned_sum_phi()
         assert fold.sum_phi_by_distinction() == full.sum_phi_by_distinction()
         assert fold.num_relations() == full.num_relations()
         # Every relation is shared out in full among its relata.
-        assert math.isclose(
-            fold.share_weighted_sum_phi(), full.sum_phi(), rel_tol=FEW_ROUNDINGS
+        shares = fold._sum_shares(distinctions.mechanisms)
+        assert math.isclose(shares, full.sum_phi(), rel_tol=FEW_ROUNDINGS)
+
+
+def test_a_fold_of_a_fold_has_the_relations_that_it_has_in_the_structure():
+    rng = random.Random(SEED + 8)
+    for _ in range(20):
+        specs = random_specs(rng, 6, 3, uniform_phi)
+        distinctions = make_distinctions(specs)
+        ces = CauseEffectStructure(
+            None, distinctions, R.AnalyticalRelations(distinctions)
         )
+        direct = ces.fold(distinctions[:2]).relations
+        nested = ces.fold(distinctions[:4]).fold(distinctions[:2]).relations
+        assert nested == direct
+        assert nested.phi_histogram() == direct.phi_histogram()
+        assert nested.degree_spectrum() == direct.degree_spectrum()
+        assert nested.phi_mean_std() == direct.phi_mean_std()
+        assert nested.binding_matrix().equals(direct.binding_matrix())
+        assert nested.sum_phi() == direct.sum_phi()
 
 
 def test_single_distinction_folds_share_out_the_structure():
@@ -172,8 +188,9 @@ def test_single_distinction_folds_share_out_the_structure():
     for _ in range(40):
         specs = random_specs(rng, rng.randint(1, 7), rng.randint(2, 4), wide_phi)
         distinctions = make_distinctions(specs)
+        full = R.AnalyticalRelations(distinctions)
         total = math.fsum(
-            R.AnalyticalFoldRelations(distinctions, [d]).share_weighted_sum_phi()
+            R.AnalyticalFoldRelations(full, [d])._sum_shares([d.mechanism])
             for d in distinctions
         )
         exact = Oracle(distinctions).sum_phi()
@@ -214,10 +231,9 @@ def test_concrete_totals_use_stored_strengths_and_round_after_sharing(max_degree
     ]
     with IIT_4_CONFIG:
         ds = make_distinctions(specs)
-        rel = R.ConcreteRelations(R.all_relations(ds, max_degree=max_degree))
+        rel = enumerate_relations(ds, max_degree)
         ces = CauseEffectStructure(None, ds, rel)
         terms = [(r, Fraction(r.phi) / len(r)) for r in rel]
-        assert rel.apportioned_sum_phi() == float(sum(v for _, v in terms))
         assert rel.sum_phi_by_distinction(ds) == tuple(
             math.fsum(r.phi for r in rel if d in r) for d in ds
         )
@@ -230,18 +246,22 @@ def test_concrete_totals_use_stored_strengths_and_round_after_sharing(max_degree
         assert ces.fold(seeds).sum_phi_relations_contribution == float(expected)
 
 
-def test_symmetric_rankings_break_ties_only_by_mechanism():
+@pytest.mark.parametrize("n", [64, 512])
+def test_symmetric_rankings_break_ties_only_by_mechanism(n):
     from test.conftest import IIT_4_CONFIG
 
-    names = mechanisms(64)
+    names = mechanisms(n, n_units=10)
     with IIT_4_CONFIG:
-        ds = make_distinctions([(m, 1.0, {0: 1}, {0: 1}) for m in names])
-        ces = CauseEffectStructure(None, ds, R.AnalyticalRelations(ds))
+        ds = make_distinctions([(m, 1.0, {0: 1}, {0: 1}) for m in names], n_units=10)
+        relations = R.AnalyticalRelations(ds)
+        ces = CauseEffectStructure(None, ds, relations)
         # One bit for each nonempty subset, shared equally by symmetry.
         expected = 1.0 + ((1 << len(names)) - 1) / len(names)
         assert [(d.mechanism, score) for d, score in ces.distinction_importance()] == [
             (m, expected) for m in sorted(names)
         ]
+        # Half of all subsets contain a given distinction.
+        assert relations.sum_phi_by_distinction() == (2.0 ** (n - 1),) * n
 
 
 # --- A small fold inside a structure with a huge Σφ_r ----------------------
@@ -272,14 +292,12 @@ def cluster_structure(k, cluster_phi=0.5, small=(0.3, 0.7)):
 def test_fold_sum_is_exact_whatever_the_rest_of_the_structure_sums_to(k):
     distinctions, a, b = cluster_structure(k)
     q_a, q_b = Fraction(0.3), Fraction(0.7)
-    fold = R.AnalyticalFoldRelations(distinctions, [a])
+    fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), [a])
     assert fold.num_relations() == 2
     # Self-relation of A plus {A, B}.
     assert fold.sum_phi() == 0.6
     assert_close(fold.sum_phi(), 2 * q_a, ONE_ROUNDING, k)
-    assert_close(fold.apportioned_sum_phi(), q_a * 3 / 2, FEW_ROUNDINGS, k)
-    assert_close(fold.share_weighted_sum_phi(), q_a * 3 / 2, FEW_ROUNDINGS, k)
-    assert_close(fold.sum_phi_moment(2), 2 * Fraction(0.3**2), FEW_ROUNDINGS, k)
+    assert_close(fold._sum_shares([a.mechanism]), q_a * 3 / 2, FEW_ROUNDINGS, k)
     assert fold.sum_phi_of_degree(1) == 0.3
     assert fold.sum_phi_of_degree(2) == 0.3
     assert fold.sum_phi_of_degree(3) == 0.0
@@ -294,7 +312,7 @@ def test_fold_sum_is_exact_whatever_the_rest_of_the_structure_sums_to(k):
 
     # The fold of the cluster carries everything else, to one rounding.
     cluster = [d for d in distinctions if d is not a and d is not b]
-    rest = R.AnalyticalFoldRelations(distinctions, cluster)
+    rest = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), cluster)
     exact_rest = Fraction(0)
     densities = sorted((float(d.phi) for d in cluster), reverse=True)
     for above, density in enumerate(densities):
@@ -331,14 +349,14 @@ def test_fold_sum_with_sixteen_or_more_orders_of_magnitude_elsewhere(cluster_phi
     beside a pair whose φ is sixteen or more orders of magnitude smaller."""
     distinctions, a, b = cluster_structure(12, cluster_phi=cluster_phi, small=small)
     q_a, q_b = Fraction(small[0]), Fraction(small[1])
-    fold = R.AnalyticalFoldRelations(distinctions, [a])
+    fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), [a])
     assert fold.sum_phi() == 2 * small[0]
-    assert_close(fold.apportioned_sum_phi(), q_a * 3 / 2, FEW_ROUNDINGS, small)
+    assert_close(fold._sum_shares([a.mechanism]), q_a * 3 / 2, FEW_ROUNDINGS, small)
     full = R.AnalyticalRelations(distinctions)
     assert full.sum_phi_by_distinction([a])[0] == 2 * small[0]
     assert_close(full.sum_phi_by_distinction([b])[0], q_a + q_b, ONE_ROUNDING, small)
     # The same values through enumeration.
-    enumerated = R.ConcreteRelations(R.all_relations(distinctions))
+    enumerated = enumerate_relations(distinctions)
     incident = math.fsum(float(r.phi) for r in enumerated if a in r)
     assert fold.sum_phi() == incident
 
@@ -352,7 +370,7 @@ def test_seed_inside_a_group_of_much_larger_distinctions():
     specs += [(names[i + 1], 1e16 * (1 + 0.01 * i), {0: 1}, {0: 1}) for i in range(k)]
     distinctions = make_distinctions(specs)
     seed = next(d for d in distinctions if tuple(d.mechanism) == names[0])
-    fold = R.AnalyticalFoldRelations(distinctions, [seed])
+    fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), [seed])
     # 2^k subsets of the others, each joined with the seed (the empty one
     # is the seed's self-relation).
     exact = Fraction(1e-2) * 2**k

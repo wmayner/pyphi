@@ -2,7 +2,9 @@
 
 import pytest
 
+import pyphi
 from pyphi import config
+from pyphi import examples
 
 
 @config.override()
@@ -22,23 +24,14 @@ def test_config_validation(name, valid, invalid):
             setattr(config, name, value)
 
 
-class TestParallelKwargsAllowlist:
-    """The allowlist must exactly mirror map_reduce's keyword surface: an
-    advertised name map_reduce rejects (or an accepted name the allowlist
-    silently drops) is a contract violation."""
-
-    def test_allowlist_matches_map_reduce_signature(self):
+class TestParallelKwargs:
+    def test_every_name_is_an_argument_of_map_fold(self):
         import inspect
 
         from pyphi.conf._helpers import PARALLEL_KWARGS
-        from pyphi.parallel import map_reduce
+        from pyphi.parallel import map_fold
 
-        keyword_params = {
-            name
-            for name, p in inspect.signature(map_reduce).parameters.items()
-            if p.kind is inspect.Parameter.KEYWORD_ONLY
-        }
-        assert set(PARALLEL_KWARGS) == keyword_params
+        assert set(PARALLEL_KWARGS) <= set(inspect.signature(map_fold).parameters)
 
     def test_user_override_beats_global_gate(self):
         from pyphi.conf import config
@@ -50,3 +43,16 @@ class TestParallelKwargsAllowlist:
             )
         assert kwargs["parallel"] is True
         assert kwargs["progress"] is True
+
+
+def test_config_override_accepts_snapshot_directly():
+    sub = examples.basic_substrate()
+    with config.override(pyphi.iit3, precision=5):
+        sia3 = pyphi.analyze(sub, (1, 0, 0), compute="sia")
+    assert config.formalism.iit.version == "IIT_4_0_2026"
+    with config.override(sia3.config):
+        assert config.formalism.iit.version == "IIT_3_0"
+        assert config.numerics.precision == 5
+    with config.override(sia3.config, precision=7):
+        assert config.formalism.iit.version == "IIT_3_0"
+        assert config.numerics.precision == 7

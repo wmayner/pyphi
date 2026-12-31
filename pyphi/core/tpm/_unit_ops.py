@@ -1,18 +1,16 @@
 # pyright: strict
-"""Per-unit-marginal array operations.
+"""Averages of one unit's transition probabilities, and checks of units and states.
 
-Marginalization and conditioning over a single unit's conditional
-distribution, stored as a plain ndarray whose leading axes are the joint
-input state at |t| and whose trailing axis is that unit's own state. These
-are the array-level operations the repertoire algebra composes; they carry
-no distribution type of their own.
+The functions work on a plain array that holds one unit's transition
+probabilities: its leading axes index the current state of the substrate's units
+and its last axis the unit's own next state.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from collections.abc import Mapping
-from itertools import chain
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -28,7 +26,11 @@ _SUM_BLOCK_BYTES = 1 << 20
 
 
 def _sum_rows(rows: NDArray[np.float64], out: NDArray[np.float64]) -> None:
-    """Give NumPy a contiguous last axis for pairwise summation."""
+    """Sum an array over its last axis, from values that are contiguous in memory.
+
+    NumPy adds the values in a different order if they are not contiguous, which can
+    change the rounding. Large arrays are copied in blocks of whole rows.
+    """
     if (
         rows.flags.c_contiguous
         or rows.nbytes <= _SUM_BLOCK_BYTES
@@ -46,7 +48,11 @@ def _sum_rows(rows: NDArray[np.float64], out: NDArray[np.float64]) -> None:
 
 
 def sum_input(array: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
-    """Sum an input axis in the same order with or without the output axis."""
+    """Sum an array over an input axis, with rounding that does not depend on its layout.
+
+    The sum for one next state is therefore the same whether the array contains all next
+    states or only this one.
+    """
     if array.shape[axis] < PAIRWISE_MIN:
         return array.sum(axis=axis, keepdims=True)
     rows = array.swapaxes(axis, -1)
@@ -58,31 +64,31 @@ def sum_input(array: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
 def marginalize_out(
     array: NDArray[np.float64], unit_indices: Iterable[int]
 ) -> NDArray[np.float64]:
-    """Marginalize the given input axes out of a per-unit conditional.
+    """Average one unit's transition probabilities over some of its input units.
 
-    Averages ``array`` over ``unit_indices`` (keeping those axes as
-    singletons) under a uniform distribution over the marginalized units
-    (causal marginalization; Albantakis et al. 2023, Eqs. 3 and 4).
+    The states of those units are weighted equally. This is causal
+    marginalization with a uniform distribution (Albantakis et al. 2023, Eqs. 18
+    and 28).
 
     Parameters
     ----------
     array : numpy.ndarray
-        A per-unit conditional whose leading axes index the input state.
-    unit_indices : Iterable[int]
-        Input axes to marginalize out.
+        One unit's transition probabilities, whose leading axes index the input
+        state.
+    unit_indices : iterable of int
+        The input axes to average over.
 
     Returns
     -------
     numpy.ndarray
-        ``array`` with each marginalized axis collapsed to a singleton.
+        ``array`` with each of those axes reduced to size 1.
 
     Notes
     -----
-    Average one input at a time in ascending axis order. Within a large
-    input, pair terms before taking the mean. This keeps the depth of
-    the sum logarithmic in the alphabet size even when the output axis
-    makes consecutive input states noncontiguous. Selecting an output
-    before or after the mean then gives the same result.
+    The inputs are averaged one at a time, in ascending axis order, and the terms
+    of an input with many states are summed in pairs. The rounding error then
+    grows only with the logarithm of a unit's number of states, and selecting an
+    output state before or after averaging gives the same result.
     """
     indices = sorted(set(unit_indices))
     if not indices:
@@ -101,18 +107,50 @@ def marginalize_out(
     return array
 
 
+def subset_table(
+    array: NDArray[np.float64], states: Sequence[int]
+) -> NDArray[np.float64]:
+    """Average one unit's transition probabilities over every subset of its inputs.
+
+    Parameters
+    ----------
+    array : numpy.ndarray
+        One unit's transition probabilities, whose first ``len(states)`` axes index the
+        states of its inputs. Any other axes are kept.
+    states : sequence of int
+        The state in which to hold each input when it is not averaged over.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array of shape ``(2**m, ...)`` for m inputs. In entry ``kept``, the inputs
+        whose bits are set in ``kept`` are in their states. The others are averaged over,
+        in the same way as by :func:`marginalize_out`.
+    """
+    # The first axis has an entry for every subset of the inputs so far.
+    table = np.ascontiguousarray(array, dtype=np.float64)[np.newaxis]
+    for state in states:
+        if table.shape[1] == 2:
+            averaged = table[:, 0] + table[:, 1]
+            averaged *= 0.5
+        else:
+            averaged = marginalize_out(table, (1,))[:, 0]
+        table = np.concatenate((averaged, table[:, state]))
+    return table
+
+
 def resolve_unit_index(
     unit: Any, n_units: int, unit_labels: tuple[str, ...] | None
 ) -> int:
-    """Resolve a unit index or label to an integer index in ``range(n_units)``.
+    """Return the index of a unit that is given by its index or its label.
 
     Raises
     ------
     ValueError
-        If ``unit`` is a label and the TPM has no ``unit_labels`` or does not
-        contain that label.
+        If the unit is given by a label that the TPM does not have.
     IndexError
-        If ``unit`` is a non-label outside ``range(n_units)`` (or a ``bool``).
+        If the unit is given by an index that is not in ``range(n_units)``, or by a
+        boolean.
     """
     if isinstance(unit, str):
         if unit_labels is None:
@@ -138,7 +176,15 @@ def resolve_fixed_map(
     alphabet_sizes: tuple[int, ...],
     unit_labels: tuple[str, ...] | None,
 ) -> dict[int, int]:
-    """Validate and resolve a ``{unit: state}`` conditioning mapping."""
+    """Check a mapping of units to fixed states and convert its labels to indices.
+
+    Raises
+    ------
+    ValueError
+        If a unit label is unknown, or one unit is given two different states.
+    IndexError
+        If a unit or state index is out of range.
+    """
     n_units = len(alphabet_sizes)
     checked: dict[int, int] = {}
     for unit, value in fixed.items():
@@ -161,31 +207,3 @@ def resolve_fixed_map(
             )
         checked[index] = state
     return checked
-
-
-def condition(
-    array: NDArray[np.float64], fixed: Mapping[int, int]
-) -> NDArray[np.float64]:
-    """Condition a per-unit conditional on fixed input states.
-
-    Fixes each input axis ``i`` present in ``fixed`` to state ``fixed[i]``,
-    re-inserting a singleton axis so the number of dimensions is unchanged.
-    Axes already of size 1 are left untouched.
-
-    Parameters
-    ----------
-    array : numpy.ndarray
-        A per-unit conditional whose leading axes index the input state.
-    fixed : Mapping[int, int]
-        Input axis index → state to condition on.
-
-    Returns
-    -------
-    numpy.ndarray
-        ``array`` with the fixed axes collapsed to singletons at their state.
-    """
-    selectors: list[Any] = [[slice(None)]] * (array.ndim - 1)
-    for i, state_i in fixed.items():
-        if array.shape[i] != 1:
-            selectors[i] = [state_i, np.newaxis]
-    return array[tuple(chain.from_iterable(selectors))]

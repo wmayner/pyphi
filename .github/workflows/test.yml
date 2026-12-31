@@ -15,10 +15,11 @@ concurrency:
 permissions:
   contents: read
 
-# Dump all thread stacks on a hung test, including on Windows. Keep this
-# limit out of local runs and the separate slow-test workflow.
+# Use all processors, and let a test fail if it takes more than five minutes
+# (`faulthandler_timeout` in pyproject.toml). A local run and the slow tests only print
+# what each thread is doing, and go on.
 env:
-  PYTEST_ADDOPTS: --timeout=300 --timeout-method=thread
+  PYTEST_ADDOPTS: "-n logical -o faulthandler_exit_on_timeout=true"
 
 # Third-party actions are pinned to a full commit SHA; the trailing comment
 # names the release the SHA belongs to.
@@ -66,12 +67,15 @@ jobs:
 
       - name: Run tests with coverage
         if: env.COLLECT_COVERAGE == 'true'
-        # Python 3.14 supports branch measurement with sys.monitoring.
-        # Run timing budgets only in the five uninstrumented jobs.
+        # Python 3.14 supports branch measurement with sys.monitoring. `pytest --cov`
+        # would start too late: pytest imports PyPhi before it, for a warning filter,
+        # and everything that runs during the import would count as not covered.
         env:
           COVERAGE_CORE: sysmon
         run: |
-          uv run --no-sync pytest --tb=short -v -m "not perf" --cov --cov-report=xml
+          uv run --no-sync coverage run -m pytest --tb=short -v
+          uv run --no-sync coverage combine
+          uv run --no-sync coverage xml
           uv run --no-sync python - <<'PY'
           from xml.etree import ElementTree
           report = ElementTree.parse("coverage.xml").getroot()
@@ -154,12 +158,14 @@ jobs:
           uv venv --python 3.13 .venv-lowest
           uv pip install --python .venv-lowest --resolution lowest-direct \
             -e ".[cluster,visualize,emd,xarray,parquet,mcp]"
-          uv pip install --python .venv-lowest pytest pytest-timeout hypothesis
+          uv pip install --python .venv-lowest pytest pytest-xdist hypothesis
           uv pip list --python .venv-lowest
 
       - name: Run tests
         run: .venv-lowest/bin/python -m pytest --tb=short
 
+  # `docs/platforms.md` calls Python without the global interpreter lock experimental, so
+  # `supported-tests` doesn't require this job.
   test-free-threaded:
     timeout-minutes: 45
     runs-on: ubuntu-latest
@@ -182,7 +188,7 @@ jobs:
         run: |
           uv venv --python 3.14t .venv-ft
           uv pip install --python .venv-ft \
-            -e ".[visualize,emd,xarray,parquet]" pytest pytest-timeout hypothesis
+            -e ".[visualize,emd,xarray,parquet]" pytest pytest-xdist hypothesis
 
       - name: Assert the GIL stays disabled after import
         run: |
@@ -196,6 +202,7 @@ jobs:
     if: always()
     needs: [test, test-lowest-direct, test-no-xarray]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require every supported platform and dependency configuration
         env:

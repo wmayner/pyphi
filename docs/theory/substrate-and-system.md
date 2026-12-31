@@ -11,31 +11,34 @@ kernelspec:
 
 # Substrate and system
 
-Everything IIT computes starts from a **substrate**: a set of units and a
-complete description of how they influence one another. This page covers the
-substrate and the candidate **system** drawn from it, and the two postulates
-they enforce — *existence* and *intrinsicality*.
+PyPhi starts from two things: a **substrate**, which is a set of units and a
+complete description of how they influence each other, and a **system**, which is a
+candidate set of those units in their current state. They correspond to the first two
+postulates, *existence* and *intrinsicality*.
 
 ## The substrate is a causal model
 
-A substrate $U = \{U_1, U_2, \ldots, U_n\}$ is $n$ interacting units with a
-finite state space $\Omega_U$. Its cause–effect power is captured entirely by
-its **transition probability function** — the probability of each next state
-$\bar{u}$ given each current state $u$ (Albantakis et al., 2023, Eq. 1):
+A substrate $U = \{U_1, \ldots, U_n\}$ changes state in discrete steps. It is
+described completely by its **transition probabilities**: the probability of each
+next state $\bar{u}$, given each current state $u$ (Eq. 1; the equation numbers on this
+page are those of
+[Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465)).
 
-$$ \mathcal{T}_U \equiv p(\bar{u} \mid u), \qquad u, \bar{u} \in \Omega_U. $$
+$$ \mathcal{T}_U \equiv p(\bar{u} \mid u) $$
 
-Because a substrate's units are assumed conditionally independent given the
-previous state, this factorizes over units (Eq. 2):
+These are causal probabilities. They say what would happen if you *set* the units to
+$u$, not only what tends to follow when $u$ occurs by itself. This is how the
+existence postulate becomes something to calculate with: a unit has cause-effect power
+if its state depends on what some units did before, and affects what some units do next.
+
+Within one step, the units don't influence each other. Given the current state of all
+of them, their next states are independent, and the probabilities factorize over the
+units (Eq. 2):
 
 $$ p(\bar{u} \mid u) = \prod_{i=1}^{n} p(\bar{u}_i \mid u). $$
 
-This factorization is the causal-model assumption the whole framework rests on;
-see [conditional independence](conditional-independence.md) for what it means
-and how PyPhi enforces it.
-
-In PyPhi a substrate is a {class}`~pyphi.substrate.Substrate`. The worked example is the paper's
-three-unit logistic network:
+PyPhi rejects transition probabilities that don't satisfy this.
+{doc}`conditional-independence` explains why, and what to do about it.
 
 ```{code-cell} python
 import pyphi
@@ -43,64 +46,51 @@ import pyphi
 pyphi.config.progress_bars = False
 
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-substrate
+substrate.tpm
 ```
 
-The repr shows the transition probability matrix (TPM) $\mathcal{T}_U$ in
-state-by-unit form: one row per current state, one column per unit, giving the
-probability that each unit turns on at the next step. The **connectivity
-matrix** records which units influence which — the causal wiring that the TPM
-quantifies:
+Each row is a current state, and each column gives the probability that one unit is ON
+at the next step. The connections follow from the same probabilities. They are
+kept as a matrix, where `cm[i, j]` is 1 if unit `i` influences unit `j`:
 
 ```{code-cell} python
-substrate.cm  # cm[i, j] == 1 means unit i is an input to unit j
+substrate.cm
 ```
 
-To build a substrate of your own from a matrix, weights, or unit functions,
-see {doc}`../howto/build-substrate`.
+{doc}`../howto/build-substrate` shows how to describe a network of your own.
 
-The transition probabilities *are* the substrate's cause–effect power: the units
-take and make a difference. This is the **existence** postulate, IIT's operational
-starting point — to exist is to have cause–effect power (Albantakis et al., 2023).
+## The system has its own perspective
 
-## A system is an intrinsic point of view
+A system $S$ is a subset of the units, in a state $s$. The intrinsicality postulate
+says that its cause-effect power has to be assessed within the system, so the
+remaining units $W$ are treated as **background**. They influence what the system
+does, but they aren't part of it, and their own causes and effects don't count.
 
-The units we analyze are usually an open subset $S \subseteq U$ of a larger
-substrate. The **intrinsicality** postulate requires that a system's cause–effect
-power be assessed *from its own perspective*: the remaining units $W = U \setminus S$
-are background conditions: they do not count as part of the system and
-contribute no cause–effect power of their own. PyPhi enforces this by
-**causally marginalizing** the background units conditional on the current
-state: for effects they are held at their current state, and for causes their
-possible past states are weighted by their probability given the current state
-(Albantakis et al., 2023, Eqs. 3–4 and Fig 1B).
+In the example, the system is the pair {A, B}, and C is the background. To consider A and
+B alone, IIT averages over the possible states of C, weighted by how probable each of them
+is given the current state of all three units (Eqs. 3 and 4):
 
-A {class}`~pyphi.system.System` is a candidate subset of a substrate in a definite state. The worked
-example's candidate is the pair $\{A, B\}$, so unit $C$ is background:
+- **For effects**, what counts is the state of C now. It is known to be ON, so nothing has
+  to be averaged.
+- **For causes**, what counts is the state of C one step ago, which could have been either.
+  Its probability follows from Bayes' rule, with all past states equally likely beforehand.
+  Here, C was ON with a probability of 0.44.
+
+This gives two tables of transition probabilities among A and B, one for each direction:
 
 ```{code-cell} python
-system = pyphi.System(substrate, (0, 1, 1), subset=(0, 1))
+system = pyphi.System(substrate, (0, 1, 1), subset=("A", "B"))
 system
 ```
 
-Here `subset` selects the units $S = \{A, B\}$, which the system records as
-`system.unit_indices`; the remaining unit $C$ is causally marginalized, so the
-analysis sees $A$ and $B$ from their own intrinsic perspective: $C$ is held at
-its current state for effects, and its past states are weighted by their
-probability given the current state for causes.
+Both tables give the probability that A or B is ON one step after the state in the row.
+Read the **effect TPM** forward: the rows are current states, and the columns are the units
+at the next step. Read the **cause TPM** backward: the rows are possible *past* states, and
+the columns are the units now. A TPM is a *transition probability matrix*.
 
-From the system's intrinsic point of view, IIT derives a **cause marginal**
-and an **effect marginal** by marginalizing the background — and, on the
-cause side, applying Bayes' rule. They describe how the system's *own* units
-constrain each other's past and future. The two are not symmetric objects:
-the effect side is a factored transition matrix, while the cause side is a
-mapping of per-unit cause factors, as their types show:
+Everything that follows is computed from these two tables.
 
-```{code-cell} python
-type(system.cause_marginal).__name__, type(system.effect_marginal).__name__
-```
-
-These are the objects the next steps operate on. With the substrate fixed as a
-causal model and the system fixed as an intrinsic point of view, the following
-page asks whether the system is irreducible, and by how much: its
-[system integrated information](system-integration.md), $\varphi_s$.
+So far, the system is only a candidate, because you chose its units. The next pages ask
+whether these units exist as one whole: which states they specify
+({doc}`intrinsic-information`), and whether they do so together or could do it in separate
+parts ({doc}`system-integration`).

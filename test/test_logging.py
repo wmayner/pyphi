@@ -59,6 +59,19 @@ def test_enable_logging_replaces_rather_than_stacks(tmp_path, restore_pyphi_logg
     assert "hello-from-test" in log_path.read_text()
 
 
+def test_enable_logging_keeps_the_handlers_of_the_user(tmp_path, restore_pyphi_logging):
+    log_path = tmp_path / "mine.log"
+    own = logging.FileHandler(log_path)
+    logger = logging.getLogger("pyphi")
+    logger.addHandler(own)
+    enable_logging()
+    enable_logging(level="WARNING")
+    logger.warning("message")
+    assert own in logger.handlers
+    own.close()
+    assert log_path.read_text() == "message\n"
+
+
 def test_enable_logging_rejects_unknown_level(restore_pyphi_logging):
     with pytest.raises(ValueError):
         enable_logging(level="NOPE")
@@ -66,7 +79,7 @@ def test_enable_logging_rejects_unknown_level(restore_pyphi_logging):
 
 def test_setting_removed_log_field_raises(restore_pyphi_logging):
     from pyphi.conf import config
-    from pyphi.conf._field_routing import ConfigurationError
+    from pyphi.exceptions import ConfigurationError
 
     with pytest.raises(ConfigurationError):
         config.log_file_level = "INFO"

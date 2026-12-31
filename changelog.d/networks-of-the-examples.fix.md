@@ -1,0 +1,1 @@
+The example network `marshall_2023_fig1_substrate` follows the truth table that Marshall et al. (2023) published, so its distinctions and Φ change. In the `residue` examples, the units without inputs are ON with probability 0.5, where they kept their state. φ does not change there.

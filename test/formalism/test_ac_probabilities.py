@@ -14,7 +14,6 @@ from pyphi import actual
 from pyphi import config
 from pyphi import exceptions
 from pyphi import serialize
-from pyphi.core import repertoire_algebra as ra
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.formalism.actual_causation import compute
 from test.conftest import IIT_4_CONFIG
@@ -31,7 +30,6 @@ def ac_2019():
         IIT_4_CONFIG,
         config.override(
             {
-                "actual_causation.version": "AC_2019",
                 "actual_causation.alpha_measure": "PMI",
                 "actual_causation.mechanism_partition_scheme": "JOINT_PARTITION_ALL",
                 "actual_causation.partitioned_repertoire_scheme": "PRODUCT",
@@ -154,12 +152,6 @@ def test_large_sparse_repertoire_recovers_one_rare_cause_cell(p, q, n):
     expected = pytest.approx((p / q) ** 2 / 2**others, rel=1e-14, abs=0)
     assert t.cause_repertoire(U, units).flat[0] == expected
     assert t.probability(Direction.CAUSE, U, units) == expected
-    # The compact bundle includes the unnormalized product as well.
-    with np.errstate(under="ignore"):
-        _, compact, _ = ra.compact_cause_repertoire_bundle(
-            t.cause_system._underlying_system, U, units
-        )
-    assert compact.flat[0] == expected
 
 
 def test_normalized_cause_likelihood_keeps_the_observed_tail():
@@ -226,6 +218,4 @@ def test_custom_schemes_keep_their_own_distribution_and_zero_semantics(monkeypat
         s is t.effect_system and d is Direction.EFFECT for s, d, _ in calls
     )
     with pytest.raises(FloatingPointError, match="custom"):
-        compute.probability_distance(
-            Decimal("1e-400"), 0.1, alpha_measure=lambda p, q: p - q
-        )
+        compute.probability_distance(Decimal("1e-400"), 0.1, lambda p, q: p - q)

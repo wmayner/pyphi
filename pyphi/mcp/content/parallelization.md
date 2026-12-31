@@ -1,130 +1,72 @@
-# Parallelizing PyPhi computations
+# Using several cores
 
-PyPhi can distribute its expensive inner loops across CPU cores. Parallelism
-changes only how work is scheduled, never a result — the same computation
-returns the identical value sequentially and in parallel, so wall-clock time
-is the only thing at stake. The default backend is a local process pool
-(loky, via joblib, a core dependency): **nothing extra needs to be
-installed**.
+PyPhi uses one core unless you tell it to use more. More cores make long analyses faster. They
+never change a result. Nothing extra has to be installed.
 
-## The rule: master switch, per-level flags, and threshold
+## Turn it on
 
-Work at a given level runs in parallel when **all three** conditions hold:
+- **For one analysis:** `analyze(..., parallel=true)` in the tools, or
+  `pyphi.analyze(..., parallel=True)` in Python.
+- **For everything that follows:** the tool `configure_parallel(enable=true)`, or
+  `pyphi.config.parallel = True`, which is the master switch. For one block of code, use
+  `with pyphi.config.override(parallel=True):`.
 
-1. **The master switch is on**: `pyphi.config.parallel = True` (default
-   `False`). When `False`, every level and workflow runs sequentially. When
-   `True`, all recommended levels and workflows (`sweep`, `optimize`,
-   `analyze_trajectory`, `landscape_section`, `phi_posterior`,
-   `dynamics.mean_dynamics`) parallelize
-   automatically — workers inherit a snapshot with nested parallelism
-   disabled, so outer levels never oversubscribe CPU cores.
-2. **The level's own flag is on**: each level has a config option that is a
-   dict with keys `parallel`, `sequential_threshold`, `chunksize`, and
-   `progress`. The five recommended levels (`partitions`, `purviews`,
-   `distinctions`, `complexes`, `macro_systems`) default to `parallel: True`;
-   the two fine-grained levels (`mechanism_partitions`, `relations`) default
-   to `parallel: False` and must be opted in explicitly.
-3. **The workload is big enough**: an enabled level still runs sequentially
-   when it has fewer items than its `sequential_threshold`. Dispatching to
-   workers only pays once there is roughly 0.5–1 s of total work; the
-   thresholds encode each level's measured per-item cost.
+PyPhi then uses all cores that it may use. On a shared computer, set a limit: `workers=8` in the
+tools, `pyphi.config.parallel_workers = 8` in Python.
 
-## The seven levels
+`sweep`, `analyze_trajectory`, `optimize`, `landscape_section`, `phi_posterior` and
+`substrate.complexes` accept `parallel=True` too. A script doesn't need an
+`if __name__ == "__main__":` line, because PyPhi starts its processes with loky.
 
-| Level | Config option | Parallelizes over | Default `parallel` | Threshold | When it pays |
-| --- | --- | --- | --- | --- | --- |
-| partitions | `parallel_partition_evaluation` | System partitions in the SIA's search for the minimum partition | `True` | 64 | A large single SIA |
-| purviews | `parallel_purview_evaluation` | Candidate purviews for one mechanism | `True` | 512 | Mechanisms with many candidate purviews (smaller sets stay on the vectorized table kernel) |
-| distinctions | `parallel_distinction_evaluation` | Mechanisms, when unfolding the distinctions of a cause-effect structure | `True` | 16 | A CES over many mechanisms |
-| complexes | `parallel_complex_evaluation` | Candidate systems within a substrate | `True` | 32 | Complex searches over many candidate systems |
-| macro_systems | `parallel_macro_system_evaluation` | Coarse-grained candidate systems in a macro search | `True` | 16 | Macro searches |
-| mechanism_partitions | `parallel_mechanism_partition_evaluation` | Partitions of a single mechanism | `False` | 8192 | Almost never: items cost about 50 µs, so dispatch only pays past the threshold |
-| relations | `parallel_relation_evaluation` | Relations among distinctions | `False` | 8192 | **Never.** Relation objects are lazy, so the mapped work is microseconds and the cost is dominated by pickling results back to the parent. Leave it off. |
+## When it helps
 
-`chunksize` governs how many items each worker receives per batch (it never
-affects results), and `progress` controls that level's progress bar (also
-gated by the global `progress_bars` option).
+| Computation | What is divided |
+| --- | --- |
+| Structure of one system | Its mechanisms |
+| Cause or effect of one mechanism | Its purviews, in a system of at least 9 units, or 7 under IIT 3.0 |
+| All complexes of a network | The candidate systems |
+| A sweep, trajectory, landscape, optimization or posterior | The states, parameters or networks |
+| Search over grains | The candidate systems |
+| φₛ of one system under IIT 4.0 | Nothing. It is computed on one core. |
+| Φ of one system under IIT 3.0 | Its partitions |
 
-## Which levels to enable for which job
+In our tests, eight cores computed the structure of 7 units in 4 seconds instead of 18, and five
+cores computed Φ of 5 units under IIT 3.0 in 34 seconds instead of 156. Only the outermost part is
+divided. In a parallel sweep, each analysis runs on one core.
 
-- **One big system irreducibility analysis (SIA)** — enable `partitions` and
-  `purviews`.
-- **A full Φ-structure or cause-effect structure** — enable `distinctions`
-  and `purviews` (plus `partitions` for the embedded SIA).
-- **Many systems** (a complex search, sweep, optimization, parameter
-  landscape, posterior propagation, or your own loop over substrates or
-  states) — `pyphi.config.parallel = True` (or passing `parallel=True` to
-  `sweep`, `analyze_trajectory`, `optimize`, `landscape_section`,
-  `phi_posterior`, or `Substrate.complexes`) parallelizes at the *outer*
-  level and automatically disables nested parallelism inside workers so
-  cores are never oversubscribed.
-- **Relations** — leave sequential (see the table).
+A small computation isn't faster, because starting the processes takes longer. PyPhi therefore
+divides the work only above a threshold. More cores don't make a much larger system possible:
+ten times as many allow one or two more units. The limits of `analyze` don't change either.
 
-## Workers and backend
+## The levels
 
-- `parallel_workers` — how many workers to use. The default `-1` means all
-  cores; `-2` means all but one; a positive integer caps the count.
-- `parallel_backend` — `"local"` (the default; a loky process pool),
-  `"thread"` (a thread pool), or `"auto"` (threads on a free-threaded
-  Python, processes otherwise). `"dask"` distributes across a
-  user-connected `dask.distributed` cluster (requires the `cluster` extra
-  and an active `distributed.Client`). For batch sweeps on an HTCondor
-  pool with no live worker connection, use a campaign instead — see the
-  `campaigns` reference topic.
+A level is a part of the computation that can be divided. It has a name for the tools
+(`parallel=["distinctions"]`, `configure_parallel(levels=[...])`) and a setting in Python.
 
-## Recipes
+| Level | Setting | Divides | On by default | Threshold |
+| --- | --- | --- | --- | --- |
+| `distinctions` | `parallel_distinction_evaluation` | Mechanisms | yes | 16 |
+| `complexes` | `parallel_complex_evaluation` | Candidate systems | yes | 32 |
+| `macro_systems` | `parallel_macro_system_evaluation` | Candidate macro systems | yes | 16 |
+| `partitions` | `parallel_partition_evaluation` | Partitions of a system, where they are evaluated one by one | yes | 64, or 8 under IIT 3.0 |
+| `purviews` | `parallel_purview_evaluation` | Purviews of a mechanism | yes | 256, or 64 under IIT 3.0 |
+| `mechanism_partitions` | `parallel_mechanism_partition_evaluation` | Partitions of a mechanism | no | 8192 |
 
-One analysis, at the recommended levels (`partitions`, `purviews`,
-`distinctions`; every other level off) for that call only:
+"On by default" applies once parallel work is turned on. Leave the last one off: its items are
+so small that sending them to other processes usually takes longer than doing them.
 
-```python
-analysis = pyphi.analyze(substrate, state, parallel=True)
-```
+Each setting is a dictionary with the keys `parallel`, `sequential_threshold` (with fewer items,
+one core does everything), `chunksize` (how many items a process gets at a time, at most) and
+`progress`. Keys that you leave out keep their values.
 
-With `grains=`, `parallel=True` parallelizes the grain search over its
-candidate systems instead. `parallel=False` forces the call sequential, and
-`None` (the default) follows the configuration.
+## Your own functions
 
-Scoped, for one run (the safe default — settings are restored on exit).
-Setting `parallel=True` engages the five default levels; pass a partial
-per-level dict only when overriding a level's flag or threshold (omitted
-keys keep their values; unknown keys are rejected):
+`pyphi.parallel.map_reduce(function, items)` calls a function for each item and returns the
+list of results in the same order. `pyphi.parallel.map_fold` combines the results as they
+arrive, for when they are too many to keep. For states and subsets, use `pyphi.sweep`.
 
-```python
-with pyphi.config.override(parallel=True):
-    analysis = pyphi.analyze(substrate, state)
-```
+## Several computers
 
-Or restrict to one level explicitly:
-
-```python
-with pyphi.config.override(
-    parallel=True,
-    parallel_distinction_evaluation={"parallel": False},
-    parallel_purview_evaluation={"parallel": False},
-):
-    analysis = pyphi.analyze(substrate, state)
-```
-
-Persistent, via `pyphi_config.yml` in the working directory (read at import
-time; nested format):
-
-```yaml
-infrastructure:
-  parallel: true
-  parallel_workers: -1
-```
-
-## Through this server's tools
-
-- `analyze(..., parallel=true)` runs that one call on multiple cores at the
-  recommended levels (`partitions`, `purviews`, `distinctions`). Pass a list
-  to pick levels explicitly (e.g. `parallel=["partitions"]`), `false` to
-  force the call fully sequential, and `workers` to cap the worker count.
-  The setting is scoped to the call.
-- `configure_parallel(...)` sets the server's parallelization configuration
-  persistently: `configure_parallel()` alone reports the current state,
-  `enable`/`levels`/`workers` change it, and `reset=true` restores the
-  defaults. A per-call `analyze` setting takes precedence over it.
-- Parallelism divides the constants, not the exponents — the `confirm_large`
-  guardrail on `analyze` applies regardless.
+Use a campaign (`get_iit_reference("campaigns")`). With a Dask cluster, create a
+`distributed.Client` and set `pyphi.config.parallel_backend = "dask"`. This needs the `cluster`
+extra.

@@ -1,324 +1,145 @@
-# parallel/__init__.py
-"""Provides an interface for parallel computation.
+"""Parallel computation on one computer or on a cluster.
 
-This module provides :func:`map_reduce`, a single parallel map-reduce entry
-point over the Scheduler Protocol with pluggable backends:
+PyPhi's own functions run in parallel if ``pyphi.config.parallel`` is ``True``.
+Many of them also have a ``parallel`` argument. :func:`map_reduce` and
+:func:`map_fold` do the same for any function that is applied to many items.
 
-- **local** / **process**: single-machine process pool (default,
-  ~1-5ms overhead per task)
-- **thread**: thread pool (shared state; the ``auto`` choice on
-  free-threaded runtimes)
-- **dask**: distributed cluster scheduler (optional dependency)
-- **auto**: resolves per runtime
+``pyphi.config.parallel_workers`` sets the number of workers, and
+``pyphi.config.parallel_backend`` where they run:
 
-The backend is chosen by ``pyphi.config.parallel_backend`` (default
-``"local"``), or overridden per call by passing ``backend=`` to
-:func:`map_reduce`.
+- ``"local"`` (the default): processes on this computer.
+- ``"thread"``: threads, which share the memory of this process. They run Python
+  code at the same time only if Python is free-threaded.
+- ``"auto"``: threads if Python is free-threaded, and processes otherwise.
+- ``"dask"``: the Dask cluster to which this process is connected. Install the
+  ``cluster`` extra and create a ``distributed.Client`` first.
 
-Examples
---------
->>> import pyphi
->>> with pyphi.config.override(parallel=True):
-...     pyphi.config.infrastructure.parallel
-True
+See :doc:`/howto/parallel` for a guide.
 """
 
 from __future__ import annotations
 
-import os
+import math
+import threading
+from collections import deque
 from collections.abc import Callable
 from collections.abc import Iterable
-from contextvars import ContextVar
+from collections.abc import Iterator
+from collections.abc import Sequence
+from itertools import chain
+from itertools import islice
+from numbers import Integral
 from typing import Any
 
 from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.conf import fallback
+from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.utils import try_len
 
-from ._resources import _positive_int
-from ._resources import cpu_budget
+from . import _workers
+from ._resources import get_num_processes
+from ._workers import Item
+from .chunking import cost_balanced_partition
 from .fold import Accumulator
 from .fold import FilterFold
 from .fold import Fold
 
-_in_worker = ContextVar("pyphi_parallel_worker", default=False)
+# With many small chunks, one that takes long does not leave the other workers without
+# work at the end. Each chunk takes about 1 ms longer than its items.
+_CHUNKS_PER_WORKER = 16
+# The largest chunk by default. It limits how many items are in memory at a time.
+_LARGEST_CHUNK = 4096
+# How many later chunks, for each worker, can wait for one that takes long. This applies
+# if the number of items is unknown, because there may be infinitely many.
+_WAITING_PER_WORKER = 64
 
 
-def get_num_processes() -> int:
-    """Return the number of worker processes to use, from config.
+def _keep(_result: Any) -> bool:
+    """Return ``True``, to keep every result."""
+    return True
 
-    Reads ``config.infrastructure.parallel_workers``. A positive value is
-    used directly, capped at the CPU count. A negative value counts down
-    from the CPU count, so ``-1`` means all CPUs, ``-2`` all but one, and
-    so on. Scheduler allocations, cgroup quotas and CPU affinity bound the
-    CPU count. A positive ``PYPHI_PARALLEL_WORKERS`` additionally caps the
-    result.
 
-    Returns
-    -------
-    int
-        The number of processes, always at least 1.
+_EVERY_RESULT: FilterFold[Any] = FilterFold(_keep)
 
-    Raises
-    ------
-    ValueError
-        If ``parallel_workers`` is negative enough that the implied count
-        would be non-positive. (The configuration rejects 0 when it is set.)
+
+def _divide(
+    items: Iterator[Item],
+    chunks: int,
+    chunksize: int,
+    total: int | None,
+    evaluated: int,
+    size_func: Callable[[Any], float] | None,
+) -> Iterator[Sequence[Item]]:
+    """Yield the chunks of items that are sent to the workers.
+
+    There are about ``chunks`` of them, or more if they would have more than
+    ``chunksize`` items. If ``total`` is not known, they grow with the number of items so
+    far, which is ``evaluated`` at the start.
     """
-    available = cpu_budget()
-    requested = config.infrastructure.parallel_workers
-    count = available + requested + 1 if requested < 0 else requested
-    if count <= 0:
-        raise ValueError(
-            "Invalid parallel_workers; negative value is too negative: "
-            f"requesting {count} workers, {available} CPUs available."
-        )
-    cap = _positive_int(os.environ.get("PYPHI_PARALLEL_WORKERS"))
-    return min(count, available, cap if cap is not None else available)
+    if size_func is not None:
+        known = list(items)
+        weights = [size_func(args[0]) for _, args in known]
+        chunks = max(chunks, math.ceil(len(known) / chunksize))
+        for group in cost_balanced_partition(weights, chunks):
+            yield [known[i] for i in group]
+        return
+    count = fallback(total, evaluated)
+    while chunk := tuple(islice(items, min(math.ceil(count / chunks), chunksize))):
+        yield chunk
+        if total is None:
+            count += len(chunk)
 
 
-def false(*args, **kwargs) -> bool:
-    """Default short-circuit function that never short-circuits."""
-    return False
+def _fold_chunks(
+    workers: _workers.Workers,
+    chunks: Iterator[Sequence[Item]],
+    window: int,
+    ahead: float,
+    acc: Accumulator[Any, Any, Any],
+    update: Callable[[int], Any] | None,
+) -> tuple[int, bool]:
+    """Let the workers evaluate the chunks, and combine the results in the same order.
 
-
-def shortcircuit(
-    items: Iterable,
-    shortcircuit_func: Callable = false,
-    shortcircuit_callback: Callable | None = None,
-    shortcircuit_callback_args: Any = None,
-):
-    """Yield items, stopping after the first for which a predicate holds.
-
-    Each item is yielded first, then ``shortcircuit_func`` is tested on it.
-    When the predicate is true, ``shortcircuit_callback`` (if given) is called
-    with ``shortcircuit_callback_args`` — defaulting to the list of items
-    yielded so far, ending with the triggering item — and iteration stops.
+    The workers have at most ``window`` chunks at a time, which limits how much is
+    evaluated in vain when the computation stops early. While one chunk takes long, they
+    go on with later ones, until ``ahead`` chunks have been read but not combined yet.
+    Returns the number of items evaluated and whether these are all.
     """
-    collect = shortcircuit_callback is not None and shortcircuit_callback_args is None
-    collected: list[Any] | None = [] if collect else None
-    for result in items:
-        yield result
-        if collected is not None:
-            collected.append(result)
-        if shortcircuit_func(result):
-            if shortcircuit_callback is not None:
-                shortcircuit_callback(fallback(shortcircuit_callback_args, collected))
-            return
-
-
-def _flatten(items: Iterable) -> list:
-    """Materialize results as a list."""
-    return list(items)
-
-
-def _map_sequential(func: Callable, *arglists, **kwargs):
-    """Map function over arguments sequentially."""
-    for args in zip(*arglists, strict=False):
-        yield func(*args, **kwargs)
-
-
-def _reduce(results: Iterable, reduce_func: Callable, reduce_kwargs: dict) -> Any:
-    """Apply reduction function to results."""
-    if reduce_func is _flatten:
-        return reduce_func(results)
-    return reduce_func(results, **reduce_kwargs)
-
-
-def get(
-    items: Iterable,
-    shortcircuit_func: Callable = false,
-    shortcircuit_callback: Callable | None = None,
-    shortcircuit_callback_args: Any = None,
-):
-    """Iterate over results, optionally returning early if a value is found."""
-    return shortcircuit(
-        items,
-        shortcircuit_func=shortcircuit_func,
-        shortcircuit_callback=shortcircuit_callback,
-        shortcircuit_callback_args=shortcircuit_callback_args,
-    )
-
-
-def _bind_reducer(
-    reduce_func: Callable[..., Any], reduce_kwargs: dict[str, Any] | None
-) -> Callable[..., Any]:
-    """Adapt a ``(reduce_func, reduce_kwargs)`` pair to a 1-arg reducer."""
-    if isinstance(reduce_func, Fold):
-        return reduce_func
-    reduce_kwargs = reduce_kwargs or {}
-    if reduce_func is _flatten:
-        return _flatten
-    if reduce_kwargs:
-        return lambda results: reduce_func(results, **reduce_kwargs)
-    return reduce_func
-
-
-def _map_reduce_impl(
-    fn: Callable[..., Any],
-    items: Iterable[Any],
-    *more_items: Iterable[Any],
-    reduce_func: Callable[..., Any] = _flatten,
-    reduce_kwargs: dict[str, Any] | None = None,
-    parallel: bool = True,
-    ordered: bool = False,
-    total: int | None = None,
-    chunksize: int | None = None,
-    sequential_threshold: int = 1,
-    shortcircuit_func: Callable[..., Any] = false,
-    shortcircuit_callback: Callable[..., Any] | None = None,
-    shortcircuit_callback_args: Any = None,
-    progress: bool | None = None,
-    desc: str | None = None,
-    map_kwargs: dict[str, Any] | None = None,
-    size_func: Callable[..., float] | None = None,
-    backend: str | None = None,
-) -> Any:
-    """Shared implementation backing :func:`map_reduce` and :func:`map_fold`."""
-    if size_func is not None and ordered:
-        raise ValueError(
-            "size_func cost-balancing reorders items across chunks and is "
-            "incompatible with ordered=True"
-        )
-    if size_func is not None and shortcircuit_func is not false:
-        raise ValueError(
-            "size_func cost-balancing reorders items across chunks and is "
-            "incompatible with a short-circuit predicate, whose truncation "
-            "must match the sequential-evaluation prefix"
-        )
-    iterables = (items, *more_items)
-    show_progress = fallback(
-        check_progress_flag(progress), config.infrastructure.progress_bars
-    )
-    resolved_total = fallback(try_len(*iterables), total)
-
-    if not parallel or _in_worker.get():
-        if isinstance(reduce_func, Fold):
-            from .backends._common import run_sequential_fold
-            from .scheduler import ShortcircuitPolicy
-
-            policy = ShortcircuitPolicy(
-                func=shortcircuit_func,
-                callback=shortcircuit_callback,
-                args=shortcircuit_callback_args,
-            )
-            bar = tqdm(total=resolved_total, desc=desc) if show_progress else None
-            try:
-                return run_sequential_fold(
-                    fn,
-                    iterables,
-                    fold=reduce_func,
-                    shortcircuit=policy,
-                    map_kwargs=map_kwargs or {},
-                    total=resolved_total,
-                    progress_bar=bar,
-                )
-            finally:
-                if bar is not None:
-                    bar.close()
-        results = _map_sequential(fn, *iterables, **(map_kwargs or {}))
-        if show_progress:
-            results = tqdm(results, total=resolved_total, desc=desc)
-        results = get(
-            results,
-            shortcircuit_func=shortcircuit_func,
-            shortcircuit_callback=shortcircuit_callback,
-            shortcircuit_callback_args=shortcircuit_callback_args,
-        )
-        return _reduce(results, reduce_func, reduce_kwargs or {})
-
-    from .scheduler import ChunkingPolicy
-    from .scheduler import ProgressPolicy
-    from .scheduler import ShortcircuitPolicy
-    from .scheduler import default_scheduler
-
-    scheduler = default_scheduler(backend)
-    return scheduler.map_reduce(
-        fn,
-        *iterables,
-        reducer=_bind_reducer(reduce_func, reduce_kwargs),
-        chunking=ChunkingPolicy(
-            chunksize=chunksize,
-            sequential_threshold=sequential_threshold,
-            size_func=size_func,
-        ),
-        progress=ProgressPolicy(
-            enabled=show_progress, desc=desc or "", total=resolved_total
-        ),
-        shortcircuit=ShortcircuitPolicy(
-            func=shortcircuit_func,
-            callback=shortcircuit_callback,
-            args=shortcircuit_callback_args,
-        ),
-        ordered=ordered,
-        map_kwargs=map_kwargs,
-    )
-
-
-def map_reduce(
-    fn: Callable[..., Any],
-    items: Iterable[Any],
-    *more_items: Iterable[Any],
-    reduce_func: Callable[..., Any] = _flatten,
-    reduce_kwargs: dict[str, Any] | None = None,
-    parallel: bool = True,
-    ordered: bool = False,
-    total: int | None = None,
-    chunksize: int | None = None,
-    sequential_threshold: int = 1,
-    shortcircuit_func: Callable[..., Any] = false,
-    shortcircuit_callback: Callable[..., Any] | None = None,
-    shortcircuit_callback_args: Any = None,
-    progress: bool | None = None,
-    desc: str | None = None,
-    map_kwargs: dict[str, Any] | None = None,
-    size_func: Callable[..., float] | None = None,
-    backend: str | None = None,
-) -> Any:
-    """Map ``fn`` over ``items`` (zipped with ``more_items``) and reduce.
-
-    Runs in parallel through the scheduler selected by ``backend`` (or
-    ``config.infrastructure.parallel_backend``). With ``parallel=False`` it
-    runs serially in-process. ``reduce_func`` defaults to flattening the
-    per-item results into a list. ``size_func`` returns a relative per-item
-    cost estimate used to pack cost-balanced chunks (parent-side, so it must
-    be cheap); ``None`` packs equal-count chunks.
-
-    When ``shortcircuit_func`` fires, ``shortcircuit_callback`` (if given)
-    is invoked with ``shortcircuit_callback_args``, or — when those are not
-    given — with the list of results collected so far, ending with the
-    triggering result. The payload is the same on every backend and
-    dispatch path.
-
-    Raises
-    ------
-    ValueError
-        If ``size_func`` is given together with ``ordered=True``: cost
-        balancing reorders items across chunks, so it cannot preserve input
-        order.
-    """
-    return _map_reduce_impl(
-        fn,
-        items,
-        *more_items,
-        reduce_func=reduce_func,
-        reduce_kwargs=reduce_kwargs,
-        parallel=parallel,
-        ordered=ordered,
-        total=total,
-        chunksize=chunksize,
-        sequential_threshold=sequential_threshold,
-        shortcircuit_func=shortcircuit_func,
-        shortcircuit_callback=shortcircuit_callback,
-        shortcircuit_callback_args=shortcircuit_callback_args,
-        progress=progress,
-        desc=desc,
-        map_kwargs=map_kwargs,
-        size_func=size_func,
-        backend=backend,
-    )
+    pending: deque[tuple[Any, int]] = deque()
+    free = threading.Semaphore(window)
+    more = True
+    evaluated = 0
+    interrupted = False
+    try:
+        while True:
+            while (
+                more and len(pending) < ahead and not (pending and pending[0][0].done())
+            ):
+                free.acquire()
+                chunk = next(chunks, None)
+                more = chunk is not None
+                if chunk is not None:
+                    future = workers.submit(chunk)
+                    future.add_done_callback(lambda _: free.release())
+                    pending.append((future, len(chunk)))
+            if not pending:
+                return evaluated, True
+            future, size = pending.popleft()
+            part, count, stopped = workers.result(future)
+            acc.merge(part)
+            evaluated += count
+            if update is not None:
+                update(count)
+            if stopped:
+                left = count < size or pending or next(chunks, None) is not None
+                return evaluated, not left
+    except KeyboardInterrupt:
+        interrupted = True
+        raise
+    finally:
+        workers.stop([future for future, _ in pending], interrupted=interrupted)
 
 
 def map_fold[T, R](
@@ -327,52 +148,198 @@ def map_fold[T, R](
     *more_items: Iterable[Any],
     folder: Fold[T, Any, R],
     parallel: bool = True,
-    ordered: bool = False,
     total: int | None = None,
     chunksize: int | None = None,
     sequential_threshold: int = 1,
-    shortcircuit_func: Callable[..., Any] = false,
+    shortcircuit_func: Callable[[T], Any] | None = None,
     progress: bool | None = None,
     desc: str | None = None,
     map_kwargs: dict[str, Any] | None = None,
-    size_func: Callable[..., float] | None = None,
+    size_func: Callable[[Any], float] | None = None,
     backend: str | None = None,
 ) -> R:
-    """Map ``fn`` over ``items`` and fold results with bounded memory.
+    """Apply a function to many items in parallel and combine the results as they arrive.
 
-    Streams input chunks through a bounded sliding window of in-flight tasks
-    and folds outputs incrementally through ``folder`` without materializing
-    the full input stream or full output list. Supports the same backends,
-    ordering, cost-balancing, and short-circuit guarantees as
-    :func:`map_reduce`.
+    :func:`map_reduce` keeps every result in memory until the end. This function keeps
+    only what ``folder`` needs, so it can be used for a very large number of items. They
+    are read a few at a time.
+
+    Parameters
+    ----------
+    fn : callable
+        The function. It is called with one item from each iterable.
+    items : iterable
+        The items.
+    *more_items : iterable
+        Items for the second argument of ``fn``, the third, and so on. The
+        computation ends with the shortest iterable, as in :func:`zip`.
+    folder : Fold
+        How to combine the results. :class:`~pyphi.parallel.FilterFold` keeps
+        those that meet a condition. For anything else, define a subclass of
+        :class:`~pyphi.parallel.Fold`.
+    parallel : bool, optional
+        Whether to run in parallel (default ``True``). Otherwise, and also
+        inside a parallel worker, the items are evaluated one after another.
+    total : int, optional
+        The number of items, if none of the iterables has a length. The progress
+        bar shows it, and it determines how the items are divided.
+    chunksize : int, optional
+        The largest number of items that a worker receives at a time (default 4096).
+        It is usually less, because the items are divided into about 16 chunks for
+        each worker. If their number is unknown, the chunks start small and grow.
+    sequential_threshold : int, optional
+        The number of items below which no workers are used.
+    shortcircuit_func : callable, optional
+        Called with each result. If it returns true, the computation stops, and only
+        the results up to that one are used, in the order of the items.
+    progress : bool, optional
+        Whether to show a progress bar. By default,
+        ``pyphi.config.progress_bars``.
+    desc : str, optional
+        A label for the progress bar.
+    map_kwargs : dict, optional
+        Keyword arguments for ``fn``.
+    size_func : callable, optional
+        A quick estimate of how long an item from ``items`` takes, in any unit.
+        The items are then all read at the start and divided so that each chunk
+        takes about the same time. ``chunksize`` limits only the mean number of
+        items in a chunk in this case.
+    backend : str, optional
+        Where to run, as for ``pyphi.config.parallel_backend``, which is the
+        default.
+
+    Returns
+    -------
+    object
+        What ``folder`` made of the results.
+
+    Raises
+    ------
+    ValueError
+        If ``size_func`` is given with ``shortcircuit_func``, because it changes the
+        order in which the items are evaluated. Also if ``chunksize`` is not a
+        positive integer or ``backend`` does not exist.
+    TypeError
+        If ``parallel`` or ``progress`` is not a bool or ``None``.
+
+    Notes
+    -----
+    Processes and clusters need ``fn``, its arguments and its results to be
+    picklable. Functions that are defined in a notebook can be used as well.
+
+    Examples
+    --------
+    >>> from pyphi.parallel import FilterFold, map_fold
+    >>> map_fold(abs, range(-2, 3), folder=FilterFold(), parallel=False)
+    [2, 1, 1, 2]
     """
-    return _map_reduce_impl(
-        fn,
-        items,
-        *more_items,
-        reduce_func=folder,
-        parallel=parallel,
-        ordered=ordered,
-        total=total,
-        chunksize=chunksize,
-        sequential_threshold=sequential_threshold,
-        shortcircuit_func=shortcircuit_func,
-        progress=progress,
-        desc=desc,
-        map_kwargs=map_kwargs,
-        size_func=size_func,
-        backend=backend,
-    )
+    if size_func is not None and shortcircuit_func is not None:
+        raise ValueError(
+            "size_func changes the order in which the items are evaluated, so it "
+            "cannot be combined with shortcircuit_func"
+        )
+    if chunksize is None:
+        chunksize = _LARGEST_CHUNK
+    elif not isinstance(chunksize, Integral) or chunksize < 1:
+        raise ValueError(f"chunksize must be a positive integer, not {chunksize!r}")
+    parallel = fallback(check_parallel_flag(parallel), True)
+    show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
+    total = fallback(try_len(items, *more_items), total)
+    stream = enumerate(zip(items, *more_items, strict=False))
+    task = _workers.Task(fn, map_kwargs or {}, shortcircuit_func)
+    acc = folder.create()
+
+    workers = None
+    here = None  # how many items to evaluate in this process, where None is all
+    if (
+        parallel
+        and not _workers.in_worker.get()
+        and (total is None or total >= max(sequential_threshold, 2))
+    ):
+        workers = _workers.connect(backend)
+        if workers is not None:
+            # If the number is unknown, the first items show whether there are enough.
+            here = 0 if total is not None else max(sequential_threshold, 1)
+
+    bar = tqdm(total=total, desc=desc) if show else None
+    update = bar.update if bar is not None else None
+    try:
+        evaluated, stopped = task.evaluate(islice(stream, here), acc.add, update)
+        following = next(stream, None)
+        complete = following is None
+        if workers is not None and following is not None and not stopped:
+            # Only the first items have been evaluated here, if any.
+            settings = config.snapshot().without_parallelism()
+            workers.start(_workers.Job(task, folder, settings))
+            count, complete = _fold_chunks(
+                workers,
+                _divide(
+                    chain([following], stream),
+                    _CHUNKS_PER_WORKER * workers.count,
+                    chunksize,
+                    total,
+                    evaluated,
+                    size_func,
+                ),
+                workers.count + 1 if shortcircuit_func else 2 * workers.count,
+                math.inf if total is not None else _WAITING_PER_WORKER * workers.count,
+                acc,
+                update,
+            )
+            evaluated += count
+    finally:
+        if bar is not None:
+            bar.close()
+    return acc.finish(complete=complete, evaluated=evaluated)
+
+
+def map_reduce(
+    fn: Callable[..., Any],
+    items: Iterable[Any],
+    *more_items: Iterable[Any],
+    reduce_func: Callable[..., Any] = list,
+    reduce_kwargs: dict[str, Any] | None = None,
+    **options: Any,
+) -> Any:
+    """Apply a function to many items in parallel and combine the results.
+
+    Parameters
+    ----------
+    fn : callable
+        The function. It is called with one item from each iterable.
+    items, *more_items : iterable
+        The items.
+    reduce_func : callable, optional
+        A function that receives the list of the results, which have the order of the
+        items. By default, the list is returned.
+    reduce_kwargs : dict, optional
+        Keyword arguments for ``reduce_func``.
+    **options
+        The options of :func:`map_fold`, except ``folder``. For example,
+        ``map_kwargs`` contains keyword arguments for ``fn``, ``parallel=False``
+        evaluates the items one after another, and ``progress`` shows or hides the
+        progress bar.
+
+    Returns
+    -------
+    object
+        What ``reduce_func`` returns.
+
+    Examples
+    --------
+    >>> from pyphi.parallel import map_reduce
+    >>> map_reduce(pow, [1, 2, 3], [2, 2, 2], reduce_func=sum, parallel=False)
+    14
+    """
+    results = map_fold(fn, items, *more_items, folder=_EVERY_RESULT, **options)
+    return reduce_func(results, **(reduce_kwargs or {}))
 
 
 __all__ = [
     "Accumulator",
     "FilterFold",
     "Fold",
-    "false",
-    "get",
     "get_num_processes",
     "map_fold",
     "map_reduce",
-    "shortcircuit",
 ]

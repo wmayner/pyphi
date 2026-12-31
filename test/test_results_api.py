@@ -2,7 +2,6 @@
 frozenset relation purviews, value equality, and the removed aliases."""
 
 import importlib
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,11 +10,6 @@ import pyphi
 from pyphi import examples
 from pyphi.models import CauseEffectStructure
 from pyphi.relations import NullRelations
-from pyphi.substrate_generator import ising
-
-RC3_IIT3_FIXTURE = (
-    Path(__file__).parent / "data" / "serialize" / "rc3_xor_iit3_analysis.json"
-)
 
 
 def test_analysis_ces_has_one_type_under_every_version():
@@ -59,7 +53,7 @@ def test_iit3_ces_has_no_big_phi_like_the_analysis():
     big_phi raises the same error as the analysis's; display, the table and
     the MCP summary still work."""
     pytest.importorskip("mcp")
-    from pyphi.mcp.server import _result_summary
+    from pyphi.mcp._summaries import result_summary
 
     analysis = pyphi.analyze(examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0")
     with pytest.raises(AttributeError, match="no structure integrated"):
@@ -72,7 +66,7 @@ def test_iit3_ces_has_no_big_phi_like_the_analysis():
     bare = pyphi.analyze(
         examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0", compute="ces"
     )
-    summary = _result_summary(bare)
+    summary = result_summary(bare)
     assert summary["num_distinctions"] == 3
     assert "big_phi" not in summary
 
@@ -93,21 +87,6 @@ def test_iit3_analysis_round_trips(tmp_path):
     assert loaded.formalism == "IIT_3_0"
 
 
-def test_rc3_iit3_analysis_loads_as_a_cause_effect_structure():
-    """An IIT 3.0 analysis saved by 2.0.0rc3 stored its CES as the bare
-    distinctions; it loads as a CauseEffectStructure with empty relations."""
-    loaded = pyphi.load(RC3_IIT3_FIXTURE)
-    fresh = pyphi.analyze(examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0")
-    assert isinstance(loaded.ces, CauseEffectStructure)
-    assert isinstance(loaded.ces.relations, NullRelations)
-    assert loaded.ces.sia is loaded.sia
-    assert loaded.formalism == "IIT_3_0"
-    assert loaded.phi == pytest.approx(fresh.phi)
-    assert loaded.ces.distinctions.phis == pytest.approx(fresh.ces.distinctions.phis)
-    assert loaded.ces.distinctions.mechanisms == fresh.ces.distinctions.mechanisms
-    assert "Distinctions" in str(loaded)
-
-
 def test_distinction_collections_are_tuples():
     distinctions = pyphi.analyze(examples.xor_substrate(), (0, 0, 0)).ces.distinctions
     assert isinstance(distinctions.phis, tuple)
@@ -125,7 +104,7 @@ def test_relation_purview_is_always_frozenset():
 
 def _axis():
     weights = np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]])
-    return pyphi.weight_axis([ising.probability] * 3, weights, (0, 1), temperature=0.25)
+    return pyphi.weight_axes("ising", weights, [(0, 1)], temperature=0.25)
 
 
 def test_landscape_section_equality_and_hash():

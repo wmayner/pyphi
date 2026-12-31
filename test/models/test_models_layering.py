@@ -1,6 +1,6 @@
 """Architectural assertions for the pyphi.models tier.
 
-Models are pure data: no formalism dispatch, no kernel-operation calls.
+Models are pure data: they neither choose a formalism nor compute repertoires.
 Walks the AST so lazy imports inside method bodies are also caught
 (same pattern as ``test_core_layering``).
 """
@@ -34,8 +34,8 @@ def test_models_does_not_import_formalism() -> None:
         assert not offenders, f"{py}: imports {offenders}"
 
 
-def test_models_does_not_import_kernel_ops() -> None:
-    """`pyphi.models.*` does not import the repertoire-algebra kernel.
+def test_models_does_not_import_repertoire_algebra() -> None:
+    """`pyphi.models.*` does not import `pyphi.core.repertoire_algebra`.
 
     Models are containers for results; they do not call computation.
     """

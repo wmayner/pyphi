@@ -1,13 +1,16 @@
 """Tests for the ``create_substrate`` factory wiring (weights, self-loops, CM)."""
 
 import math
+from functools import partial
 
 import numpy as np
 import pytest
 
 import pyphi
 from pyphi.substrate import Substrate
+from pyphi.substrate_generator import composite
 from pyphi.substrate_generator import create_substrate
+from pyphi.substrate_generator import mechanisms
 
 WSM = {(0, 0): 1.0, (1, 0): 0.5, (0, 1): 0.75, (1, 1): 1.5}
 
@@ -19,7 +22,7 @@ def test_returns_substrate_with_expected_shape_and_labels():
             1: {"mechanism": "and", "inputs": (0, 2)},
             2: {"mechanism": "xor", "inputs": (0, 1)},
         },
-        labels=("X", "Y", "Z"),
+        unit_labels=("X", "Y", "Z"),
     )
     assert isinstance(sub, Substrate)
     assert sub.size == 3
@@ -103,7 +106,7 @@ def test_weighted_subunit_weight_survives_connectivity_marker():
     )
     # The resonator's weight on input 0 (0.3) must remain, not be reset to the
     # mismatch_corrector's connectivity marker (1.0).
-    assert sub.factored_tpm is not None  # builds without conflict
+    assert sub.tpm is not None  # builds without conflict
     cm = np.asarray(sub.cm)
     assert cm[0, 1] == 1 and cm[1, 1] == 1
 
@@ -132,11 +135,6 @@ def test_list_and_dict_specs_are_equivalent():
     )
 
 
-def test_non_integer_mapping_keys_raise():
-    with pytest.raises(TypeError):
-        create_substrate({"a": {"mechanism": "copy", "inputs": (0,)}})  # type: ignore[dict-item]
-
-
 _SIGMOID = {
     "mechanism": "sigmoid",
     "inputs": (0, 1),
@@ -150,9 +148,13 @@ _COPY = {"mechanism": "copy", "inputs": (0,)}
     [
         (
             {**_SIGMOID, "params": {"determinsm": 1.0}},
-            r"node 0's params.*'determinsm'.*Did you mean 'determinism'",
+            r"unit 0's params.*'determinsm'.*Did you mean 'determinism'",
         ),
-        ({**_SIGMOID, "parms": {}}, r"node 0 .*'parms'.*Did you mean 'params'"),
+        ({**_SIGMOID, "parms": {}}, r"unit 0 .*'parms'.*Did you mean 'params'"),
+        (
+            {**_COPY, "input_weights": (1.0,)},
+            r"unit 0 .*'input_weights'.*Give it in 'params'",
+        ),
         (
             {"composite": [_SIGMOID], "combination_params": {"stepness": 5.0}},
             r"combination_params.*'stepness'",
@@ -166,6 +168,130 @@ _COPY = {"mechanism": "copy", "inputs": (0,)}
 def test_create_substrate_rejects_misspelt_keys_and_parameters(spec, message):
     with pytest.raises(TypeError, match=message):
         create_substrate([spec, _COPY])
+
+
+@pytest.mark.parametrize("keys", [(1, 2), (0, 2), ("a", "b")])
+def test_mapping_keys_are_the_unit_indices(keys):
+    """``inputs`` refers to the units by the same numbers, so none may be missing."""
+    with pytest.raises(ValueError, match="the unit indices 0 to 1"):
+        create_substrate(dict.fromkeys(keys, _COPY))
+
+
+@pytest.mark.parametrize(
+    ("spec", "error", "message"),
+    [
+        ({"mechanism": "nope", "inputs": (0,)}, ValueError, "'nope'.*'copy'"),
+        (
+            {"composite": [{"mechanism": "nope", "inputs": (0,)}]},
+            ValueError,
+            "'nope'.*'copy'",
+        ),
+        (
+            {"composite": [_COPY], "mechanism_combination": "nope"},
+            ValueError,
+            "'nope'.*'selective'",
+        ),
+        ({"composite": []}, ValueError, "at least one mechanism"),
+        ({"mechanism": "copy"}, TypeError, "unit 1.*'inputs'"),
+        ({"mechanism": "copy", "inputs": ("A",)}, TypeError, "unit 1.*integer.*'A'"),
+        ({"mechanism": "copy", "inputs": (2,)}, ValueError, "unit 1.*2.*0 to 1"),
+        ({"mechanism": "copy", "inputs": (-1,)}, ValueError, "unit 1.*-1.*0 to 1"),
+    ],
+)
+def test_create_substrate_says_what_is_wrong(spec, error, message):
+    with pytest.raises(error, match=message):
+        create_substrate([_COPY, spec])
+
+
+def _scaled(probs, *, factors):
+    """A combination rule that reads a parameter with several values."""
+    return float(np.dot(probs, list(factors)))
+
+
+def _modulated(modulators):
+    modulation = {"modulator": modulators, "threshold": 0.3, "determinism": 1.0}
+    params = {"input_weights": (1.0,), "modulation": modulation}
+    return {"mechanism": "modulated_sigmoid", "inputs": (0,), "params": params}
+
+
+@pytest.mark.parametrize(
+    ("name", "spec"),
+    [
+        ("inputs", lambda one: {"mechanism": "copy", "inputs": one(0)}),
+        (
+            "pattern_selection",
+            lambda one: {
+                "mechanism": "sor",
+                "inputs": (0,),
+                "params": {"pattern_selection": one((1,))},
+            },
+        ),
+        (
+            "pattern_selection",
+            lambda one: {
+                "mechanism": partial(mechanisms.sor_gate, pattern_selection=one((1,))),
+                "inputs": (0,),
+            },
+        ),
+        ("modulator", lambda one: _modulated(one(1))),
+        ("modulator", lambda one: {"composite": [_modulated(one(1))]}),
+        ("composite", lambda one: {"composite": one(_COPY)}),
+        (
+            "factors",
+            lambda one: {
+                "composite": [_COPY],
+                "mechanism_combination": _scaled,
+                "combination_params": {"factors": one(0.5)},
+            },
+        ),
+        (
+            "factors",
+            lambda one: {
+                "composite": [_COPY],
+                "mechanism_combination": partial(_scaled, factors=one(0.5)),
+            },
+        ),
+    ],
+)
+def test_create_substrate_refuses_iterators(name, spec):
+    """An iterator is empty when it is read again, so the unit would lose its inputs."""
+    create_substrate([_COPY, spec(lambda value: (value,))])
+    with pytest.raises(TypeError, match=f"unit 1.*'{name}' is an iterator"):
+        create_substrate([_COPY, spec(lambda value: iter((value,)))])
+
+
+def test_composite_refuses_iterators():
+    with pytest.raises(TypeError, match="'factors' is an iterator"):
+        composite([_COPY], _scaled, factors=iter((0.5,)))
+    with pytest.raises(TypeError, match="'factors' is an iterator"):
+        composite([_COPY], partial(_scaled, factors=iter((0.5,))))
+
+
+@pytest.mark.parametrize(
+    "mechanism",
+    [
+        "mismatch_corrector",
+        mechanisms.mismatch_corrector,
+        partial(mechanisms.mismatch_corrector, bias=0.0),
+    ],
+    ids=["name", "function", "partial"],
+)
+@pytest.mark.parametrize("composite", [True, False])
+def test_state_dependent_mechanism_by_name_or_function(mechanism, composite):
+    """The unit follows an input that differs from its own state, and is ON with
+    probability 1/2 if they agree, so it must be connected to itself."""
+    simple = {"mechanism": mechanism, "inputs": (0,)}
+    sub = create_substrate([_COPY, {"composite": [simple]} if composite else simple])
+    assert _on(sub)[..., 1].tolist() == [[0.5, 0.0], [1.0, 0.5]]
+    assert np.asarray(sub.cm)[1, 1] == 1
+
+
+def test_mechanism_can_be_a_function_of_your_own():
+    def follow(element, weights, state, *, inputs, strength=0.5):
+        return 0.5 + strength * (state[inputs[0]] - 0.5)
+
+    spec = {"mechanism": follow, "inputs": (0,), "params": {"strength": 0.8}}
+    assert _on(create_substrate([_COPY, spec]))[:, 0, 1] == pytest.approx([0.1, 0.9])
 
 
 # -- Weights are bound per (sub-)mechanism, apart from connectivity -------------
@@ -301,7 +427,7 @@ def test_input_weights_of_the_wrong_length_are_rejected(input_weights):
             "params": {"input_weights": input_weights},
         },
     ]
-    message = rf"node 2: sigmoid has 2 inputs but {len(input_weights)} input_weights"
+    message = rf"unit 2: sigmoid has 2 inputs but {len(input_weights)} input_weights"
     with pytest.raises(ValueError, match=message):
         create_substrate(spec)
 
@@ -323,7 +449,7 @@ def test_wrong_length_input_weights_in_a_composite_name_the_submechanism():
             ]
         },
     ]
-    with pytest.raises(ValueError, match=r"node 1's composite\[0\]: resonator has 2"):
+    with pytest.raises(ValueError, match=r"unit 1's composite\[0\]: resonator has 2"):
         create_substrate(spec)
 
 
@@ -426,7 +552,7 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
     sub_ising = build_substrate("ising", w, temperature=0.25)
     assert sub_ising.tpm.factors[0].size == 16  # 2**3 parent states * 2 next states
     assert np.array_equal(
-        sub_ising.tpm.to_array()[..., 1], build_tpm("ising", w, temperature=0.25)
+        sub_ising.tpm.to_joint()[..., 1], build_tpm("ising", w, temperature=0.25)
     )
 
     specs = [
@@ -440,7 +566,7 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
     sub_res = create_substrate(specs)
     assert sub_res.tpm.factors[0].size == 16
     ref_tpm = build_tpm([_unit_function(s) for s in specs], sub_res.cm.astype(float))
-    assert np.array_equal(sub_res.tpm.to_array()[..., 1], ref_tpm)
+    assert np.array_equal(sub_res.tpm.to_joint()[..., 1], ref_tpm)
 
     # Sparse substrates with > 26 units build cleanly in factored form with default labels.
     n_big = 28
@@ -451,3 +577,14 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
     assert sub_big.size == n_big
     assert len(sub_big.unit_labels) == n_big
     assert sub_big.tpm.factors[0].size == 16
+
+
+def test_create_substrate_accepts_unit_labels():
+    spec = [
+        {"mechanism": "copy", "inputs": (1,), "params": {}},
+        {"mechanism": "copy", "inputs": (0,), "params": {}},
+    ]
+    s_new = create_substrate(spec, unit_labels=("X", "Y"))
+    s_pos = create_substrate(spec, ("X", "Y"))
+    assert tuple(s_new.unit_labels) == ("X", "Y")
+    assert tuple(s_pos.unit_labels) == ("X", "Y")

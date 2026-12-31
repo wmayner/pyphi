@@ -1,0 +1,1 @@
+An integer in a state always means the position of the unit's state in its list of states, starting with 0. The names in `state_space=` are strings, such as `("OFF", "ON")`, and other integers, such as `(1, 0)` or `(1, 2)`, raise an error. With such names, rc4 could take a state that PyPhi itself had returned for another one, and φₛ was wrong.

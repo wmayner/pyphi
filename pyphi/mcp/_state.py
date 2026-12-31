@@ -1,23 +1,16 @@
 # pyright: strict
-"""Shared in-process registries, argument validators, and configuration helpers."""
+"""The stored substrates and results of the server, and checks of tool arguments."""
 
 from __future__ import annotations
 
-import hashlib
-import json
-from collections.abc import Sequence
 from typing import Annotated
 from typing import Any
-from typing import cast
 
 import numpy as np
 from pydantic import BeforeValidator
+from pydantic import Field
 
-import pyphi
-from pyphi.analysis import Product
-from pyphi.conf import presets
-from pyphi.conf._helpers import PARALLEL_LEVELS
-from pyphi.conf._helpers import parallel_overrides
+from pyphi.scope import CESScope
 
 from .registry import Registry
 from .registry import limit_from_environment
@@ -49,124 +42,22 @@ results = Registry(
 )
 
 
-def register_substrate(substrate: Any, origin: str, key: Any = None) -> str:
-    """Hold a substrate and return its handle.
-
-    A substrate that a held result was computed from is not dropped to make
-    room, so the call that recomputes the result stays usable.
-    """
-    pinned = {
-        handle
-        for _, entry in results.items()
-        if (handle := entry.info.get("substrate")) is not None
-    }
-    return substrates.add(substrate, origin, key, pinned=pinned)
-
-
-def register_result(
-    result: Any,
-    origin: str,
-    key: Any = None,
-    substrate: str | None = None,
-    summary: dict[str, Any] | None = None,
-) -> str:
-    """Hold a result and return its ``result_ref``.
-
-    ``summary`` is the summary the result was reported with, for ``inspect``:
-    a bare distinctions result does not record the formalism that computed
-    it. ``substrate`` is the handle the result was computed from.
-    """
-    return results.add(result, origin, key, substrate=substrate, summary=summary)
-
-
 def get_substrate(handle: str) -> Any:
-    """Return the stored substrate for ``handle``, marking it recently used."""
+    """Return the substrate with this handle, and count it as used."""
     return substrates.entry(handle).value
 
 
 def get_result(result_ref: str) -> Any:
-    """Return the stored result for ``result_ref``, marking it recently used."""
+    """Return the result with this handle, and count it as used."""
     return results.entry(result_ref).value
 
 
 def call_text(tool: str, **arguments: Any) -> str:
-    """Format a tool call as a caller would write it, omitting unset args."""
+    """Return a tool call as text, without the arguments that are ``None``."""
     given = ", ".join(
         f"{name}={value!r}" for name, value in arguments.items() if value is not None
     )
     return f"{tool}({given})"
-
-
-def parallel_overrides_for_tool(
-    parallel: bool | list[str] | None,
-    workers: int | None = None,
-    *,
-    default_levels: tuple[str, ...] | None = None,
-) -> dict[str, Any]:
-    """Build ``pyphi.config`` option values from tool-level parallel arguments.
-
-    Declarative: an explicit level selection determines the full enabled set,
-    switching the named levels on and every other level off. ``None`` leaves
-    the current configuration untouched (except ``parallel_workers`` when
-    ``workers`` is given); ``False`` closes the global gate, which forces
-    every level sequential.
-    """
-    overrides: dict[str, Any] = (
-        parallel_overrides(parallel, default_levels=default_levels)
-        if default_levels is not None
-        else parallel_overrides(parallel)
-    )
-    if workers is not None:
-        overrides["parallel_workers"] = workers
-    return overrides
-
-
-def parallel_state() -> dict[str, Any]:
-    """Summarize the current parallelization configuration."""
-    infra = pyphi.config.infrastructure
-    return {
-        "parallel": infra.parallel,
-        "workers": infra.parallel_workers,
-        "backend": infra.parallel_backend,
-        "levels": {
-            name: {
-                "parallel": dict(getattr(infra, option))["parallel"],
-                "sequential_threshold": dict(getattr(infra, option))[
-                    "sequential_threshold"
-                ],
-            }
-            for name, option in PARALLEL_LEVELS.items()
-        },
-        "note": (
-            "A level runs in parallel only when the global 'parallel' gate "
-            "is on AND the level's own flag is on AND the workload meets "
-            "its sequential_threshold. See "
-            "get_iit_reference('parallelization')."
-        ),
-    }
-
-
-def formalism_overrides(
-    formalism: str | None, mip_search: str | None = None
-) -> tuple[str | None, dict[str, Any]]:
-    """Canonicalize ``formalism`` and build config overrides with ``mip_search``."""
-    canonical = presets.canonical(formalism)
-    overrides: dict[str, Any] = (
-        dict(presets.by_name[canonical]) if canonical is not None else {}
-    )
-    if mip_search is not None:
-        overrides["mip_search"] = mip_search
-    return canonical, overrides
-
-
-def compute_arg(compute: str) -> Product | None:
-    """Convert a tool's ``compute`` string into ``pyphi.analyze``'s value."""
-    if compute not in ("full", "sia", "ces", "distinctions"):
-        raise ValueError(
-            f"unknown compute: {compute!r}; expected 'full', 'sia', 'ces' or "
-            "'distinctions'"
-        )
-    return None if compute == "full" else cast(Product, compute)
 
 
 def _reject_bool(value: Any) -> Any:
@@ -175,54 +66,31 @@ def _reject_bool(value: Any) -> Any:
     return value
 
 
-def _reject_bool_state(value: Any) -> Any:
-    if isinstance(value, bool):
-        raise ValueError("a state entry must be an integer, not a boolean")
-    return value
-
-
 UnitIndex = Annotated[int, BeforeValidator(_reject_bool)]
-"""A unit index from JSON: an integer, or a float with no fractional part
-(some clients send ``1.0``); a boolean is rejected, since a mask such as
-``[false, true]`` would otherwise be read as the indices 0 and 1."""
+"""The index of a unit, as a client sends it.
 
-StateValue = Annotated[int, BeforeValidator(_reject_bool_state)]
-"""A unit state entry from JSON: an integer (or integral float), never a
-boolean."""
+This is an integer, or a float without a fractional part, since some clients send
+``1.0``. A boolean is rejected. Otherwise a mask such as ``[false, true]`` would be read
+as the indices 0 and 1.
+"""
 
-
-def coerce_state(state: Sequence[Any]) -> list[int]:
-    """Validate and convert a state sequence to plain ints, rejecting bools."""
-    result: list[int] = []
-    for value in state:
-        if isinstance(value, bool):
-            raise ValueError("a state entry must be an integer, not a boolean")
-        result.append(int(value))
-    return result
+Units = Annotated[list[UnitIndex | str], Field(min_length=1)]
+"""The units of a system, as indices or labels. There is at least one."""
 
 
-def subset_indices(
-    substrate: Any, subset: list[UnitIndex | str] | None
-) -> tuple[int, ...] | None:
-    """Unit indices for a tool's ``subset`` (indices or labels), or ``None``."""
-    if subset is None:
-        return None
-    if len(subset) == 0:
-        raise ValueError(
-            "subset must name at least one unit; leave it out to analyze the "
-            "whole substrate"
-        )
-    return tuple(substrate.unit_labels.coerce_to_indices(subset))
+def scope_from_json(scope: dict[str, Any] | None) -> CESScope | None:
+    """Return the scope that a tool's ``scope`` argument describes, or None if empty."""
+    return CESScope.from_dict(scope) if scope else None
 
 
 def rectangular(values: Any, what: str) -> np.ndarray[Any, np.dtype[np.float64]]:
-    """Convert a nested list of numbers to a float64 array.
+    """Return nested lists of numbers as an array.
 
     Raises
     ------
     ValueError
-        If the lists are ragged, hold something other than numbers, or are
-        empty; the message names ``what``.
+        If the lists are empty, have different lengths, or contain anything but numbers.
+        The message calls them ``what``.
     """
     try:
         array = np.asarray(values, dtype=float)
@@ -234,72 +102,3 @@ def rectangular(values: Any, what: str) -> np.ndarray[Any, np.dtype[np.float64]]
     if array.size == 0:
         raise ValueError(f"the {what} is empty")
     return array
-
-
-def substrate_key(
-    tpm: np.ndarray[Any, Any],
-    cm: np.ndarray[Any, Any] | None,
-    unit_labels: list[str] | None,
-    alphabet: list[int] | None,
-) -> tuple[Any, ...]:
-    """Deduplication key for ``build_substrate`` arguments."""
-    digest = hashlib.sha256()
-    for array in (tpm, cm):
-        if array is None:
-            digest.update(b"none")
-        else:
-            digest.update(repr(array.shape).encode())
-            digest.update(np.ascontiguousarray(array).tobytes())
-    return (
-        "built",
-        digest.hexdigest(),
-        None if unit_labels is None else tuple(map(str, unit_labels)),
-        None if alphabet is None else tuple(int(k) for k in alphabet),
-    )
-
-
-def sparse_substrate_key(
-    factors: Sequence[np.ndarray[Any, Any]],
-    parents: Sequence[tuple[int, ...]],
-    unit_labels: list[str] | None,
-    alphabet: list[int] | None,
-) -> tuple[Any, ...]:
-    """Deduplication key for ``build_sparse_substrate`` arguments."""
-    digest = hashlib.sha256()
-    for factor in factors:
-        digest.update(repr(factor.shape).encode())
-        digest.update(np.ascontiguousarray(factor).tobytes())
-    return (
-        "sparse",
-        digest.hexdigest(),
-        tuple(parents),
-        None if unit_labels is None else tuple(map(str, unit_labels)),
-        None if alphabet is None else tuple(int(k) for k in alphabet),
-    )
-
-
-def generated_substrate_key(
-    unit_functions: str | list[str],
-    weights: np.ndarray[Any, Any],
-    unit_labels: list[str] | None,
-    params: dict[str, Any] | None,
-) -> tuple[Any, ...]:
-    """Deduplication key for ``generate_substrate`` arguments."""
-    digest = hashlib.sha256()
-    digest.update(repr(weights.shape).encode())
-    digest.update(np.ascontiguousarray(weights).tobytes())
-    funcs_key: str | tuple[str, ...] = (
-        unit_functions if isinstance(unit_functions, str) else tuple(unit_functions)
-    )
-    params_key = (
-        json.dumps(params, sort_keys=True, separators=(",", ":"))
-        if params is not None
-        else None
-    )
-    return (
-        "generated",
-        funcs_key,
-        digest.hexdigest(),
-        None if unit_labels is None else tuple(map(str, unit_labels)),
-        params_key,
-    )

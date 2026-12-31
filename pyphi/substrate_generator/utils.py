@@ -1,98 +1,146 @@
 # substrate_generator/utils.py
-"""Utilities for creating systems."""
+"""Functions of a unit's inputs and weights, used to define unit functions."""
+
+import functools
 
 import numpy as np
 from scipy.special import expit
 
 
-def weighted_inputs(element, weights, state):
-    weights, state = inputs(element, weights, state)
-    return weights * state
+def _number_for_one_state(function):
+    """Let a function of arrays return a Python number when its result has no axes."""
+
+    @functools.wraps(function)
+    def wrapper(*args, **kwargs):
+        result = np.asarray(function(*args, **kwargs))
+        return result if result.ndim else result.item()
+
+    return wrapper
 
 
-def inputs(element, weights, state, ordering="topological", layers=None):
-    """Return the weights and states of the inputs to the given element.
+def _probability_of_on(function):
+    """Let a function that returns the probabilities of OFF and ON return that of ON.
 
-    Only inputs with a nonzero weight are returned, in the order specified by
-    ``ordering``. Topological ordering (the default) rotates the unit indices
-    so that the element comes first: inputs are listed by index starting from
-    the element's own index and wrapping around past the last unit. For
-    element 1 of three units with inputs 0 and 2, the order is unit 2, then
-    unit 0. Any other ``ordering`` keeps ascending index order.
+    The function itself stays available as the attribute ``off_and_on``.
     """
-    state = np.array(state)
-    _input_weights = input_weights(element, weights)
-    if layers is None:
-        layers = [list(range(weights.shape[0]))]
-    if ordering == "topological":
-        _input_weights, state = to_topological_ordering(
-            element, _input_weights, state, layers
-        )
-    idx = np.nonzero(_input_weights)
-    return _input_weights[idx], state[idx]
+
+    @functools.wraps(function)
+    def probability(*args, **kwargs):
+        return function(*args, **kwargs)[1]
+
+    on = _number_for_one_state(probability)
+    on.off_and_on = function  # pyright: ignore[reportAttributeAccessIssue]
+    return on
 
 
-def to_topological_ordering(element, weights, state, layers):
-    topo_input_weights = []
-    topo_state = []
-    layer_sizes = set()
-    for layer in layers:
-        layer_sizes.add(len(layer))
-        if len(layer_sizes) > 1:
-            raise NotImplementedError(
-                "cannot use topological ordering with different layer sizes"
-            )
-        sorted_layer = sorted(layer)
-        layer_input_weights = weights[sorted_layer]
-        layer_state = state[sorted_layer]
-        topo_input_weights.extend(np.roll(layer_input_weights, -element))
-        topo_state.extend(np.roll(layer_state, -element))
-    return np.array(topo_input_weights), np.array(topo_state)
+def _logistic(logits, floor=0.0, ceiling=1.0):
+    """Return the probabilities that a logistic unit is OFF and ON.
+
+    The smaller one is computed directly, because it would lose its digits if it were
+    what the other lacks to 1.
+    """
+    smaller = expit(-np.abs(logits))
+    larger = 1 - smaller
+    span = ceiling - floor
+    off = (1 - ceiling) + span * np.where(logits > 0, smaller, larger)
+    on = floor + span * np.where(logits > 0, larger, smaller)
+    return off, on
+
+
+def inputs(element, weights, state):
+    """Return the weights and the states of the unit's inputs.
+
+    Only inputs with a nonzero weight are included. They are listed by index, starting
+    from the unit's own index and continuing from 0 after the last unit. For unit 1 of
+    three units, with inputs 0 and 2, unit 2 comes first.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1, or an array of states with
+        the units on its last axis.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, numpy.ndarray]
+        The weights and the states.
+    """
+    weights = np.roll(input_weights(element, weights), -element)
+    state = np.roll(state, -element, axis=-1)
+    present = np.flatnonzero(weights)
+    return weights[present], state[..., present]
 
 
 def total_weighted_input(element, weights, state):
-    """Return the amount of weighted input being sent to the given element."""
+    """Return the unit's weighted input, ``Σᵢ weights[i, element] · state[i]``.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    state : array_like
+        Current state of every unit in the substrate, 0 or 1 (or −1 and +1), or an array
+        of states with the units on its last axis.
+    """
     return np.dot(state, weights[:, element])
 
 
-def total_input_weight(element, weights):
-    """Return the sum of connection weights being sent to the given element."""
-    return np.sum(weights[:, element])
-
-
 def input_weights(element, weights):
-    """Return the connection weights being sent to the given element."""
+    """Return the unit's input weights, its column of the weight matrix.
+
+    Parameters
+    ----------
+    element : int
+        Index of the unit.
+    weights : numpy.ndarray
+        Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
+        ``j``.
+    """
     return weights[:, element]
 
 
 def sigmoid(energy, temperature=1.0, field=0.0):
-    """The logistic function ``σ((energy − field) / temperature)``.
+    """Return the logistic function ``σ((energy − field) / temperature)``.
 
-    Saturates at exactly 0 and 1 for arguments of large magnitude.
+    Parameters
+    ----------
+    energy : float or numpy.ndarray
+        The weighted input.
+    temperature : float, optional
+        The larger it is, the more gradual the function. Default 1.
+    field : float, optional
+        Weighted input at which the function is 0.5. Default 0.
     """
     return expit((energy - field) / temperature)
 
 
-def inverse_sigmoid(p, sum_w, field):
-    """The inverse temperature at which :func:`sigmoid` returns ``p``.
-
-    Solves ``σ((sum_w − field) / T) = p`` for ``1 / T``, which is
-    ``logit(p) / (sum_w − field)``: the inverse temperature at which a unit
-    whose energy is ``sum_w`` is ON with probability ``p``.
-    """
-    return np.log(p / (1 - p)) / (sum_w - field)
-
-
 def map_to_floor_and_ceil(y, floor, ceiling):
-    """Rescale an activation probability ``y`` in [0, 1] to [floor, ceiling]."""
+    """Rescale a number from the range 0 to 1 to the range ``floor`` to ``ceiling``.
+
+    Parameters
+    ----------
+    y : float or numpy.ndarray
+        The number.
+    floor, ceiling : float
+        The values that 0 and 1 are mapped to.
+    """
     return floor + (ceiling - floor) * y
 
 
 def binary2spin(binary_state):
-    """Return the Ising spin state corresponding to the given binary state.
+    """Return a binary state with every 0 replaced by −1, as in the Ising model.
 
-    This just replaces 0 with -1.
+    Parameters
+    ----------
+    binary_state : array_like
+        The state, or an array of states, with entries 0 and 1.
     """
-    state = np.array(binary_state)
-    state[np.where(state == 0)] = -1
-    return state
+    return 2 * np.asarray(binary_state, dtype=np.int8) - 1

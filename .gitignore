@@ -8,6 +8,7 @@
 .agignore
 .tox
 .coverage
+.coverage.*
 coverage.json
 coverage.xml
 .pytest_cache
@@ -27,17 +28,10 @@ build
 docs/_build
 htmlcov
 /mutants/
-# Keep the profiling tools and ignore the output they generate.
-/profiling/*
-!/profiling/gprof2dot
-!/profiling/makecallgraph
-!/profiling/print_stats.py
-!/profiling/profile_script.py
-!/profiling/viewcallgraph
 benchmarks/pyphi_config.yml
 benchmarks/env
-# Keep the published backend comparison alongside local benchmark runs.
 /benchmarks/results/*
+# Keep the published backend comparison alongside local benchmark runs.
 !/benchmarks/results/factored-tpm-backend-2026-05-22.json
 !/benchmarks/results/factored-tpm-backend-2026-05-22.md
 benchmarks/html

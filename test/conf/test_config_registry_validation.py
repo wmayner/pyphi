@@ -8,6 +8,7 @@ user registers after import can be selected.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import MISSING
 from dataclasses import fields
 
@@ -15,12 +16,14 @@ import pytest
 import yaml
 
 from pyphi.conf import ActualCausationConfig
-from pyphi.conf import ConfigurationError
 from pyphi.conf import IITConfig
 from pyphi.conf import InfrastructureConfig
 from pyphi.conf import config
 from pyphi.conf._field_routing import FIELD_TO_LAYER
-from pyphi.conf._field_routing import UnregisteredValueError
+from pyphi.conf.registered import REGISTRIES
+from pyphi.exceptions import ConfigurationError
+from pyphi.exceptions import UnregisteredValueError
+from pyphi.registry import _Registry
 
 # (option path as written to ``config[...]``, a value nothing is registered
 # under). Sequence-valued options are tried with the unregistered name in
@@ -50,7 +53,6 @@ UNREGISTERED = [
     ("iit.sia_tie_resolution", ["BOGUS", "PARTITION_LEX"]),
     ("iit.sia_tie_resolution", ["NORMALIZED_PHI", "BOGUS", "PARTITION_LEX"]),
     ("iit.sia_tie_resolution", ["NORMALIZED_PHI", "NEGATIVE_PHI", "BOGUS"]),
-    ("actual_causation.version", "AC_9_9"),
     ("actual_causation.alpha_measure", "BOGUS"),
     ("actual_causation.mechanism_partition_scheme", "BOGUS"),
     ("actual_causation.partitioned_repertoire_scheme", "BOGUS"),
@@ -106,8 +108,8 @@ class TestAnUnregisteredNameIsRejectedAtTheWrite:
 
 
 # The options whose bare name belongs to one layer, and so can be written by
-# attribute assignment and as a keyword of ``config.override``. ``version``
-# and ``mechanism_partition_scheme`` are in both formalism sub-namespaces.
+# attribute assignment and as a keyword of ``config.override``.
+# ``mechanism_partition_scheme`` is in both formalism sub-namespaces.
 UNREGISTERED_BY_FLAT_NAME = [
     (path, value)
     for path, value in UNREGISTERED
@@ -115,14 +117,12 @@ UNREGISTERED_BY_FLAT_NAME = [
 ]
 
 
-def test_the_options_without_a_flat_name_are_the_two_shared_ones():
+def test_only_the_shared_option_has_no_flat_name():
     without = {path for path, _ in UNREGISTERED} - {
         path for path, _ in UNREGISTERED_BY_FLAT_NAME
     }
     assert without == {
-        "iit.version",
         "iit.mechanism_partition_scheme",
-        "actual_causation.version",
         "actual_causation.mechanism_partition_scheme",
     }
 
@@ -257,7 +257,7 @@ class TestARegisteredEntryCanBeSelected:
             pass
 
         @registry.register("MY_NORM")
-        def half(partition):
+        def half(partition, alphabet_sizes, direction):
             return 0.5
 
         try:
@@ -278,7 +278,7 @@ class TestARegisteredEntryCanBeSelected:
         file = tmp_path / "config.yml"
         file.write_text(_yaml_document("iit.distinction_phi_normalization", "MY_NORM"))
         before = config.snapshot()
-        distinction_phi_normalizations.register("MY_NORM")(lambda _partition: 0.5)
+        distinction_phi_normalizations.register("MY_NORM")(lambda *_: 0.5)
         try:
             config.load_yaml(file)
             assert config.distinction_phi_normalization == "MY_NORM"
@@ -332,3 +332,24 @@ class TestARegisteredEntryCanBeSelected:
         ``validate_config``."""
         with config.override(relation_computation="BOGUS", validate_config=False):
             assert config.formalism.iit.relation_computation == "BOGUS"
+
+
+@pytest.mark.parametrize("section", ["iit", "actual_causation"])
+def test_the_table_of_registries_lists_every_option_that_names_an_entry(section):
+    registries = [
+        value
+        for name, module in list(sys.modules.items())
+        if name.startswith("pyphi.")
+        for value in vars(module).values()
+        if isinstance(value, _Registry)
+    ]
+    options = getattr(config.formalism, section)
+    naming_an_entry = set()
+    for field in fields(options):
+        value = getattr(options, field.name)
+        names = (value,) if isinstance(value, str) else value
+        if isinstance(names, tuple) and any(
+            name in registry for name in names for registry in registries
+        ):
+            naming_an_entry.add(field.name)
+    assert naming_an_entry == set(REGISTRIES[section])

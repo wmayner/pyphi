@@ -4,21 +4,28 @@ missing optional dependencies, and what a bare import leaves on disk."""
 import builtins
 import json
 import os
+import re
 import subprocess
 import sys
 import types
 import warnings
 from importlib import metadata
+from typing import Any
+from typing import cast
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import pyphi
+from pyphi import config
+from pyphi import convert
 from pyphi import examples
+from pyphi.campaign.backends import DaskBackend
 from pyphi.exceptions import ConditionallyDependentError
 from pyphi.exceptions import InvalidTPM
 from pyphi.exceptions import MissingOptionalDependenciesError
+from pyphi.measures.distribution import OptionalEMD
+from pyphi.parallel import _workers
 
 
 def test_version_attribute_matches_the_installed_metadata():
@@ -84,32 +91,31 @@ def _without(monkeypatch, package):
     monkeypatch.setattr(builtins, "__import__", missing)
 
 
-def test_missing_pot_names_the_emd_extra(monkeypatch):
-    from pyphi.measures import distribution
-
-    _without(monkeypatch, "ot")
-    backend = next(
-        value()
-        for value in vars(distribution).values()
-        if isinstance(value, type) and "ot" in vars(value)
-    )
-    with pytest.raises(ModuleNotFoundError, match=r"pyphi\[emd\]"):
-        backend.ot  # noqa: B018
-
-
-def test_missing_pyarrow_names_the_parquet_extra(monkeypatch):
-    from pyphi.serialize import frames
-
-    _without(monkeypatch, "pyarrow")
-    with pytest.raises(MissingOptionalDependenciesError, match=r"pyphi\[parquet\]"):
-        frames.dataframe_to_schema(pd.DataFrame({"a": [1]}))
+@pytest.mark.parametrize(
+    ("package", "extra", "use"),
+    [
+        ("ot", "emd", lambda: OptionalEMD().ot),
+        ("xarray", "xarray", lambda: examples.basic_substrate().tpm.to_xarray()),
+        ("distributed", "cluster", lambda: _workers.connect("dask")),
+        ("distributed", "cluster", lambda: DaskBackend().run(cast("Any", None))),
+    ],
+)
+def test_the_error_for_a_missing_package_names_the_extra(
+    package, extra, use, monkeypatch
+):
+    _without(monkeypatch, package)
+    with pytest.raises(MissingOptionalDependenciesError, match=rf"pyphi\[{extra}\]"):
+        use()
 
 
-def test_pyphi_mcp_without_its_dependency_says_how_to_install_it(monkeypatch, capsys):
+@pytest.mark.parametrize("package", ["mcp", "anyio"])
+def test_pyphi_mcp_without_its_dependency_says_how_to_install_it(
+    package, monkeypatch, capsys
+):
     import pyphi.mcp
 
     monkeypatch.delitem(sys.modules, "pyphi.mcp.server", raising=False)
-    _without(monkeypatch, "mcp")
+    _without(monkeypatch, package)
     assert pyphi.mcp.main(["--help"]) == 1
     assert "pyphi[mcp]" in capsys.readouterr().err
 
@@ -147,25 +153,20 @@ def test_sweep_records_the_version_name_for_a_preset_name():
     assert result.df.reset_index()["formalism"].tolist() == ["IIT_4_0_2023"]
 
 
-def test_uppercase_1x_option_names_work_with_a_warning():
-    with pytest.warns(FutureWarning, match="`precision`"):
-        assert pyphi.config.precision == pyphi.config.PRECISION
-    with (
-        pytest.warns(FutureWarning, match="`precision`"),
-        pyphi.config.override(PRECISION=6),
-    ):
-        assert pyphi.config.precision == 6
-
-
-def test_the_card_says_why_a_deterministic_system_has_zero_system_phi():
-    with pyphi.config.override(**pyphi.iit4_2026):
+@pytest.mark.parametrize("verbosity", [2, 3])
+def test_the_card_says_why_a_deterministic_system_has_zero_system_phi(verbosity):
+    with pyphi.config.override(**pyphi.iit4_2026, repr_verbosity=verbosity):
         deterministic = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
         probabilistic = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1)
         )
-    assert deterministic.phi == 0
-    assert "no repertoire of alternatives" in str(deterministic)
-    assert "Why" not in str(probabilistic)
+        assert deterministic.phi == 0
+        for result in (deterministic, deterministic.sia):
+            assert "differentiation (CAUSE, EFFECT)" in str(result)
+            assert "no repertoire of alternatives" in str(result)
+        for result in (probabilistic, probabilistic.sia):
+            assert "ii(s)" in str(result)
+            assert "Why" not in str(result)
 
 
 def test_progress_bars_wait_before_drawing():
@@ -222,14 +223,29 @@ def test_a_state_by_state_tpm_with_a_bad_row_names_the_row(rows, message):
         _tpm(rows)
 
 
-def test_a_conditionally_dependent_tpm_names_the_page_that_explains_it():
+def test_a_conditionally_dependent_tpm_says_what_to_do_and_where_to_read_more():
     # Both units copy one hidden coin: rows are distributions, but the units
     # are not independent given the previous state.
     copied = [[0.5, 0, 0, 0.5]] * 4
     with pytest.raises(ConditionallyDependentError) as raised:
         _tpm(copied)
     assert "theory/conditional-independence" in str(raised.value)
-    assert "common cause" in str(raised.value)
+    assert "a common cause of these units is missing from the model. Add it" in str(
+        raised.value
+    )
+
+
+def test_the_error_for_a_rounded_state_by_state_tpm_says_which_precision_accepts_it():
+    on = np.random.default_rng(0).uniform(0.1, 0.9, (8, 3))
+    rounded = convert.state_by_unit2state_by_state(on).round(6)
+    rounded /= rounded.sum(axis=1, keepdims=True)
+    with pytest.raises(ConditionallyDependentError, match="only rounded") as raised:
+        _tpm(rounded)
+    advice = re.search(r"pyphi\.config\.override\(precision=(\d+)\)", str(raised.value))
+    assert advice
+    with config.override(precision=int(advice[1])):
+        accepted = pyphi.Substrate(rounded).joint_tpm()[..., 1]
+    np.testing.assert_allclose(convert.to_2dimensional(accepted), on, atol=1e-5)
 
 
 def test_an_out_of_range_entry_is_reported_as_entered():
@@ -354,7 +370,7 @@ def test_a_malformed_state_says_what_a_state_is(state, error, message):
 @pytest.mark.parametrize(
     ("subset", "error", "message"),
     [
-        (0, TypeError, "sequence"),
+        (0, TypeError, "list or tuple of unit indices"),
         ((0, "A"), ValueError, "more than once"),
         ((0, 0, 1), ValueError, "more than once"),
     ],
@@ -448,33 +464,3 @@ def test_importing_pot_does_not_show_its_syntax_warnings(monkeypatch):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         distribution.OptionalEMD().ot  # noqa: B018
-
-
-@pytest.mark.parametrize(
-    ("damage", "message"),
-    [
-        (
-            lambda p: p["config"]["formalism"].__setitem__("iit", [1, 2]),
-            "does not match the format",
-        ),
-        (
-            lambda p: p["partition"]["unit_indices"].pop(0),
-            r"cut_matrix.*shape \(3, 3\).*shape \(2, 2\)",
-        ),
-    ],
-    ids=["config section replaced by a list", "partition index removed"],
-)
-def test_loading_a_damaged_payload_raises_value_error_naming_the_path(
-    tmp_path, damage, message
-):
-    path = tmp_path / "sia.json"
-    with pyphi.config.override(**pyphi.iit4_2026):
-        pyphi.save(
-            pyphi.analyze(examples.basic_substrate(), (1, 0, 0), compute="sia"), path
-        )
-    doc = json.loads(path.read_text())
-    damage(doc["payload"])
-    path.write_text(json.dumps(doc))
-    with pytest.raises(ValueError, match=message) as raised:
-        pyphi.load(path)
-    assert str(path) in "".join(raised.value.__notes__)

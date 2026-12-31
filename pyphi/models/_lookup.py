@@ -1,11 +1,5 @@
 # pyright: strict
-"""Shared mechanism-key coercion and lookup formatting for model containers.
-
-Used by :class:`~pyphi.models.distinctions.Distinctions` (and by delegation
-:class:`~pyphi.models.ces.CauseEffectStructure`) as well as
-:class:`~pyphi.models.actual_causation.Account` and
-:class:`~pyphi.models.actual_causation.DirectedAccount`.
-"""
+"""Lookup of a distinction or causal link by the units of its mechanism."""
 
 from __future__ import annotations
 
@@ -24,16 +18,32 @@ def coerce_mechanism_key(
     empty_reason: str,
     has_items: bool,
 ) -> tuple[int, ...]:
-    """Return ``mechanism`` (unit label, or sequence of labels/indices) as a
-    sorted tuple of integer unit indices.
+    """Return the units of a mechanism, given by label or index, as sorted indices.
+
+    Parameters
+    ----------
+    mechanism : str or Iterable[int or str]
+        One label, or several labels or indices.
+    unit_labels : UnitLabels or None
+        The labels of the units, if they are known.
+    container_name : str
+        What to call the collection in an error message.
+    empty_reason : str
+        The error message to use if the collection is empty.
+    has_items : bool
+        Whether the collection has any members.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The indices, in ascending order.
 
     Raises
     ------
     TypeError
-        If ``mechanism`` is not a string or an iterable of units.
+        If ``mechanism`` is a single index, or not a collection of units.
     ValueError
-        If ``mechanism`` names an unknown unit or uses labels when
-        ``unit_labels`` is ``None``.
+        If a unit is unknown, or is given by label when there are no labels.
     """
     units: tuple[Any, ...]
     if isinstance(mechanism, str):
@@ -49,24 +59,15 @@ def coerce_mechanism_key(
         return tuple(unit_labels.coerce_to_indices(units))
     indices: list[int] = []
     for unit in units:
-        if isinstance(unit, bool):
-            if not has_items:
-                raise ValueError(empty_reason)
+        if isinstance(unit, (int, np.integer)) and not isinstance(unit, bool):
+            indices.append(int(cast(int, unit)))
+        elif has_items:
             raise ValueError(
-                f"this {container_name} has no node labels; give the "
+                f"this {container_name} has no unit labels; give the "
                 f"mechanism as unit indices, not {units!r}"
             )
-        if isinstance(unit, int):
-            indices.append(unit)
-        elif isinstance(unit, np.integer):
-            indices.append(int(cast(np.integer[Any], unit).item()))
         else:
-            if not has_items:
-                raise ValueError(empty_reason)
-            raise ValueError(
-                f"this {container_name} has no node labels; give the "
-                f"mechanism as unit indices, not {units!r}"
-            )
+            raise ValueError(empty_reason)
     return tuple(sorted(indices))
 
 
@@ -78,10 +79,30 @@ def format_missing_mechanism(
     absent_reason: str,
     error: ValueError | None = None,
 ) -> str:
-    """Format a clear ``KeyError`` message for a mechanism absent from a container."""
+    """Return the error message for a mechanism that is not in a collection.
+
+    Parameters
+    ----------
+    mechanism : Any
+        The mechanism that was looked up.
+    unit_labels : UnitLabels or None
+        The labels of the units, if they are known.
+    container_name : str
+        What to call the collection.
+    absent_reason : str
+        Why it does not have the mechanism.
+    error : ValueError, optional
+        The error raised for a mechanism that could not be read, whose message is
+        used instead of ``absent_reason``.
+
+    Returns
+    -------
+    str
+        The message.
+    """
     if error is not None:
         return f"mechanism {mechanism!r} not in this {container_name}: {error}"
     shown = str(mechanism)
     if unit_labels is not None:
-        shown += " (" + ", ".join(unit_labels.coerce_to_labels(mechanism)) + ")"
+        shown += f" ({unit_labels.label_string(mechanism)})"
     return f"mechanism {shown} not in this {container_name}: {absent_reason}"

@@ -1,51 +1,125 @@
 # models/pandas.py
-"""Utilities for working with Pandas data structures."""
+"""Conversion of results to pandas tables and dictionaries."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from collections.abc import Mapping
+from dataclasses import fields
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import ClassVar
 
 import numpy as np
+
+from pyphi import distribution
+from pyphi.direction import Direction
+from pyphi.utils import all_states
 
 if TYPE_CHECKING:
     import pandas as pd
 
+    from pyphi.labels import UnitLabels
+
 
 def try_to_dict(obj: object) -> dict[str, Any] | object:
+    """Return ``obj.to_dict()`` if the object has that method, otherwise ``obj``."""
     to_dict = getattr(obj, "to_dict", None)
     if callable(to_dict):
         return to_dict()
     return obj
 
 
-class ToDictFromExplicitAttrsMixin:
-    """Mixin class for converting a class to a dict from the `_dict_attrs` list."""
-
-    _dict_attrs: list[str]
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert the object to a dict."""
-        if hasattr(self, "_dict_attrs"):
-            return {attr: try_to_dict(getattr(self, attr)) for attr in self._dict_attrs}
-        raise NotImplementedError("no `_dict_attrs` attribute")
-
-
 class ToDictMixin:
-    """Mixin class for converting a class to a dict from the object's ___dict___."""
+    """Base class that adds ``to_dict()`` to a data class.
+
+    The dictionary has the public fields and the properties that are listed in
+    ``_dict_properties``.
+    """
+
+    _dict_properties: ClassVar[tuple[str, ...]] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert the object to a dict."""
+        """Return the attributes of the object as a dictionary.
+
+        Attributes that have a ``to_dict()`` method are converted too.
+        """
+        names = [f.name for f in fields(self) if not f.name.startswith("_")]  # pyright: ignore[reportArgumentType]
         return {
-            attr: try_to_dict(value)
-            for attr, value in self.__dict__.items()
-            if not attr.startswith("_")
+            name: try_to_dict(getattr(self, name))
+            for name in (*names, *self._dict_properties)
         }
 
 
+def unit_names(
+    units: Iterable[int] | None, unit_labels: UnitLabels | None
+) -> tuple[int | str, ...] | None:
+    """Return the labels of some units, or their indices if they have no labels.
+
+    Without units, this is None.
+    """
+    if units is None:
+        return None
+    return tuple(units) if unit_labels is None else unit_labels.coerce_to_labels(units)
+
+
+_BUILT_IN = frozenset({str, bool, int, float, type(None)})
+
+
+def _plain(value: Any) -> Any:
+    if type(value) in _BUILT_IN:
+        return value
+    if isinstance(value, Direction):
+        return str(value)
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, float):
+        return float(value)
+    if isinstance(value, (tuple, list, np.ndarray)):
+        return tuple(map(_plain, value))
+    return value
+
+
+def plain_record(**values: Any) -> dict[str, Any]:
+    """Return a row of a table with values of built-in types, so that it can be saved.
+
+    φ values and NumPy's numbers become Python numbers, directions become strings, and
+    lists and arrays become tuples.
+    """
+    return {name: _plain(value) for name, value in values.items()}
+
+
 _DISTRIBUTION_COLUMNS = ["direction", "kind", "purview", "state", "probability"]
+
+_SIDE_NUMBERS = (
+    "phi",
+    "state_margin",
+    "intrinsic_specification",
+    "intrinsic_differentiation",
+)
+# The columns with numbers that can be missing.
+NUMERIC_COLUMNS = frozenset(
+    {
+        *_SIDE_NUMBERS,
+        *(f"{side}_{name}" for side in ("cause", "effect") for name in _SIDE_NUMBERS),
+        "normalized_phi",
+        "signed_phi",
+        "signed_normalized_phi",
+        "pre_specificity_phi",
+        "intrinsic_information",
+        "integrated_fraction",
+        "partition_margin",
+        "purview_margin",
+        "exclusion_margin",
+        "big_phi",
+        "n_distinctions",
+        "sum_phi_d",
+        "sum_phi_r",
+        "composition_gap_upper_bound",
+        "composition_search_nodes",
+        "composition_search_work",
+    }
+)
 
 
 def records_to_frame(
@@ -53,28 +127,58 @@ def records_to_frame(
     index: str | None = None,
     columns: list[str] | None = None,
 ) -> pd.DataFrame:
-    """Stack record mappings into a DataFrame, optionally moving one column to
-    the index. ``columns`` fixes the column set so an empty ``rows`` still
-    produces the right schema."""
+    """Return a table with one row for each record.
+
+    A missing number is NaN, also if its column has no other number. The tables of
+    several results then have the same types of columns and can be joined.
+
+    Parameters
+    ----------
+    rows : Iterable[Mapping[str, Any]]
+        The records, each a mapping from column name to value.
+    index : str, optional
+        A column to use as the index. By default the rows are numbered.
+    columns : list[str], optional
+        The columns, in order. Give them so that a table without rows still has
+        its columns. By default they are taken from the records.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table.
+    """
     import pandas as pd
 
     frame = pd.DataFrame(
         list(rows), columns=None if columns is None else pd.Index(columns)
     )
+    for name in NUMERIC_COLUMNS.intersection(frame.columns):
+        if frame[name].dtype == object:
+            frame[name] = frame[name].astype(float)
     if index is not None:
         frame = frame.set_index(index)
     return frame
 
 
 def state_multiindex(unit_labels, indices, alphabet=None) -> pd.MultiIndex:
-    """A MultiIndex over all states of ``indices``, level-named by label.
+    """Return an index of all the states of some units, with a level for each unit.
 
-    ``alphabet`` is the per-unit cardinality sequence (k-ary); if ``None`` the
-    units are binary.
+    Parameters
+    ----------
+    unit_labels : UnitLabels
+        The labels of the units, which name the levels.
+    indices : tuple[int, ...]
+        The indices of the units.
+    alphabet : Sequence[int], optional
+        The number of states of each of them. By default, two.
+
+    Returns
+    -------
+    pandas.MultiIndex
+        The states, in little-endian order: the state of the first unit changes
+        fastest.
     """
     import pandas as pd
-
-    from pyphi.utils import all_states
 
     spec = alphabet if alphabet is not None else len(indices)
     states = list(all_states(spec))
@@ -85,16 +189,29 @@ def state_multiindex(unit_labels, indices, alphabet=None) -> pd.MultiIndex:
 def distribution_rows(
     direction, kind, purview, repertoire, unit_labels=None
 ) -> list[dict[str, Any]]:
-    """Tidy ``{direction, kind, purview, state, probability}`` rows for one
-    repertoire.
+    """Return one record for each state of a repertoire, with its probability.
 
-    States are enumerated from the repertoire's per-purview-unit cardinality
-    (k-ary aware). ``purview`` renders as labels when ``unit_labels`` is given,
-    else as integer indices. Returns ``[]`` for a ``None`` repertoire.
+    Parameters
+    ----------
+    direction : Direction
+        The direction of the repertoire.
+    kind : str
+        A name for the repertoire, such as ``"repertoire"`` or
+        ``"unconstrained"``.
+    purview : tuple[int, ...]
+        The indices of the units in the purview.
+    repertoire : numpy.ndarray or None
+        The repertoire.
+    unit_labels : UnitLabels, optional
+        Labels to give the purview by. By default it is given by unit index.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Records with the keys ``direction``, ``kind``, ``purview``, ``state`` and
+        ``probability``. The list is empty if ``repertoire`` is ``None`` or a
+        single number.
     """
-    from pyphi import distribution
-    from pyphi.utils import all_states
-
     if repertoire is None:
         return []
     repertoire = np.asarray(repertoire)
@@ -107,16 +224,13 @@ def distribution_rows(
     flat = distribution.flatten(repertoire)
     assert flat is not None
     states = list(all_states(alphabet)) if alphabet else [()]
-    if unit_labels is None:
-        purview_labels: tuple[Any, ...] = tuple(purview)
-    else:
-        purview_labels = tuple(unit_labels.coerce_to_labels(purview))
+    names = unit_names(purview, unit_labels)
     direction_label = str(direction)
     return [
         {
             "direction": direction_label,
             "kind": kind,
-            "purview": purview_labels,
+            "purview": names,
             "state": tuple(state),
             "probability": float(prob),
         }
@@ -125,26 +239,29 @@ def distribution_rows(
 
 
 class ToPandasMixin:
-    """Export a result object to a labeled Pandas structure.
+    """Base class of results that can be converted to a pandas table.
 
-    ``to_pandas()`` returns a ``DataFrame``: one row for a single object,
-    so that rows from different results concatenate, and one row per
-    element for collections and distributions, with a default
-    ``RangeIndex``. Mechanisms and purviews render as tuples of labels;
-    ``subset`` and ``unit_indices`` columns hold sorted unit indices.
-    Subclasses implement ``_pandas_record()`` (single objects, which inherit
-    the one-row ``_to_pandas``) or override ``_to_pandas()`` (collections and
-    distributions).
+    Subclasses implement ``_pandas_record()``, which returns the row of a single
+    object, or ``_to_pandas()``, which returns the table of a collection or a
+    distribution.
     """
 
     def to_pandas(self) -> pd.DataFrame:
-        """Return a labeled Pandas view of this object."""
+        """Return the result as a table.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row for a single object, so that the tables of several can be
+            joined with :func:`pandas.concat`. For a collection or a distribution,
+            one row for each element or state. Mechanisms, purviews and systems
+            (``subset``) are tuples of unit labels. ``unit_indices`` has the
+            indices of the units instead.
+        """
         return self._to_pandas()
 
     def _to_pandas(self) -> pd.DataFrame:
-        import pandas as pd
-
-        return pd.DataFrame([dict(self._pandas_record())])
+        return records_to_frame([self._pandas_record()])
 
     def _pandas_record(self) -> Mapping[str, Any]:
         raise NotImplementedError(type(self).__name__)

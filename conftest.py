@@ -1,30 +1,26 @@
 #!/usr/bin/env python3
 
+import importlib.util
 import os
 import re
-from pathlib import Path
 
 import pytest
 from hypothesis import settings
 
 import pyphi
 
+# Hypothesis allows each example 200 ms, and the generation of the first ten a second.
+# A busy machine needs longer, and so does the first run in a new checkout, in which
+# Hypothesis prepares its tables of characters.
+settings.register_profile("default", settings.get_profile("default"), deadline=None)
 # Registered before the Hypothesis pytest plugin loads the requested profile.
 settings.register_profile(
     "nightly", max_examples=1000, deadline=None, derandomize=False, print_blob=True
 )
 
-collect_ignore = ["setup.py", ".pythonrc.py"]
-# Also ignore everything that git ignores.
-with open(Path(__file__).parent / ".gitignore") as f:
-    collect_ignore += list(filter(None, f.read().split("\n")))
-
 # The MCP server package imports the optional ``mcp`` dependency at module
 # level, so exclude it from doctest-module collection when that extra is absent.
-try:
-    import mcp  # noqa: F401
-except ImportError:
-    collect_ignore.append("pyphi/mcp")
+collect_ignore = [] if importlib.util.find_spec("mcp") else ["pyphi/mcp"]
 
 
 # Run slow tests separately with command-line option, filter tests
@@ -33,7 +29,6 @@ except ImportError:
 
 def pytest_addoption(parser):
     parser.addoption("--slow", action="store_true", help="run slow tests")
-    parser.addoption("--veryslow", action="store_true", help="run very slow tests")
 
 
 def pytest_configure(config):
@@ -41,19 +36,16 @@ def pytest_configure(config):
     # (the setup hook below requires ``--slow``), which reads as a green
     # run. Fail loudly instead of silently skipping the whole selection.
     markexpr = getattr(config.option, "markexpr", "") or ""
-    for mark, flag in (("slow", "--slow"), ("veryslow", "--veryslow")):
-        if re.search(rf"(?<!not )\b{mark}\b", markexpr) and not config.getoption(flag):
-            raise pytest.UsageError(
-                f"'-m {mark}' selects {mark}-marked tests, but they are "
-                f"skipped unless {flag} is also given; add {flag}"
-            )
+    if re.search(r"(?<!not )\bslow\b", markexpr) and not config.getoption("--slow"):
+        raise pytest.UsageError(
+            "'-m slow' selects slow-marked tests, but they are skipped unless "
+            "--slow is also given; add --slow"
+        )
 
 
 def pytest_runtest_setup(item):
     if "slow" in item.keywords and not item.config.getoption("--slow"):
         pytest.skip("need --slow option to run")
-    if "veryslow" in item.keywords and not item.config.getoption("--veryslow"):
-        pytest.skip("need --veryslow option to run")
 
 
 # PyPhi configuration management

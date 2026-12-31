@@ -1,12 +1,13 @@
 """Workflow drivers preserve provenance, output schemas and numerical results.
 
-Exercise iterator inputs, validation, skipped tasks, sequential and parallel
-execution, and reuse of system analyses in posterior calculations.
+Exercise invalid inputs, skipped tasks, sequential and parallel execution, and
+reuse of system analyses in posterior calculations.
 """
 
 from __future__ import annotations
 
-import json
+import copy
+import dataclasses
 import math
 
 import numpy as np
@@ -16,7 +17,6 @@ import pytest
 import pyphi
 from pyphi import CoverageReport
 from pyphi import PhiPosterior
-from pyphi import Substrate
 from pyphi import SubstratePosterior
 from pyphi import analyze
 from pyphi import analyze_trajectory
@@ -26,13 +26,13 @@ from pyphi import estimate_substrate
 from pyphi import examples
 from pyphi import exceptions
 from pyphi import landscape_section
+from pyphi import macro
 from pyphi import optimize
 from pyphi import perturb
 from pyphi import phi_posterior
 from pyphi import serialize
 from pyphi import sweep
 from pyphi import weight_axes
-from pyphi import weight_axis
 from pyphi.conf import presets
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.models.pandas import ToPandasMixin
@@ -51,7 +51,7 @@ STATE = (1, 0, 0)
 
 
 def _axis_1d():
-    return weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, (0, 1), temperature=0.25)
+    return weight_axes("ising", FIG1A_WEIGHTS, [(0, 1)], temperature=0.25)
 
 
 def _axis_2d():
@@ -191,6 +191,26 @@ def test_with_provenance_updates_note_without_affecting_equality():
             assert "audit-tag" in repr(first)
 
 
+def test_results_are_equal_if_all_values_but_the_provenance_are(workflow_results):
+    with config.override(precision=6):
+        other_settings = config.snapshot()
+    with config.override(progress_bars=not config.progress_bars):
+        same_settings = config.snapshot()
+    for key, result in workflow_results.items():
+        if key == "analysis":
+            continue
+        for field in dataclasses.fields(result):
+            other = copy.copy(result)
+            changed = other_settings if field.name == "config" else ["another value"]
+            object.__setattr__(other, field.name, changed)
+            assert (result == other) is (field.name == "provenance"), (key, field.name)
+    current = copy.copy(workflow_results["perturbation"])
+    object.__setattr__(current, "config", config.snapshot())
+    other = copy.copy(current)
+    object.__setattr__(other, "config", same_settings)
+    assert current == other
+
+
 def test_single_config_workflow_results_record_config_snapshot(workflow_results):
     for key in (
         "trajectory",
@@ -205,7 +225,6 @@ def test_single_config_workflow_results_record_config_snapshot(workflow_results)
     assert workflow_results["optimization"].provenance.seed == 7
 
 
-@pytest.mark.usefixtures("parquet")
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
 @pytest.mark.parametrize(
     "key", ["sweep", "trajectory", "section", "perturbation", "optimization"]
@@ -220,29 +239,12 @@ def test_workflow_results_round_trip_provenance_and_config(workflow_results, key
         assert loaded.config == obj.config
 
 
-@pytest.mark.usefixtures("parquet")
-@pytest.mark.parametrize(
-    "key", ["sweep", "trajectory", "section", "perturbation", "optimization"]
-)
-def test_legacy_payload_without_provenance_or_config_decodes_as_none(
-    workflow_results, key
-):
-    obj = workflow_results[key]
-    doc = json.loads(serialize.dumps(obj, format="json"))
-    doc["payload"].pop("provenance", None)
-    doc["payload"].pop("config", None)
-    loaded = serialize.loads(json.dumps(doc).encode(), format="json")
-    assert loaded.provenance is None
-    if hasattr(loaded, "config"):
-        assert loaded.config is None
-
-
 # ---- Precision-faithful Perturbation.switch_distances -----------------------
 
 
 def test_perturbation_switch_distances_use_recorded_precision():
     """switch_distances uses the recorded computation precision, not the ambient one."""
-    with config.override(**presets.iit4_2026, precision=13, progress_bars=False):
+    with config.override(**presets.iit4_2026, progress_bars=False):
         pert = perturb(_axis_1d(), STATE, 0.7)
     ref_distances = pert.switch_distances
     # Under ambient precision=2, the margin 0.003492 would look "zero" (<= 1e-2)
@@ -255,7 +257,6 @@ def test_perturbation_switch_distances_use_recorded_precision():
 # ---- Sweeps & trajectory analysis fixes -------------------------------------
 
 
-@pytest.mark.usefixtures("parquet")
 @pytest.mark.parametrize("compute", ["sia", "ces", None, "distinctions"])
 def test_all_skipped_sweep_and_trajectory_preserve_quantity_columns(compute):
     sub = examples.basic_substrate()
@@ -352,13 +353,13 @@ def test_optimize_on_unreachable_raise_vs_skip():
         ({"bounds": [(0.0, math.inf)]}, ValueError, "low <= high"),
         ({"bounds": [(math.nan, 1.0)]}, ValueError, "low <= high"),
         ({"popsize": 0}, ValueError, "popsize must be at least 1"),
-        ({"maxiter": -1}, ValueError, "maxiter must be non-negative"),
+        ({"maxiter": -1}, ValueError, "maxiter must be at least 0"),
         ({"tol": -0.1}, ValueError, "tol must be non-negative"),
         ({"tol": math.nan}, ValueError, "tol must be non-negative"),
         ({"x0": np.array([0.5, 0.5])}, ValueError, "x0 must be a finite 1-D vector"),
         ({"x0": np.array([math.nan])}, ValueError, "x0 must be a finite 1-D vector"),
         ({"seed": True}, TypeError, "seed must be an integer"),
-        ({"quantity": 123}, TypeError, "quantity must be a quantity name or callable"),
+        ({"quantity": 123}, ValueError, "unknown quantity 123"),
     ],
 )
 def test_optimize_validates_bounds_budgets_and_x0_eagerly(kwargs, error, match):
@@ -400,47 +401,53 @@ def test_optimize_handles_nan_callable_objective_cleanly():
     assert res.best_objective == pytest.approx(res.trajectory["objective"].max())
 
 
-# ---- One-shot iterator safety across all workflow drivers -------------------
+# ---- States and units are read in the same way everywhere --------------------
 
 
-def test_one_shot_iterators_work_across_workflow_drivers():
-    sub = examples.iit4_2023_fig1a_substrate()
-    axis = _axis_1d()
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        sec = landscape_section(
-            axis,
-            iter(STATE),
-            (x for x in [0.55, 0.7]),
-            subset=(i for i in (0, 1)),
-        )
-        assert len(sec.df) == 2
+@pytest.fixture(scope="module")
+def analyses_of_a_state():
+    """Functions that analyze a substrate of two units, given a state and the units."""
+    substrate = pyphi.Substrate([[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]])
+    recording = substrate.simulate((1, 0), timesteps=20, seed=0)
+    posterior = estimate_substrate(recording, regime="observational")
 
-        pert = perturb(axis, iter(STATE), 0.7, subset=(i for i in (0, 1)))
-        assert math.isfinite(pert.derivative)
+    def build(theta):
+        return substrate
 
-        opt = optimize(
-            axis,
-            iter(STATE),
-            [(0.2, 1.2)],
-            seed=1,
-            subset=(i for i in (0, 1)),
-            popsize=2,
-            maxiter=0,
-        )
-        assert opt.n_evaluations >= 2
+    return {
+        "sweep": lambda state, units: sweep(substrate, states=[state], subsets=[units]),
+        "landscape_section": lambda state, units: landscape_section(
+            build, state, [0.5], subset=units
+        ),
+        "perturb": lambda state, units: perturb(build, state, 0.5, subset=units),
+        "optimize": lambda state, units: optimize(
+            build, state, [(0, 1)], seed=0, subset=units, popsize=2, maxiter=0
+        ),
+        "phi_posterior": lambda state, units: phi_posterior(
+            posterior, state, n_samples=1, seed=0, subset=units
+        ),
+        "simulate": lambda state, _: substrate.simulate(state, timesteps=1, seed=0),
+        "settle": lambda state, _: dynamics.settle(substrate, state),
+        "most_probable_next_state": lambda state, _: dynamics.most_probable_next_state(
+            substrate, state
+        ),
+    }
 
-        post = estimate_substrate(
-            sub.simulate(iter(STATE), timesteps=20, seed=1), regime="observational"
-        )
-        pp = phi_posterior(
-            post, iter(STATE), n_samples=2, seed=2, subset=(i for i in (0, 1))
-        )
-        assert len(pp.samples) == 2
 
-        step = dynamics.most_probable_next_state(sub, iter(STATE))
-        assert len(step) == 3
-        settled = dynamics.settle(examples.basic_substrate(), iter((0, 0, 0)))
-        assert settled[-1] == (0, 0, 0) or len(settled) >= 1
+@pytest.mark.parametrize(
+    "state", [{0: 1, 1: 0}, {0, 1}, iter((1, 0))], ids=["dict", "set", "iterator"]
+)
+def test_a_state_that_is_not_a_sequence_is_refused(state, analyses_of_a_state):
+    """The entries of such a dict are its keys, which are units and not states."""
+    for analyze_state in analyses_of_a_state.values():
+        with pytest.raises(TypeError, match="a state is a sequence"):
+            analyze_state(state, (0, 1))
+
+
+def test_an_iterator_of_units_is_refused(analyses_of_a_state):
+    for name in ("sweep", "landscape_section", "perturb", "optimize", "phi_posterior"):
+        with pytest.raises(TypeError, match="expected a list or tuple of unit"):
+            analyses_of_a_state[name]((1, 0), iter((0, 1)))
 
 
 def test_landscape_section_and_perturb_reject_unknown_formalism_eagerly():
@@ -461,16 +468,16 @@ def test_landscape_section_and_perturb_reject_unknown_formalism_eagerly():
 
 
 def test_phi_posterior_reuses_complex_sia_and_matches_direct(monkeypatch):
-    """Unscreened phi_posterior reuses maximal_complex's SIA on irreducible
-    targets and matches direct System.sia() bit-for-bit across full and
-    proper-subset targets."""
+    """phi_posterior reuses maximal_complex's SIA on irreducible targets and
+    matches direct System.sia() bit-for-bit across full and proper-subset
+    targets."""
     sub = examples.iit4_2023_fig1a_substrate()
     traj = sub.simulate(STATE, timesteps=400, seed=9)
     post = estimate_substrate(traj, regime="observational")
 
     with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        # Count direct System.sia calls during unscreened phi_posterior vs
-        # maximal_complex alone.
+        # Count direct System.sia calls during phi_posterior vs maximal_complex
+        # alone.
         from pyphi.system import System
 
         sia_calls = {"n": 0}
@@ -503,51 +510,6 @@ def test_phi_posterior_reuses_complex_sia_and_matches_direct(monkeypatch):
         assert total_calls_with_reuse < 1 + 4 * 8
 
 
-def test_phi_posterior_screen_reuses_reference_complex_and_matches_full():
-    """Screening on a substrate with a proper subcomplex winner computes the
-    exact same complex margin (including disjoint candidates) as full
-    irreducible_sias."""
-    # 4 units: two disconnected 2-unit interacting pairs so the maximal complex
-    # is a 2-unit subset and its complement has a disjoint irreducible runner-up!
-    w = np.array(
-        [
-            [0.0, 0.9, 0.0, 0.0],
-            [0.9, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 0.6],
-            [0.0, 0.0, 0.6, 0.0],
-        ]
-    )
-    sub = pyphi.substrate_generator.build_substrate(
-        [ising.probability] * 4, w, temperature=0.3
-    )
-    state = (1, 1, 1, 1)
-    # Build an exact-mean tight posterior from sub's TPM in little-endian order.
-    pon_le = np.zeros((16, 4))
-    for idx in range(16):
-        s = tuple((idx >> i) & 1 for i in range(4))
-        pon_le[idx] = sub.tpm.row(s)[:, 1]
-    tight = 500.0
-    post = SubstratePosterior(
-        alpha_on=tight * pon_le,
-        alpha_off=tight * (1.0 - pon_le),
-        regime="perturbational",
-        prior=0.5,
-        coverage=CoverageReport(counts=np.full(16, 500, dtype=np.int64), n_units=4),
-        unit_labels=None,
-        provenance=Provenance.capture(),
-    )
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        mean = post.mean_substrate()
-        all_phis = sorted(
-            (float(s.phi) for s in mean.irreducible_sias(state)), reverse=True
-        )
-        expected_margin = max(0.0, all_phis[0] - all_phis[1])
-        pp = phi_posterior(post, state, n_samples=2, seed=0, screen_margin=0.0)
-    assert pp.reference_complex in {(0, 1), (2, 3)}
-    assert pp.reference_margins is not None
-    assert pp.reference_margins["complex"] == pytest.approx(expected_margin, abs=1e-12)
-
-
 def test_phi_posterior_validates_state_eagerly():
     post = estimate_substrate(
         (np.zeros((2, 3), dtype=int), np.zeros((2, 3), dtype=int)),
@@ -555,61 +517,11 @@ def test_phi_posterior_validates_state_eagerly():
     )
     with pytest.raises(ValueError, match="one entry per unit"):
         phi_posterior(post, (0, 1), n_samples=2, seed=0)
-    with pytest.raises(ValueError, match="outside unit"):
+    with pytest.raises(ValueError, match="unit 1 has no state 2"):
         phi_posterior(post, (0, 2, 0), n_samples=2, seed=0)
 
 
-def test_weight_axis_and_weight_axes_interoperate_in_1d():
-    """A 1-D weight_axis works directly in optimize(), and a 1-entry
-    weight_axes works directly in landscape_section() and perturb()."""
-    a1 = _axis_1d()
-    a1_vec = weight_axes(
-        [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
-    )
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        sec_scalar = landscape_section(a1, STATE, [0.55, 0.7])
-        sec_vec = landscape_section(a1_vec, STATE, [0.55, 0.7])
-        assert sec_scalar == sec_vec
-        pert_scalar = perturb(a1, STATE, 0.7)
-        pert_vec = perturb(a1_vec, STATE, 0.7)
-        assert pert_scalar == pert_vec
-        opt_scalar = optimize(a1, STATE, [(0.2, 1.2)], seed=4, popsize=2, maxiter=0)
-        opt_vec = optimize(a1_vec, STATE, [(0.2, 1.2)], seed=4, popsize=2, maxiter=0)
-        assert opt_scalar == opt_vec
-
-
-def test_edge_probability_binary_fast_path_matches_general_tv():
-    """The binary fast path matches the general (n_samples, n_states, 2)
-    Dirichlet/TV computation bit-for-bit."""
-    sub = examples.iit4_2023_fig1a_substrate()
-    post = estimate_substrate(
-        sub.simulate(STATE, timesteps=200, seed=4), regime="observational"
-    )
-    fast = post.edge_probability(n_samples=60, seed=19, threshold=0.2)
-    # Reference using the exact same rng.beta draw and explicit [1-p, p] stack.
-    rng = np.random.default_rng(19)
-    n = post.n_units
-    p_on = rng.beta(post.alpha_on, post.alpha_off, size=(60, post.n_states, n))
-    ref = np.zeros((n, n))
-    for b in range(n):
-        dists = np.stack([1.0 - p_on[..., b], p_on[..., b]], axis=-1)
-        grid = dists.reshape((60, 2, 2, 2, 2))
-        for a in range(n):
-            along = (slice(None),) * (n - a)
-            tv = 0.5 * np.abs(grid[(*along, 0)] - grid[(*along, 1)]).sum(axis=-1)
-            ref[a, b] = (tv.reshape(60, -1).max(axis=1) > 0.2).mean()
-    np.testing.assert_array_equal(fast, ref)
-
-
 # ---- Dynamics validation, fast sampling, streaming & parallel mean_dynamics -
-
-
-@pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan, math.inf])
-def test_state_by_node_simulate_rejects_invalid_probabilities(bad):
-    tpm = np.full((2, 2, 2), 0.5)
-    tpm[0, 1, 0] = bad
-    with pytest.raises(ValueError, match="state-by-unit TPM"):
-        dynamics.simulate(tpm, (0, 0), timesteps=5, seed=0)
 
 
 def test_settle_and_most_probable_reject_dataframe_and_bad_args():
@@ -622,8 +534,6 @@ def test_settle_and_most_probable_reject_dataframe_and_bad_args():
     tpm = np.ones((2, 2, 2))
     with pytest.raises(ValueError, match="non-negative"):
         dynamics.settle(tpm, (1, 1), max_steps=-1)
-    with pytest.raises(ValueError, match="length equal to the number of units"):
-        dynamics.most_probable_next_state(tpm, (0, 0, 0))
 
 
 def test_mean_dynamics_edge_cases_and_parallel_parity():
@@ -656,40 +566,90 @@ def test_mean_dynamics_edge_cases_and_parallel_parity():
             dynamics.mean_dynamics(sub, repetitions=2, bogus=1)
 
 
-def test_sample_row_never_enters_zero_mass_trailing_states():
-    """Mixed-alphabet and trailing-zero rows never sample zero-mass states."""
-    from pyphi.dynamics import _sample_row
+def test_to_pandas_returns_defensive_copies():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        sw = pyphi.sweep(sub, states=[(1, 0, 0)], compute="sia")
+        df = sw.to_pandas()
+        df["phi"] = -999.0
+        assert float(sw.df["phi"].iloc[0]) != -999.0
 
-    class _EdgeRng:
-        def __init__(self, values):
-            self._it = iter(values)
+        w = np.array([[0.0, 1.0], [1.0, 0.0]])
+        axis = pyphi.weight_axes("ising", w, [(0, 1)], temperature=1.0)
+        section = pyphi.landscape_section(axis, (0, 0), [0.5, 1.0], progress=False)
+        sec_df = section.to_pandas()
+        sec_df["phi"] = -999.0
+        assert float(section.df["phi"].iloc[0]) != -999.0
 
-        def random(self):
-            return next(self._it)
-
-    # Unit 0 binary with p1=0, Unit 1 ternary with trailing zero [0.3, 0.0, 0.0],
-    # Unit 2 ternary with middle and trailing zeros [0.0, 0.7, 0.0].
-    dists = np.array(
-        [
-            [1.0, 0.0, 0.0],
-            [0.3, 0.0, 0.0],
-            [0.0, 0.7, 0.0],
-        ]
-    )
-    for draw in (0.0, 0.5, np.nextafter(1.0, 0.0), 1.0):
-        out = _sample_row(dists, (2, 3, 3), _EdgeRng([draw, draw, draw]))
-        assert out == (0, 0, 1)
+        opt = pyphi.optimize(
+            pyphi.weight_axes("ising", w, [(0, 1)], temperature=1.0),
+            (0, 0),
+            [(0.2, 1.0)],
+            popsize=2,
+            maxiter=1,
+            seed=0,
+            parallel=False,
+            progress=False,
+        )
+        opt_df = opt.to_pandas()
+        opt_df["objective"] = -999.0
+        assert float(opt.trajectory["objective"].iloc[0]) != -999.0
 
 
-def test_sample_row_matches_reference_ternary_draws():
-    """Fast _sample_row matches exact cumulative-distribution sampling on mixed alphabets."""
-    sub = Substrate(
-        marginals=[
-            np.full((3, 2, 3), [0.1, 0.6, 0.3]),
-            np.full((3, 2, 2), [0.3, 0.7]),
-        ],
-        alphabet=(3, 2),
-    )
-    from_sub = dynamics.simulate(sub, (0, 0), timesteps=200, seed=123)
-    from_joint = dynamics.simulate(sub.joint_tpm(), (0, 0), timesteps=200, seed=123)
-    assert from_sub == from_joint
+def test_batch_results_are_sequences_of_their_items():
+    sub = examples.basic_substrate()
+    s0 = (1, 0, 0)
+    s1 = sub.simulate(s0, 2, seed=0)[1]
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        traj = pyphi.analyze_trajectory(sub, [s0, s1], parallel=False)
+        assert len(traj) == 2
+        assert list(traj) == list(traj.results)
+        assert traj[0] == traj.results[0]
+        assert traj.df.equals(traj.to_pandas())
+
+        sw = pyphi.sweep([sub], states=[s0, s1], parallel=False)
+        assert len(sw) == 2
+        assert list(sw) == sw.results
+        assert sw[0] == sw.results[0]
+
+        sec = pyphi.landscape_section(lambda _theta: sub, s0, [0.0, 0.5], parallel=False)
+        assert len(sec) == 2
+        assert list(sec) == sec.sias
+        assert sec[0] == sec.sias[0]
+
+        fig1a = examples.iit4_2023_fig1a_substrate()
+        macro_res = macro.complexes(fig1a, [s0, (0, 0, 0)], parallel=False)
+        assert len(macro_res) == len(macro_res.complexes) == 3
+        assert list(macro_res) == list(macro_res.complexes)
+        assert macro_res[0] == macro_res.complexes[0]
+
+
+def test_scope_forwarding_in_sweep_and_analyze_trajectory():
+    sub = examples.basic_substrate()
+    s0 = (1, 0, 0)
+    scope = pyphi.CESScope.up_to_order(1)
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        ref = pyphi.analyze(sub, s0, compute="ces", scope=scope)
+        traj = pyphi.analyze_trajectory(
+            sub, [s0], compute="ces", scope=scope, parallel=False
+        )
+        sw = pyphi.sweep([sub], states=[s0], compute="ces", scope=scope, parallel=False)
+        assert traj[0] == ref
+        assert sw[0] == ref
+
+        with pytest.raises(ValueError, match="compute='sia'"):
+            pyphi.analyze_trajectory(sub, [s0], compute="sia", scope=scope)
+        with pytest.raises(ValueError, match="compute='sia'"):
+            pyphi.sweep([sub], states=[s0], compute="sia", scope=scope)
+        with pytest.raises(TypeError, match="CESScope"):
+            pyphi.sweep([sub], states=[s0], compute="ces", scope="bad")
+
+
+def test_iit3_sweep_with_a_scope():
+    sub = examples.basic_substrate()
+    s0 = (1, 0, 0)
+    scope = pyphi.CESScope.up_to_order(1)
+    with config.override(**pyphi.iit3, progress_bars=False):
+        ref = pyphi.analyze(sub, s0, compute="ces", scope=scope)
+        sw = pyphi.sweep([sub], states=[s0], compute="ces", scope=scope, parallel=False)
+        assert sw[0] == ref

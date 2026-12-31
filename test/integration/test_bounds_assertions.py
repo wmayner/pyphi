@@ -1,4 +1,4 @@
-"""Runtime bound-certificate assertions (B1).
+"""Runtime bound-certificate assertions.
 
 Tests the ``validate_phi_bounds`` machinery: ``check_phi_bound`` raises
 ``BoundViolationError`` only for an in-domain overshoot, and is a silent no-op
@@ -17,8 +17,8 @@ from pyphi import System
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.exceptions import BoundViolationError
 from pyphi.formalism.iit4 import bounds
-from pyphi.formalism.iit4.bounds import BoundViolationError
 from pyphi.formalism.iit4.bounds import UpperBound
 from pyphi.formalism.iit4.bounds import check_phi_bound
 

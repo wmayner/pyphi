@@ -1,0 +1,1 @@
+The order in which you give the units of a mechanism or a purview makes no difference. In rc4, `system.find_mip(direction, (1, 0), (1, 2))` and the methods for forward repertoires and forward probabilities could give a wrong value if the units were not in ascending order. A mechanism that you name twice counts once, for example in `ces.fold(...)`.

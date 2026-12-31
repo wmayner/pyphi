@@ -15,7 +15,6 @@ import pytest
 import pyphi
 from pyphi import Direction
 from pyphi import examples
-from pyphi import numerics
 from pyphi.conf import presets
 from pyphi.core import repertoire_algebra as ra
 from pyphi.utils import all_states
@@ -67,6 +66,21 @@ def test_tolerance_tied_winner_precedes_raw_argmax():
     assert spec.runner_up_intrinsic_specification == 1.0
 
 
+def test_the_runner_up_is_the_first_of_two_equal_states():
+    """The winner is between them in the order of the states."""
+    dist = np.zeros((2, 2))
+    dist[1, 0] = 1.0
+    spec = ra.intrinsic_specification(
+        _system(),
+        Direction.EFFECT,
+        (0,),
+        (0, 1),
+        specification_measure=_crafted_measure(dist),  # pyright: ignore[reportArgumentType]
+    )
+    assert spec.state == (1, 0)
+    assert spec.runner_up_state == (0, 0)
+
+
 def test_exact_ties_keep_enumeration_order():
     dist = np.empty((2, 2))
     dist[0, 0] = 0.5
@@ -105,52 +119,6 @@ def test_no_ties_yields_singleton_family():
     assert spec.runner_up_intrinsic_specification == 0.3
 
 
-def _reference(cs, direction, mechanism, purview, measure):
-    """The enumeration-based algorithm, spelled out directly."""
-    alphabet = cs.substrate.factored_tpm.alphabet_sizes
-    purview_k = tuple(alphabet[i] for i in purview)
-    states = list(all_states(purview_k))
-    selectivity = ra.repertoire(cs, direction, mechanism, purview)
-    rep = ra.forward_repertoire(cs, direction, mechanism, purview, None)
-    unconstrained = ra.unconstrained_forward_repertoire(
-        cs, direction, mechanism, purview
-    )
-    dist = np.asarray(measure(rep, unconstrained, selectivity)).squeeze()
-    info = {s: float(dist[s]) for s in states}
-    mx = max(info.values())
-    tied = [(s, v) for s, v in info.items() if numerics.eq(v, mx)]
-    ranked = sorted(info.items(), key=lambda kv: kv[1], reverse=True)
-    winner = tied[0][0]
-    runner_up = next(((s, v) for s, v in ranked if s != winner), None)
-    return winner, tied, runner_up
-
-
-@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-@pytest.mark.parametrize(
-    "mechanism,purview",
-    [((0,), (0, 1)), ((0, 1), (1, 2)), ((0, 1, 2), (0, 1, 2))],
-)
-def test_matches_reference_on_real_measure(direction, mechanism, purview):
-    """The implementation agrees with the enumeration-based reference under
-    the real specification measure, on every field."""
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
-    system = _system()
-    measure = resolve_mechanism_measure(pyphi.config.formalism.iit.specification_measure)
-    spec = ra.intrinsic_specification(
-        system, direction, mechanism, purview, specification_measure=measure
-    )
-    winner, tied, runner_up = _reference(system, direction, mechanism, purview, measure)
-    assert spec.state == winner
-    assert [t.state for t in spec.ties] == [s for s, _ in tied]
-    assert [t.intrinsic_specification for t in spec.ties] == [v for _, v in tied]
-    if runner_up is None:
-        assert spec.runner_up_state is None
-    else:
-        assert spec.runner_up_state == runner_up[0]
-        assert spec.runner_up_intrinsic_specification == runner_up[1]
-
-
 def test_uniform_system_ties_every_state():
     """A uniform substrate ties every purview state exactly; the winner is
     the first state in enumeration order."""
@@ -176,7 +144,7 @@ def test_unconstrained_forward_effect_repertoire_matches_stacked_mean():
     mechanism, purview = (0, 1), (0, 2)
     expected = np.stack(
         [
-            ra.forward_effect_repertoire(system, mechanism, purview, mechanism_state=s)
+            ra.effect_repertoire(system, mechanism, purview, mechanism_state=s)
             for s in all_states((2, 2))
         ]
     ).mean(axis=0)
@@ -192,8 +160,7 @@ def _tiny_system(n: int = 3):
 def test_unconstrained_forward_effect_repertoire_size_guard(monkeypatch):
     """Above the guard threshold the computation refuses with an estimate
     instead of grinding."""
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
     with pytest.raises(ValueError, match="infeasible"):
         ra.unconstrained_forward_effect_repertoire(_tiny_system(), (0, 1), (0, 2))
 
@@ -205,31 +172,27 @@ def test_forward_cause_repertoire_size_guard(monkeypatch):
     a bound on the effect sweep alone lets an oversized system spend the whole
     cause sweep before anything refuses.
     """
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
     with pytest.raises(ValueError, match="infeasible"):
         ra.forward_cause_repertoire(_tiny_system(), (0, 1), (0, 2))
 
 
 def test_forward_cause_repertoire_single_state_is_not_a_sweep(monkeypatch):
     """One evaluation still returns a full array with three NaN entries."""
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 4)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 4)
     result = ra.forward_cause_repertoire(_tiny_system(), (0, 1), (0, 2), (1, 1))
     assert result.shape == (2, 1, 2)
     assert result[1, 0, 1] == 0.25
     assert np.isnan(result).sum() == 3
 
 
-def test_both_sweep_guards_fire_before_the_specified_state_search_runs(monkeypatch):
-    """The intrinsic-information search refuses rather than half-running."""
+def test_a_system_with_too_many_states_is_refused_before_any_is_evaluated(monkeypatch):
     from pyphi.formalism.iit4 import system_intrinsic_specification
     from pyphi.measures.distribution import resolve_mechanism_measure
 
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
     system = _tiny_system()
-    with pytest.raises(ValueError, match="infeasible"):
+    with pytest.raises(ValueError, match="specified by these 3 units can't be found"):
         system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(

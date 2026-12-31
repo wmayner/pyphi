@@ -103,6 +103,7 @@ jobs:
     # check must exercise both supported Python versions before publishing.
     needs: build
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -135,10 +136,10 @@ jobs:
           for version in 3.13 3.14; do
             for artifact in "${artifacts[@]}"; do
               echo "Testing $artifact on Python $version"
-              uv run --isolated --no-project --python "$version" --with "$artifact" python -I scripts/check_install.py
+              uv run --isolated --no-project --python "$version" --with "$artifact" python -I -X utf8 scripts/check_install.py
             done
             if [[ "$RUNNER_OS" == Linux ]]; then
-              uv run --isolated --no-project --python "$version" --with "${artifacts[0]}[mcp]" python -I scripts/check_install.py
+              uv run --isolated --no-project --python "$version" --with "${artifacts[0]}[mcp]" python -I -X utf8 scripts/check_install.py
             fi
           done
 
@@ -146,6 +147,7 @@ jobs:
     needs: test-install
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: pypi
       url: https://pypi.org/project/pyphi/

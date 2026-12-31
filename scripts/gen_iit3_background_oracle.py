@@ -74,7 +74,7 @@ def main():
     net = pyphi.Network(
         np.array(rows),
         cm=np.array([[0, 1, 0], [1, 0, 0], [1, 0, 0]]),
-        unit_labels=("A", "B", "C"),
+        node_labels=("A", "B", "C"),  # as PyPhi 1.2.0 calls this argument
     )
     sub = pyphi.Subsystem(net, (1, 0, 0), (0, 1))
 

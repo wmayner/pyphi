@@ -1,8 +1,4 @@
-"""Dense-TPM convenience methods on FactoredTPM.
-
-``is_deterministic``, ``permute_units``, and ``subtpm`` — restored (on the
-canonical factored type) from the retired dense ``JointTPM`` container.
-"""
+"""Reordering and removing units of a FactoredTPM."""
 
 import numpy as np
 import pytest
@@ -20,22 +16,14 @@ def _random(n_units: int, alphabet: int, seed: int) -> FactoredTPM:
     return FactoredTPM(factors=factors)
 
 
-def test_is_deterministic_true():
-    assert examples.xor_substrate().factored_tpm.is_deterministic()
-
-
-def test_is_deterministic_false():
-    assert not _random(2, 2, seed=0).is_deterministic()
-
-
 def test_permute_nodes_returns_factored_tpm():
-    permuted = examples.grid3_substrate().factored_tpm.permute_units((2, 0, 1))
+    permuted = examples.grid3_substrate().tpm.permute_units((2, 0, 1))
     assert isinstance(permuted, FactoredTPM)
     assert permuted.n_units == 3
 
 
 def test_permute_nodes_roundtrips_to_identity():
-    f = examples.grid3_substrate().factored_tpm
+    f = examples.grid3_substrate().tpm
     perm = (2, 0, 1)
     inverse = tuple(int(i) for i in np.argsort(perm))
     back = f.permute_units(perm).permute_units(inverse)
@@ -68,8 +56,8 @@ def test_permute_nodes_wrong_length_raises():
         _random(2, 2, seed=2).permute_units((0,))
 
 
-def test_subtpm_drops_fixed_nodes():
-    f = examples.grid3_substrate().factored_tpm
+def test_subtpm_drops_fixed_units():
+    f = examples.grid3_substrate().tpm
     sub = f.subtpm((0,), (0,))
     assert isinstance(sub, FactoredTPM)
     assert sub.n_units == 2  # free nodes are 1 and 2
@@ -78,7 +66,7 @@ def test_subtpm_drops_fixed_nodes():
     assert np.array_equal(sub.factor(1), np.squeeze(conditioned.factor(2), axis=0))
 
 
-def test_subtpm_all_fixed_leaves_no_free_nodes():
+def test_subtpm_all_fixed_leaves_no_free_units():
     f = _random(2, 2, seed=3)
-    with pytest.raises((ValueError, Exception)):
-        f.subtpm((0, 1), (0, 0))  # no free nodes → not a valid FactoredTPM
+    with pytest.raises(ValueError, match="at least one free unit"):
+        f.subtpm((0, 1), (0, 0))

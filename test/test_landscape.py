@@ -2,7 +2,6 @@
 
 import itertools
 import math
-import warnings
 
 import numpy as np
 import pandas as pd
@@ -12,16 +11,15 @@ import pyphi
 from pyphi import examples
 from pyphi import exceptions
 from pyphi import numerics
-from pyphi.landscape import _COLUMNS
-from pyphi.landscape import LandscapeSection
+from pyphi.formalism.iit4 import evaluate_partition
 from pyphi.landscape import Perturbation
-from pyphi.landscape import _binding
 from pyphi.landscape import landscape_section
 from pyphi.landscape import perturb
-from pyphi.landscape import weight_axis
+from pyphi.measures.distribution import resolve_system_measure
+from pyphi.optimization import weight_axes
+from pyphi.partition import system_partitions
 from pyphi.substrate_generator import build_substrate
 from pyphi.substrate_generator import ising
-from pyphi.warnings import PyPhiWarning
 from test.conftest import skip_if_no_emd_backend
 
 # The IIT 4.0 (2023) Fig. 1A substrate, with the A→B weight as the parameter
@@ -46,14 +44,7 @@ def _quiet():
 
 @pytest.fixture(scope="module")
 def axis():
-    return weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, (0, 1), temperature=0.25)
-
-
-def test_weight_axis_does_not_mutate_weights(axis):
-    original = FIG1A_WEIGHTS.copy()
-    axis(0.9)
-    axis(0.1)
-    np.testing.assert_array_equal(FIG1A_WEIGHTS, original)
+    return weight_axes("ising", FIG1A_WEIGHTS, [(0, 1)], temperature=0.25)
 
 
 def test_section_matches_direct_analyze(axis):
@@ -90,21 +81,20 @@ def test_regime_boundary_detected(axis):
     assert any(left < 0.4527 < right for left, right in section.boundaries)
 
 
-def test_section_skips_unreachable():
-    # A deterministic substrate analyzed at a state it can never reach:
-    # every grid point is skipped.
+def _never_reached(**kwargs):
+    """A section of a deterministic substrate in a state that it never reaches."""
     substrate = examples.basic_substrate()
+    return landscape_section(lambda _theta: substrate, (0, 1, 1), [0.0, 1.0], **kwargs)
 
-    def build(_theta):
-        return substrate
 
-    section = landscape_section(build, (0, 1, 1), [0.0, 1.0])
+def test_an_unreachable_state_raises_unless_it_is_skipped():
+    with pytest.raises(exceptions.StateUnreachableError):
+        _never_reached()
+    section = _never_reached(on_unreachable="skip")
     assert section.df.empty
     assert section.skipped == [0.0, 1.0]
-    with pytest.raises(exceptions.StateUnreachableError):
-        landscape_section(build, (0, 1, 1), [0.0, 1.0], on_unreachable="raise")
     with pytest.raises(ValueError, match="on_unreachable"):
-        landscape_section(build, (0, 1, 1), [0.0], on_unreachable="ignore")
+        _never_reached(on_unreachable="ignore")
 
 
 def test_landscape_section_parallel_equals_sequential(axis):
@@ -174,31 +164,29 @@ def test_perturb_unreachable_raises():
 
 
 @skip_if_no_emd_backend
-def test_landscape_section_iit3_rows_carry_defaults():
-    """A documented non-4.0 preset produces rows, not AttributeErrors.
-
-    IIT 4.0-only columns carry NaN/None, the contract established by
-    ``pyphi.sweeps._row_sia``.
-    """
+def test_iit3_rows_have_only_phi_and_the_partition():
     substrate = examples.basic_substrate()
     section = landscape_section(
         lambda _theta: substrate, (1, 0, 0), [0.0], formalism="IIT_3_0"
     )
     row = section.df.iloc[0]
     assert math.isfinite(row["phi"])
+    assert row["is_irreducible"]
     assert isinstance(row["partition"], str)
     for column in (
         "signed_phi",
         "normalized_phi",
         "signed_normalized_phi",
+        "cause_phi",
+        "effect_phi",
+        "intrinsic_information",
         "partition_margin",
         "cause_state_margin",
         "effect_state_margin",
     ):
         assert math.isnan(row[column])
-    assert row["cause_state"] is None
-    assert row["effect_state"] is None
-    assert row["effectively_tied"] is None
+    for column in ("cause_state", "effect_state", "binding", "effectively_tied"):
+        assert row[column] is None
 
 
 def test_an_empty_grid_raises():
@@ -208,7 +196,6 @@ def test_an_empty_grid_raises():
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-@pytest.mark.usefixtures("parquet")
 def test_section_round_trip(axis, tmp_path, suffix):
     with pyphi.config.override(**pyphi.iit4_2026):
         section = landscape_section(axis, STATE, [0.55, 0.7])
@@ -251,13 +238,11 @@ def test_single_results_are_one_row_frames(axis):
         assert isinstance(frame, pd.DataFrame)
         assert len(frame) == 1
     record = sia.to_pandas().iloc[0]
-    assert record["subset"] == (0, 1, 2)
+    assert record["subset"] == tuple(sia.unit_labels)
     assert record["phi"] == pytest.approx(float(sia.phi))
 
 
 def test_optimization_result_card_is_compact():
-    from pyphi.optimization import weight_axes
-
     builder = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
     )
@@ -267,55 +252,6 @@ def test_optimization_result_card_is_compact():
     assert text.count("\n") < 15
     assert "OptimizationResult" in text
     assert "Substrate" not in text
-
-
-def test_landscape_partition_column_matches_the_sia_frame():
-    with pyphi.config.override(**pyphi.iit4_2026):
-        substrate = examples.iit4_2023_fig1a_substrate()
-        section = landscape_section(lambda _theta: substrate, (0, 1, 1), [0.0])
-        sia = pyphi.analyze(substrate, (0, 1, 1), compute="sia")
-    assert section.df["partition"].iloc[0] == sia.to_pandas()["partition"].iloc[0]
-
-
-def _rc_part_id(partition):
-    """The partition string release candidates 1-3 wrote."""
-    if partition is None or getattr(partition, "is_null", False):
-        return "NullCut"
-    set_partition = getattr(partition, "set_partition", None)
-    if set_partition is not None:
-        parts = str(sorted(sorted(part) for part in set_partition))
-    else:
-        parts = type(partition).__name__
-    return f"{parts}|{sorted(partition.removed_edges())}"
-
-
-@pytest.mark.parametrize(
-    ("formalism", "subset", "state"),
-    [
-        ("IIT_4_0_2026", None, (0, 1, 1)),
-        ("IIT_4_0_2026", (0, 2), (1, 0, 0)),
-        pytest.param("IIT_3_0", None, (1, 0, 0), marks=skip_if_no_emd_backend),
-    ],
-)
-@pytest.mark.usefixtures("parquet")
-def test_a_section_saved_by_a_release_candidate_loads_with_current_partitions(
-    tmp_path, formalism, subset, state
-):
-    """rc1-rc3 wrote '[[0, 1], [2]]|[(2, 0), (2, 1)]'; loading gives the string
-    SystemIrreducibilityAnalysis.to_pandas() writes."""
-    from dataclasses import replace
-
-    substrate = examples.iit4_2023_fig1a_substrate()
-    with pyphi.config.override(**pyphi.conf.presets.by_name[formalism]):
-        section = landscape_section(
-            lambda _theta: substrate, state, [0.0, 1.0], subset=subset
-        )
-    old = section.df.copy()
-    old["partition"] = [_rc_part_id(sia.partition) for sia in section.sias]
-    assert (old["partition"] != section.df["partition"]).all()
-    path = tmp_path / "section.json"
-    pyphi.save(replace(section, df=old), path)
-    pd.testing.assert_frame_equal(pyphi.load(path).df, section.df)
 
 
 @pytest.mark.parametrize(
@@ -390,13 +326,47 @@ def test_signed_values_ignore_the_ambient_early_stop(axis, formalism, shortcircu
         PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9
     )
     assert row["signed_phi"] == pytest.approx(-0.201205859, abs=1e-9)
-    # Several partitions have non-positive integration and tie at a clamped
-    # value of zero, so the partition margin is defined and zero.
-    assert row["partition_margin"] == 0.0
-    assert row["effectively_tied"]
+    # Several partitions have a negative value, so the margin is unknown.
+    assert math.isnan(row["partition_margin"])
+    assert row["effectively_tied"] is None
     assert not section.sias[0].config.formalism.iit.shortcircuit_sia
     assert perturbation.value == pytest.approx(-0.201205859, abs=1e-9)
     assert perturbation.derivative == pytest.approx(-0.000402574, abs=1e-6)
+
+
+def test_margin_of_the_partition_compares_signed_values():
+    """It is the distance to the second-lowest one, or missing if both are negative."""
+    rng = np.random.default_rng(2)
+    offset, slope = rng.normal(size=(2, 4, 2))
+
+    def builder(theta):
+        return pyphi.Substrate(1 / (1 + np.exp(-(offset + theta * slope))))
+
+    known = []
+    with pyphi.config.override(**pyphi.iit4_2026):
+        measure = resolve_system_measure(pyphi.config.system_phi_measure)
+        section = landscape_section(builder, (0, 1), np.linspace(-3, 3, 25))
+        for row, sia in zip(section.df.itertuples(), section.sias, strict=True):
+            system = pyphi.System(builder(row.theta), (0, 1))
+            lowest, second, _ = sorted(
+                evaluate_partition(
+                    cut, system, sia.system_state, system_measure=measure
+                ).signed_normalized_phi
+                for cut in system_partitions((0, 1))
+            )
+            known.append(second > 0)
+            if known[-1]:
+                assert row.partition_margin == pytest.approx(second - lowest)
+                assert row.effectively_tied is False
+            else:
+                assert math.isnan(row.partition_margin)
+                assert row.effectively_tied is None
+            assert (row.phi > 0) == (lowest > 0)
+        at_zero = perturb(builder, (0, 1), 0.0)
+    assert {*known} == {True, False}
+    assert (section.df.phi[known] == 0).any()
+    assert at_zero.same_regime
+    assert math.isnan(at_zero.switch_distances["partition"])
 
 
 def test_fig1a_plateau_score_and_derivative_agree_across_unit_orders():
@@ -446,7 +416,6 @@ def test_section_records_the_terms_of_phi_and_which_one_binds(axis):
         assert left[column] == right[column]
     assert list(section.df["regime"]) == [0, 1]
     assert section.boundaries == [(0.471, 0.475)]
-    assert list(section.df.columns) == list(_COLUMNS)
 
 
 def test_perturb_flags_a_corner_inside_one_partition_and_state(axis):
@@ -487,45 +456,34 @@ def test_intrinsic_information_binds_only_under_the_requirement():
     )
 
 
-class _Terms:
-    def __init__(self, requirement):
-        self._requirement = requirement
-
-    def _applies_requirement(self):
-        return self._requirement
-
-
 def test_binding_joins_terms_that_are_equal_within_tolerance():
-    """Terms equal by symmetry differ in the last bit; one label names both,
+    """Terms that are equal by symmetry differ in the last bit. One label names both,
     so the regime does not alternate with rounding."""
-    nan = math.nan
-    tied = {"cause": 0.5, "effect": 0.5 + 1e-16, "intrinsic_information": 0.9}
-    assert _binding(_Terms(True), tied) == "cause+effect"
-    assert _binding(_Terms(True), {**tied, "effect": 0.5 - 1e-16}) == "cause+effect"
-    assert _binding(_Terms(True), {**tied, "intrinsic_information": 0.5}) == (
-        "cause+effect+intrinsic_information"
-    )
-    # Without the requirement, ii(s) is not a candidate even when smallest.
-    smallest = {"cause": 0.5, "effect": 0.7, "intrinsic_information": 0.1}
-    assert _binding(_Terms(False), smallest) == "cause"
-    assert _binding(_Terms(True), smallest) == "intrinsic_information"
-    # A null analysis evaluated no partition.
-    empty = {"cause": nan, "effect": nan, "intrinsic_information": nan}
-    assert _binding(_Terms(True), empty) is None
+    analyses = {
+        formalism: pyphi.analyze(
+            _symmetric(0.9), (1, 1, 1), compute="sia", formalism=formalism
+        )
+        for formalism in ("IIT_4_0_2026", "IIT_4_0_2023")
+    }
+    sia = analyses["IIT_4_0_2026"]
+    ii = float(sia.intrinsic_information)
+    assert sia._binding(ii - 0.1, ii - 0.1 + 1e-16) == "cause+effect"
+    assert sia._binding(ii - 0.1 + 1e-16, ii - 0.1) == "cause+effect"
+    assert sia._binding(ii, ii + 0.1) == "cause+intrinsic_information"
+    assert sia._binding(ii + 0.1, ii + 0.2) == "intrinsic_information"
+    # Without the requirement, ii(s) does not count, even if it is the smallest.
+    assert analyses["IIT_4_0_2023"]._binding(ii + 0.1, ii + 0.2) == "cause"
+    # An analysis that evaluated no partition has no terms.
+    assert sia._binding(None, None) is None
 
 
 # --- Sections with no rows ---------------------------------------------------
 
 
-def _all_skipped():
-    substrate = examples.basic_substrate()
-    return landscape_section(lambda _theta: substrate, (0, 1, 1), [0.0, 1.0])
-
-
-def test_an_all_skipped_section_has_every_column_and_displays():
-    section = _all_skipped()
+def test_an_all_skipped_section_has_every_column_and_displays(axis):
+    section = _never_reached(on_unreachable="skip")
     assert section.df.empty
-    assert list(section.df.columns) == list(_COLUMNS)
+    assert list(section.df.columns) == list(landscape_section(axis, STATE, [0.7]).df)
     assert section.boundaries == []
     for text in (repr(section), str(section), section._repr_html_()):
         assert "LandscapeSection" in text
@@ -533,71 +491,14 @@ def test_an_all_skipped_section_has_every_column_and_displays():
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-@pytest.mark.usefixtures("parquet")
 def test_an_all_skipped_section_round_trips(tmp_path, suffix):
-    section = _all_skipped()
+    section = _never_reached(on_unreachable="skip")
     path = tmp_path / f"section{suffix}"
     pyphi.save(section, path)
     loaded = pyphi.load(path)
     assert loaded == section
-    assert list(loaded.df.columns) == list(_COLUMNS)
+    assert list(loaded.df.columns) == list(section.df.columns)
     assert "LandscapeSection" in repr(loaded)
-
-
-def test_a_section_without_columns_still_displays():
-    """Sections with no rows were once saved without columns."""
-    section = LandscapeSection(df=pd.DataFrame(), sias=[], skipped=[0.0, 1.0])
-    assert "LandscapeSection" in repr(section)
-    assert section.boundaries == []
-
-
-@skip_if_no_emd_backend
-def test_iit3_rows_have_no_terms_or_binding():
-    substrate = examples.basic_substrate()
-    section = landscape_section(
-        lambda _theta: substrate, (1, 0, 0), [0.0], formalism="IIT_3_0"
-    )
-    row = section.df.iloc[0]
-    assert row["binding"] is None
-    for column in ("cause_phi", "effect_phi", "intrinsic_information"):
-        assert math.isnan(row[column])
-
-
-# --- weight_axis indices -----------------------------------------------------
-
-
-@pytest.mark.parametrize("index", [[0, 1], np.array([0, 1]), (np.int64(0), 1)])
-def test_weight_axis_reads_any_pair_as_one_entry(index):
-    """A list or array index varies entry (0, 1), not rows 0 and 1."""
-    expected = weight_axis(
-        [ising.probability] * 3, FIG1A_WEIGHTS, (0, 1), temperature=0.25
-    )
-    built = weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, index, temperature=0.25)
-    np.testing.assert_array_equal(
-        np.asarray(built(0.9).joint_tpm()), np.asarray(expected(0.9).joint_tpm())
-    )
-    weights = FIG1A_WEIGHTS.copy()
-    weights[0, 1] = 0.9
-    direct = build_substrate([ising.probability] * 3, weights, temperature=0.25)
-    np.testing.assert_array_equal(
-        np.asarray(built(0.9).joint_tpm()), np.asarray(direct.joint_tpm())
-    )
-
-
-@pytest.mark.parametrize(
-    ("index", "error", "message"),
-    [
-        ((0, 5), IndexError, "out of bounds"),
-        ((3, 0), IndexError, "out of bounds"),
-        ((0.0, 1), TypeError, "pair \\(i, j\\) of integers"),
-        ([[0, 1], [1, 2]], TypeError, "pair \\(i, j\\) of integers"),
-        ((0, 1, 2), ValueError, "pair \\(i, j\\) of integers"),
-        (1, ValueError, "pair \\(i, j\\) of integers"),
-    ],
-)
-def test_weight_axis_rejects_a_bad_index_at_construction(index, error, message):
-    with pytest.raises(error, match=message):
-        weight_axis([ising.probability] * 3, FIG1A_WEIGHTS, index, temperature=0.25)
 
 
 # --- perturb: argument checks and step size ---------------------------------
@@ -621,52 +522,51 @@ def test_perturb_rejects_a_step_that_is_not_positive_and_finite(axis, h):
     assert calls == []
 
 
+@pytest.mark.parametrize("theta, h", [(0.6, 1e-17), (1e13, 1e-4)])
+def test_perturb_rejects_a_step_that_does_not_change_the_parameter(axis, theta, h):
+    """The derivative would be 0, or twice as large as it is."""
+    builder, calls = _counting(axis)
+    with pytest.raises(ValueError, match="is the same number"):
+        perturb(builder, STATE, theta, h=h)
+    assert calls == []
+
+
 @skip_if_no_emd_backend
 def test_perturb_under_iit3_rejects_a_quantity_iit3_lacks(axis):
-    """IIT 3.0 defines no signed value; the default quantity raises after
-    one analysis instead of returning NaN for everything."""
+    """IIT 3.0 has no signed value, so the default quantity raises before any analysis."""
     builder, calls = _counting(axis)
     with pytest.raises(ValueError, match="'signed_phi' is not available under IIT_3_0"):
         perturb(builder, STATE, 0.6, formalism="IIT_3_0")
-    assert calls == [0.6]
+    assert calls == []
 
 
 @skip_if_no_emd_backend
-def test_perturb_under_iit3_warns_when_rounding_hides_the_derivative(axis):
-    """Φ is rounded to 6 decimals under IIT 3.0. At θ = 0.6 the derivative
-    is about −0.1147; a step of 1e-3 resolves it, the default step resolves
-    it only to 0.005, and a step of 1e-6 gives exactly 0."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        resolved = perturb(axis, STATE, 0.6, h=1e-3, quantity="phi", formalism="IIT_3_0")
-    assert resolved.derivative == pytest.approx(-0.1147, abs=1e-3)
-    with pytest.warns(PyPhiWarning, match="rounded to 6 decimal places"):
-        coarse = perturb(axis, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
-    assert coarse.derivative == pytest.approx(-0.115, abs=0.0051)
-    with pytest.warns(PyPhiWarning, match="use a larger h"):
-        flat = perturb(axis, STATE, 0.6, h=1e-6, quantity="phi", formalism="IIT_3_0")
-    assert flat.derivative == 0.0
+@pytest.mark.parametrize("h", [1e-3, 1e-4, 1e-6])
+def test_perturb_under_iit3_does_not_depend_on_the_step(axis, h):
+    """Φ is a smooth function of θ at 0.6, also at steps far below 10⁻⁶.
+
+    The comparison precision of the ``iit3`` preset, 6 decimal places, decides
+    which values tie. It does not limit the values themselves.
+    """
+    result = perturb(axis, STATE, 0.6, h=h, quantity="phi", formalism="IIT_3_0")
+    assert result.derivative == pytest.approx(-0.1145895, rel=1e-4)
 
 
 @skip_if_no_emd_backend
-def test_perturb_under_iit3_is_silent_where_phi_is_exactly_zero():
+def test_perturb_under_iit3_of_a_reducible_system_is_zero():
     """Unit C has no output to A or B, so the system is reducible at every
     θ: Φ is exactly 0, and so is its derivative."""
     weights = np.array([[0.2, 0.7, 0.3], [0.7, 0.2, 0.3], [0.0, 0.0, 0.2]])
-    builder = weight_axis([ising.probability] * 3, weights, (0, 1), temperature=0.25)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        result = perturb(builder, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
+    builder = weight_axes("ising", weights, [(0, 1)], temperature=0.25)
+    result = perturb(builder, STATE, 0.6, quantity="phi", formalism="IIT_3_0")
     assert result.value == 0.0
     assert result.derivative == 0.0
 
 
-def test_perturb_under_iit4_does_not_warn_at_a_small_step(axis):
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", PyPhiWarning)
-        with pyphi.config.override(**pyphi.iit4_2026):
-            small = perturb(axis, STATE, 0.6, h=1e-7)
-            default = perturb(axis, STATE, 0.6)
+def test_perturb_under_iit4_does_not_depend_on_the_step(axis):
+    with pyphi.config.override(**pyphi.iit4_2026):
+        small = perturb(axis, STATE, 0.6, h=1e-7)
+        default = perturb(axis, STATE, 0.6)
     assert small.derivative == pytest.approx(default.derivative, rel=1e-5)
 
 

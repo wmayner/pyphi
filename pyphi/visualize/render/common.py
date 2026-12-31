@@ -1,25 +1,42 @@
-"""Helpers shared by the render backends."""
+"""Functions that several of the interactive figures use."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
 
-from pyphi.conf import config
-from pyphi.models.fmt import EMPTY_SET
+from pyphi.display.render.html import subscripts
+from pyphi.visualize._labels import count
+from pyphi.visualize._labels import hover_text
 
-CHANNEL_TITLES = {"phi": "φ", "sum_phi_relations": "Σφ_r"}
+if TYPE_CHECKING:
+    from pyphi.visualize.projection import CESProjection
+    from pyphi.visualize.projection import DistinctionNode
+    from pyphi.visualize.theme import Theme
+
+CHANNEL_TITLES = {"phi": "φ_d", "sum_phi_relations": "Σφ_r"}
 
 
 def check_choice(name: str, value: Any, choices: Any) -> None:
-    """Raise unless ``value`` is one of ``choices``.
+    """Raise an error if ``value`` is not one of ``choices``.
+
+    Parameters
+    ----------
+    name : str
+        The name of the argument, for the error message.
+    value : Any
+        The value given.
+    choices : Collection
+        The values accepted.
 
     Raises
     ------
     ValueError
-        Naming the argument, the value given, and the values accepted.
+        If ``value`` is not one of them. The message lists the values accepted.
     """
     if not isinstance(value, (str, type(None))) or value not in choices:
         expected = ", ".join(repr(choice) for choice in choices)
@@ -27,12 +44,22 @@ def check_choice(name: str, value: Any, choices: Any) -> None:
 
 
 def normalize_degrees(degrees: Any) -> tuple[int, ...] | None:
-    """Relation-face degrees as a tuple; a single integer selects one degree.
+    """Return the degrees of relation faces to draw as a tuple.
+
+    Parameters
+    ----------
+    degrees : int, iterable of int, or None
+        One degree, several, or None for all.
+
+    Returns
+    -------
+    tuple of int or None
+        The degrees, or None for all.
 
     Raises
     ------
     TypeError
-        If ``degrees`` is neither an integer nor an iterable of integers.
+        If ``degrees`` is anything else.
     """
     if degrees is None:
         return None
@@ -54,15 +81,21 @@ def normalize_degrees(degrees: Any) -> tuple[int, ...] | None:
 
 
 def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
-    """Element classes to draw, as a tuple of names from ``elements``.
+    """Return the names of the elements to draw as a tuple.
+
+    Parameters
+    ----------
+    show : iterable of str
+        The names.
+    elements : tuple of str
+        The names accepted.
 
     Raises
     ------
     TypeError
-        If ``show`` is a single string (a name must be wrapped in a tuple)
-        or not an iterable of names.
+        If ``show`` is a single string or not an iterable.
     ValueError
-        If a name is not one of ``elements``.
+        If a name is not in ``elements``.
     """
     expected = ", ".join(repr(element) for element in elements)
     if isinstance(show, str):
@@ -85,106 +118,156 @@ def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
     return names
 
 
-def unit_labels_str(unit_labels: Any, indices: tuple[int, ...]) -> str:
-    """Format unit indices using the configured label separator (``∅`` if empty)."""
-    if not indices:
-        return EMPTY_SET
-    separator = config.infrastructure.label_separator
-    return separator.join(map(str, unit_labels.indices2labels(indices))) or EMPTY_SET
+def structure_title(projection: CESProjection, shown: int | None = None) -> str:
+    """Return the numbers of distinctions and relations, as the title of a figure.
 
-
-def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
-    """The cause and effect purview labels of a distinction, for hover text.
-
-    Taken from the projection's endpoints, which case each unit by the state
-    the distinction specifies for it, so every view shows a purview the same
-    way. A projection without endpoints gives the bare unit labels.
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure.
+    shown : int, optional
+        How many relations the figure shows, if not all of them.
     """
-    if len(projection.endpoints) > 2 * node.id + 1:
-        return (
-            projection.endpoints[2 * node.id].label,
-            projection.endpoints[2 * node.id + 1].label,
-        )
-    return (
-        unit_labels_str(projection.unit_labels, node.cause_purview),
-        unit_labels_str(projection.unit_labels, node.effect_purview),
-    )
+    title = count(len(projection.nodes), "distinction")
+    total = projection.num_relations
+    if total:
+        strongest = "" if shown is None or shown >= total else f"strongest {shown:,} of "
+        title += f", {strongest}{count(total, 'relation')}"
+    return title
 
 
-def distinction_hover_text(
-    projection: Any,
-    node: Any,
-    *,
-    role: str | None = None,
-) -> str:
-    """Format rich HTML hover text for a distinction node."""
-    cause, effect = purview_labels(projection, node)
-    header = (
-        f"<b>{node.label}</b> ({role})" if role is not None else f"<b>{node.label}</b>"
-    )
-    mech = unit_labels_str(projection.unit_labels, node.mechanism)
-    return (
-        f"{header}<br>mechanism {mech} = {node.mechanism_state}"
-        f"<br>cause {cause} · effect {effect}"
-        f"<br>φ = {node.phi:.4g} · Σφ_r = {node.sum_phi_relations:.4g}"
-    )
+def distinction_hover_text(projection: CESProjection, node: DistinctionNode) -> str:
+    """Return the text shown when the pointer is over a distinction, as HTML.
 
-
-def rescale(values: list[float], lo: float, hi: float) -> list[float]:
-    """Map values linearly onto ``[lo, hi]``; midpoint if they are all equal.
-
-    Handles non-finite values safely so saturated analytical relation totals
-    (``+inf``) never produce ``NaN`` marker sizes:
-
-    - Empty input returns ``[]``.
-    - All-finite input uses the exact linear map
-      ``lo + (v - vmin) / (vmax - vmin) * (hi - lo)``.
-    - When ``+inf`` or ``-inf`` appears alongside finite values, finite values
-      span the interior band while ``-inf`` pins to ``lo``, ``+inf`` pins to
-      ``hi``, and ``NaN`` maps to the midpoint ``(lo + hi) / 2``.
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure.
+    node : DistinctionNode
+        The distinction.
     """
-    if not values:
-        return []
-    mid = (lo + hi) / 2.0
-    finite = [v for v in values if math.isfinite(v)]
-    if not finite:
-        return [
-            hi if (math.isinf(v) and v > 0) else lo if (math.isinf(v) and v < 0) else mid
-            for v in values
-        ]
-    vmin, vmax = min(finite), max(finite)
-    has_pos_inf = any(math.isinf(v) and v > 0 for v in values)
-    has_neg_inf = any(math.isinf(v) and v < 0 for v in values)
-    if not has_pos_inf and not has_neg_inf:
-        if vmax == vmin:
-            return [mid] * len(values)
-        span = vmax - vmin
-        return [
-            mid if math.isnan(v) else lo + (v - vmin) / span * (hi - lo) for v in values
-        ]
-    # Reserve strict outer endpoints for ±inf so finite maxima stay below +inf.
-    band_lo = lo + 0.1 * (hi - lo) if has_neg_inf else lo
-    band_hi = hi - 0.1 * (hi - lo) if has_pos_inf else hi
-    band_mid = (band_lo + band_hi) / 2.0
-    span = vmax - vmin
-    out: list[float] = []
-    for v in values:
-        if math.isnan(v):
-            out.append(mid)
-        elif math.isinf(v):
-            out.append(hi if v > 0 else lo)
-        elif span == 0.0:
-            out.append(band_mid)
-        else:
-            out.append(band_lo + (v - vmin) / span * (band_hi - band_lo))
-    return out
+    cause, effect = projection.endpoints[2 * node.id : 2 * node.id + 2]
+    return hover_text(
+        node.label,
+        {
+            "state of mechanism": str(node.mechanism_state),
+            "φ_d": node.phi,
+            "cause": f"{cause.label} (φ = {cause.phi:.4g})",
+            "effect": f"{effect.label} (φ = {effect.phi:.4g})",
+            "Σφ_r": node.sum_phi_relations,
+        },
+    )
+
+
+def color_scale(
+    values: Sequence[float],
+    title: str,
+    scale: Any,
+    show: bool = True,
+    all_values: Sequence[float] | None = None,
+    **bar: Any,
+) -> dict[str, Any]:
+    """Return the options that color markers or lines by their values, from 0 up.
+
+    Parameters
+    ----------
+    values : sequence of float
+        The values.
+    title : str
+        What they are, for the color bar.
+    scale : Any
+        A color scale of Plotly.
+    show : bool, optional
+        Whether to draw the color bar. Default True.
+    all_values : sequence of float, optional
+        The values that the scale has to cover, if others share it.
+    **bar : Any
+        More options of the color bar.
+    """
+    finite = [
+        v for v in (values if all_values is None else all_values) if math.isfinite(v)
+    ]
+    return {
+        "color": values,
+        "colorscale": scale,
+        "cmin": 0,
+        "cmax": max(finite, default=0) or 1,
+        "showscale": show,
+        "colorbar": {
+            "title": {"text": subscripts(title)},
+            "x": 1,
+            "exponentformat": "power",
+            **bar,
+        },
+    }
+
+
+def marker_sizes(
+    projection: CESProjection, theme: Theme, size_by: str | None
+) -> list[float]:
+    """Return the size of the marker of each distinction.
+
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure.
+    theme : Theme
+        Its ``node_size_range`` is used.
+    size_by : {"sum_phi_relations", "phi"} or None
+        What the size shows. If None, all have the size in the middle of the range.
+    """
+    lo, hi = theme.node_size_range
+    if size_by is None:
+        return [(lo + hi) / 2] * len(projection.nodes)
+    return rescale([getattr(n, size_by) for n in projection.nodes], lo, hi)
+
+
+def rescale(
+    values: Sequence[float],
+    lo: float,
+    hi: float,
+    all_values: Sequence[float] | None = None,
+) -> list[float]:
+    """Map numbers linearly onto sizes, from ``lo`` for 0 to ``hi`` for the highest.
+
+    An infinite number becomes ``hi``. The highest of the others is then 10% of the range
+    below it.
+
+    Parameters
+    ----------
+    values : sequence of float
+        The numbers, none of them negative.
+    lo, hi : float
+        The ends of the range.
+    all_values : sequence of float, optional
+        The numbers among which the highest is, if these are only a part.
+
+    Examples
+    --------
+    >>> rescale([0.0, 1.0, 2.0], 10.0, 20.0)
+    [10.0, 15.0, 20.0]
+    """
+    all_values = values if all_values is None else all_values
+    finite = [v for v in all_values if math.isfinite(v)]
+    reach = (hi - lo) * (1 if len(finite) == len(all_values) else 0.9)
+    top = max(finite, default=0) or 1
+    return [lo + reach * v / top if math.isfinite(v) else hi for v in values]
 
 
 def spread_coincident(coords: np.ndarray, radius: float) -> np.ndarray:
-    """Spread points sharing (numerically) the same spot onto a small xy circle.
+    """Move points that have the same position apart, onto a small circle around it.
 
-    Points whose coordinates round to the same bucket are nudged apart on a
-    circle of ``radius`` in the xy-plane, leaving any further axes untouched.
+    Parameters
+    ----------
+    coords : numpy.ndarray
+        The points, one per row. Only the first two coordinates are changed.
+    radius : float
+        The radius of the circle.
+
+    Returns
+    -------
+    numpy.ndarray
+        The new points.
     """
     span = float(np.max(np.abs(coords))) or 1.0
     quantum = span * 1e-6

@@ -11,15 +11,21 @@ requires a manual review. `just dist` and manual Build runs only build and test.
    final API and note which earlier results require recomputation.
 2. Run `uv run towncrier build --version X.Y.Z --draft`. Consolidate the
    fragments under one `X.Y.Z (YYYY-MM-DD)` heading in `CHANGELOG.md`.
-   Consume only the included fragments. Match the top-level `version` and
+   Consume only the included fragments. Those for 2.0.0 describe the changes
+   since the last release candidate, unlike the rest of its section, so put them
+   under a heading that says so. Match the top-level `version` and
    `date-released` in `CITATION.cff` to that heading. Run
    `uv run --isolated --no-project --with cffconvert cffconvert --validate -i CITATION.cff`.
-3. Replace preview instructions with `pyphi==X.Y.Z` in the README,
-   docs landing page, getting started, all paired notebooks, the demo
-   and assistant instructions, preserving extras. Update the status,
-   migration links and version guard. Use versioned documentation URLs
-   where possible. Keep a working 1.x link. Run `uv run --group docs jupytext --sync`
-   with the edited Markdown paths and `just notebook-outputs`.
+3. Replace preview instructions with `pyphi==X.Y.Z`, preserving extras, and
+   correct the sentences that call the version a preview. They are in the
+   README, on the front page of the documentation, in the quick start, in the
+   guides for AI assistants and CHTC, and in the first cells of the notebooks.
+   This lists the files:
+   `git grep -liE "git\+https://github.com/wmayner/pyphi|preview" README.md "docs/*.md" "docs/*.ipynb"`.
+   Update the migration links and version guard. Use versioned
+   documentation URLs where possible. Keep a working 1.x link. Run
+   `uv run --group docs jupytext --sync` with the edited Markdown paths and
+   `just notebook-outputs`.
 4. Use a full clone with tags. Run the commands below. Inspect each summary
    and resolve unexpected skips. Check the demo output and verify the
    rendered documentation, including the support matrix.

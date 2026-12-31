@@ -1,4 +1,9 @@
-"""Compatibility checks for analysis inputs reused in a cause-effect structure."""
+"""Checks that a result computed earlier can be used in the analysis of a system.
+
+``system.ces(sia=..., distinctions=...)`` accepts such results. The checks compare
+what was recorded with them, such as the units, the state and the settings, with
+those of the analysis.
+"""
 
 from __future__ import annotations
 
@@ -18,8 +23,6 @@ from pyphi.models.state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
     from pyphi.conf.snapshot import ConfigSnapshot
-    from pyphi.models.distinctions import ResolvedDistinctions
-    from pyphi.relations import Relations
     from pyphi.system import System
 
 
@@ -48,6 +51,11 @@ def _check_settings(
     *,
     keys: tuple[str, ...] = _SIA_FIELDS,
 ) -> None:
+    """Raise a ``ValueError`` if a result was computed with other settings.
+
+    Only the options in ``keys`` and the numerical precision are compared.
+    ``argument`` is the name of the result in the message.
+    """
     if snapshot is None:
         return
     source = snapshot.formalism.iit
@@ -80,10 +88,32 @@ def prepare_system_state(
     state: SystemStateSpecification,
     directions: tuple[Direction, ...],
 ) -> SystemStateSpecification:
-    """Select and check the requested candidates before scoring them."""
+    """Check a specified state that the caller supplied, and return it.
+
+    Parameters
+    ----------
+    system : System
+        The system.
+    state : SystemStateSpecification
+        The specified cause and effect states.
+    directions : tuple[Direction, ...]
+        The directions that will be evaluated.
+
+    Returns
+    -------
+    SystemStateSpecification
+        The same states, without those of any other direction.
+
+    Raises
+    ------
+    TypeError
+        If ``state`` is not a ``SystemStateSpecification``.
+    ValueError
+        If a direction is missing, or a state does not fit the system's units.
+    """
     if not isinstance(state, SystemStateSpecification):
         raise TypeError("system_state must be a SystemStateSpecification")
-    sizes = system.substrate.factored_tpm.alphabet_sizes
+    state_space = system.substrate.state_space
     for direction in directions:
         spec = state[direction]
         if spec is None:
@@ -96,7 +126,7 @@ def prepare_system_state(
                     f"system_state specifies units {candidate.purview}, "
                     f"expected {system.unit_indices}"
                 )
-            validate.unit_states(candidate.state, sizes, system.unit_indices)
+            validate._coerce_state(candidate.state, state_space, system.unit_indices)
     # A supplied second direction would enter the state-tie search even
     # though only the requested direction is evaluated over partitions.
     if Direction.CAUSE not in directions and state.cause is not None:
@@ -107,7 +137,23 @@ def prepare_system_state(
 
 
 def record_search(system: System, result: Any, domain: str = "configured") -> Any:
-    """Bind the winner and its reusable peers to the same search."""
+    """Record on an analysis which system it describes and what was searched.
+
+    Parameters
+    ----------
+    system : System
+        The system that was analyzed.
+    result : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis
+        The analysis. The analyses that tie with it get the same record.
+    domain : str, optional
+        ``"configured"``, the default, for a complete search. Otherwise, how it was
+        restricted.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis
+        ``result``.
+    """
     fingerprint = system.fingerprint
     for peer in (result, *getattr(result, "_ties", ())):
         object.__setattr__(peer, "system_fingerprint", fingerprint)
@@ -116,6 +162,7 @@ def record_search(system: System, result: Any, domain: str = "configured") -> An
 
 
 def _check_identity(system: System, name: str, result: Any) -> None:
+    """Raise a ``ValueError`` if a result is known to belong to another system."""
     fingerprint = getattr(result, "system_fingerprint", None)
     if fingerprint is not None and fingerprint != system.fingerprint:
         raise ValueError(
@@ -126,7 +173,26 @@ def _check_identity(system: System, name: str, result: Any) -> None:
 
 
 def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
-    """Check the units, state and scientific settings of a supplied SIA."""
+    """Raise an error if an analysis does not belong to a system.
+
+    Parameters
+    ----------
+    system : System
+        The system.
+    sia : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis
+        The analysis.
+    for_ces : bool, optional
+        Whether the analysis is to be part of a cause-effect structure (True by
+        default). If so, the version of IIT, the settings and the specified states
+        are checked too.
+
+    Raises
+    ------
+    TypeError
+        If ``sia`` is not the analysis of a system.
+    ValueError
+        If it was computed for another system or state, or with other settings.
+    """
     family = getattr(sia, "_formalism_family", None)
     if family is None:
         raise TypeError(
@@ -139,8 +205,7 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
             f"system's units {system.unit_indices}"
         )
     state = sia.current_state
-    # Older IIT 3.0 analyses stored the whole substrate's state.
-    if state is not None and tuple(state) not in (system.proper_state, system.state):
+    if state is not None and tuple(state) != system.proper_state:
         raise ValueError(
             f"sia was computed in state {tuple(state)}, not this "
             f"system's state {system.proper_state}"
@@ -170,7 +235,22 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
 
 
 def check_distinctions(system: System, distinctions: Distinctions) -> None:
-    """Check mechanism dependencies, including the generating system when recorded."""
+    """Raise an error if distinctions do not belong to a system.
+
+    Parameters
+    ----------
+    system : System
+        The system.
+    distinctions : Distinctions
+        The distinctions.
+
+    Raises
+    ------
+    TypeError
+        If ``distinctions`` is not a :class:`~pyphi.models.Distinctions` object.
+    ValueError
+        If they were computed for another system or state, or with other settings.
+    """
     if not isinstance(distinctions, Distinctions):
         raise TypeError(
             f"distinctions must be a Distinctions collection, "
@@ -206,10 +286,12 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                     f"in mechanism state {tuple(mechanism_state)}, not this "
                     f"system's {expected}"
                 )
-            # Hand-assembled collections and older files lack a snapshot.
-            # Only IIT 4.0 distinctions carry specified states.
-            if source is None and (side.specified_state is None) != (
-                version == "IIT_3_0"
+            # Collections put together by hand have no snapshot of the settings.
+            # Only irreducible IIT 4.0 distinctions always carry specified states.
+            if (
+                source is None
+                and side
+                and (side.specified_state is None) != (version == "IIT_3_0")
             ):
                 raise ValueError(
                     f"distinctions of mechanism {mechanism} do not match {version}. "
@@ -217,28 +299,3 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                 )
 
     _check_identity(system, "distinctions", distinctions)
-
-
-def check_relations(distinctions: ResolvedDistinctions, relations: Relations) -> None:
-    """Check relation membership without enumerating any new relations."""
-    from pyphi.relations import AnalyticalFoldRelations
-    from pyphi.relations import AnalyticalRelations
-    from pyphi.relations import ConcreteRelations
-    from pyphi.relations import NullRelations
-    from pyphi.relations import Relations
-
-    if not isinstance(relations, Relations):
-        raise TypeError(
-            f"relations must be a Relations collection, got {type(relations).__name__}"
-        )
-    if isinstance(relations, (AnalyticalFoldRelations, NullRelations)):
-        raise ValueError("relations must describe the IIT 4.0 structure's distinctions")
-    if isinstance(relations, AnalyticalRelations):
-        # Saved structures reconstruct the summary from this same collection.
-        if relations.distinctions != distinctions:
-            raise ValueError("analytical relations use different resolved distinctions")
-    elif isinstance(relations, ConcreteRelations):
-        # An explicit degree cap can select a subset of the relations.
-        members = set(distinctions)
-        if any(not members.issuperset(relation) for relation in relations):
-            raise ValueError("concrete relations refer to absent resolved distinctions")

@@ -1,16 +1,14 @@
-"""Slurm job-array campaign execution backend.
+"""Run a campaign's tasks as a Slurm job array.
 
-Generates ``pyphi.sbatch`` and ``remaining.txt`` so a campaign directory can
-run on any Slurm HPC cluster using either a native Python environment or an
-Apptainer/Singularity container image.
+:meth:`SlurmBackend.stage` writes ``pyphi.sbatch``, the script to submit. It
+lists the tasks that remain.
 """
 
 from __future__ import annotations
 
-import hashlib
-import shutil
+import shlex
 import stat
-import subprocess
+import warnings
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,21 +16,24 @@ from dataclasses import field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyphi._files import write_text
+from pyphi.campaign.backends.base import run_submit_command
 from pyphi.campaign.backends.base import stage_extra_files
 from pyphi.campaign.backends.base import warn_unshipped_callables
 from pyphi.campaign.integrity import STAGED_INPUTS
 from pyphi.campaign.integrity import file_digest
-from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import parse_memory
-from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import read_remaining_memory
-from pyphi.campaign.store import remaining_lines
+from pyphi.campaign.store import write_remaining
 from pyphi.parallel._resources import BLAS_ENV
+from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
 
 __all__ = ["SlurmBackend"]
+
+_ARRAY_SIZE = 1000  # By default, Slurm allows no index above 1000.
 
 
 def _format_extra_sbatch(
@@ -54,36 +55,51 @@ def _format_extra_sbatch(
 
 @dataclass(frozen=True)
 class SlurmBackend:
-    """Stage and optionally submit a campaign as a Slurm job array.
+    """Run the tasks of a campaign as a Slurm job array.
+
+    :meth:`stage` writes the job script, which you submit by running
+    ``sbatch pyphi.sbatch`` in the campaign directory. :meth:`submit` does both.
+    Each task is one element of the array. More than 1,000 tasks need several
+    arrays, which :meth:`submit` takes care of. The compute nodes need access to
+    the campaign directory and the version of PyPhi that planned the campaign.
 
     Parameters
     ----------
     container_image : str, optional
-        Optional Apptainer/Singularity ``.sif`` image. When omitted, jobs run
-        in the active Python environment on compute nodes.
+        An Apptainer image to run the tasks in. By default, they use the Python
+        that is available in the job.
     time : str, optional
-        Per-array-task wall-time limit (e.g. ``"24:00:00"``).
+        The time limit of each task. Default ``"24:00:00"``.
     partition : str, optional
-        Slurm partition name (``--partition``).
+        The Slurm partition. By default, the cluster's own default.
     account : str, optional
-        Slurm billing/allocation account (``--account``).
+        The Slurm account to charge. By default, the cluster's own default.
     cpus_per_task : int, optional
-        CPUs per array element (default ``1``).
+        The CPUs to request for each task. Default 1. If there are more, a task
+        uses that many processes. They divide its systems, items or mechanisms
+        among them. If it has fewer of these than CPUs, they divide the work on
+        each one, as with ``parallel=True``.
     memory : str, optional
-        Memory per array element (e.g. ``"4GB"``). Defaults to the maximum
-        per-task memory requirement among remaining tasks.
-    code_files : Sequence[Path or str], optional
-        Local Python modules or package directories copied into ``code/`` and
-        prepended to ``PYTHONPATH`` inside every array task.
-    extra_files : Sequence[Path or str], optional
-        Additional data files copied into the campaign directory.
-    extra_sbatch : Mapping[str, str] or Sequence[str], optional
-        Extra ``#SBATCH`` directives appended to the header.
+        The memory to request for each task, in MB or GB. By default, the
+        largest request in ``remaining.txt``, since all the elements of an array
+        have the same one.
+    code_files : sequence of Path or str, optional
+        Your own Python modules or packages that the tasks import. They are
+        copied to ``code/`` in the campaign directory.
+    extra_files : sequence of Path or str, optional
+        Data files to copy to the campaign directory.
+    extra_sbatch : mapping or sequence of str, optional
+        More ``#SBATCH`` options, such as ``{"mail-type": "END"}``.
     job_name : str, optional
-        Slurm ``--job-name`` (defaults to ``pyphi-<directory-name>``).
+        The name of the job. By default, ``pyphi-`` and the name of the campaign
+        directory.
     python_executable : str, optional
-        Explicit Python executable path on compute nodes (or inside the
-        container). Defaults to auto-detecting ``python3`` then ``python``.
+        The Python to use. Default ``"python3"``.
+
+    Raises
+    ------
+    ValueError
+        If ``memory`` is not in MB or GB, or ``cpus_per_task`` is less than 1.
     """
 
     container_image: str | None = None
@@ -96,7 +112,7 @@ class SlurmBackend:
     extra_files: tuple[Path | str, ...] = ()
     extra_sbatch: Mapping[str, str] | Sequence[str] | None = None
     job_name: str | None = None
-    python_executable: str | None = None
+    python_executable: str = "python3"
     name: str = field(default="slurm", init=False)
 
     def __post_init__(self) -> None:
@@ -108,139 +124,119 @@ class SlurmBackend:
             parse_memory(self.memory)
 
     def stage(self, campaign: Campaign) -> list[Path]:
-        """Write ``remaining.txt`` and ``pyphi.sbatch``."""
+        """Write the job script for a campaign's remaining tasks.
+
+        If there are more than 1,000 tasks, a warning gives the commands that
+        submit all of them.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        list of Path
+            ``remaining.txt`` and ``pyphi.sbatch``.
+        """
+        paths, arrays = self._write_script(campaign)
+        if len(arrays) > 1:
+            commands = "\n".join(shlex.join(["sbatch", *array]) for array in arrays)
+            warnings.warn(
+                f"these tasks need {len(arrays)} job arrays, because Slurm allows "
+                f"{_ARRAY_SIZE} tasks in each by default. Submit them with\n{commands}",
+                PyPhiWarning,
+                stacklevel=3,
+            )
+        return paths
+
+    def _write_script(self, campaign: Campaign) -> tuple[list[Path], list[list[str]]]:
+        """Write the files, and return them with the arguments of each ``sbatch``."""
         directory = campaign.directory
-        manifest = campaign.manifest
-        st = campaign.sync(write_remaining_file=False)
-        (directory / "outputs").mkdir(exist_ok=True)
-        (directory / "logs").mkdir(exist_ok=True)
+        status = campaign.status()
+        for name in ("outputs", "logs"):
+            (directory / name).mkdir(exist_ok=True)
+        code, data = stage_extra_files(directory, self.code_files, self.extra_files)
+        warn_unshipped_callables(campaign.manifest, self.code_files)
 
-        code_relpaths, _extra_relpaths = stage_extra_files(
-            directory, self.code_files, self.extra_files
+        tasks = sorted({*status.pending, *status.failed})
+        remaining_path = write_remaining(directory, campaign.manifest, tasks)
+        memory = self.memory or max(
+            read_remaining_memory(remaining_path).values(),
+            key=parse_memory,
+            default=campaign.manifest.request_memory,
         )
-        warn_unshipped_callables(manifest, self.code_files)
+        starts = range(0, len(tasks), _ARRAY_SIZE)
+        ranges = [f"0-{min(len(tasks) - i, _ARRAY_SIZE) - 1}" for i in starts]
+        options = {
+            "job-name": shlex.quote(self.job_name or f"pyphi-{directory.name}"),
+            "array": ranges[0] if ranges else None,
+            "cpus-per-task": self.cpus_per_task,
+            "mem": f"{parse_memory(memory) // 1024**2}M",
+            "time": self.time,
+            "partition": self.partition,
+            "account": self.account,
+            "output": "logs/slurm-%A_%a.out",
+            "error": "logs/slurm-%A_%a.err",
+        }
+        environment = {"PYPHI_WELCOME_OFF": "1", **BLAS_ENV}
+        if code or data:
+            environment["PYPHI_STAGED_INPUTS"] = file_digest(directory / STAGED_INPUTS)
+        if code:
+            environment["PYTHONPATH"] = '"code${PYTHONPATH:+:$PYTHONPATH}"'
+        container = self.container_image
+        prefix = "" if container is None else f'apptainer exec "{container}" '
 
-        remaining_ids = sorted(set(st.pending) | set(st.failed))
-        remaining_path = directory / "remaining.txt"
-        content = remaining_lines(
-            manifest, remaining_ids, edited_memory=read_remaining_memory(remaining_path)
-        )
-        # sbatch copies the script, but array elements read their row only
-        # when they start. Sync and later submissions must not renumber it.
-        snapshot = f"slurm-{hashlib.sha256(content.encode()).hexdigest()}.txt"
-        atomic_write_text(directory / snapshot, content)
-        atomic_write_text(remaining_path, content)
-
-        if self.memory is not None:
-            mem_str = self.memory
-        elif remaining_ids:
-            max_mem = max(manifest.tasks[tid].memory_bytes for tid in remaining_ids)
-            mem_str = format_memory(max_mem)
-        else:
-            mem_str = manifest.request_memory
-
-        job_name = self.job_name or f"pyphi-{directory.name}"
+        # Slurm keeps a copy of the script, so a submitted array has the same
+        # tasks even if this file is written again before all of them start.
         lines = [
             "#!/bin/bash",
-            f"#SBATCH --job-name={job_name}",
+            *(f"#SBATCH --{k}={v}" for k, v in options.items() if v is not None),
+            *_format_extra_sbatch(self.extra_sbatch),
+            "",
+            "set -euo pipefail",
+            f"TASKS=({' '.join(f'{task:04d}' for task in tasks)})",
+            "# The argument is the position of the first task of this array.",
+            "TASK=${TASKS[SLURM_ARRAY_TASK_ID + ${1:-0}]}",
+            *(f"export {k}={v}" for k, v in environment.items()),
+            f'exec {prefix}"{self.python_executable}" -m pyphi.campaign run '
+            f'"tasks/task-$TASK.json.gz" --workers {self.cpus_per_task}',
         ]
-        if remaining_ids:
-            lines.append(f"#SBATCH --array=1-{len(remaining_ids)}")
-        else:
-            lines.append("# No remaining tasks at stage time.")
-        lines.extend(
-            [
-                f"#SBATCH --cpus-per-task={self.cpus_per_task}",
-                f"#SBATCH --mem={mem_str}",
-                f"#SBATCH --time={self.time}",
-            ]
+        script_path = directory / "pyphi.sbatch"
+        write_text(script_path, "\n".join(lines) + "\n")
+        script_path.chmod(
+            script_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
         )
-        if self.partition is not None:
-            lines.append(f"#SBATCH --partition={self.partition}")
-        if self.account is not None:
-            lines.append(f"#SBATCH --account={self.account}")
-        lines.extend(
-            [
-                "#SBATCH --output=logs/slurm-%A_%a.out",
-                "#SBATCH --error=logs/slurm-%A_%a.err",
-            ]
-        )
-        lines.extend(_format_extra_sbatch(self.extra_sbatch))
-        lines.extend(
-            [
-                "",
-                "set -euo pipefail",
-                f'LINE=$(sed -n "${{SLURM_ARRAY_TASK_ID}}p" {snapshot})',
-                'if [ -z "$LINE" ]; then',
-                (
-                    '    echo "No task found for '
-                    'SLURM_ARRAY_TASK_ID=${SLURM_ARRAY_TASK_ID}" >&2'
-                ),
-                "    exit 1",
-                "fi",
-                'TASK_ID=$(printf "%s" "$LINE" | cut -d, -f1 | tr -d " ")',
-                'TASK_MEM=$(printf "%s" "$LINE" | cut -d, -f2 | tr -d " ")',
-                'TASK_PAD=$(printf "%04d" "$TASK_ID")',
-                'export PYPHI_SHARD_MEMORY="$TASK_MEM"',
-                "export PYPHI_WELCOME_OFF=1",
-            ]
-        )
-        for key, value in BLAS_ENV.items():
-            lines.append(f"export {key}={value}")
-        if code_relpaths or _extra_relpaths:
-            lines.append(
-                f"export PYPHI_STAGED_INPUTS={file_digest(directory / STAGED_INPUTS)}"
-            )
-        if code_relpaths:
-            lines.append('export PYTHONPATH="code${PYTHONPATH:+:$PYTHONPATH}"')
-
-        if self.python_executable:
-            lines.append(f'PY="{self.python_executable}"')
-        else:
-            lines.extend(
-                [
-                    "if command -v python3 >/dev/null 2>&1; then",
-                    "    PY=python3",
-                    "else",
-                    "    PY=python",
-                    "fi",
-                ]
-            )
-
-        run_cmd = (
-            '"$PY" -m pyphi.campaign run "tasks/task-${TASK_PAD}.json.gz" '
-            "--substrates substrates --outputs outputs"
-        )
-        if self.container_image is not None:
-            lines.append(f'exec apptainer exec "{self.container_image}" {run_cmd}')
-        else:
-            lines.append(f"exec {run_cmd}")
-
-        sbatch_path = directory / "pyphi.sbatch"
-        atomic_write_text(sbatch_path, "\n".join(lines) + "\n")
-        sbatch_path.chmod(
-            sbatch_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-        )
-        return [remaining_path, sbatch_path]
+        arrays = [
+            [f"--array={indices}", script_path.name, str(start)]
+            for start, indices in zip(starts, ranges, strict=True)
+        ]
+        return [remaining_path, script_path], arrays
 
     def submit(self, campaign: Campaign) -> str:
-        """Stage Slurm files and submit ``pyphi.sbatch`` via ``sbatch``."""
-        self.stage(campaign)
-        if "#SBATCH --array=" not in (campaign.directory / "pyphi.sbatch").read_text(
-            encoding="utf-8"
-        ):
+        """Write the job script and submit it with ``sbatch``.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+
+        Returns
+        -------
+        str
+            What ``sbatch`` printed, or a message that no tasks remain.
+
+        Raises
+        ------
+        FileNotFoundError
+            If ``sbatch`` is not installed on this machine.
+        subprocess.CalledProcessError
+            If ``sbatch`` fails. With more than 1,000 tasks, some of the arrays
+            can have been submitted before.
+        """
+        _, arrays = self._write_script(campaign)
+        if not arrays:
             return "No remaining tasks to submit."
-        executable = shutil.which("sbatch")
-        if executable is None:
-            raise FileNotFoundError(
-                "sbatch not found on PATH; copy the campaign directory to a "
-                "Slurm login node or run locally with LocalBackend"
-            )
-        proc = subprocess.run(
-            [executable, "pyphi.sbatch"],
-            cwd=campaign.directory,
-            check=True,
-            capture_output=True,
-            text=True,
+        return "".join(
+            run_submit_command(campaign.directory, "sbatch", *array) for array in arrays
         )
-        return proc.stdout

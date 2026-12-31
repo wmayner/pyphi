@@ -29,6 +29,7 @@ from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.relations.oracle import make_distinctions
 
 STATE = (1, 0, 0)
 OTHER_STATE = (0, 0, 0)
@@ -37,7 +38,7 @@ NEXT_STATE = (0, 0, 1)
 
 
 def _relabeled(substrate, labels):
-    return pyphi.Substrate(substrate.tpm.to_array(), cm=substrate.cm, unit_labels=labels)
+    return pyphi.Substrate(substrate.tpm.to_joint(), cm=substrate.cm, unit_labels=labels)
 
 
 def _results(substrate, state, *, with_actual_causation=True):
@@ -54,7 +55,7 @@ def _results(substrate, state, *, with_actual_causation=True):
         out["distinction"] = distinction
         out["mic"] = distinction.cause
         out["mie"] = distinction.effect
-        out["ria"] = distinction.cause.ria
+        out["ria"] = analysis.sia.cause
         out["partition"] = analysis.sia.partition
         out["specified_state"] = analysis.sia.system_state.cause
         out["system_state"] = analysis.sia.system_state
@@ -273,6 +274,22 @@ def test_fold_and_induced_views_compare_across_relation_representations(other):
     assert analytical.induce([seed, another]) == concrete.induce([seed, another])
 
 
+def test_folds_with_relations_to_different_distinctions_are_unequal():
+    """Their relations are as many and as strong, but bind different mechanisms."""
+    a, b, c = (((unit,), 0.5, {0: 1}, {0: 1}) for unit in range(3))
+    one, two = (
+        CauseEffectStructure(None, members, AnalyticalRelations(members))
+        for members in map(make_distinctions, ([a, b], [a, c]))
+    )
+    listed = dataclasses.replace(two, relations=two.relations.materialize())
+    one, two, listed = (structure.fold([(0,)]) for structure in (one, two, listed))
+    assert one.relations.sum_phi() == listed.relations.sum_phi()
+    assert one.relations.num_relations() == listed.relations.num_relations() == 2
+    assert one != listed
+    assert listed != one
+    assert two == listed
+
+
 def test_a_view_is_never_equal_to_a_full_structure(other):
     structure = other["ces"]
     every = [d.mechanism for d in structure.distinctions]
@@ -324,17 +341,17 @@ def test_result_diff_config_diff_is_a_read_only_mapping():
 
 
 def test_ordering_families(abc, other):
-    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-    from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
+    from pyphi.models import NullSystemIrreducibilityAnalysis
+    from pyphi.models import SystemIrreducibilityAnalysis
     from pyphi.models.ces import InducedSubstructure
     from pyphi.models.ces import PhiFold
     from pyphi.models.distinctions import Distinctions
-    from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
+    from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 
-    # A cause is ordered against an effect, a null analysis against an
-    # analysis, a view against a structure.
+    # A cause is ordered against an effect and against the analysis of any
+    # purview, a null analysis against an analysis, a view against a structure.
     assert _family(abc["mic"]) is _family(abc["mie"])
-    assert _family(abc["mic"]) is MaximallyIrreducibleCauseOrEffect
+    assert _family(abc["mic"]) is RepertoireIrreducibilityAnalysis
     assert NullSystemIrreducibilityAnalysis._ordering_family is (
         SystemIrreducibilityAnalysis
     )
@@ -362,6 +379,9 @@ def test_ordering_families(abc, other):
             {"mic", "mie"},
             {"mic", "iit3_mic"},
             {"mie", "iit3_mic"},
+            {"mic", "ria"},
+            {"mie", "ria"},
+            {"iit3_mic", "ria"},
             {"ces", "iit3_ces"},
             {"distinction", "iit3_distinction"},
         )

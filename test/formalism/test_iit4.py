@@ -1,20 +1,10 @@
-"""Check the public CES against full 2023 fixtures and 2026 component counts.
-
-The two presets give different structures for rule110. Its distinctions
-vanish under the 2026 cap.
-"""
-
-from pathlib import Path
+"""Count the distinctions and relations of the examples, and compute them twice."""
 
 import pytest
 
 from pyphi import config
-from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.examples import EXAMPLES
-from test.conftest import IIT_4_CONFIG
-
-DATA_PATH = Path(__file__).parents[1] / "data" / "phi_structure"
 
 # (distinctions, relations) under the 2026 preset.
 COUNTS = {
@@ -30,17 +20,8 @@ COUNTS = {
     "xor": (4, 15),
 }
 
-pytestmark = pytest.mark.parametrize("name", COUNTS)
 
-
-def test_phi_structure_matches_golden(name):
-    """Compare the complete 2023 structure with its serialized fixture."""
-    with IIT_4_CONFIG, config.override(relation_computation="CONCRETE"):
-        system = EXAMPLES["system"][name]()
-        with (DATA_PATH / f"{name}.json").open() as f:
-            assert system.ces() == serialize.load(f)
-
-
+@pytest.mark.parametrize("name", COUNTS)
 def test_ces_components_and_repeatability(name):
     with config.override(**presets.iit4_2026):
         system = EXAMPLES["system"][name]()

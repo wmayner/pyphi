@@ -1,48 +1,39 @@
 # pyright: strict
-"""Declarative, backend-independent description of how to display a result.
+"""The parts of a result's display: rows, tables and sections.
 
-A result type's ``_describe()`` returns a ``Description``; a renderer turns it
-into ASCII or HTML. This is the single source of truth for *what* to show.
+A result class returns a :class:`Description` from its ``_describe()`` method.
+It says what to show, and ``pyphi.display.render`` decides how.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any
 
-
-def system_label(result: Any) -> str | None:
-    """List the units of a system result using its recorded labels."""
-    indices = result.unit_indices
-    if indices is None:
-        return None
-    labels = result.unit_labels
-    return ",".join(
-        map(str, indices if labels is None else labels.coerce_to_labels(indices))
-    )
+from pyphi.conf import config as _config
 
 
 def system_phi_label(config: Any, sia: Any = None) -> str:
-    """The label for a system irreducibility value under ``config``'s formalism.
+    """Return the symbol of the system-level φ under a formalism.
 
-    Under IIT 3.0 the system-level irreducibility value *is* big phi, so it is
-    labelled ``Φ``. Under IIT 4.0 it is φₛ, and ``Φ`` names a different
-    quantity — the structure integrated information, the sum of φ over the
-    Φ-structure's distinctions and relations. Labelling φₛ as Φ under IIT 4.0
-    reports one quantity as if it were the other.
+    Under IIT 4.0 that is φₛ, the system integrated information. It is a different
+    quantity from Φ, the structure integrated information. Under IIT 3.0, Φ is the
+    symbol of the system-level quantity.
 
     Parameters
     ----------
     config : ConfigSnapshot or None
-        The snapshot carried by the result being displayed.
-    sia : optional
-        The system analysis identifies the formalism family when the snapshot
-        was never recorded. Without either, use the IIT 4.0 label.
+        The settings recorded in the result.
+    sia : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis, optional
+        The system analysis, which shows the formalism if ``config`` is ``None``.
 
     Returns
     -------
     str
-        ``"Φ"`` under IIT 3.0, ``"φ_s"`` otherwise.
+        ``"Φ"`` under IIT 3.0 and ``"φ_s"`` otherwise.
     """
     version = getattr(
         getattr(getattr(config, "formalism", None), "iit", None), "version", None
@@ -54,24 +45,42 @@ def system_phi_label(config: Any, sia: Any = None) -> str:
 
 @dataclass(frozen=True)
 class Row:
-    """One aligned key/value line with optional trailing extra fields.
+    """A line with a label and a value.
 
-    ``tone`` is an optional semantic accent (``"cause"`` / ``"effect"``) that
-    HTML rendering colors; the ASCII backend ignores it.
+    Attributes
+    ----------
+    label : str
+        The label.
+    value : Any
+        The value.
+    tone : str or None
+        ``"cause"`` or ``"effect"`` to color the value in HTML.
     """
 
     label: str
     value: Any
-    extra: tuple[tuple[str, Any], ...] = ()
     tone: str | None = None
 
 
 @dataclass(frozen=True)
 class Table:
-    """A tabular list (distinctions, relations, account links).
+    """A table, such as a list of distinctions.
 
-    ``overflow`` is the number of rows omitted from ``rows`` (the collection
-    was larger than the display cap); renderers show a "… N more" indicator.
+    Attributes
+    ----------
+    headers : tuple[str, ...]
+        The column headers.
+    rows : tuple[tuple[Any, ...], ...]
+        The rows that are shown.
+    overflow : int
+        How many more rows there are. The number is shown below the table.
+    grid : bool
+        Whether it is a matrix, such as a table of cut connections, which HTML
+        shows in a more compact form.
+    header_tones : tuple[str or None, ...]
+        For each column, ``"cause"`` or ``"effect"`` to color its header in HTML.
+    row_tones : tuple[tuple[str or None, ...], ...]
+        For each row, the same for each of its cells.
     """
 
     headers: tuple[str, ...]
@@ -86,60 +95,121 @@ class Table:
 
 @dataclass(frozen=True)
 class Inline:
-    """A pre-formatted fragment owned by the source type.
+    """Text that is shown as it is.
 
-    ``text`` is the ASCII form; ``html`` optionally overrides the HTML form.
+    Attributes
+    ----------
+    text : str
+        The text.
     """
 
     text: str
-    html: str | None = None
-
-
-@dataclass(frozen=True)
-class Nested:
-    """A child result rendered compactly (one line), never as a recursive box."""
-
-    description: Description
-
-
-Component = Row | Table | Inline | Nested
 
 
 @dataclass(frozen=True)
 class Section:
-    """A named group rendered with a rule divider.
+    """A group of lines and tables under a heading.
 
-    ``rows`` are key/value lines; ``body`` holds richer components.
+    Attributes
+    ----------
+    label : str or None
+        The heading.
+    rows : tuple[Row, ...]
+        The lines, which come first.
+    body : tuple[Table or Inline, ...]
+        What follows them.
+    tone : str or None
+        ``"cause"`` or ``"effect"`` to color the heading in HTML.
     """
 
     label: str | None = None
     rows: tuple[Row, ...] = ()
-    body: tuple[Component, ...] = ()
+    body: tuple[Table | Inline, ...] = ()
     tone: str | None = None
 
 
 @dataclass(frozen=True)
 class Description:
-    """The full description of a displayable object."""
+    """Everything that is shown for a result.
+
+    Attributes
+    ----------
+    title : str
+        The title.
+    compact : str
+        The one-line form, used inside other results and at the lowest level of
+        detail.
+    subtitle : str or None
+        A line below the title.
+    sections : tuple[Section, ...]
+        The sections. Without any, only the one-line form is shown.
+    tone : str or None
+        ``"cause"`` or ``"effect"`` to color the title in HTML.
+    """
 
     title: str
+    compact: str
     subtitle: str | None = None
     sections: tuple[Section, ...] = ()
-    compact: str | None = None
     tone: str | None = None
 
 
-def card_label_width(description: Description) -> int:
-    """The widest key/value label in a card, in visible characters.
+def tone_of(label: object) -> str | None:
+    """Return which color to use for a direction.
 
-    Every key/value section of a card aligns its values to this width, so
-    values line up down the whole card rather than per section.
+    Parameters
+    ----------
+    label : Direction or str
+        The direction.
+
+    Returns
+    -------
+    str or None
+        ``"cause"`` or ``"effect"``, or ``None`` for anything else, such as
+        ``Direction.BIDIRECTIONAL``.
     """
-    width = 0
-    for section in description.sections:
-        for row in section.rows:
-            width = max(width, len(row.label))
-        for comp in section.body:
-            if isinstance(comp, Row):
-                width = max(width, len(comp.label))
-    return width
+    name = str(label).lower()
+    return name if name in ("cause", "effect") else None
+
+
+def capped_table(
+    headers: tuple[str, ...],
+    items: Iterable[Any],
+    row: Callable[[Any], tuple[Any, ...]],
+    total: int,
+    header_tones: tuple[str | None, ...] = (),
+    cell_tones: Callable[[Any], tuple[str | None, ...]] | None = None,
+) -> Table:
+    """Return a table of the first items of a collection.
+
+    It has at most ``config.infrastructure.repr_max_table_rows`` rows. Only the items
+    that are shown are read, so this is fast even for millions of relations.
+
+    Parameters
+    ----------
+    headers : tuple[str, ...]
+        The column headers.
+    items : Iterable
+        The collection.
+    row : Callable[[Any], tuple[Any, ...]]
+        A function that returns the cells for an item.
+    total : int
+        The number of items in the collection.
+    header_tones : tuple[str or None, ...], optional
+        For each column, ``"cause"`` or ``"effect"`` to color its header in HTML.
+    cell_tones : Callable[[Any], tuple[str or None, ...]], optional
+        A function that returns the same for each cell of an item.
+
+    Returns
+    -------
+    Table
+        The table, with the number of items left out in ``overflow``.
+    """
+    shown = list(islice(items, _config.infrastructure.repr_max_table_rows))
+    return Table(
+        headers=headers,
+        rows=tuple(row(item) for item in shown),
+        overflow=max(0, total - len(shown)),
+        header_tones=header_tones,
+        row_tones=tuple(cell_tones(item) for item in shown) if cell_tones else (),
+    )

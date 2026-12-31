@@ -7,9 +7,6 @@ ci:
   autoupdate_branch: "main"
   autoupdate_commit_msg: "[pre-commit.ci] pre-commit autoupdate"
   autoupdate_schedule: quarterly
-  # pre-commit.ci runs without network access, so pyright-python cannot
-  # download Node.js there; .github/workflows/lint.yml runs pyright directly.
-  skip: [pyright]
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -19,12 +16,11 @@ repos:
         # docs/_static/fonts holds two vendored FiraCode Nerd Font faces, 1.1 MB each.
         exclude: ^(papers/|graphify-out/|docs/_static/fonts/)
       - id: debug-statements
-      # Skip generated assets (SVG), test data and goldens, and vendored
-      # scripts: these should not be whitespace-normalized by lint hooks.
+      # Generated images, test data and stored results keep their whitespace.
       - id: end-of-file-fixer
-        exclude: '(^test/data/|^profiling/|\.svg$)'
+        exclude: '(^test/data/|\.svg$)'
       - id: trailing-whitespace
-        exclude: '(^test/data/|^profiling/|\.svg$)'
+        exclude: '(^test/data/|\.svg$)'
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.11
@@ -34,17 +30,6 @@ repos:
         args: [--fix]
       # Run the formatter
       - id: ruff-format
-
-  - repo: https://github.com/RobertCraigie/pyright-python
-    rev: v1.1.408
-    hooks:
-      - id: pyright
-        additional_dependencies: [types-PyYAML, numpy, pandas, msgspec]
-
-  - repo: https://github.com/twisted/towncrier
-    rev: 25.8.0
-    hooks:
-      - id: towncrier-check
 
   - repo: https://github.com/mwouts/jupytext
     # Must match uv.lock's jupytext version: paired .md front matter embeds

@@ -1,0 +1,1 @@
+`PerceptualSystem.perceptions` computes the perception that each stimulus triggers. The release candidates left this to you. `exact_matching` gives the expected value of matching without drawing random sequences. Units can have any number of states, and all results have cards, tables and plots and can be saved.

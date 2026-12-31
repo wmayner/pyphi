@@ -1,0 +1,1 @@
+Under IIT 4.0, the background of a system is every unit outside it, in its current state. For a `System` with other `external_indices` or another `background_state`, causes and φ raise a `ValueError`. rc4 used these settings for the effects only, so φₛ and Φ mixed two backgrounds. With `background_conditioning="CONDITION_CURRENT_STATE"`, they apply to causes and effects.

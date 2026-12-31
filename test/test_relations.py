@@ -1,37 +1,18 @@
 import copy
 import pickle
+import random
 
 import pytest
 
 import pyphi
-from pyphi import combinatorics
 from pyphi import config
 from pyphi import examples
 from pyphi import relations
 from pyphi import serialize
 from pyphi.formalism import iit3
+from pyphi.models.distinction import Distinction
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
-
-
-def test_only_nonsubsets():
-    """Test only_nonsubsets (moved to pyphi.combinatorics)."""
-    result = combinatorics.only_nonsubsets(
-        [
-            {0},
-            {1},
-            {0, 1, 2},
-            {1, 2, 3},
-            {0, 2, 3, 4},
-            {1, 2, 3, 4},
-        ]
-    )
-    answer = [
-        {0, 1, 2},
-        {1, 2, 3, 4},
-        {0, 2, 3, 4},
-    ]
-    assert set(map(frozenset, result)) == set(map(frozenset, answer))
 
 
 def test_null_relations_is_empty():
@@ -62,31 +43,10 @@ def test_null_relations_len_is_zero():
 
 @pytest.fixture(autouse=True)
 def _pin_formalism():
-    """Pin IIT 4.0 (2023) with concrete relations: the golden CES/relation
-    files in this module are 2023-sourced and compared relation-by-relation,
-    so the comparisons must not depend on the ambient default. (Under the
-    2026 default, deterministic fixtures cap to φ_s = 0 and their
-    congruence-resolved structures are empty.)"""
+    """List the relations, and use the version of 2023, in which more of the examples have
+    distinctions."""
     with IIT_4_CONFIG, config.override(relation_computation="CONCRETE"):
         yield
-
-
-NETWORKS = ["grid3", "basic", "xor", "rule110", "iit3_2014_fig4"]
-
-
-@pytest.mark.parametrize("case_name", NETWORKS)
-@config.override(
-    parallel=False,
-)
-def test_all_relations(case_name):
-    with open(f"test/data/relations/ces_{case_name}.json") as f:
-        answer_ces = serialize.load(f)
-    system = getattr(examples, f"{case_name}_system")()
-    assert system.distinctions() == answer_ces
-
-    with open(f"test/data/relations/relations_{case_name}.json") as f:
-        answers = serialize.load(f)
-    assert set(system.ces().relations) == set(answers)
 
 
 @pytest.mark.parametrize("case_name", ["basic", "xor"])
@@ -159,33 +119,43 @@ def test_analytical_relations_have_no_len():
 
 def test_relation_face_orders_by_phi():
     """max()/sorted() on faces follow φ, not frozenset subset comparison."""
-    lo = relations.RelationFace(["a"], phi=0.1)
-    hi = relations.RelationFace(["b"], phi=0.9)
+    lo = relations.RelationFace(["a"], phi=0.1, distinctions=["A"])
+    hi = relations.RelationFace(["b"], phi=0.9, distinctions=["B"])
     assert lo < hi
     assert hi > lo
     assert (hi < lo) is False
     assert max([lo, hi]) is hi
     assert max([hi, lo]) is hi
     # Equality and hashing remain set semantics.
-    assert lo == relations.RelationFace(["a"], phi=0.1)
-    assert hash(lo) == hash(relations.RelationFace(["a"], phi=0.1))
+    same = relations.RelationFace(["a"], phi=0.1, distinctions=["A"])
+    assert lo == same
+    assert hash(lo) == hash(same)
     assert lo != hi
 
 
+@config.override(parallel=False)
 def test_relation_face_pickle_and_copy_round_trip():
-    """RelationFace survives pickle, copy, and deepcopy with phi and contents
-    intact (frozenset's default reconstruction omits the required phi
-    keyword)."""
-    face = relations.RelationFace(["a", "b"], phi=0.9)
-    for restore in (
-        lambda x: pickle.loads(pickle.dumps(x)),
-        copy.copy,
-        copy.deepcopy,
-    ):
-        restored = restore(face)
-        assert type(restored) is relations.RelationFace
-        assert restored == face
-        assert restored.phi == 0.9
+    """A copied face still knows its φ_r and the distinctions of its relation."""
+    distinctions = examples.xor_system().ces().distinctions
+    relation = relations.Relation(list(distinctions)[:2])
+    for face in relation.faces:
+        assert face.distinctions == relation
+        for restore in (
+            lambda x: pickle.loads(pickle.dumps(x)),
+            copy.copy,
+            copy.deepcopy,
+        ):
+            restored = restore(face)
+            assert type(restored) is relations.RelationFace
+            assert restored == face
+            assert restored.phi == relation.phi
+            assert restored.distinctions == relation
+            assert restored.num_distinctions == 2
+            # Its causes and effects are those of its distinctions.
+            sides = {
+                id(side) for d in restored.distinctions for side in (d.cause, d.effect)
+            }
+            assert {id(side) for side in restored} <= sides
 
 
 @config.override(parallel=False)
@@ -256,7 +226,7 @@ def test_relation_orders_by_phi():
 
 
 def test_empty_relation_and_face_and_null_share_totals():
-    empty_face = relations.RelationFace((), phi=0.0)
+    empty_face = relations.RelationFace((), phi=0.0, distinctions=())
     assert empty_face.overlap == set()
     assert empty_face.congruent_overlap == set()
     assert not bool(empty_face)
@@ -269,3 +239,64 @@ def test_empty_relation_and_face_and_null_share_totals():
     nr = relations.NullRelations()
     assert nr._share_totals([(0,), (1,)]) == ({(0,): 0, (1,): 0}, 1)
     assert nr._sum_shares([(0,), (1,)]) == 0.0
+
+
+def test_comparing_relations_compares_each_distinction_once(monkeypatch):
+    """Comparing two distinctions compares their repertoires, which takes long
+    if it is repeated for each relation that they are part of."""
+    first, second = (examples.grid3_system().ces() for _ in range(2))
+    compared = []
+    distinctions_equal = Distinction.__eq__
+
+    def count(a, b):
+        compared.append((a, b))
+        return distinctions_equal(a, b)
+
+    monkeypatch.setattr(Distinction, "__eq__", count)
+    assert first.relations == second.relations
+    assert len(compared) <= len(first.distinctions) < len(first.relations)
+
+
+def test_relations_are_equal_as_sets():
+    first, second = (
+        sorted(
+            examples.grid3_system().ces().relations, key=lambda r: sorted(r.mechanisms)
+        )
+        for _ in range(2)
+    )
+    rng = random.Random(0)
+    answers = set()
+    for size in range(1, 8):
+        positions = rng.sample(range(len(first)), size)
+        others = [positions[::-1], positions[1:], [*positions[1:], 0]]
+        for chosen in others:
+            a = relations.ConcreteRelations(first[i] for i in positions)
+            b = relations.ConcreteRelations(second[i] for i in chosen)
+            equal = set(positions) == set(chosen)
+            assert (a == b) is equal
+            assert (a != b) is not equal
+            assert not equal or hash(a) == hash(b)
+            answers.add(equal)
+    assert answers == {True, False}
+
+
+def test_self_relations_are_the_same_for_every_representation():
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        ces = pyphi.analyze(sub, (0, 0, 0)).ces
+        ar = ces.relations
+        cr = ar.materialize()
+        nr = relations.NullRelations()
+        assert len(cr.self_relations) == 3
+        assert cr.self_relations == tuple(
+            sorted(ar.self_relations, key=lambda r: tuple(next(iter(r)).mechanism))
+        )
+        assert nr.self_relations == ()
+
+
+def test_filter_keeps_the_relations_that_meet_a_condition():
+    with IIT_4_CONFIG, config.override(relation_computation="CONCRETE"):
+        found = pyphi.analyze(examples.basic_substrate(), (0, 0, 0)).relations
+    pairs = found.filter(lambda r: len(r) == 2)
+    assert set(pairs) == {r for r in found if len(r) == 2}
+    assert 0 < len(pairs) < len(found)

@@ -12,8 +12,13 @@ def isolated_home(tmp_path_factory, monkeypatch):
     ``pyphi-mcp install`` writes agent skills under the home directory, and
     resolves it through ``Path.home()`` whenever the caller does not name one.
     A test that drives the command line would otherwise install into whichever
-    agents the developer running the suite happens to have.
+    agents the developer running the suite happens to have. The variables that move
+    the directory of an agent elsewhere are removed for the same reason.
     """
+    from pyphi.mcp import agents
+
+    for variable in agents.MOVED_BY.values():
+        monkeypatch.delenv(variable, raising=False)
     directory = tmp_path_factory.mktemp("home")
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: directory))
     return directory
@@ -21,17 +26,17 @@ def isolated_home(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_agent_commands(monkeypatch):
-    """Keep ``pyphi-mcp install`` from running a real ``claude`` or ``codex``.
+    """Keep ``pyphi-mcp`` from running a real ``claude`` or ``codex``.
 
-    The plugin step runs each agent's own plugin commands, which would change
-    the configuration of whichever agents the developer has installed.
+    It runs each agent's own commands to register the server and to install the plugin,
+    which would change the configuration of whichever agents the developer has installed.
     """
     from pyphi.mcp import agents
 
-    def refuse(command):
+    def refuse(command, _directory=None):
         pytest.fail(f"a test ran a real agent command: {' '.join(command)}")
 
-    monkeypatch.setattr(agents, "_execute", refuse)
+    monkeypatch.setattr(agents, "execute", refuse)
 
 
 @pytest.fixture
@@ -46,12 +51,13 @@ def fresh_server_state(tmp_path_factory, monkeypatch):
 
     pytest.importorskip("mcp")
     from pyphi import config
+    from pyphi.mcp import _plot
     from pyphi.mcp import server
     from test.conftest import IIT_4_CONFIG
 
-    server._substrates.reset()
-    server._results.reset()
-    monkeypatch.setattr(server, "_plot_directories", {})
+    server.substrates.reset()
+    server.results.reset()
+    monkeypatch.setattr(_plot, "_folder", None)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path_factory.mktemp("plots")))
     with IIT_4_CONFIG, config.override(progress_bars=False):
         yield server

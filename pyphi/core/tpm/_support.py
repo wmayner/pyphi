@@ -1,14 +1,18 @@
-"""Exact predecessor checks for observed states of factored TPMs."""
+"""Tests of whether any previous state of a substrate can lead to a given state."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from pyphi import exceptions
+from pyphi.validate import state_length
+
+if TYPE_CHECKING:
+    from pyphi.core.tpm.factored import FactoredTPM
 
 # Limit the size of a Boolean union formed during variable elimination.
 # Wider steps use a search over views of the participating tables.
@@ -22,10 +26,16 @@ type _Uses = list[tuple[int, tuple[slice, ...]]]
 def _split(
     rows: list[np.ndarray], uses: dict[int, _Uses]
 ) -> tuple[_Uses, tuple[int, ...]]:
-    """Choose an input and order its even and odd remaining labels.
+    """Choose an input whose values to divide into halves, and which half to try first.
 
-    Only a zero local support count rules out a branch. Products of these
-    counts rank the choices but need not count compatible assignments.
+    The halves are the values at even and at odd positions. A half is ruled out only if
+    it leaves a table without a true entry. If no input has such a half, the choice is
+    the input whose halves differ most in the product of the tables' numbers of true
+    entries.
+
+    Returns where the input occurs in the tables, and the halves to try, as 0 for even
+    and 1 for odd. The half to try first is the last one. There is none if both are ruled
+    out. Both results are empty if no input is left to divide.
     """
     # NumPy counts can be fixed-width. Their products can exceed 2**64.
     totals = [int(np.count_nonzero(row)) for row in rows]
@@ -55,12 +65,11 @@ def _split(
 
 
 def _search(factors: list[_Factor]) -> bool:
-    """Search partial assignments without forming a joint table.
+    """Return whether some state of the inputs is true in every table, by a search.
 
-    Every split restricts one input identically in all its tables. The
-    branches partition its remaining values, including for odd alphabet
-    sizes. A nonempty row in every table at a leaf gives a common input.
-    Views share the original data. Worst-case running time is exponential.
+    Each step divides the values of one input into halves, in every table that has this
+    input (:func:`_split`). No table is copied. The time can grow exponentially with the
+    number of inputs.
     """
     uses: dict[int, _Uses] = {}
     for i, (scope, _) in enumerate(factors):
@@ -81,7 +90,12 @@ def _search(factors: list[_Factor]) -> bool:
 
 
 def _eliminate(factors: list[_Factor]) -> bool:
-    """Conjoin factors sharing an input, then quantify it with an OR reduction."""
+    """Return whether some state of the inputs is true in every table.
+
+    The inputs are removed one at a time (variable elimination): the tables that have the
+    input are combined, and an entry of the new table is true if it is true for any value
+    of the input. If this table would be too large, :func:`_search` is used instead.
+    """
     sizes = {
         var: size
         for scope, support in factors
@@ -102,10 +116,8 @@ def _eliminate(factors: list[_Factor]) -> bool:
             if pivot not in scope:
                 rest.append((scope, support))
                 continue
-            # Compact axes follow their parent order. Align them by input ID.
-            positions = [scope.index(v) for v in union if v in scope]
             shape = tuple(sizes[v] if v in scope else 1 for v in union)
-            combined = combined & support.transpose(positions).reshape(shape)
+            combined = combined & support.reshape(shape)
         reduced = combined.any(axis=union.index(pivot))
         if not reduced.any():
             return False
@@ -115,53 +127,52 @@ def _eliminate(factors: list[_Factor]) -> bool:
     return True
 
 
-def has_predecessor(tpm: Any, state: Sequence[int]) -> bool:
-    """Return whether one input simultaneously supports every observed output."""
-    compact = getattr(tpm, "compact_factor", None)
-    parents = getattr(tpm, "parents", None)
-    if compact is None and not hasattr(tpm, "factor"):
-        # JointTPM has explicit unit and output-state axes.
-        joint = np.asarray(tpm)
-        return bool(np.all(joint[..., np.arange(len(state)), state] > 0, axis=-1).any())
+def has_predecessor(tpm: FactoredTPM, state: Sequence[int]) -> bool:
+    """Return whether some previous state can lead to a given state of the substrate.
 
-    if compact is not None:
-        # Try two whole input assignments before constructing support tables.
-        # Tuple indexing works even when a flat iterator would exceed 32 axes.
-        first = last = True
-        for unit, outcome in enumerate(state):
-            f = compact(unit)
-            first = first and bool(f[(0,) * (f.ndim - 1) + (outcome,)] > 0)
-            last = last and bool(f[(-1,) * (f.ndim - 1) + (outcome,)] > 0)
-            if not first and not last:
-                break
-        else:
+    Parameters
+    ----------
+    tpm : FactoredTPM
+        The TPM of the substrate.
+    state : sequence of int
+        The state of every unit of the substrate.
+
+    Returns
+    -------
+    bool
+        True if at least one state of the substrate gives every unit's entry of
+        ``state`` a positive probability.
+    """
+    tables = [tpm.compact_factor(unit)[..., value] for unit, value in enumerate(state)]
+    # Often the state in which every unit is in its first or last state is enough.
+    for position in (0, -1):
+        if all(table[(position,) * table.ndim] > 0 for table in tables):
             return True
-
     factors = []
-    for unit, outcome in enumerate(state):
-        if compact is not None:
-            scope = tuple(tpm.parents(unit))
-            support = compact(unit)[..., outcome] > 0
-        else:
-            values = tpm.factor(unit)[..., outcome]
-            scope = (
-                tuple(sorted(parents(unit)))
-                if parents is not None
-                else tuple(i for i, size in enumerate(values.shape) if size > 1)
-            )
-            indices = tuple(slice(None) if i in scope else 0 for i in range(values.ndim))
-            support = values[indices] > 0
+    for unit, table in enumerate(tables):
+        support = table > 0
         if not support.any():
             return False
         if not support.all():
-            factors.append((scope, support))
+            factors.append((tpm.parents(unit), support))
     return _eliminate(factors)
 
 
-def require_predecessor(tpm: Any, state: Sequence[int]) -> None:
-    """Reject a zero normalizer before cancelling an unused background."""
-    from pyphi.validate import state_length
+def require_predecessor(tpm: FactoredTPM, state: Sequence[int]) -> None:
+    """Raise an error unless some previous state can lead to the given state.
 
+    Parameters
+    ----------
+    tpm : FactoredTPM
+        The TPM of the substrate.
+    state : sequence of int
+        The state of every unit of the substrate.
+
+    Raises
+    ------
+    pyphi.exceptions.StateUnreachableBackwardsError
+        If no previous state leads to ``state``.
+    """
     state_length(state, tpm.n_units)
     if not has_predecessor(tpm, state):
         raise exceptions.StateUnreachableBackwardsError(tuple(state))

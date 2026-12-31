@@ -1,8 +1,11 @@
+import sys
+
 import numpy as np
 import pytest
 
 from pyphi.measures import distribution
 from pyphi.measures.distribution import DistanceResult
+from pyphi.utils import all_states
 from test.conftest import skip_if_no_emd_backend
 
 TEST_DATA = (
@@ -107,15 +110,21 @@ def test_hamming_matrix():
         [3, 2, 2, 1, 2, 1, 1, 0],
     ]).astype(float)
     # fmt: on
-    assert np.array_equal(distribution._hamming_matrix(3), answer)
-    assert distribution._hamming_matrix(3).dtype.isnative
+    assert np.array_equal(distribution._hamming_matrix((2, 2, 2)), answer)
+
+
+@pytest.mark.parametrize("sizes", [(), (3,), (2, 3), (3, 2, 4)])
+def test_hamming_matrix_counts_the_units_that_differ(sizes):
+    states = np.array(list(all_states(sizes)), dtype=int)
+    expected = (states[:, None] != states[None, :]).sum(axis=-1)
+    assert np.array_equal(distribution._hamming_matrix(sizes), expected)
 
 
 @pytest.mark.emd
 @skip_if_no_emd_backend
 @pytest.mark.parametrize("dtype", ["<f8", ">f8"])
 def test_hamming_emd_supplies_native_solver_buffers(dtype, monkeypatch):
-    """Three binary units require the transport solver even for balanced mass."""
+    """Five binary units require the transport solver."""
     backend = distribution.EMD.ot
     solve = backend.emd2
     calls = []
@@ -127,20 +136,31 @@ def test_hamming_emd_supplies_native_solver_buffers(dtype, monkeypatch):
         return solve(first, second, matrix, **kwargs)
 
     monkeypatch.setattr(backend, "emd2", checked)
-    # Model a packaged matrix written on a machine of either byte order.
-    metric = distribution._hamming_matrix(3).astype(dtype, order="F")
-    monkeypatch.setattr(distribution, "_ground_metric", lambda _sizes: metric)
-    p, q = np.zeros((2, 2, 2, 2), dtype=dtype)
-    p[0, 0, 0] = 1
-    q[0, 0, 0], q[1, 1, 1] = 0.25, 0.75
-    # Three quarters of the mass moves a Hamming distance of three.
-    assert distribution.hamming_emd(p, q) == 2.25
-    assert calls == [(8, 8)]
+    p, q = np.zeros((2, *[2] * 5), dtype=dtype)
+    p[0, 0, 0, 0, 0] = 1
+    q[0, 0, 0, 0, 0], q[1, 1, 1, 1, 1] = 0.25, 0.75
+    # Three quarters of the mass moves a Hamming distance of five.
+    assert distribution.hamming_emd(p, q) == 3.75
+    assert calls == [(32, 32)]
 
 
-def test_large_hamming_matrix():
-    n = distribution._NUM_PRECOMPUTED_HAMMING_MATRICES + 1
-    distribution._hamming_matrix(n)
+def test_emd_from_or_to_a_single_point_needs_no_solver(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ot", None)
+    solver = distribution.OptionalEMD()
+    assert solver.compute([3], [1, 2], [[0.5, 2]]) == 4.5
+    assert solver.compute([1, 2], [3], [[0.5], [2]]) == 4.5
+    with pytest.raises(ModuleNotFoundError):
+        solver.compute([1, 2], [2, 1], [[0, 1], [1, 0]])
+
+
+@pytest.mark.emd
+@skip_if_no_emd_backend
+def test_large_hamming_emd_writes_no_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p, q = np.zeros((2, *[2] * 10))
+    p[(0,) * 10] = q[(1,) * 10] = 1
+    assert distribution.hamming_emd(p, q) == 10
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.emd
@@ -432,6 +452,16 @@ def test_absolute_intrinsic_difference(pq, answer):
     assert np.allclose(distribution.absolute_intrinsic_difference(*pq), answer)
 
 
+def test_absolute_intrinsic_difference_of_a_negative_term():
+    """The term of the first state is negative, and larger than the others."""
+    p = np.array([0.3] + 7 * [0.1])
+    q = np.array([0.86] + 7 * [0.02])
+    assert distribution.intrinsic_difference(p, q) == pytest.approx(0.1 * np.log2(5))
+    assert distribution.absolute_intrinsic_difference(p, q) == pytest.approx(
+        0.3 * np.log2(0.86 / 0.3)
+    )
+
+
 class TestDistanceResult:
     """Test suite for DistanceResult class and type preservation."""
 
@@ -612,24 +642,12 @@ class TestDistanceResult:
         np.testing.assert_array_almost_equal(arr_float32, [0.5, 0.3, 0.7], decimal=6)
 
 
-class TestIntrinsicDifferentiationPrecision:
-    def test_certain_node_noise_surprisal_is_excluded(self):
-        # A probability of 1 up to floating-point noise has surprisal
-        # ~3e-16 — mathematically zero. It must not be selected as the
-        # "smallest positive surprisal".
-        p = np.array([0.9999999999999998, 0.5])
-        result = distribution.intrinsic_differentiation(p, (slice(None),))
-        assert float(result) == pytest.approx(1.0)  # -log2(0.5), not 3e-16
-
-    def test_exactly_certain_node_still_excluded(self):
-        p = np.array([1.0, 0.25])
-        result = distribution.intrinsic_differentiation(p, (slice(None),))
-        assert float(result) == pytest.approx(2.0)
-
-    def test_all_certain_returns_zero(self):
-        p = np.array([1.0, 0.9999999999999998])
-        result = distribution.intrinsic_differentiation(p, (slice(None),))
-        assert float(result) == 0.0
+def test_intrinsic_differentiation_of_a_certain_or_impossible_state():
+    # A probability can differ from 1 by a rounding error.
+    p = np.array([1, 1 - 2e-16, 1 + 4e-16, 0.25, 0])
+    values = distribution.intrinsic_differentiation(p)
+    assert np.array_equal(values, [0, 0, 0, 2, 0])
+    assert distribution.intrinsic_differentiation(p, 1) == 0
 
 
 def test_pointwise_mutual_information_vector_undefined_ratios_are_zero():
@@ -716,18 +734,15 @@ def _neuron_fanout(n, t=1.0):
         return 1.0 / (1.0 + np.exp(-2.0 / t * (h + b)))
 
     p_all = p_fire(n)  # every input +1
-    P = np.zeros(2**n)
-    Q = np.zeros(2**n)
-    for y in range(2**n):
-        k = bin(y).count("1")  # outputs firing
-        P[y] = p_all**k * (1 - p_all) ** (n - k)
-        Q[y] = sum(
-            comb(n, ones)
-            / 2**n
-            * p_fire(2 * ones - n) ** k
-            * (1 - p_fire(2 * ones - n)) ** (n - k)
-            for ones in range(n + 1)
-        )
+    k = np.bitwise_count(np.arange(2**n))  # outputs firing
+    P = p_all**k * (1 - p_all) ** (n - k)
+    Q = sum(
+        comb(n, ones)
+        / 2**n
+        * p_fire(2 * ones - n) ** k
+        * (1 - p_fire(2 * ones - n)) ** (n - k)
+        for ones in range(n + 1)
+    )
     return P, Q
 
 
@@ -742,13 +757,13 @@ def test_barbosa_2020_fig4_neuron_fanout(n, expected):
 
 
 def test_hamming_emd_closed_forms_match_lp_solver():
-    """1-unit (binary/k-ary) and 2-unit binary closed forms match EMD.compute."""
+    """The formulas for one unit, and for up to four binary units, match EMD.compute."""
     from pyphi.distribution import flatten
 
     rng = np.random.default_rng(2026)
-    for shape in ((2,), (3,), (5,), (2, 2)):
+    for shape in ((2,), (3,), (5,), (2, 2), (2, 2, 2), (2, 2, 2, 2)):
         n_states = int(np.prod(shape))
-        metric = distribution._ground_metric(shape)
+        metric = distribution._hamming_matrix(shape)
         for _ in range(50):
             p = rng.dirichlet(np.full(n_states, 0.3)).reshape(shape)
             q = rng.dirichlet(np.full(n_states, 0.3)).reshape(shape)
@@ -783,78 +798,15 @@ def test_emd_rejects_invalid_direction_and_mismatched_shapes():
         distribution.emd(p, p, direction="NOT_A_DIRECTION")  # type: ignore[arg-type]
 
 
-def test_approximate_specified_state_edge_cases():
-    # Regression: fixed node with P == Q == [0.25, 0.75] must record Q[1]=0.75
-    # (not Q[0]=0.25) so tmp_inform stays 0.0 and node 1 picks state 0 (+0.1875)
-    # rather than state 1 (-0.1251).
-    p = np.outer([0.25, 0.75], [0.25, 0.75])
-    q = np.outer([0.25, 0.75], [0.125, 0.875])
-    assert np.array_equal(
-        distribution.approximate_specified_state(p, q), np.array([[1, 0]])
-    )
+def test_repertoire_distance_says_what_a_measure_needs():
+    p, q = np.array([0.5, 0.5]), np.array([0.0, 1.0])
 
-    # Regression: equal marginals with float-sum noise and deterministic 0/0
-    # entries must not raise ValueError/IndexError or emit RuntimeWarnings.
-    p_eq = np.outer([0.2, 0.8], [0.3, 0.7])
-    q_eq = np.outer([0.2, 0.8], [0.2, 0.8])
-    assert np.array_equal(
-        distribution.approximate_specified_state(p_eq, q_eq), np.array([[1, 0]])
-    )
+    def at_one_state(p, q, state):
+        return abs(p[state] - q[state])
 
-    p_det = np.outer([0.0, 1.0], [0.25, 0.75])
-    q_det = np.outer([0.0, 1.0], [0.125, 0.875])
-    with np.errstate(divide="raise", invalid="raise"):
-        assert np.array_equal(
-            distribution.approximate_specified_state(p_det, q_det), np.array([[1, 0]])
-        )
+    def largest(p):
+        return p.max()
 
-    # Single-node purview works cleanly.
-    single = distribution.approximate_specified_state(
-        np.array([0.2, 0.8]), np.array([0.5, 0.5])
-    )
-    assert np.array_equal(single, np.array([[1]]))
-
-
-def test_measure_caches_registered_and_clearable():
-    import pyphi
-
-    expected_caches = {
-        "measures.precomputed_hamming_matrices",
-        "measures.kary_hamming_matrices",
-        "measures.distribution_measure_params",
-        "measures.satisfies_distribution_measure",
-        "measures.satisfies_state_aware_measure",
-        "measures.satisfies_composite_measure",
-        "measures.satisfies_stateful_distribution_measure",
-    }
-    info = pyphi.cache.info()
-    assert expected_caches.issubset(info)
-
-    # Populate k-ary cache and verify clear_all resets it.
-    distribution._ground_metric((3, 2))
-    assert pyphi.cache.info()["measures.kary_hamming_matrices"].currsize >= 1
-    pyphi.cache.clear_all()
-    assert pyphi.cache.info()["measures.kary_hamming_matrices"].currsize == 0
-
-
-def test_actual_causation_registry_asymmetric_copy_and_dedupe():
-    reg = distribution.ActualCausationMeasureRegistry()
-
-    @reg.register("M1", asymmetric=True)
-    def m1(p, q):
-        return 0.0
-
-    @reg.register("M1", asymmetric=True)
-    def m1_again(p, q):
-        return 0.0
-
-    asym = reg.asymmetric()
-    assert asym == ["M1"]
-    asym.append("MUTATED")
-    assert reg.asymmetric() == ["M1"]
-
-    @reg.register("M1", asymmetric=False)
-    def m1_sym(p, q):
-        return 0.0
-
-    assert reg.asymmetric() == []
+    for measure, taken in [(at_one_state, "p, q, state"), (largest, "p")]:
+        with pytest.raises(TypeError, match=rf"arguments \(p, q\), not \({taken}\)"):
+            distribution.repertoire_distance(p, q, None, measure)

@@ -1,44 +1,35 @@
-# Reading the PyPhi documentation
+# Reading the documentation
 
-The reference topics on this server are condensed. The full documentation site
-is at https://pyphi.readthedocs.io/en/latest/ (the development
-version of the documentation). It publishes
-five kinds of file for programmatic reading; all paths below are relative to
-that site root.
+The topics on this server are short. The full documentation is at
+https://pyphi.readthedocs.io/en/latest/. It has examples that run, explains the theory step by
+step, and describes every public function. Go there when a topic doesn't answer the question, and
+give the user a link when they may want to read more.
 
-- `llms.txt` lists every narrative page with a one-line summary and a link to
-  its markdown source. Fetch it first to find the page you need.
-- `llms-full.txt` is the whole narrative site as one markdown file (roughly
-  440 KB). The generated API pages are left out of it.
-- `_sources/<path>.md.txt` is the markdown source of any page, where `<path>`
-  is the page's path without `.html`; the how-to on building substrates, for
-  example, is `_sources/howto/build-substrate.md.txt`.
-- `objects.inv` is the Sphinx intersphinx inventory: it maps every documented
-  module, class, function, and method to its page and anchor. Read it with
-  `sphinx.ext.intersphinx.inspect_main` or the `sphobjinv` package.
-- `sitemap.xml` lists every page URL, including the API pages.
+## Files made for programs
 
-## What the sections cover
+The site has five kinds of file that are easy to read with a program. The paths are relative to
+the address above.
 
-- **Getting started**: installation and a first computation.
-- **Tutorials**: worked, executed examples: a complete IIT analysis, macro
-  units and grains, recursive exclusion, actual causation, causal reductionism.
-- **How-to guides**: one task each: build a substrate, read a result, estimate
-  cost, analyze large systems (`mip_search="UPPER_BOUND"`, `CESScope`, >63u
-  sparse substrates), configure, run in parallel, sweep states and trajectories,
-  explore parameter landscapes, run a cluster campaign, cache, save and load,
-  export, query relations, search across grains, control tie-breaking,
-  visualize, use AI assistants and this MCP server, reproduce results from
-  earlier versions of IIT, and FAQ/troubleshooting.
-- **Theory**: how IIT's mathematics maps onto PyPhi's objects: substrate and
-  system, conditional independence, the intrinsic-information requirement,
-  distinctions and relations, the Φ-structure, macro units, and computational
-  complexity.
-- **Reference**: the curated API page, the executed gallery of example
-  networks, the configuration options, the glossary, and the conventions for
-  transition probability matrices and states.
-- **Migration**: moving to PyPhi 2.0 from 1.x and from related tools.
+- `llms.txt` lists all pages except the API entries: the title, and a link to the Markdown source.
+- `_sources/<page>.md.txt` is the Markdown source of a page, for example
+  `_sources/howto/build-substrate.md.txt`. It has the code but not its output.
+- `llms-full.txt` has the text of all these pages in one file (about 60,000 words).
+- `objects.inv` lists every documented function, class and method with the address of its entry.
+  Read it with `sphinx.ext.intersphinx.inspect_main`.
+- `sitemap.xml` lists the addresses of all pages, including the API entries.
 
-The condensed topics on this server (`get_iit_reference(topic)`) are the place
-to start; go to the site when a task needs a page's full worked example or an
-API detail the topics do not carry.
+If PyPhi is installed, `help(pyphi.analyze)` shows the same text as the API entry.
+
+## Where to look
+
+| Section | What it is for |
+| --- | --- |
+| `getting-started/index` | Installing PyPhi and running a first analysis |
+| `tutorials/` | Complete examples, most of them from the IIT papers |
+| `howto/` | One practical task per page. `howto/index` lists them. `get_iit_reference("workflows")` says which page belongs to which function. |
+| `theory/` | What PyPhi computes, from the network to the Φ-structure, with the equations. Also macro units, ties, the cost of an analysis, and the algorithms |
+| `reference/` | The API (`reference/api`), all settings (`reference/configuration`), errors and what to do about them (`reference/errors`), the example networks (`reference/examples`), which paper's figure is reproduced where (`reference/papers`), built-in unit functions (`reference/mechanisms`), IIT's terms and symbols (`reference/glossary`, `reference/symbols`) |
+| `conventions` | The order of states, and the layout of the matrices |
+| `migration/` | Porting code from PyPhi 1.x, from a release candidate of 2.0, or from `substrate_modeler` |
+| `howto/faq` | Common questions and surprising results |
+| `citing` | What to cite, and what to report along with a result |

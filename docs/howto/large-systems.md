@@ -11,155 +11,214 @@ kernelspec:
 
 # Analyze large systems
 
-PyPhi's default IIT 4.0 kernels compute exact $\varphi_s$ up to **18–20 units**
-and exact full cause–effect structures up to **7–9 units** (depending on
-sparsity). Past those exact ceilings, three opt-in tools push substantially
-further while preserving formal guarantees:
+A complete, exact analysis is practical for about 8 units, and $\varphi_s$ alone for about 18
+({doc}`estimate-cost`). For larger systems you have to give something up. This page shows
+the three options and what each result means.
 
-| Goal | Tool | Practical reach | Guarantee |
-| --- | --- | --- | --- |
-| System $\varphi_s$ past 18–20u (or 8u dense CES) | `mip_search="UPPER_BOUND"` | 18u dense, 24u sparse (dense $s^*$); 64u `8×8` grids & 100–200u sparse rings/strips (factored $s^*$) | `sia.partition_score` bounds the minimum score before the cap for the reported $s^*$ |
-| Partial $\Phi$-structure on large sparse systems | `scope=pyphi.CESScope.up_to_order(k)` | 200u rings, 204u `6×34` strips (`analyze()`); 225–400u `15×15`–`20×20` 2D grids (`analyze(..., compute="distinctions", congruent=False)`) | Check `ces.big_phi_is_lower_bound` for the same specified state |
-| Exact analysis of a local region inside a >63u substrate | `pyphi.analyze(sub, state, subset=...)` | Any `<= 63`-unit subset of a 100–1000u sparse `FactoredTPM` | Exact Eq. 4 causal marginalization via compact factors (no manual `subtpm`) |
+| You want | Use | What you get |
+| --- | --- | --- |
+| A small system in a large network | `subset=` | The complete, exact analysis of that system |
+| Part of the structure of a system | `scope=` | The distinctions of the mechanisms you choose, and the relations among them |
+| $\varphi_s$ of a system with more than about 18 units | `mip_search="UPPER_BOUND"` | $\varphi_s$ over the best partition that a faster search finds, which may not be the minimum partition |
+
+## Describe a large network
+
+A table of all states is impossible for a large network: 100 units have 2¹⁰⁰ states.
+{meth}`Substrate.from_factors <pyphi.substrate.Substrate.from_factors>` takes one small
+table for each unit instead, over that unit's own inputs.
+
+In this example, the units form a ring. Each unit usually keeps its state, and is more
+likely to change it if its neighbors disagree.
 
 ```{code-cell} python
 import numpy as np
 import pyphi
 
 pyphi.config.progress_bars = False
+
+
+def ring(n, flip=0.002):
+    left, own, right = np.indices((2, 2, 2))
+    disagreeing = (left != own).astype(int) + (right != own)
+    p_flip = flip * (1 + 2 * disagreeing)
+    p_on = np.where(own == 1, 1 - p_flip, p_flip)
+    table = np.stack([1 - p_on, p_on], axis=-1)
+    inputs = [((i - 1) % n, i, (i + 1) % n) for i in range(n)]
+    return pyphi.Substrate.from_factors([table] * n, parents=inputs)
+
+
+network = ring(100)
+state = (1,) * 100
 ```
 
-## Build a sparse substrate past 63 units
+## Analyze a small system in it
 
-Build large sparse substrates directly from compact per-unit parent tables with
-`pyphi.Substrate.from_factors(...)`, which stores each unit over its own parents
-instead of allocating an $n$-dimensional joint array:
+If each unit has few inputs, the size of the network hardly matters. What counts is the
+size of the system:
 
 ```{code-cell} python
-def make_noisy_ring(n: int, eps: float = 0.002) -> tuple[pyphi.Substrate, tuple[int, ...]]:
-    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
-    factors = []
-    for i, ps in enumerate(parents):
-        self_pos = ps.index(i)
-        table = np.zeros((2, 2, 2, 2), dtype=float)
-        for flat in range(8):
-            bits = tuple((flat >> b) & 1 for b in range(3))
-            nbr_frac = sum(bits[b] for b in range(3) if b != self_pos) / 2.0
-            p1 = (
-                1.0 - eps * (1.0 + 4.0 * (1.0 - nbr_frac))
-                if bits[self_pos] == 1
-                else eps * (1.0 + 4.0 * nbr_frac)
-            )
-            table[bits] = [1.0 - p1, p1]
-        factors.append(table)
-    return pyphi.Substrate.from_factors(factors, parents=parents), (1,) * n
-
-ring70, state70 = make_noisy_ring(70)
-ring70.size
+local = pyphi.analyze(network, state, subset=(0, 1, 2, 3))
+local.phi, local.big_phi
 ```
 
-## Price the scoped upper-bound run first
+IIT 3.0 can do this in networks of up to 63 units. In a larger network, first remove the
+units outside the system, which IIT 3.0 holds in their current states:
 
-`pyphi.estimate_analysis` recognizes both `mip_search="UPPER_BOUND"` (including
-factored elimination width) and `CESScope` connected-mechanism pruning:
+```python
+others = range(4, 100)
+smaller = pyphi.Substrate(network.tpm.subtpm(others, [state[i] for i in others]))
+pyphi.analyze(smaller, state[:4], formalism="IIT_3_0")
+```
+
+Don't do this for IIT 4.0. It would change the causes, for which IIT 4.0 averages over the
+previous states of the other units.
+
+(many-inputs)=
+### If the units have many inputs
+
+This average can take longer than everything else. PyPhi sums over one unit after another,
+and the more units are connected, the larger the tables get. In our tests with 12 networks of
+each kind, in which every unit had the same number of randomly chosen inputs, the average was
+always possible up to these numbers, and took up to 15 seconds:
+
+| Units in the network | Inputs per unit |
+| --- | --- |
+| 30 | 9 |
+| 40 | 5 |
+| 50 | 4 |
+| 100 | 3 |
+
+It is easier if units are connected only with others nearby. Rings and chains can have any
+length. On a square grid in which each unit has inputs from itself and the four next to it,
+the average took 1 second for 100 units and 17 seconds for 144.
+{func}`pyphi.estimate_analysis` includes the average in its time, as `background_seconds`. If
+a table would take more than 1 GiB, both the estimate and the analysis raise an
+{class}`~pyphi.exceptions.IntractableCauseInversionError`.
+
+You then need a simpler model of what surrounds the system:
+
+- **Fewer units.** Leave out those that have the least influence on the system.
+- **Fewer inputs per unit.** To leave out a weak input, average the unit's table over the
+  states of this input, and remove it from `parents`.
+
+Either changes $\varphi$. Try different choices to see by how much, and say what you left out
+when you report the result.
+
+## Compute part of a structure
+
+A scope limits the mechanisms, the purviews or both. Most often you will want the
+mechanisms up to a certain size. This is a 12-unit ring with mechanisms of one and two
+units:
 
 ```{code-cell} python
 scope = pyphi.CESScope.up_to_order(2)
 
-with pyphi.config.override(mip_search="UPPER_BOUND"):
-    est = pyphi.estimate_analysis(ring70, state70, scope=scope)
-
-est
+part = pyphi.analyze(ring(12), (1,) * 12, scope=scope)
+len(part.distinctions), part.big_phi
 ```
 
-## Interpret a partition search and a scoped structure separately
+The scope doesn't affect $\varphi_s$. Apart from ties, the distinctions are the same as in
+the complete structure, but others are missing, and so are their relations. This is
+therefore the Φ of only a part of the structure. When you display the result, the card labels it
+`Φ (scoped)`. It is certain not to exceed the Φ of the complete structure if this is `True`:
 
-Run the system search under `mip_search="UPPER_BOUND"` and then use
-the default exact mechanism search to unfold the scoped structure.
-For a fixed specified state, `sia.partition_score` gives an upper bound on
-the minimum normalized partition score before applying the intrinsic
-information requirement. The cap can change the ordering of normalized
-scores. Read `sia.phi` and `sia.normalized_phi` as results for the selected
-partition. A certificate for the specified state concerns only that state.
+```{code-cell} python
+part.ces.big_phi_is_lower_bound
+```
+
+The label is then `Φ (scoped LB)`, for lower bound.
+
+It is `False` if you limit the purviews too, since a distinction may then have another
+cause or effect than in the complete structure. It is also `False` if tied causes and
+effects could be chosen differently in the complete structure.
+
+To look at one region of the system, or at the mechanisms that include a certain unit, build
+the scope from an {class}`~pyphi.scope.AxisScope`:
+
+```{code-cell} python
+region = pyphi.AxisScope(within=(0, 1, 2, 3), max_order=3)
+in_region = pyphi.CESScope(mechanisms=region)
+pyphi.estimate_analysis(ring(12), scope=in_region).mechanisms
+```
+
+## Estimate φₛ of a very large system
+
+The exact search for the minimum partition ends at 20 units. In our tests with 19 and 20
+units it took between a few seconds and half an hour, and up to 2 GB of memory. Fully
+connected systems of 20 units with $\varphi_s > 0$ can take longer. We haven't timed one. The
+time depends on how many partitions are almost as good as the minimum partition, so it is
+hard to predict.
+
+With `mip_search="UPPER_BOUND"`, PyPhi looks for a good partition by starting from promising
+ones and improving them step by step. It works for networks of 100 units and more, if each
+unit has few inputs. Systems of up to 12 units are searched exactly anyway, because that
+takes no longer.
 
 ```{code-cell} python
 with pyphi.config.override(mip_search="UPPER_BOUND"):
-    sia = pyphi.analyze(ring70, state70, compute="sia")
+    sia = pyphi.analyze(network, state, compute="sia")
 
-ces = pyphi.System(ring70, state70).ces(sia=sia, scope=scope)
-
-(
-    round(float(sia.phi), 4),
-    sia.partition_score,
-    sia.specified_state_certified,
-    ces.big_phi_is_lower_bound,
-    len(ces.distinctions),
-    round(float(ces.big_phi), 2),
-    ces.scope.summary(),
-)
+sia.phi
 ```
 
-When `ces.big_phi_is_lower_bound` is true, `Φ (scoped LB)` bounds the full
-$\Phi$ from below for the **same specified state**. The scope must leave
-purviews unrestricted. Mechanism MIPs must be exact, and the included
-readings must have fixed contributions when other mechanisms are added.
-Even an exhaustive tie search on the subset can choose different readings
-when the scope grows. The `Φ (scoped)` label reports the measured value
-without certifying a bound.
+```{warning}
+This search can miss the minimum partition, and it doesn't tell you when it does. Report
+such a value as an approximation. A positive value doesn't prove that the system is
+integrated, because $\varphi_s$ could be zero over a partition that the search missed.
+```
 
-`system.distinctions(scope=scope)` records its restrictions in
-`distinctions.scope`. A slice or filter that removes distinctions
-records the remaining mechanisms and retains the purview limits.
-`system.ces(distinctions=distinctions)` keeps these restrictions visible.
-Reuse checks units, mechanism states and recorded scientific settings.
-It cannot establish identical dynamics, background state or search strategy,
-so the inherited scope cannot certify a bound. For a certificate, compute
-the structure with `system.ces(scope=scope)` and check `ces.big_phi_is_lower_bound`.
+We compared it with the exact search on random systems of 8 to 16 units with
+$\varphi_s > 0$
+([script](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/search_accuracy.py),
+[results](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/results/search_accuracy_networks250_states20.json)):
 
-Passing `scope=` directly to `pyphi.analyze` under `mip_search="UPPER_BOUND"`
-also permits heuristic mechanism searches. Use the two calls above to keep
-mechanism searches exact. To inspect just the contributions, compute the
-distinctions and their relation sum separately.
+| Network | Minimum partition found |
+| --- | --- |
+| Every unit is an input to every unit | in 1,246 of 1,247 systems |
+| Three inputs per unit | in 246 of 247 systems |
+
+In the two others, the normalized $\varphi$ of the partition was at most 3% higher than that of
+the minimum partition, but $\varphi_s$ was 0.45 and 1.8 times as high. The connections in these
+networks are random, without groups of strongly connected units. In networks with such groups,
+and in larger systems, the search may miss the minimum more often.
+
+For the state that it reports, `sia.partition_score` is an upper bound on the smallest
+normalized $\varphi$ of any partition, before the intrinsic-information requirement is applied.
+`sia.phi` itself is not a bound in either direction.
+
+A system of more than 20 binary units also has too many states to compare them all. PyPhi
+then finds the state that the system specifies in another way, and tells you whether this
+state is certain:
 
 ```{code-cell} python
-dists = pyphi.analyze(ring70, state70, compute="distinctions", scope=scope)
-rels = pyphi.relations.AnalyticalRelations(dists)
-len(dists), rels.num_relations(), round(sum(d.phi for d in dists) + rels.sum_phi(), 2)
+sia.specified_state_certified
 ```
 
-## Past the system-$s^*$ treewidth ceiling
+### Add part of the structure
 
-Factored system specified-state search is bounded by the factor graph's
-elimination treewidth (exact up to `8×8` square 2D grids and arbitrary-length
-rings or `6×L` grid strips). On wider high-treewidth graphs such as a `15×15`
-or `20×20` 2D grid, system-level $s^*$ exceeds exact elimination limits, but
-**unfiltered exact distinctions** (`congruent=False`) still scale cleanly with
-`CESScope` because each mechanism's repertoires stay local to its neighborhood:
+Pass the result to {meth}`System.ces <pyphi.system.System.ces>` with a scope. The search over
+partitions of the *mechanisms* is always exact:
 
 ```{code-cell} python
-patch = (0, 1, 2, 3, 4)
-patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(max_order=2, within=patch))
-request = {"compute": "distinctions", "scope": patch_scope, "congruent": False}
-work = pyphi.estimate_analysis(ring70, state70, **request)
-assert work.specified_state_evaluations is None
-unfiltered = pyphi.analyze(ring70, state70, **request)
-len(unfiltered)
+ces = pyphi.System(network, state).ces(sia=sia, scope=scope)
+len(ces.distinctions), ces.big_phi
 ```
 
-## Analyze a local subset inside a >63-unit substrate
+:::{dropdown} If PyPhi can't find the specified state
+The search for the specified state works well for rings, chains and narrow strips, and for
+square grids of up to about 8 × 8 units. In larger networks with many loops, its tables can
+become too large, and you get an error. You can still compute all distinctions, including
+those that aren't {term}`congruent` with the specified state and therefore don't belong to
+the structure:
 
-Passing `subset=` on a `>63`-unit sparse `FactoredTPM` runs exact IIT 4.0 Eq. 4
-causal marginalization directly over compact factors — no manual
-`substrate.tpm.subtpm(...)` preprocessing required:
-
-```{code-cell} python
-local = pyphi.analyze(ring70, state70, subset=(0, 1, 2))
-round(local.phi, 4), len(local.distinctions), round(local.big_phi, 4)
+```python
+pyphi.analyze(network, state, compute="all_distinctions", scope=scope)
 ```
+:::
 
 ## Where to go next
 
-- {doc}`estimate-cost` for interpreting `AnalysisEstimate` axes and budgets.
-- {doc}`parallel` to spread scoped distinctions across CPU cores (`pyphi.config.parallel = True`).
-- {doc}`campaigns` to shard large scoped structures across an HTCondor cluster.
-- {doc}`../theory/computational-complexity` for the exact scaling derivations.
+- {doc}`estimate-cost`: give the estimate the same `scope=`, or run it with the same
+  `mip_search`.
+- {doc}`parallel` and {doc}`campaigns` to use many processor cores.
+- {doc}`/theory/algorithms` for how the searches work.

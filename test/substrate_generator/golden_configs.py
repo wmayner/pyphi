@@ -96,7 +96,7 @@ GOLDEN_CONFIGS = {
                 {
                     "mechanism": "sor",
                     "inputs": (0, 1),
-                    "params": {"pattern_selection": [(1, 0)], "selectivity": 2.0},
+                    "params": {"pattern_selection": [(1, 0)]},
                 },
                 {
                     "mechanism": "resonator",

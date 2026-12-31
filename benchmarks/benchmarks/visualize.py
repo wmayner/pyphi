@@ -1,6 +1,6 @@
 """Visualization projection, renderer, and workflow-plot benchmarks.
 
-Covers ``project_ces``, ``_inclusion_order``, ``_pair_sums_closed_form``,
+Covers ``project_ces``, ``_inclusion_order``, ``pair_sum_phi``,
 ``_mice_distance``, all five CES renderers (lattice, hypergraph, matrix,
 scatter, spectrum), ``state_by_state``, and the 2.0 workflow/summary result
 renderers.
@@ -72,7 +72,7 @@ class ProjectionAndLayoutMath:
 
     def time_pair_sum_phi_fig7(self) -> None:
         proj = project_ces(self.ces_analytical)
-        _ = len(proj.pair_sum_phi)
+        _ = proj.pair_sum_phi
 
     def time_inclusion_order_255(self) -> None:
         _inclusion_order(self.poset_255)
@@ -98,10 +98,11 @@ class CESRenderers:
         self.projection = project_ces(ces)
         # Materialize lazy fields so renderer benchmarks isolate rendering cost.
         _ = (
-            len(self.projection.edges),
-            len(self.projection.faces),
-            len(self.projection.pair_sum_phi),
-            len(self.projection.related),
+            self.projection.edges,
+            self.projection.faces,
+            self.projection.pair_sum_phi,
+            self.projection.related,
+            self.projection.degree_spectrum,
         )
 
     def teardown(self) -> None:
@@ -152,8 +153,8 @@ class StaticMatrixAndWorkflowRenderers:
             state_space=(0, 1, 2),
         )
         sub = examples.iit4_2023_fig1a_substrate()
-        axis = pyphi.weight_axis(
-            [ising.probability] * 3, _FIG1A_WEIGHTS, (0, 1), temperature=0.25
+        axis = pyphi.weight_axes(
+            [ising.probability] * 3, _FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
         )
         self.section = pyphi.landscape_section(
             axis, _FIG1A_STATE, np.linspace(0.2, 1.0, 9)

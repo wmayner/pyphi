@@ -1,0 +1,1 @@
+`Substrate.inactivate` fixes the unit itself in its state, and removes the connections to it as well as those from it. In rc4, the unit kept its own probabilities. The causes of a system depend on how probable they make the current state of all units, so φₛ of the other units could be wrong. The state that you analyze has to contain the fixed state now.

@@ -1,127 +1,217 @@
-"""Cartesian batch driver: run an IIT computation across substrates, states,
-and candidate subsets, and collect the results into one long-format DataFrame.
+"""Run one IIT computation over many states, systems and substrates.
 
-``sweep`` takes one or more substrates and further axes (states, candidate
-subsets, and optionally earlier versions of IIT), runs the chosen computation
-on the cartesian product, and returns a :class:`SweepResult` holding a
-long-format DataFrame and the aligned raw result objects. Each result carries
-its own configuration snapshot, so a row is independently reproducible.
+:func:`sweep` analyzes every combination of the substrates, systems and
+states it is given and returns a :class:`SweepResult`: a table with one row
+per combination, and the full result behind each row.
+
+To analyze one system in one state, use :func:`pyphi.analyze`. For a recorded
+time series, use :func:`pyphi.analyze_trajectory`, which analyzes each distinct
+state once. To vary a parameter of the substrate, use
+:func:`pyphi.landscape_section`. See :doc:`/howto/sweep` for a guide.
 """
 
 from __future__ import annotations
 
 import math
-import re
 import time
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
-from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import product
+from numbers import Real
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from pyphi import utils
+from pyphi import validate
+from pyphi._units import is_sequence
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
-from pyphi._workflow import append_provenance_section
-from pyphi._workflow import formalism_preset as _formalism_preset  # noqa: F401
-from pyphi._workflow import optional_margin as _optional_margin
+from pyphi._workflow import ComparedByValue
+from pyphi._workflow import formalism_preset
 from pyphi._workflow import run_batch
-from pyphi.analysis import _normalize_compute
-from pyphi.analysis import _run_compute
+from pyphi.analysis import AnalysisRequest
 from pyphi.analysis import _structure_record
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf._helpers import check_parallel_flag
-from pyphi.conf._helpers import check_progress_flag
-from pyphi.direction import Direction
+from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
-from pyphi.display.tables import capped_table
-from pyphi.models.ces import CauseEffectStructure
+from pyphi.display import capped_table
+from pyphi.exceptions import WorkLimitExceeded
+from pyphi.labels import UnitLabels
+from pyphi.models.distinctions import UnresolvedDistinctions
+from pyphi.models.pandas import NUMERIC_COLUMNS
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import unit_names
 from pyphi.models.quality import ReadingQuality
 from pyphi.models.quality import SystemQuality
 from pyphi.models.quality import reading_quality
-from pyphi.models.quality import system_quality
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
-from pyphi.substrate import _coerce_state_to_indices
-from pyphi.substrate import _StateIndices
 from pyphi.system import System
+from pyphi.system import _check_substrate
 
 
 @dataclass(frozen=True)
 class _Skipped:
-    """Sentinel returned for a cell whose state is uncomputable (unreachable)."""
-
-    cell: tuple[Any, Any, Any]
+    """Marks a combination that was skipped because its state is unreachable."""
 
 
 _AXIS_NAMES = ("substrate", "formalism", "subset", "state")
 
+# How many combinations a sweep can have. Listing them takes about 400 bytes for each.
+_MAX_COMBINATIONS = 10_000_000
+
 
 @dataclass(frozen=True, eq=False, repr=False)
-class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
-    """A sweep's long-format table plus the raw results behind it.
+class SweepResult(
+    HasProvenance, Displayable, ToPandasMixin, Serializable, ComparedByValue
+):
+    """The table and the full results returned by :func:`pyphi.sweep`.
 
-    ``df`` has one row per computed cell and a default ``RangeIndex``. Its
-    first four columns are the axes, ``substrate``, ``formalism``,
-    ``subset`` and ``state``, whatever the number of values on each; the
-    computed quantities follow. ``results`` holds the raw result objects
-    aligned 1:1 with ``df`` rows. ``skipped`` lists the ``(substrate,
-    formalism, subset, state)`` cells dropped because their state is
-    dynamically unreachable (only when an axis is enumerated via ``"all"``;
-    explicit cells fail loud instead). ``provenance`` records the execution
-    environment and wall time when captured.
+    Indexing, iterating and ``len()`` apply to ``results``, so ``result[i]`` is
+    the full result behind row ``i`` of ``result.df``.
+
+    Attributes
+    ----------
+    df : pandas.DataFrame
+        One row per combination of a substrate, a version of IIT, a system and a
+        state. The state changes fastest from row to row, then the system, the
+        substrate and the version. The columns are listed under Notes.
+    results : list
+        The full result behind each row of ``df``: what :func:`pyphi.analyze`
+        returns for the same ``compute``.
+    skipped : list of tuple
+        The ``(substrate, formalism, subset, state)`` combinations left out of
+        ``df`` because the state cannot be reached from any state, and so cannot
+        be analyzed. They are given as in the first four columns of ``df``.
+    config : ConfigSnapshot or None
+        The configuration of the analyses. If the sweep compares versions of IIT, it is
+        the active configuration, to which the preset of each version is applied.
+    provenance : Provenance or None
+        The software, the machine and the running time of the sweep.
+
+    Notes
+    -----
+    The first four columns of ``df`` identify the row:
+
+    - ``substrate``: the substrate's label. This is its key if the substrates were
+      given as a mapping, its position if they were given as a sequence, and 0 for
+      a single substrate.
+    - ``formalism``: the version of IIT, such as ``"IIT_4_0_2026"``.
+    - ``subset``: the labels of the system's units, in the order of the substrate.
+    - ``state``: the state of the whole substrate, as the index of each unit's
+      state.
+
+    The values that follow depend on ``compute``. With ``"sia"`` they are:
+
+    - ``phi``: φₛ, the system integrated information. Under IIT 3.0, that
+      version's Φ, which comes only with ``is_irreducible`` and ``partition``.
+    - ``normalized_phi``: φₛ divided by the capacity of the minimum partition.
+    - ``signed_phi``, ``signed_normalized_phi``: the same values before a negative
+      number is replaced by 0. Where φₛ = 0, the search can stop before it has
+      found the minimum partition. These values then belong to the partition at
+      which it stopped, unless you set ``shortcircuit_sia=False``.
+    - ``is_irreducible``: whether φₛ is positive at the configured precision.
+    - ``cause_phi``, ``effect_phi``, ``intrinsic_information``: the cause
+      integration φ_c and the effect integration φ_e, both signed, and the
+      intrinsic information ii(s).
+    - ``binding``: which of these three is the smallest and so determines φₛ, as
+      ``"cause"``, ``"effect"`` or ``"intrinsic_information"``. Equal terms are
+      joined by ``"+"``. ii(s) is included only if the intrinsic-information
+      requirement applies.
+    - ``partition``, ``cause_state``, ``effect_state``: the minimum partition and
+      the specified states of the system.
+    - ``partition_margin``, ``cause_state_margin``, ``effect_state_margin``: how
+      far the next best candidate was from being selected as the minimum partition,
+      the specified cause state or the specified effect state.
+    - ``effectively_tied``: whether one of these margins is zero at the configured
+      precision.
+
+    With ``"ces"`` or ``None`` they are ``phi``, ``normalized_phi`` and:
+
+    - ``big_phi``: Φ, the structure integrated information.
+    - ``n_distinctions``: the number of distinctions.
+    - ``sum_phi_d``, ``sum_phi_r``: the sum of φ over the distinctions and over the
+      relations. Together they add up to Φ.
+
+    With ``"distinctions"`` and ``"all_distinctions"`` they are ``n_distinctions``,
+    ``sum_phi_d`` and:
+
+    - ``congruence``: ``"resolved"`` if the distinctions are those of the
+      cause-effect structure. If ``"unresolved"``, they have not been compared with
+      the state that the system specifies, because all were requested or because
+      several states tie. Their number and sum are then upper bounds on those of the
+      structure.
+
+    With a function, there is a ``value`` column if it returns a number or a string.
+    If it returns a dictionary, there is a column for each key. The same goes for the
+    columns of an object whose ``to_pandas()`` has one row. The values can be numbers,
+    strings, ``None`` and tuples of these. Anything else is only in ``results``, and so
+    is a key that is one of the four names above.
+
+    The remaining columns say how the values were obtained. A value that does not
+    apply, or was not recorded, is missing.
+
+    - ``precision``: the number of decimal places used to compare φ values.
+    - ``mip_search``: how the minimum partition of the system was found under IIT
+      4.0. ``"EXACT"``, or ``"UPPER_BOUND"`` for the faster search, which can miss
+      it.
+    - ``specified_state_certified``: whether the system's specified state is proven
+      to be the only maximum. Recorded only for systems with more than 2²⁰ states,
+      which are not compared one by one.
+    - ``search_domain``: ``"configured"`` if every candidate that the
+      configuration allows was considered.
+    - ``null_reason``: why φₛ is zero, such as ``"NO_STRONG_CONNECTIVITY"``. It is
+      missing if the minimum partition makes no difference, or if the intrinsic
+      information ii(s) of the system is zero, as in a deterministic substrate. For
+      these, ``explain()`` on the item in ``results`` says which one applies.
+    - ``scope``: the restriction given by the ``scope`` argument.
+    - ``big_phi_is_lower_bound``: with ``scope``, whether ``big_phi`` is proven
+      to be a lower bound on the full Φ.
+    - ``system_fingerprint``: a hash of the transition probabilities, connections,
+      units and state. Equal values mean the same system, whatever its labels.
+    - ``system_phi_symbol``: the symbol of the quantity in ``phi``.
+    - ``state_tie_status``: how a tie between specified states of the system was
+      settled.
+    - ``reading_selection``, ``reading_status`` and the ``composition_*`` columns:
+      how ties between the causes or effects that a mechanism could specify were
+      settled, and whether the choice is proven to maximize Φ.
+
+    :doc:`/howto/tie-breaking` explains the ties and their settlement.
     """
 
     df: pd.DataFrame
     results: list[Any]
     skipped: list[tuple[Any, str, tuple, tuple]]
+    config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
-
-    # A DataFrame and lists are mutable, so a sweep result has no hash.
-    __hash__ = None  # pyright: ignore[reportAssignmentType]
-
-    def __eq__(self, other: object) -> bool:
-        # The generated dataclass __eq__ would compare ``df`` with ``==``,
-        # which yields an elementwise DataFrame whose truth value raises.
-        # ``provenance`` records when and where the sweep ran, so it is left out.
-        if not isinstance(other, SweepResult):
-            return NotImplemented
-        if len(self.df) or len(other.df):
-            same_df = self.df.equals(other.df)
-        else:
-            same_df = list(self.df.columns) == list(other.df.columns)
-        return (
-            same_df and self.results == other.results and self.skipped == other.skipped
-        )
 
     def _to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
 
     def plot(self, **kwargs: Any) -> Any:
-        """Plot this sweep with :func:`pyphi.visualize.plot_sweep`.
+        """Plot a column of the table over the axes that vary.
 
         Parameters
         ----------
         **kwargs : Any
-            Passed to :func:`pyphi.visualize.plot_sweep`.
+            Options of :func:`pyphi.visualize.plot_sweep`, such as the column to
+            plot (``y``).
 
         Returns
         -------
-        Any
-            The Plotly figure returned by :func:`pyphi.visualize.plot_sweep`.
+        plotly.graph_objects.Figure
+            The figure.
         """
         from pyphi.visualize import plot_sweep
 
@@ -136,42 +226,33 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     def __getitem__(self, index: Any) -> Any:
         return self.results[index]
 
-    def _describe(self, verbosity: int) -> Description:
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
-        present = [name for name in _AXIS_NAMES if name in df.columns]
-        counts = {name: df[name].nunique() for name in present}
         rows = [Row("Rows", len(df)), Row("Skipped", len(self.skipped))]
-        if "formalism" in df.columns:
-            rows.append(Row("Formalisms", ", ".join(map(str, df.formalism.unique()))))
-        rows += [
-            Row(f"{name.capitalize()}s", counts[name])
-            for name in present
-            if name != "formalism"
-        ]
-        quantities = [c for c in df.columns if c not in _AXIS_NAMES]
-        sections = [Section(rows=tuple(rows))]
+        table = []
         if len(df):
+            present = [name for name in _AXIS_NAMES if name in df.columns]
+            counts = {name: df[name].nunique() for name in present}
+            if "formalism" in present:
+                versions = ", ".join(map(str, df["formalism"].unique()))
+                rows.append(Row("Formalisms", versions))
+            rows += [
+                Row(f"{name.capitalize()}s", counts[name])
+                for name in present
+                if name != "formalism"
+            ]
+            quantities = [c for c in df.columns if c not in _AXIS_NAMES]
             varying = [name for name in present if counts[name] > 1] or present[-1:]
             shown = [
                 c for c in ("phi", "big_phi", "n_distinctions", "sum_phi_d") if c in df
             ][:2] or quantities[:2]
             columns = varying + shown
-            sections.append(
-                Section(
-                    label="Table",
-                    body=(
-                        capped_table(
-                            tuple(columns),
-                            df[columns].itertuples(index=False),
-                            tuple,
-                            total=len(df),
-                        ),
-                    ),
-                )
-            )
+            values = df[columns].itertuples(index=False)
+            body = capped_table(tuple(columns), values, tuple, total=len(df))
+            table.append(Section(label="Table", body=(body,)))
         return Description(
             title="SweepResult",
-            sections=append_provenance_section(sections, self.provenance, verbosity),
+            sections=(Section(rows=tuple(rows)), *table),
             compact=f"SweepResult({len(df)} rows, {len(self.skipped)} skipped)",
         )
 
@@ -179,114 +260,60 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
 # ---- axis normalization ----
 
 
-def _check_mode(axis: str, value: str, modes: tuple[str, ...]) -> None:
-    if value not in modes:
-        expected = " or ".join(repr(mode) for mode in modes)
-        one = "one state tuple" if axis == "states" else "one subset of units"
-        raise ValueError(
-            f"unknown {axis} {value!r}; expected {expected}, {one}, or an "
-            "iterable of them"
-        )
-
-
-def _is_entry(x: Any) -> bool:
-    """Whether ``x`` is a whole axis entry (a sequence) rather than one element."""
-    return isinstance(x, Iterable) and not isinstance(x, str)
-
-
-def _explicit_axis(values: Any, axis: str) -> list[tuple[Any, ...]]:
-    """An explicit states or subsets axis as a list of tuples.
-
-    A flat sequence, none of whose items is itself a sequence, is one entry,
-    as ``analyze(subset=...)`` reads it; anything else is an iterable of
-    entries, such as the rows of a 2-D array.
-    """
-    # Coercion to a plain tuple would reinterpret these positions as
-    # labels before the per-substrate state space is available.
-    if axis == "states" and isinstance(values, _StateIndices):
-        return [values]
-    values = list(values)
-    if values and not any(_is_entry(x) for x in values):
-        values = [values]
-    if not values:
-        raise ValueError(f"{axis} is empty")
-    for entry in values:
-        if not _is_entry(entry):
-            hint = (
-                "; 'full' and 'all' are valid only as the whole subsets value"
-                if entry in ("full", "all")
-                else ""
-            )
-            raise ValueError(
-                f"{axis} entry {entry!r} is not a sequence; give one tuple or "
-                f"an iterable of tuples{hint}"
-            )
-    # Numpy scalars become Python scalars, so entries serialize to JSON.
-    return [
-        entry
-        if axis == "states" and isinstance(entry, _StateIndices)
-        else tuple(x.item() if isinstance(x, np.generic) else x for x in entry)
-        for entry in values
-    ]
-
-
 def _axis_values(axis: Any, name: str) -> Any:
-    """Materialize an explicit axis once, so an iterator survives reuse.
+    """Return the states, or the sets of units, of a sweep as a list.
 
-    A mode string passes through; ``subsets=None`` means the whole system,
-    as ``analyze(subset=None)`` does.
+    A sequence that contains no other sequence is one state or one set of units. The
+    strings ``"all"`` and, for the sets of units, ``"full"`` are returned as they are.
+    ``subsets=None`` stands for the whole substrate, as ``subset=None`` does in
+    :func:`pyphi.analyze`.
     """
     if axis is None:
         if name == "subsets":
             return "full"
         raise ValueError(f"{name} is None; give a tuple, an iterable of them, or 'all'")
     if isinstance(axis, str):
+        expected, one = (
+            (("all",), "one state tuple")
+            if name == "states"
+            else (("full", "all"), "one subset of units")
+        )
+        if axis not in expected:
+            raise ValueError(
+                f"unknown {name} {axis!r}; expected "
+                f"{' or '.join(map(repr, expected))}, {one}, or an iterable of them"
+            )
         return axis
-    return _explicit_axis(axis, name)
+    values = list(axis)
+    if not values:
+        raise ValueError(f"{name} is empty")
+    return values if any(map(is_sequence, values)) else [axis]
 
 
 def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
-    if isinstance(states, str):
-        _check_mode("states", states, ("all",))
-        return [
-            _StateIndices(state)
-            for state in utils.all_states(substrate.factored_tpm.alphabet_sizes)
-        ]
+    if states == "all":
+        return list(utils.all_states(substrate.tpm.alphabet_sizes))
     # Repeats are kept: states drawn at random with replacement give one row
     # per draw.
-    return [
-        _coerce_state_to_indices(state, substrate.state_space)
-        for state in _explicit_axis(states, "states")
-    ]
+    return [validate._coerce_state(state, substrate.state_space) for state in states]
 
 
 def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
-    nodes = range(len(substrate))
-    if isinstance(subsets, str):
-        _check_mode("subsets", subsets, ("full", "all"))
-        if subsets == "full":
-            return [tuple(nodes)]
-        return list(utils.powerset(nodes, nonempty=True))
+    units = range(len(substrate))
+    if subsets == "full":
+        return [tuple(units)]
+    if subsets == "all":
+        return list(utils.powerset(units, nonempty=True))
     # Resolved indices, so one system has one key and runs once however it
     # was spelled.
-    return list(
-        dict.fromkeys(
-            substrate.unit_labels.coerce_to_indices(subset)
-            for subset in _explicit_axis(subsets, "subsets")
-        )
-    )
-
-
-def _enumerates(axis: Any) -> bool:
-    """Whether an axis argument is enumerated by PyPhi rather than given."""
-    return isinstance(axis, str) and axis == "all"
+    return list(dict.fromkeys(map(substrate.unit_labels.coerce_to_indices, subsets)))
 
 
 def _normalize_formalisms(formalisms: Any) -> list[str | None]:
-    """Normalize the formalisms axis; ``None`` means the ambient config.
+    """The versions of IIT to run, each named once; ``None`` is the active config.
 
-    ``None`` means the ambient config; a version name applies its complete
-    preset. Duplicates, including two spellings of one version, are dropped.
+    A version name applies its complete preset, and ``None`` applies nothing.
+    Duplicates, including two names of one version, are dropped.
     """
     if formalisms is None:
         return [None]
@@ -299,9 +326,6 @@ def _normalize_formalisms(formalisms: Any) -> list[str | None]:
     return names
 
 
-_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-
-
 def _normalize_substrates(substrates: Any) -> list[tuple[Any, Any]]:
     """Normalize the substrates argument to labeled ``(label, substrate)`` pairs.
 
@@ -309,26 +333,33 @@ def _normalize_substrates(substrates: Any) -> list[tuple[Any, Any]]:
     other iterable is labeled by position.
     """
     if isinstance(substrates, Mapping):
-        for label in substrates:
-            if not (isinstance(label, str) and _LABEL_RE.match(label)):
-                raise ValueError(
-                    f"substrate label {label!r} must match [A-Za-z0-9_-]+ "
-                    "(labels are used in filenames)"
-                )
-        labeled = list(substrates.items())
-    elif isinstance(substrates, Substrate):
-        labeled = [(0, substrates)]
-    else:
+        labeled = [
+            (label.item() if isinstance(label, np.generic) else label, substrate)
+            for label, substrate in substrates.items()
+        ]
+        # A column of a saved table has values of one type.
+        if not any(
+            all(isinstance(label, kind) for label, _ in labeled) for kind in (str, Real)
+        ):
+            raise ValueError(
+                "the keys of a mapping of substrates label the rows, so they must be "
+                f"all strings or all numbers; got {list(substrates)}"
+            )
+    elif isinstance(substrates, Iterable):
         labeled = list(enumerate(substrates))
+    else:
+        labeled = [(0, substrates)]
     if not labeled:
         raise ValueError("substrates is empty")
+    for _, substrate in labeled:
+        _check_substrate(substrate)
     return labeled
 
 
 def _cell_key(cell: Any) -> tuple:
-    """Restore the subset and positional state from a stored sweep cell."""
+    """Restore the subset and state of a stored sweep cell."""
     label, formalism, subset, state = cell
-    return label, formalism, tuple(subset), _StateIndices(state)
+    return label, formalism, tuple(subset), tuple(state)
 
 
 def _enumerate_cells(
@@ -337,11 +368,29 @@ def _enumerate_cells(
     subsets: Any,
     formalisms_: list[str | None],
 ) -> list[tuple[Any, str | None, tuple, tuple]]:
-    """Enumerate ``(label, formalism, subset, state)`` cells in canonical order.
+    """List the ``(label, formalism, subset, state)`` cells in the order of the rows.
 
-    Explicit ``states``/``subsets`` apply to every substrate; ``"all"`` is
-    enumerated per substrate, so substrates of different sizes coexist.
+    Explicit ``states`` and ``subsets`` apply to every substrate. ``"all"`` is
+    enumerated for each substrate, so the substrates can differ in size.
+
+    Raises :class:`~pyphi.exceptions.WorkLimitExceeded` before the list is made if it
+    would be too long.
     """
+    count = 0
+    for _, substrate in labeled:
+        n_states = (
+            math.prod(substrate.tpm.alphabet_sizes) if states == "all" else len(states)
+        )
+        listed = {"full": 1, "all": 2 ** len(substrate) - 1}
+        n_subsets = listed[subsets] if isinstance(subsets, str) else len(subsets)
+        count += len(formalisms_) * n_states * n_subsets
+    if count > _MAX_COMBINATIONS:
+        raise WorkLimitExceeded(
+            "combinations of a substrate, a system and a state",
+            count,
+            _MAX_COMBINATIONS,
+            "Choose fewer of them, such as a random sample of the states.",
+        )
     cells = []
     for formalism in formalisms_:
         for label, substrate in labeled:
@@ -353,89 +402,129 @@ def _enumerate_cells(
     return cells
 
 
+def _combinations(
+    substrates: Any, states: Any, subsets: Any, formalisms: Any, on_unreachable: Any
+) -> tuple[dict[Any, Substrate], list[tuple[Any, str | None, tuple, tuple]], bool]:
+    """Return the substrates by label, the cells, and whether to skip unreachable states.
+
+    By default, unreachable states are skipped if PyPhi lists the states. If they were
+    given, one that is unreachable for all systems is an error, before anything is
+    computed. Under IIT 3.0, a state can be reachable for some systems and not for
+    others, which are skipped if PyPhi lists the systems.
+    """
+    mode = check_on_unreachable(on_unreachable, allow_none=True)
+    states = _axis_values(states, "states")
+    subsets = _axis_values(subsets, "subsets")
+    labeled = _normalize_substrates(substrates)
+    cells = _enumerate_cells(labeled, states, subsets, _normalize_formalisms(formalisms))
+    if mode != "skip" and states != "all":
+        _require_reachable(dict(labeled), cells)
+    skip = "all" in (states, subsets) if mode is None else mode == "skip"
+    return dict(labeled), cells, skip
+
+
+def _require_reachable(
+    substrates: Mapping[Any, Substrate], cells: Iterable[tuple[Any, ...]]
+) -> None:
+    """Raise an error if a state is unreachable for all systems that it is given for."""
+    errors: dict[tuple[Any, ...], Exception | None] = {}
+    for label, formalism, subset, state in cells:
+        key = label, formalism, state
+        if errors.get(key, key) is None:
+            continue
+        with config.override(**formalism_preset(formalism)):
+            try:
+                System(substrates[label], state, subset=subset)
+            except _UNREACHABLE as error:
+                cell = label, formalism, subset, state
+                error.add_note(_note(_named(cell, substrates[label].unit_labels)))
+                errors[key] = error
+            else:
+                errors[key] = None
+    for error in filter(None, errors.values()):
+        raise error
+
+
 # ---- per-cell compute + row extraction ----
 
 
-def _run_cell(
-    cell: tuple[Any, Any, Any],
-    *,
-    substrates: dict,
-    compute: Any,
-    skip: bool,
-    scope: Any = None,
-    congruent: bool = True,
-) -> Any:
-    """Build the system for one (label, subset, state) cell and run its computation.
+def _requests(
+    substrates: Mapping[Any, Any], cells: Iterable[tuple[Any, ...]], **options: Any
+) -> list[AnalysisRequest]:
+    """Return the analysis of each cell. ``options`` are the same for all of them."""
+    return [
+        AnalysisRequest(
+            substrates[label], state, subset=subset, formalism=formalism, **options
+        )
+        for label, formalism, subset, state in cells
+    ]
 
-    Module-level and config-free so it is picklable for the process backend;
-    the active formalism is installed in the worker via the propagated config
-    snapshot, not set here. When ``skip`` is true, an unreachable (uncomputable)
-    state yields a :class:`_Skipped` sentinel instead of raising.
+
+def _named(
+    cell: tuple[Any, ...], unit_labels: UnitLabels, active: str | None = None
+) -> tuple[Any, ...]:
+    """Return a cell as the table shows it, with the labels of the units.
+
+    ``active`` is the version of IIT for a cell without one.
     """
-    label, subset, state = cell
+    label, formalism, subset, state = cell
+    return label, formalism or active, unit_names(subset, unit_labels), state
+
+
+def _note(cell: tuple[Any, ...]) -> str:
+    """Say which cell an error belongs to, with the names of the table's columns."""
+    given = zip(_AXIS_NAMES, cell, strict=True)
+    values = (f"{name} {value!r}" for name, value in given if value is not None)
+    return "This happened for " + ", ".join(values)
+
+
+def _run_request(labeled: tuple[Any, AnalysisRequest], *, skip: bool) -> Any:
+    """Run an analysis, given with the label of its substrate, or None for no label.
+
+    When ``skip`` is true, an unreachable state gives a :class:`_Skipped` instead
+    of an error. An error gets a note that says which analysis failed.
+    """
+    label, request = labeled
     try:
-        system = System.from_indices(substrates[label], state, subset=subset)
-        return _run_compute(system, compute, scope=scope, congruent=congruent)
-    except _UNREACHABLE:
-        if skip:
-            return _Skipped(cell)
+        return request.run()
+    except Exception as error:
+        if skip and isinstance(error, _UNREACHABLE):
+            return _Skipped()
+        cell = label, request.formalism, request.subset, request.state
+        error.add_note(_note(_named(cell, request.substrate.unit_labels)))
         raise
 
 
-def _row_sia(result: Any) -> dict[str, Any]:
-    # Selection margins exist only on IIT 4.0 SIAs; other formalisms' cells
-    # carry None in those columns.
-    state_margins = getattr(result, "state_margins", None)
-    return {
-        "phi": float(result.phi),
-        "normalized_phi": float(getattr(result, "normalized_phi", float("nan"))),
-        "is_irreducible": bool(result),
-        "partition_margin": _optional_margin(getattr(result, "partition_margin", None)),
-        "cause_state_margin": _optional_margin(
-            state_margins[Direction.CAUSE] if state_margins is not None else None
-        ),
-        "effect_state_margin": _optional_margin(
-            state_margins[Direction.EFFECT] if state_margins is not None else None
-        ),
-        "effectively_tied": getattr(result, "effectively_tied", None),
-        **system_quality(result),
-    }
-
-
-_SIA_NUMERIC_COLUMNS = (
-    "phi",
-    "normalized_phi",
-    "partition_margin",
-    "cause_state_margin",
-    "effect_state_margin",
-)
-_SIA_OBJECT_COLUMNS = ("is_irreducible", "effectively_tied")
 _SIA_COLUMNS = (
     "phi",
     "normalized_phi",
+    "signed_phi",
+    "signed_normalized_phi",
     "is_irreducible",
+    "cause_phi",
+    "effect_phi",
+    "intrinsic_information",
+    "binding",
+    "partition",
+    "cause_state",
+    "effect_state",
     "partition_margin",
     "cause_state_margin",
     "effect_state_margin",
     "effectively_tied",
     *SystemQuality.__annotations__,
 )
-_STRUCTURE_NUMERIC_COLUMNS = (
+_STRUCTURE_COLUMNS = (
     "phi",
     "normalized_phi",
     "big_phi",
     "n_distinctions",
     "sum_phi_d",
     "sum_phi_r",
-)
-_STRUCTURE_COLUMNS = (
-    *_STRUCTURE_NUMERIC_COLUMNS,
     *SystemQuality.__annotations__,
     *ReadingQuality.__annotations__,
-    "mechanism_mip_search",
     "big_phi_is_lower_bound",
 )
-_DISTINCTIONS_NUMERIC_COLUMNS = ("n_distinctions", "sum_phi_d")
 _DISTINCTIONS_COLUMNS = (
     "n_distinctions",
     "sum_phi_d",
@@ -445,15 +534,15 @@ _DISTINCTIONS_COLUMNS = (
 )
 
 
-def _quantity_schema(compute: Any) -> tuple[tuple[str, ...], frozenset[str]]:
-    """Return ``(ordered_columns, numeric_columns)`` for built-in ``compute`` modes."""
+def _columns(compute: Any) -> tuple[str, ...]:
+    """The columns of a built-in computation. A function has no fixed ones."""
     if compute == "sia":
-        return _SIA_COLUMNS, frozenset(_SIA_NUMERIC_COLUMNS)
+        return _SIA_COLUMNS
     if compute is None or compute == "ces":
-        return _STRUCTURE_COLUMNS, frozenset(_STRUCTURE_NUMERIC_COLUMNS)
-    if compute == "distinctions":
-        return _DISTINCTIONS_COLUMNS, frozenset(_DISTINCTIONS_NUMERIC_COLUMNS)
-    return (), frozenset()
+        return _STRUCTURE_COLUMNS
+    if compute in ("distinctions", "all_distinctions"):
+        return _DISTINCTIONS_COLUMNS
+    return ()
 
 
 def _row_structure(result: Any) -> dict[str, Any]:
@@ -463,8 +552,6 @@ def _row_structure(result: Any) -> dict[str, Any]:
 
 
 def _row_distinctions(result: Any) -> dict[str, Any]:
-    from pyphi.models.distinctions import UnresolvedDistinctions
-
     # Unresolved distinctions were not filtered for congruence, so their
     # count and Σφ_d are upper bounds on the structure's.
     return {
@@ -480,151 +567,75 @@ def _row_distinctions(result: Any) -> dict[str, Any]:
 
 def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
     if compute == "sia":
-        return _row_sia(result)
+        return result._pandas_record()
     if compute is None or compute == "ces":
         return _row_structure(result)
-    if compute == "distinctions":
+    if compute in ("distinctions", "all_distinctions"):
         return _row_distinctions(result)
-    to_pandas = getattr(result, "to_pandas", None)
-    record = to_pandas() if to_pandas is not None else None
+    record = result.to_pandas() if hasattr(result, "to_pandas") else result
     if isinstance(record, pd.DataFrame) and len(record) == 1:
         record = record.iloc[0]
-    if isinstance(record, pd.Series):
-        return record.to_dict()
+    if isinstance(record, (Mapping, pd.Series)):
+        # The table already has the units of the system in its own column.
+        return {
+            str(name): value
+            for name, value in record.items()
+            if name not in _AXIS_NAMES and _fits_in_table(value)
+        }
     if result is not None and pd.api.types.is_scalar(result):
         return {"value": result}
     return {}
 
 
-def _long_format(df: pd.DataFrame, results: list[Any]) -> pd.DataFrame:
-    """Bring a loaded sweep table to the current layout.
-
-    Files saved by 2.0.0rc1 to rc3 indexed the axes that varied and kept the
-    others as trailing columns, and their ``compute="ces"`` rows had only
-    ``phi``, ``n_distinctions`` and ``sum_phi_r``; tables in the current
-    layout pass through unchanged.
-    """
-    if not isinstance(df.index, pd.RangeIndex):
-        df = df.reset_index()
-    if (
-        results
-        and "big_phi" not in df.columns
-        and {"n_distinctions", "sum_phi_r"} <= set(df.columns)
-        and all(isinstance(r, CauseEffectStructure) for r in results)
-    ):
-        rows = pd.DataFrame([_row_structure(r) for r in results])
-        df = pd.concat(
-            [df.drop(columns=list(rows.columns), errors="ignore"), rows], axis=1
-        )
-    if (
-        results
-        and {"phi", "is_irreducible", "partition_margin"} <= set(df.columns)
-        and "system_fingerprint" not in df.columns
-        and len(results) == len(df)
-    ):
-        # Historical rows retain their recorded numbers. Recover only the
-        # evidence available on the serialized SIA, never the live config.
-        for key, values in pd.DataFrame([system_quality(r) for r in results]).items():
-            if key not in df.columns:
-                df[key] = values
-    axes = [name for name in _AXIS_NAMES if name in df.columns]
-    return df.reindex(columns=axes + [c for c in df.columns if c not in _AXIS_NAMES])
+def _fits_in_table(value: Any) -> bool:
+    """Whether the value is a number, a string, ``None`` or a tuple of these."""
+    is_scalar = pd.api.types.is_scalar
+    return is_scalar(value) or (isinstance(value, tuple) and all(map(is_scalar, value)))
 
 
 # ---- execution ----
 
 
-def _run_cells(
-    substrates: dict,
-    formalism: str | None,
-    cells: list[Any],
-    compute: Any,
-    skip: bool,
-    *,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-    desc: str | None = None,
-    scope: Any = None,
-    congruent: bool = True,
-) -> list[Any]:
-    """Run ``cells`` under one formalism through the shared batch driver."""
-    cell_fn = partial(
-        _run_cell,
-        substrates=substrates,
-        compute=compute,
-        skip=skip,
-        scope=scope,
-        congruent=congruent,
-    )
-    label = formalism if formalism is not None else "active config"
-    return run_batch(
-        cell_fn,
-        cells,
-        formalism=formalism,
-        parallel=parallel,
-        progress=progress,
-        desc=f"sweep[{label}]" if desc is None else desc,
-        # Cells are whole SIA/CES computations: cost-sampling would run
-        # several inline in the parent and discard their results.
-        chunksize=1,
-    )
-
-
-def _quantity_frame(
-    rows: list[dict[str, Any]],
-    *,
-    columns: Sequence[str] = (),
-    numeric_columns: frozenset[str] = frozenset(),
-) -> pd.DataFrame:
+def _quantity_frame(rows: list[dict[str, Any]], compute: Any) -> pd.DataFrame:
     """Build the result columns shared by sweeps, campaigns and trajectories.
 
-    Pandas fills absent keys with NaN even in object columns such as
-    booleans and bytes. Use the same missing value that Parquet restores
-    in those columns. Numeric columns keep their NaNs. When every row is
-    empty (for example all states skipped) and ``columns`` is supplied,
-    those columns are preserved with float ``nan`` for numeric entries and
-    ``None`` for object entries.
+    The table of a built-in computation always has the same columns. A missing value
+    is NaN in a column of numbers and None in any other.
     """
-    if not rows or all(not row for row in rows):
-        n = len(rows)
-        if columns:
-            return pd.DataFrame(
-                {
-                    col: (
-                        pd.Series([math.nan] * n, dtype=float)
-                        if col in numeric_columns
-                        else pd.Series([None] * n, dtype=object)
-                    )
-                    for col in columns
-                }
-            )
-        return pd.DataFrame(index=pd.RangeIndex(n))
-    quantities = pd.DataFrame(rows)
-    for col in quantities.columns:
-        if quantities[col].dtype == object:
-            quantities[col] = [
-                None if isinstance(v, float) and math.isnan(v) else v
-                for v in quantities[col]
-            ]
-    return quantities
+    columns = _columns(compute)
+    if columns:
+        rows = [{name: row.get(name) for name in columns} for row in rows]
+    frame = pd.DataFrame(
+        rows, columns=pd.Index(columns) if columns else None, index=range(len(rows))
+    )
+    for name, values in frame.items():
+        if values.dtype != object:
+            continue
+        if columns and name in NUMERIC_COLUMNS:
+            frame[name] = values.astype(float)
+        else:
+            frame[name] = values.where(values.notna(), None)
+    return frame
 
 
 def _build_df(
-    keys: list[tuple[Any, str, tuple, tuple]],
-    rows: list[dict[str, Any]],
-    *,
-    columns: Sequence[str] = (),
-    numeric_columns: frozenset[str] = frozenset(),
+    keys: list[tuple[Any, ...]], rows: list[dict[str, Any]], compute: Any
 ) -> pd.DataFrame:
-    """The long-format table: one column per axis, then the computed
-    quantities, with a default ``RangeIndex``."""
+    """The table of a sweep: one column per axis, then the computed values."""
     axes = pd.DataFrame(
         {name: [key[i] for key in keys] for i, name in enumerate(_AXIS_NAMES)}
     )
-    return pd.concat(
-        [axes, _quantity_frame(rows, columns=columns, numeric_columns=numeric_columns)],
-        axis=1,
-    )
+    return pd.concat([axes, _quantity_frame(rows, compute)], axis=1)
+
+
+def _sweep_settings(formalisms: Iterable[str | None]) -> ConfigSnapshot:
+    """Return the configuration of a sweep, given the version of each cell.
+
+    The preset of a version is included only if there is no other version.
+    """
+    version, *others = set(formalisms)
+    with config.override(**({} if others else formalism_preset(version))):
+        return config.snapshot()
 
 
 def sweep(
@@ -635,154 +646,124 @@ def sweep(
     formalisms: Any = None,
     compute: Any = "sia",
     scope: Any = None,
-    congruent: bool = True,
     on_unreachable: str | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> SweepResult:
-    """Run a computation across the cartesian product of axes into a
-    long-format table.
+    """Run one IIT computation for every combination of substrates, systems and states.
 
     Parameters
     ----------
-    substrates
-        A single substrate, a sequence of substrates (labeled by position),
-        or a mapping of label to substrate.
-    states
-        A state tuple, an iterable of states (such as the rows of a 2-D
-        array or an iterator), or ``"all"``. Explicit states apply to every
-        substrate; ``"all"`` enumerates per substrate. The ``state`` column
-        holds each state as unit-state indices. Use
-        :meth:`Substrate.state_from_indices` for positional inputs when
-        labels are integers. A state given more than once
-        gives one row each time, so states sampled with replacement can be
-        averaged over the rows.
-    subsets
-        ``"full"`` or ``None`` (whole system), ``"all"`` (non-empty
-        powerset), one subset as a tuple of node indices or of labels, or an
-        iterable of subsets. Explicit subsets apply to every substrate;
-        ``"full"`` and ``"all"`` are resolved per substrate. The ``subset``
-        column holds each subset as sorted node indices, however it was
-        given, and subsets that name the same units run once.
-    formalisms
-        Leave unset to compute IIT under the active configuration, honored
-        exactly as :func:`pyphi.analyze` honors it (no preset is applied, so
-        runtime customizations survive). To reproduce published results,
-        pass an iterable of version names (``"IIT_4_0_2023"``, ``"IIT_3_0"``,
-        or ``"IIT_4_0_2026"`` for the current version), each of which applies
-        its complete preset. A version named more than once, under any of
-        its names, runs once. See :doc:`/howto/earlier-versions`.
-    compute
-        What to compute in each cell, as in :func:`pyphi.analyze`:
-        ``"sia"`` (the default), ``"ces"``, ``"distinctions"``, ``None``
-        for the full :class:`~pyphi.analysis.Analysis`, or a callable taking
-        a ``System``. The default differs from ``analyze``'s because a sweep
-        multiplies the cost of one analysis by the number of cells, and the
-        system irreducibility analysis is the cheapest. A callable's return
-        value is stored in ``results``; the table gets a ``value`` column
-        when it is a scalar, or the columns of its ``to_pandas()`` when that
-        is one row.
-    scope : CESScope or None, optional
-        Restrict which mechanisms and purviews are evaluated for ``compute``
-        in ``(None, "full", "ces", "distinctions")``, as in :func:`analyze`.
-        Incompatible with ``compute="sia"`` or a callable ``compute``.
-    congruent : bool, optional
-        Only used with ``compute="distinctions"`` (default ``True``); pass
-        ``False`` to skip system-level congruence filtering, as in
-        :func:`pyphi.analyze`.
-    on_unreachable : {"skip", "raise"} or None, optional
-        How to handle dynamically unreachable cells. ``None`` (the default)
-        skips unreachable cells when an axis is enumerated via ``"all"`` and
-        raises when every axis is given explicitly; ``"skip"`` always skips
-        and records them in :attr:`SweepResult.skipped`; ``"raise"`` always
-        raises :class:`~pyphi.exceptions.StateUnreachableError`.
-    parallel : bool or None, optional
-        ``None`` follows ``config.infrastructure.parallel``; ``True`` or
-        ``False`` forces.
-    progress : bool or None, optional
-        ``None`` follows config; ``True`` or ``False`` forces.
+    substrates : Substrate, iterable of Substrate, or mapping to Substrate
+        The substrates to analyze. The table labels a single substrate 0, a
+        sequence by position and a mapping by key. The keys are all strings or all
+        numbers, such as the values of a parameter.
+    states : "all", sequence, or iterable of sequences
+        The states to analyze: every state of each substrate (``"all"``), one
+        state, or several, such as the rows of a 2-D array. A state has one entry
+        per unit of the whole substrate, as in :class:`~pyphi.system.System`. A
+        state given more than once is analyzed once and has one row each time, so
+        averages over the rows of a random sample are averages over the sample.
+    subsets : {"full", "all"}, sequence, or iterable of sequences, optional
+        The systems to analyze: the whole substrate (``"full"``, the default),
+        every nonempty subset of its units (``"all"``), one subset, or several. A
+        subset is a sequence of unit indices or labels. Subsets of the same units
+        are analyzed once.
+    formalisms : str or iterable of str, optional
+        The versions of IIT to use, such as ``"IIT_4_0_2023"`` or ``"IIT_3_0"``,
+        each with its complete preset. By default, the active configuration is
+        used as it is. See :doc:`/howto/earlier-versions`.
+    compute : str, callable or None, optional
+        What to compute for each combination, as in :func:`pyphi.analyze`: the
+        system irreducibility analysis (``"sia"``, the default and the cheapest),
+        the cause-effect structure (``"ces"``), only its distinctions
+        (``"distinctions"``), all distinctions (``"all_distinctions"``), an
+        :class:`~pyphi.analysis.Analysis` that holds everything (``None`` or
+        ``"full"``), or the return value of a function of a
+        :class:`~pyphi.system.System`.
+    scope : CESScope, optional
+        The mechanisms and purviews to evaluate, by default all of them. It
+        applies to cause-effect structures and distinctions, and is an error with
+        ``"sia"`` or a function.
+    on_unreachable : {"skip", "raise"}, optional
+        What to do with a state that cannot be reached from any state: leave it
+        out of the table and list it in ``skipped``, or raise an error. By default,
+        it is skipped if ``states="all"``, and is an error if you give the states.
+        Under IIT 3.0, a state can be unreachable for some systems only. With
+        ``subsets="all"``, these are then skipped.
+    parallel : bool, optional
+        Whether to analyze the combinations in parallel processes. By default,
+        ``config.infrastructure.parallel`` decides.
+    progress : bool, optional
+        Whether to show a progress bar. By default,
+        ``config.infrastructure.progress_bars`` decides.
 
     Returns
     -------
     SweepResult
-        The long-format table, the aligned raw result objects, and the
-        list of cells skipped because their state is dynamically unreachable.
+        The table (``df``), the full result behind each row (``results``) and the
+        combinations left out (``skipped``). :class:`SweepResult` lists the
+        columns, which depend on ``compute``.
 
     Raises
     ------
     ValueError
-        Before any computation, if an axis is empty, a string axis is not one
-        of its modes, a subset or state is invalid for a substrate, a
-        formalism is unknown, ``compute`` is not one of the values above, or
-        ``on_unreachable`` is not ``"skip"``, ``"raise"``, or ``None``.
+        If an axis is empty, an option or a version is unknown, or a state or
+        subset does not fit a substrate. Nothing is computed in that case.
+    StateUnreachableError
+        If a state cannot be reached and such states are not skipped.
+    WorkLimitExceeded
+        If there are more than 10 million combinations, as with all states and all
+        subsets of 12 binary units.
 
     Notes
     -----
-    By default (``on_unreachable=None``), cells are skipped (rather than
-    raising) only when an axis is enumerated via ``"all"``; when every axis
-    is given explicitly, an uncomputable cell raises.
+    If an analysis fails, its error has a note that says for which substrate, system
+    and state.
 
-    The table's columns after the axes depend on ``compute``. ``"sia"``
-    rows hold φₛ (``phi``), ``normalized_phi``, ``is_irreducible`` and the
-    selection margins. ``"ces"`` and ``None`` rows hold the columns of
-    :meth:`Analysis.to_pandas <pyphi.analysis.Analysis.to_pandas>`: φₛ
-    (``phi``), ``normalized_phi``, Φ (``big_phi``), ``n_distinctions``,
-    ``sum_phi_d`` and ``sum_phi_r``. ``"distinctions"`` rows hold
-    ``n_distinctions``, ``sum_phi_d`` and ``congruence``; where
-    ``congruence`` is ``"unresolved"`` the system's specified state is tied,
-    so the count and the sum are upper bounds on the structure's.
+    Examples
+    --------
+    >>> import pyphi
+    >>> substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    >>> result = pyphi.sweep(substrate, states=[(0, 0, 0), (1, 0, 0)])
+    >>> result.df[["subset", "state", "phi"]].round(3)
+          subset      state    phi
+    0  (A, B, C)  (0, 0, 0)  0.067
+    1  (A, B, C)  (1, 0, 0)  0.134
     """
     start = time.perf_counter()
-    compute = _normalize_compute(compute, scope=scope, congruent=congruent)
-    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
-    progress = check_progress_flag(progress)
-    parallel_flag = check_parallel_flag(parallel)
-    states = _axis_values(states, "states")
-    subsets = _axis_values(subsets, "subsets")
-    if on_unreachable_mode is None:
-        skip_uncomputable = _enumerates(states) or _enumerates(subsets)
-    else:
-        skip_uncomputable = on_unreachable_mode == "skip"
-    labeled = _normalize_substrates(substrates)
-    substrate_map = dict(labeled)
-    formalisms_ = _normalize_formalisms(formalisms)
-    enumerated = _enumerate_cells(labeled, states, subsets, formalisms_)
-
-    keys: list[tuple[Any, str, tuple, tuple]] = []
-    raw: list[Any] = []
-    skipped: list[tuple[Any, str, tuple, tuple]] = []
-    for formalism in formalisms_:
-        cells = [
-            (label, subset, state)
-            for label, f, subset, state in enumerated
-            if f == formalism
-        ]
-        results = _run_cells(
-            substrate_map,
-            formalism,
-            cells,
-            compute,
-            skip_uncomputable,
-            parallel=parallel_flag,
-            progress=progress,
-            scope=scope,
-            congruent=congruent,
-        )
-        # The ambient sentinel executes with no preset applied but is
-        # reported under the active version name in the results table.
-        reported = config.formalism.iit.version if formalism is None else formalism
-        for (label, subset, state), result in zip(cells, results, strict=True):
-            if isinstance(result, _Skipped):
-                skipped.append((label, reported, subset, state))
-            else:
-                keys.append((label, reported, subset, state))
-                raw.append(result)
-
-    rows = [_extract_row(result, compute) for result in raw]
-    columns, numeric_columns = _quantity_schema(compute)
+    by_label, cells, skip = _combinations(
+        substrates, states, subsets, formalisms, on_unreachable
+    )
+    # A state that is given several times has a row for each, but is analyzed once.
+    distinct = list(dict.fromkeys(cells))
+    requests = _requests(by_label, distinct, compute=compute, scope=scope)
+    computed = run_batch(
+        partial(_run_request, skip=skip),
+        [
+            (label, request)
+            for (label, *_), request in zip(distinct, requests, strict=True)
+        ],
+        parallel=parallel,
+        progress=progress,
+        desc="sweep",
+    )
+    results = dict(zip(distinct, computed, strict=True))
+    compute = requests[0].compute
+    active = config.formalism.iit.version
+    keys, analyzed, skipped = [], [], []
+    for cell in cells:
+        key = _named(cell, by_label[cell[0]].unit_labels, active)
+        result = results[cell]
+        if isinstance(result, _Skipped):
+            skipped.append(key)
+        else:
+            keys.append(key)
+            analyzed.append(result)
     return SweepResult(
-        df=_build_df(keys, rows, columns=columns, numeric_columns=numeric_columns),
-        results=raw,
+        df=_build_df(keys, [_extract_row(r, compute) for r in analyzed], compute),
+        results=analyzed,
         skipped=skipped,
+        config=_sweep_settings(formalism for _, formalism, *_ in cells),
         provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )

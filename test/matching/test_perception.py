@@ -1,5 +1,7 @@
 """Tests for the Perception view (single-stimulus perception)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -93,6 +95,13 @@ def test_consistency_guard_rejects_wrong_state():
         Perception(ces=ces, triggered_tpm=ttpm, stimulus=stimulus)
 
 
+def test_a_fold_is_not_the_structure_of_a_perception(perception):
+    """Its relations can bind distinctions that it doesn't have."""
+    fold = perception.ces.fold([perception.ces.distinctions[0]])
+    with pytest.raises(ValueError, match=r"Φ-fold.*fold_perception"):
+        replace(perception, ces=fold)
+
+
 def test_consistency_guard_accepts_any_tied_triggered_state():
     from types import SimpleNamespace
 
@@ -112,7 +121,8 @@ def test_consistency_guard_accepts_any_tied_triggered_state():
 
     def structure_in(state):
         return SimpleNamespace(
-            sia=SimpleNamespace(unit_indices=(1, 2), current_state=state)
+            relation_closed=True,
+            sia=SimpleNamespace(unit_indices=(1, 2), current_state=state),
         )
 
     for state in [(1, 0), (0, 1)]:

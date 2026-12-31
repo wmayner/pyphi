@@ -118,9 +118,9 @@ def test_relabel_keeps_or_replaces_node_labels():
     assert partition.relabel((2, 0, 1), other).unit_labels is other
 
 
-def test_relabel_requires_one_index_per_node():
+def test_relabel_requires_one_index_per_unit():
     partition = DirectedSetPartition((0, 1, 2), CUT, [[0], [1, 2]])
-    with pytest.raises(ValueError, match="same length"):
+    with pytest.raises(ValueError, match="each of the 3 units, got 2"):
         partition.relabel((0, 1))
 
 
@@ -194,8 +194,7 @@ def test_grid3_tie_is_between_two_partitions_before_label_order():
     criterion that precedes ``PARTITION_LEX``."""
     from pyphi import numerics
     from pyphi.formalism import iit4
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-    from pyphi.formalism.iit4.formalism import _resolve_system_measures
+    from pyphi.measures.distribution import resolve_system_measure
     from pyphi.partition import system_partitions
 
     system = examples.grid3_system()
@@ -207,9 +206,7 @@ def test_grid3_tie_is_between_two_partitions_before_label_order():
             "PARTITION_LEX",
         )
         minimum = system.sia()
-        measure, _ = _resolve_system_measures(
-            FORMALISM_REGISTRY[pyphi.config.formalism.iit.version], None, None
-        )
+        measure = resolve_system_measure(pyphi.config.system_phi_measure)
         evaluated = [
             iit4.evaluate_partition(
                 partition, system, minimum.system_state, system_measure=measure

@@ -28,8 +28,11 @@ from pyphi.examples import EXAMPLES
 from pyphi.exceptions import StateUnreachableError
 from pyphi.formalism import iit4 as new_big_phi
 from pyphi.formalism.iit4 import bounds
+from pyphi.macro import MacroSystem
+from pyphi.macro.units import MacroUnit
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.relations import AnalyticalRelations
@@ -405,6 +408,47 @@ class TestByOrder:
                 else:
                     assert bound.value == by_order
 
+    @pytest.mark.parametrize("inputs", [1, 2, 3, 4])
+    def test_the_inequality_for_one_output(self, inputs):
+        """For every Boolean function, the sum of max(0, t) over its inputs is at most 1."""
+        signs = np.array(list(itertools.product((-1, 1), repeat=inputs)))
+        rows = len(signs)
+        # Every output that is not constant, as the states in which it is ON.
+        on = (np.arange(1, 2**rows - 1)[:, None] >> np.arange(rows)) & 1
+        q = on.mean(axis=1, keepdims=True)
+        p = q + on @ signs / rows
+        with np.errstate(divide="ignore"):
+            terms = [
+                np.log2(after / before) + np.log(after)
+                for before, after in ((q, p), (1 - q, 1 - p))
+            ]
+        total = np.maximum(0, np.maximum(*terms)).sum(axis=1)
+        assert total.max() == 1
+        # An output that copies or negates one input.
+        assert np.count_nonzero(total == 1) == 2 * inputs
+
+    def test_the_estimate_for_two_or_more_inputs(self):
+        """The inequality for any number of inputs, as in the derivation of JOINT."""
+        c = 1 + math.log(2)
+        rest = np.linspace(1e-5, 0.5, 5000)
+        u = 1 - rest
+        g = np.maximum(0, c * np.log2(2 * rest) + np.log2(u / rest))
+
+        def estimate(d, mean):
+            return d * (c * np.log2(u + mean) - np.log2(u) + g)
+
+        for d in range(2, 17):
+            # h is 1 for the largest values of the sum of d signs.
+            left, moment = rest, 0
+            for minus in range(d + 1):
+                part = np.minimum(math.comb(d, minus) / 2**d, left)
+                left, moment = left - part, moment + part * (d - 2 * minus)
+            assert estimate(d, moment / d).max() < 0.9
+        for d in (17, 100, 10_000, 1_000_000):
+            values = estimate(d, np.sqrt(rest / (2 * d)))
+            assert values[u >= 0.75].max() < 0.96
+            assert values[u < 0.75].max() < 0
+
     def test_joint_large_distinction_sum(self, monkeypatch):
         def unexpected_relations(*args, **kwargs):
             pytest.fail("The relation count at 77 units is too large to construct")
@@ -433,8 +477,7 @@ class TestByOrder:
         [
             {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
             {"distinction_phi_normalization": "NONE"},
-            {"mip_search": "UPPER_BOUND"},
-            {"mip_tie_resolution": ("NEGATIVE_PHI",)},
+            {"mip_tie_resolution": ("PHI",)},
         ],
     )
     @pytest.mark.parametrize("profile", ["BY_ORDER", "JOINT"])
@@ -566,37 +609,6 @@ class TestBigPhi:
             assert not bounds.big_phi_upper_bound(3, bound=bound_id).certified
 
 
-class TestConstructionHelpers:
-    def test_construction_tpm_n3_k2(self):
-        # Hand-checked rows (little-endian state order): a unit turns OFF
-        # with probability 1 iff it is OFF and at least one other is OFF.
-        tpm = bounds._construction_tpm(3, 2)
-        expected = np.array(
-            [
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 1.0, 1.0],
-                [0.0, 0.0, 1.0],
-                [1.0, 1.0, 1.0],
-                [1.0, 1.0, 1.0],
-                [1.0, 1.0, 1.0],
-            ]
-        )
-        np.testing.assert_array_equal(tpm, expected)
-
-    def test_candidate_partition_count(self):
-        for n in range(2, 8):
-            for k in range(1, n):
-                assert len(list(bounds._candidate_partitions(n, k))) == k // 2 + 1
-            assert len(list(bounds._candidate_partitions(n, n))) == 1
-
-    def test_candidate_partitions_sever_expected_connections(self):
-        partitions = list(bounds._candidate_partitions(5, 4))
-        # Bipartitions (1, 3), (2, 2): sever 2 j (k - j); special cut: k.
-        assert sorted(p.num_connections_cut() for p in partitions) == [4, 6, 8]
-
-
 class TestReport:
     def test_report_by_size(self):
         result = bounds.report(n=3)
@@ -627,7 +639,7 @@ class TestReport:
             alphabet_sizes = (2, 3)
 
         class FakeSubstrate:
-            factored_tpm = FakeTPM()
+            tpm = FakeTPM()
             size = 2
 
         with pytest.raises(ValueError, match="binary"):
@@ -742,7 +754,7 @@ class TestCertifiedBoundsAgainstPipeline:
             system = data.draw(small_system(min_size=2, max_size=3))
             n = len(system.unit_indices)
             sum_phi_d = 0.0
-            for distinction in system.distinctions():
+            for distinction in system.all_distinctions():
                 phi = float(distinction.phi)
                 sum_phi_d += phi
                 for side in (distinction.cause, distinction.effect):
@@ -915,7 +927,7 @@ class TestMeasuredBoundProperty:
 class TestConjectureProbes:
     """Record when sampled systems exceed the conditional profiles.
 
-    Neither scenario is used for pruning. Report deviations for analysis.
+    Report deviations for analysis.
     """
 
     @staticmethod
@@ -930,7 +942,7 @@ class TestConjectureProbes:
             try:
                 with config.override(validate_system_states=False):
                     system = System(substrate, state=state, subset=(0, 1, 2))
-                    return sum(float(d.phi) for d in system.distinctions())
+                    return sum(float(d.phi) for d in system.all_distinctions())
             except StateUnreachableError:
                 continue
         return None
@@ -951,7 +963,7 @@ class TestConjectureProbes:
             if sum_phi_d is None:
                 continue
             analyzed += 1
-            # Certified: gating.
+            # This bound is certified, so an excess is an error.
             assert sum_phi_d <= bound_values["I"] + TOL
             for bound_id in ("II", "III"):
                 if sum_phi_d > bound_values[bound_id] + TOL:
@@ -968,6 +980,38 @@ class TestConjectureProbes:
                 )
 
 
+def _construction_tpm(n, k):
+    """Return the TPM in which every mechanism of ``k`` of the ``n`` units specifies
+    itself, all OFF, with probability 1 (Zaeemzadeh & Tononi 2024, S3 Appendix, Eqs. 18
+    and 20). A unit turns OFF if it and at least k − 1 other units are OFF, and ON
+    otherwise."""
+    return [
+        [0.0 if not state[unit] and state.count(0) >= k else 1.0 for unit in range(n)]
+        for state in all_states(n)
+    ]
+
+
+def _candidate_partitions(n, k):
+    """Return the partitions of ``k`` units over themselves that can be the minimum one
+    in this construction (S3 Appendix, Sec. 3).
+
+    For k < n these are the bipartitions that keep the connection of every unit with
+    itself, and the partition that cuts unit 0 of the mechanism from the whole purview.
+    For k = n every partition has the same normalized φ, and the one that cuts every
+    connection has the largest φ.
+    """
+    units = tuple(range(k))
+    if k == n:
+        return [JointPartition(Part(units, ()), Part((), units))]
+    return [
+        *(
+            JointPartition(Part(units[:j], units[:j]), Part(units[j:], units[j:]))
+            for j in range(1, k // 2 + 1)
+        ),
+        JointPartition(Part(units[1:], units), Part(units[:1], ())),
+    ]
+
+
 class TestConstructionParity:
     """Battery (d): the closed-form Bound III machinery against the real
     pipeline on the construction TPM. This is the strongest check that
@@ -976,8 +1020,7 @@ class TestConstructionParity:
 
     @staticmethod
     def _construction_system(n, k):
-        tpm = bounds._construction_tpm(n, k)
-        substrate = Substrate(tpm, cm=np.ones((n, n)))
+        substrate = Substrate(_construction_tpm(n, k), cm=np.ones((n, n)))
         return System(substrate, state=(0,) * n, subset=tuple(range(n)))
 
     @pytest.mark.parametrize("n,k", [(n, k) for n in (2, 3, 4) for k in range(1, n + 1)])
@@ -988,7 +1031,7 @@ class TestConstructionParity:
             Direction.EFFECT,
             mechanism,
             mechanism,
-            partitions=list(bounds._candidate_partitions(n, k)),
+            partitions=_candidate_partitions(n, k),
         )
         assert float(mip.phi) == pytest.approx(bounds._phi_e_star(n, k), abs=1e-10)
 
@@ -1009,7 +1052,7 @@ class TestConstructionParity:
         bound_iii = float(bounds.sum_phi_distinctions_upper_bound(n, bound="III"))
         achieved = 0.0
         with config.override(validate_system_states=False):
-            for distinction in system.distinctions():
+            for distinction in system.all_distinctions():
                 achieved += float(distinction.effect.phi)
         assert achieved <= bound_iii + 1e-9
 
@@ -1545,7 +1588,7 @@ class TestSystemEffectPerturbationUpperBound:
 
     def test_certifies_exact_zero_across_permutations_and_breaks_on_1ulp(self):
         tpm = self._three_unit_exact_zero_tpm()
-        with config.override(**presets.iit4_2023, precision=13, parallel=False):
+        with config.override(**presets.iit4_2023, parallel=False):
             for perm in itertools.permutations(range(3)):
                 row_map = [
                     sum(((idx >> k) & 1) << old_u for k, old_u in enumerate(perm))
@@ -1557,14 +1600,6 @@ class TestSystemEffectPerturbationUpperBound:
                 assert ub.certified
                 assert ub.value == 0
                 assert isinstance(ub.value, int)
-                # Gating ceiling includes tie-refinement slack so even the
-                # tolerance-selected 1.456e-13 stays at or below it under both
-                # shortcircuit_sia settings.
-                gating = bounds._effect_perturbation_gating_ceiling(system)
-                assert gating is not None
-                for shortcircuit in (True, False):
-                    with config.override(shortcircuit_sia=shortcircuit):
-                        assert float(system.sia().phi) <= gating
 
             # Perturbing row 1 column B by 1 ULP removes the zero witness.
             perturbed = tpm.copy()
@@ -1583,7 +1618,6 @@ class TestSystemEffectPerturbationUpperBound:
         rng = np.random.default_rng(20261218)
         with config.override(
             **preset,
-            precision=13,
             parallel=False,
             system_partition_include_total=include_total,
             single_micro_units_with_selfloops_have_phi=True,
@@ -1603,9 +1637,6 @@ class TestSystemEffectPerturbationUpperBound:
                     assert ub.certified
                     phi = float(system.sia().phi)
                     assert phi <= float(ub), f"trial={trial} subset={subset}"
-                    gating = bounds._effect_perturbation_gating_ceiling(system)
-                    assert gating is not None
-                    assert phi <= gating
 
     def test_raw_phi_strategy_uses_unit_prefactor(self):
         rng = np.random.default_rng(77)
@@ -1618,9 +1649,11 @@ class TestSystemEffectPerturbationUpperBound:
             assert ub.certified
             assert float(system.sia().phi) <= float(ub)
             # Prefactor is 1 under raw-phi minimization, 3 under normalized-phi.
-            with config.override(sia_tie_resolution="NORMALIZED_PHI"):
-                ub_norm = bounds.system_effect_perturbation_upper_bound(system)
-            assert float(ub_norm) == pytest.approx(3.0 * float(ub), rel=1e-15)
+            for rule in ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"):
+                with config.override(sia_tie_resolution=rule):
+                    ub_norm = bounds.system_effect_perturbation_upper_bound(system)
+                    assert float(system.sia().phi) <= float(ub_norm)
+                assert float(ub_norm) == pytest.approx(3.0 * float(ub), rel=1e-15)
 
     def test_singleton_respects_selfloop_option(self):
         tpm = np.array([[0.2], [0.8]])
@@ -1651,13 +1684,47 @@ class TestSystemEffectPerturbationUpperBound:
             exact = Fraction(16, 3) * Fraction(1, 4)  # 4/3
             assert math.nextafter(float(ub), -math.inf) < exact <= float(ub)
 
+    def test_background_is_held_in_the_given_state(self):
+        # A and B copy each other while C is on, and turn off otherwise.
+        rows = [[b and c, a and c, 0.5] for a, b, c in all_states(3)]
+        system = System(
+            Substrate(np.array(rows)),
+            (1, 1, 0),
+            subset=(0, 1),
+            background_state=(1, 1, 1),
+            background_conditioning="CONDITION_CURRENT_STATE",
+        )
+        with config.override(**presets.iit4_2023, parallel=False):
+            assert float(system.sia().phi) == 2
+            bound = bounds.system_effect_perturbation_upper_bound(system)
+            assert float(bound) == 2
+
+    def test_one_macro_unit(self):
+        rng = np.random.default_rng(4)
+        unit = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+        with config.override(**presets.iit4_2023, parallel=False):
+            for _ in range(10):
+                substrate = Substrate(rng.uniform(0.02, 0.98, size=(8, 3)))
+                system = MacroSystem.from_micro(substrate, (unit,), ((1, 1, 0),))
+                bound = bounds.system_effect_perturbation_upper_bound(system)
+                assert 0 < float(system.sia().phi) <= float(bound)
+
+    def test_systems_with_other_probabilities_are_rejected(self):
+        system = examples.basic_system()
+        partition = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))
+        no_background = System(
+            system.substrate, system.state, subset=(0, 1), external_indices=()
+        )
+        with config.override(**presets.iit4_2023):
+            for other, message in (
+                (system.apply_partition(partition), "unpartitioned"),
+                (no_background, "background"),
+            ):
+                with pytest.raises(ValueError, match=message):
+                    bounds.system_effect_perturbation_upper_bound(other)
+
     def test_invalid_configurations_and_systems_rejected(self):
         system = examples.basic_system()
-        with (
-            config.override(**presets.iit4_2023, sia_tie_resolution="NEGATIVE_PHI"),
-            pytest.raises(ValueError, match="NORMALIZED_PHI or PHI"),
-        ):
-            bounds.system_effect_perturbation_upper_bound(system)
         with (
             config.override(
                 **presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"

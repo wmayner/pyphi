@@ -156,7 +156,6 @@ def test_analyze_to_pandas_one_row_columns():
         "null_reason",
         "precision",
         "mip_search",
-        "mechanism_mip_search",
         "specified_state_certified",
         "state_tie_status",
         "scope",
@@ -306,9 +305,9 @@ def test_analyze_compute_distinctions_is_resolved_under_iit3():
 
 
 def test_analyze_compute_distinctions_enumerates_no_system_partition(monkeypatch):
-    """The saving is the partition sweep itself, which for a sparse substrate
-    is the whole cost of a cause-effect structure."""
+    """The partitions can take most of the time of a cause-effect structure."""
     from pyphi import partition
+    from pyphi.formalism.iit4 import _tables
 
     calls = []
     original = partition.system_partitions
@@ -320,7 +319,8 @@ def test_analyze_compute_distinctions_enumerates_no_system_partition(monkeypatch
     monkeypatch.setattr(partition, "system_partitions", spy)
     monkeypatch.setattr(iit4, "system_partitions", spy)
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2026):
+    # Without the tables, every partition is listed.
+    with config.override(**presets.iit4_2026), _tables.disabled():
         analyze(substrate, (1, 0, 0), compute="distinctions")
         assert not calls
         analyze(substrate, (1, 0, 0), compute="ces")
@@ -351,7 +351,7 @@ def test_analyze_to_pandas_identifies_the_analysis():
     row = result.to_pandas().iloc[0]
     sia_row = result.sia.to_pandas().iloc[0]
     assert row["formalism"] == "IIT_4_0_2026"
-    assert row["subset"] == sia_row["subset"] == (0, 1)
+    assert row["subset"] == sia_row["subset"] == ("A", "B")
     assert row["current_state"] == sia_row["current_state"]
 
 
@@ -375,7 +375,7 @@ def test_every_formalism_spelling_selects_the_same_analysis(name):
     name or as the preset itself gives the analysis that
     config.override(**preset) gives, whichever formalism is active, and
     leaves the active configuration in place."""
-    substrate, state = random_substrate(52, 3), (0, 0, 1)
+    substrate, state = random_substrate(52, 2), (1, 1)
     preset = presets.by_name[name]
     with config.override(**preset):
         expected = analyze(substrate, state, parallel=False)
@@ -384,8 +384,12 @@ def test_every_formalism_spelling_selects_the_same_analysis(name):
         )
         expected_complexes = substrate.complexes(state, parallel=False)
     assert expected.phi > 0 and expected.ces.distinctions
+    # Each formalism gives this network another value of φ.
+    others = [other for other in presets.by_name if other != name]
+    for other in others:
+        assert analyze(substrate, state, formalism=other) != expected
     alias = FORMALISM_ALIASES[name]
-    active = next(other for other in presets.by_name if other != name)
+    active = others[0]
     with config.override(**presets.by_name[active]):
         for spelled in (name, name.lower(), alias, alias.upper(), preset, dict(preset)):
             got = analyze(substrate, state, formalism=spelled, parallel=False)

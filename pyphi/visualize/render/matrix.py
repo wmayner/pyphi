@@ -1,86 +1,76 @@
-"""Relation-matrix renderer for CES projections."""
+"""The ``"matrix"`` view of :func:`~pyphi.visualize.plot_ces`."""
 
 from __future__ import annotations
 
-from itertools import combinations
-from typing import TYPE_CHECKING
+from collections import Counter
 
 import numpy as np
 
-from pyphi.visualize._deps import require_plotly
+from pyphi._optional import go
+from pyphi.visualize._plotly import NAMES
+from pyphi.visualize._plotly import finish
 from pyphi.visualize.projection import CESProjection
+from pyphi.visualize.render.common import color_scale
+from pyphi.visualize.render.common import structure_title
 from pyphi.visualize.theme import Theme
 
-if TYPE_CHECKING:
-    import plotly.graph_objects as go
 
-
-def _pair_sums_from_edges(projection: CESProjection) -> np.ndarray:
-    """Pairwise sums over the projection's own edges, indexed by node id."""
-    n = len(projection.nodes)
-    sums = np.zeros((n, n))
-    for e in projection.edges:
-        relata = set(e.relata)
-        if len(relata) == 1:
-            (i,) = relata
-            sums[i, i] += e.phi
-        else:
-            for a, b in combinations(sorted(relata), 2):
-                sums[a, b] += e.phi
-                sums[b, a] += e.phi
-    return sums
+def _distinct(labels: list[str]) -> list[str]:
+    """Return labels with a number after each repeated one, so that all are different."""
+    seen: Counter[str] = Counter()
+    names = []
+    for label in labels:
+        seen[label] += 1
+        names.append(label if seen[label] == 1 else f"{label} ({seen[label]})")
+    return names
 
 
 def render_matrix(
-    projection: CESProjection,
-    theme: Theme,
-    fig: go.Figure | None = None,
+    projection: CESProjection, theme: Theme, fig: go.Figure | None = None
 ) -> go.Figure:
-    """Heatmap of relation strength between pairs of distinctions.
+    """Draw how strongly each pair of distinctions is related.
 
-    An off-diagonal cell sums the φ_r of every relation involving both
-    distinctions; a diagonal cell is the φ_r of the distinction's
-    self-relation (its reflexivity). Rows and columns are ordered by
-    mechanism size, then label, so mechanism orders form contiguous blocks.
+    This is the ``"matrix"`` view of :func:`~pyphi.visualize.plot_ces`, which explains
+    the figure. It covers every relation of the structure, however many are in
+    ``projection.edges``.
 
-    Notes
-    -----
-    The cells are read from the projection's ``pair_sum_phi``, which totals
-    every relation of the structure in closed form, so the heatmap does not
-    depend on how many relations the projection carries as edges. A
-    projection assembled by hand without ``pair_sum_phi`` is drawn from its
-    ``edges``, which are then taken to be every relation.
+    Parameters
+    ----------
+    projection : CESProjection
+        The structure, from :func:`~pyphi.visualize.project_ces`.
+    theme : Theme
+        Colors, sizes and fonts.
+    fig : plotly.graph_objects.Figure, optional
+        A figure to add the plot to. By default, a new one is made.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
     """
-    go = require_plotly()
-    order = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.label))
-    labels = [n.label for n in order]
-    n = len(order)
-    by_id = (
-        _pair_sums_from_edges(projection)
-        if projection.pair_sum_phi is None
-        else np.array(projection.pair_sum_phi, dtype=float).reshape(n, n)
-    )
-    ids = [node.id for node in order]
-    z = by_id[np.ix_(ids, ids)]
-    hover = [
-        [f"{labels[r]} · {labels[c]}<br>Σφ_r = {z[r, c]:.4g}" for c in range(n)]
-        for r in range(n)
-    ]
-    trace = go.Heatmap(
-        z=z,
-        x=labels,
-        y=labels,
-        colorscale=theme.colorscale,
-        colorbar={"title": "Σφ_r"},
-        hovertext=hover,
-        hoverinfo="text",
-    )
     figure = go.Figure() if fig is None else fig
-    figure.add_trace(trace)
-    figure.update_layout(
-        plot_bgcolor=theme.background,
-        paper_bgcolor=theme.background,
-        font={"family": theme.font_family},
-        yaxis={"autorange": "reversed"},
+    nodes = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.mechanism))
+    ids = [n.id for n in nodes]
+    names = _distinct([n.label for n in nodes])
+    sums = np.asarray(projection.pair_sum_phi, dtype=float)[np.ix_(ids, ids)]
+    colors = color_scale(sums.ravel().tolist(), "Σφ_r", theme.colorscale)
+    figure.add_heatmap(
+        x=names,
+        y=names,
+        z=sums,
+        zmin=colors["cmin"],
+        zmax=colors["cmax"],
+        colorscale=colors["colorscale"],
+        colorbar=colors["colorbar"],
+        hovertemplate="%{y} and %{x}<br>Σφ<sub>r</sub> = %{z:.4g}<extra></extra>",
+    )
+    details = "Relations that contain both distinctions. Diagonal: self-relations."
+    finish(figure, theme, structure_title(projection), details=details)
+    # Names that are wider than a column end at it. By default, they begin at it and run
+    # into the color bar.
+    wide = len(names) * max(map(len, names), default=0) > 90
+    figure.update_xaxes(constrain="domain", tickangle=-45 if wide else None, **NAMES)
+    figure.update_yaxes(
+        autorange="reversed", scaleanchor="x", constrain="domain", **NAMES
     )
     return figure

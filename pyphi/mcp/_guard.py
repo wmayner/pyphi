@@ -1,236 +1,138 @@
 # pyright: strict
-"""Cost guardrails and JSON scope parsing for the MCP server."""
+"""The limit on the time of an analysis in the server."""
 
 from __future__ import annotations
 
-from fractions import Fraction
+from dataclasses import replace
 from typing import Any
 
 from pyphi import _work
-from pyphi.cost import format_count
+from pyphi.analysis import AnalysisRequest
+from pyphi.cost import AnalysisEstimate
+from pyphi.display.numbers import format_duration
+from pyphi.formalism.iit4 import _escalation
+from pyphi.parallel._resources import memory_limit
 
-# Soft guards against accidentally starting an hours-long run, not hard limits
-# on what PyPhi can compute. The guard counts the requested analysis's workload
-# with pyphi.cost.estimate_analysis, so the partition schemes, connectivity,
-# and alphabet all inform the refusal. Each limit governs one work axis, and
-# every axis the requested analysis walks is checked: a cause-effect structure
-# under IIT 4.0 computes a system irreducibility analysis before unfolding
-# distinctions, so it answers to both.
-#
-# SIA_PARTITION_LIMIT is the DIRECTED_SET_PARTITION count for 8 fully
-# connected binary units — the largest enumerated system-level analysis
-# admitted without confirmation (e.g. IIT 3.0, custom measures, or non-DP
-# partition schemes). For DP-eligible IIT 4.0 systems (9-20 units under
-# DIRECTED_SET_PARTITION + GID/II), the exact Dinkelbach-DP solver avoids
-# enumerating B_n(3) partitions and is instead gated by SIA_DP_UNIT_LIMIT
-# (~1.5M work units, admitting up to 16 units in ~1 minute) alongside
-# SPECIFIED_STATE_LIMIT (524,288 = 2 * 2^18). CES_SWEEP_LIMIT admits a fully
-# connected 6-unit binary cause-effect structure under JOINT_PARTITION_ALL
-# (31,938,830 sweeps) and refuses the 7-unit one (1,450,456,298 sweeps).
-#
-# GUARD_COUNT_BUDGET bounds the guard's own counting work (purview
-# evaluations plus fresh partition enumerations; memoized counts are free).
-# A walk that exceeds it is refused conservatively: a workload too large to
-# count cheaply is treated as too large to run unconfirmed.
-# SPECIFIED_STATE_LIMIT admits an 18-unit binary system — matching the
-# kernel's own ``_MAX_FORWARD_SWEEP_STATES`` (chunked split-purview BLAS,
-# ~16 MiB working buffer, ~20 s at 18u dense) — and refuses larger ones,
-# where the axis grows fourfold per added unit while the partition axes above
-# may still look modest over sparse connectivity. The guard's contribution is
-# to say so before any work rather than partway through the first sweep.
-SIA_PARTITION_LIMIT = 510_313
-SIA_DP_UNIT_LIMIT = 1_500_000
-CES_SWEEP_LIMIT = 100_000_000
-CES_UPPER_BOUND_UNIT_LIMIT = 25_000_000
-SPECIFIED_STATE_LIMIT = 524_288
-GUARD_COUNT_BUDGET = 3_000_000
+#: The longest time that an analysis may take without ``confirm_large``, estimated for
+#: one core.
+LIMIT_SECONDS = 300
 
+#: The most steps for counting the work, which take about five seconds.
+COUNTING_STEPS = 1_000_000
 
-def scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
-    """Build a resolved CESScope from the tools' JSON scope shape.
-
-    The keys are the fields of :class:`~pyphi.scope.CESScope`, and each
-    axis's keys are the fields of :class:`~pyphi.scope.AxisScope`;
-    ``estimate_cost`` documents the shape. Units may be labels or indices.
-
-    Raises
-    ------
-    ValueError
-        If a key, at either level, is not one of those fields.
-    """
-    if scope is None:
-        return None
-    from pyphi.scope import CESScope
-    from pyphi.scope import resolve_scope
-
-    built = CESScope.from_dict(scope)
-    return (
-        None if built.is_unconstrained else resolve_scope(built, substrate.unit_labels)
-    )
-
-
-# Allow for a lazy relation, its container and cached purview and φ.
-# This is a planning allowance, not a bound on Python allocator overhead.
+#: Memory for one relation, its container and its cached purview and φ. This is an
+#: allowance for planning, not a bound.
 RELATION_BYTES = 2048
+
+#: The most relations to list one by one.
 RELATION_LIMIT = 250_000
 
 
-def runtime_budget(
-    estimate: Any, *, partition_limit: int, solver_limit: int
-) -> _work.Budget:
-    """Reserve tied-state searches, Composition work and concrete relation space."""
-    from pyphi.cache.cache_utils import memory_limit_bytes
-    from pyphi.models import _composition
+def run(request: AnalysisRequest, confirm_large: bool) -> Any:
+    """Run an analysis, or raise an error if it would take too long.
 
-    if estimate.system_solver in (
-        "dp",
-        "tabulated",
-        "upper_bound",
-        "upper_bound_factored",
-    ):
-        pairs = solver_limit // max(1, estimate.system_partition_units or 0)
-    else:
-        pairs = partition_limit // max(1, estimate.system_partitions or 0)
+    ``confirm_large`` lifts the limits.
+    """
+    if confirm_large:
+        return request.run()
+    estimate = request.estimate(COUNTING_STEPS)
+    refuse_if_long(estimate)
+
+    def check_structure() -> None:
+        if request.compute in (None, "ces") and request.scope is None:
+            return  # The estimate includes it.
+        full = replace(request, compute="ces", scope=None).estimate(COUNTING_STEPS)
+        seconds = estimate.estimated_seconds + (full.distinction_seconds or 0)
+        if full.walk_capped or seconds > LIMIT_SECONDS:
+            raise ValueError(
+                "The system specifies several states equally well, and only the Φ of "
+                "the complete structure for each of them can decide between them. This "
+                f"{_time(full.walk_capped, seconds)}. Pass confirm_large=true to "
+                "compute it anyway."
+            )
+
+    with _work.using(_budget(estimate)), _escalation.guard(check_structure):
+        return request.run()
+
+
+def refuse_if_long(estimate: AnalysisEstimate) -> None:
+    """Raise an error if an analysis is estimated to take longer than the limit.
+
+    It is also refused if counting stopped early, because the estimate is then too low.
+    """
+    if not estimate.walk_capped and estimate.estimated_seconds <= LIMIT_SECONDS:
+        return
+    smaller = "subset" if estimate.compute == "sia" else "subset or a scope"
+    choices = [
+        "confirm_large=true runs it anyway. Ask the user first.",
+        *_shorter_analyses(estimate),
+        f"A smaller {smaller} takes less time. See estimate_cost.",
+        "prepare_ces_campaign (for one system) and prepare_campaign (for many) divide "
+        "the work into jobs that run outside the server.",
+    ]
+    time = _time(estimate.walk_capped, estimate.estimated_seconds)
+    raise ValueError(
+        f"This analysis of {estimate.n_units} units "
+        f"(compute={estimate.compute or 'full'!r}) {time}. Choices:\n- "
+        + "\n- ".join(choices)
+    )
+
+
+def _shorter_analyses(estimate: AnalysisEstimate) -> list[str]:
+    """Describe the analyses of the same system that would stay within the limit."""
+    structure = estimate.compute in (None, "ces")
+    background = estimate.background_seconds or 0
+    state = estimate.specified_state_seconds or 0
+    distinctions = estimate.distinction_seconds
+    without_partitions = state + (distinctions or 0)
+    times: dict[str, float] = {}
+    if structure and distinctions is not None:
+        partitions = estimate.system_partition_seconds or 0
+        times["compute='sia' gives φₛ alone"] = state + partitions
+    if not estimate.walk_capped:
+        if structure:
+            times["compute='distinctions' leaves out φₛ"] = without_partitions
+        if estimate.system_solver in ("searched", "enumerated"):
+            times["mip_search='UPPER_BOUND' can miss the minimum partition"] = (
+                without_partitions
+            )
+        if distinctions is not None and state:
+            times[
+                "compute='all_distinctions' leaves out φₛ and the state that the system "
+                "specifies"
+            ] = distinctions
+    return [
+        f"{text}, and takes about {format_duration(background + seconds)}."
+        for text, seconds in times.items()
+        if background + seconds <= LIMIT_SECONDS
+    ]
+
+
+def _time(capped: bool, seconds: float) -> str:
+    """Return the end of a sentence about an estimated time above the limit."""
+    if capped:
+        return (
+            f"has too much work to count in {COUNTING_STEPS:,} steps, so it could take "
+            "hours or far longer"
+        )
+    return (
+        f"would take about {format_duration(seconds)} on one core, and the limit is "
+        f"{format_duration(LIMIT_SECONDS)}"
+    )
+
+
+def _budget(estimate: AnalysisEstimate) -> _work.Budget:
+    """Return the limits on work that only becomes necessary while an analysis runs.
+
+    They apply to the comparison of tied specified states and to the number of relations
+    that are listed one by one.
+    """
+    per_pair = max(estimate.system_partition_seconds or 0, 1e-3)
     return _work.Budget(
         {
-            "specified-state pairs": pairs,
-            "Composition work units": _composition._MAX_WORK,  # pyright: ignore[reportPrivateUsage]
+            "specified-state pairs": int(LIMIT_SECONDS / per_pair),
             "concrete relations": min(
-                RELATION_LIMIT, memory_limit_bytes() // (4 * RELATION_BYTES)
+                RELATION_LIMIT, memory_limit() // (4 * RELATION_BYTES)
             ),
         }
-    )
-
-
-def refuse_if_large(
-    estimate: Any,
-    compute: str,
-    n_units: int,
-    *,
-    sia_partition_limit: int = SIA_PARTITION_LIMIT,
-    sia_dp_unit_limit: int = SIA_DP_UNIT_LIMIT,
-    ces_sweep_limit: int = CES_SWEEP_LIMIT,
-    ces_upper_bound_unit_limit: int = CES_UPPER_BOUND_UNIT_LIMIT,
-    specified_state_limit: int = SPECIFIED_STATE_LIMIT,
-) -> None:
-    """Raise when an analysis's estimated workload exceeds a soft limit.
-
-    Every axis the analysis actually walks is checked against its own limit.
-    Under IIT 4.0 a cause-effect structure computes a system irreducibility
-    analysis before unfolding distinctions, so it is charged on both the
-    system-partition axis and the mechanism-partition axis; over a sparse
-    substrate the first can dominate the second by orders of magnitude. An
-    axis the estimate left uncounted is not checked.
-
-    The specified-state axis is independent of the counting walk. It
-    remains available when that walk reaches its budget, including for
-    a distinctions-only analysis that filters for congruence.
-    """
-    # (name, count, limit, exact) — ``exact`` marks an axis whose count does
-    # not depend on the counting walk, so capping never makes it a lower bound.
-    solver = getattr(estimate, "system_solver", None)
-    if solver in ("dp", "upper_bound", "upper_bound_factored"):
-        axis_label = (
-            "system DP work units" if solver == "dp" else "upper-bound system work units"
-        )
-        sia_axis: tuple[str, int | None, int, bool] = (
-            axis_label,
-            estimate.system_partition_units,
-            sia_dp_unit_limit,
-            True,
-        )
-    else:
-        sia_axis = (
-            "system partitions",
-            estimate.system_partitions,
-            sia_partition_limit,
-            False,
-        )
-    mech_solver = getattr(estimate, "mechanism_solver", None)
-    if mech_solver == "upper_bound":
-        ces_axis: tuple[str, int | None, int, bool] = (
-            "upper-bound distinction work units",
-            estimate.distinction_units,
-            ces_upper_bound_unit_limit,
-            False,
-        )
-    else:
-        ces_axis = (
-            "mechanism-partition sweeps",
-            estimate.mechanism_partition_sweeps,
-            ces_sweep_limit,
-            False,
-        )
-    axes: tuple[tuple[str, int | None, int, bool], ...] = (
-        sia_axis,
-        ces_axis,
-        (
-            "specified-state evaluations",
-            estimate.specified_state_evaluations,
-            specified_state_limit,
-            True,
-        ),
-    )
-    if solver == "iit3":
-        axes += (
-            (
-                "IIT 3.0 per-cut concept work units",
-                estimate.system_partition_units,
-                ces_sweep_limit,
-                False,
-            ),
-        )
-    # Unfiltered distinctions skip both system searches.
-    system_level = (
-        "system partitions",
-        "system DP work units",
-        "IIT 3.0 per-cut concept work units",
-        "upper-bound system work units",
-        "specified-state evaluations",
-    )
-    walk_capped = (
-        estimate.capped
-        if getattr(estimate, "walk_capped", None) is None
-        else estimate.walk_capped
-    )
-    over = [
-        (axis, count, limit, exact)
-        for axis, count, limit, exact in axes
-        if count is not None and count > limit
-    ]
-    if over:
-        # Compare ratios without converting a large state space to float.
-        axis, count, limit, exact = max(
-            over, key=lambda item: Fraction(item[1], item[2])
-        )
-        qualifier = "" if exact or not walk_capped else "at least "
-        estimated = f"{qualifier}{format_count(count)} {axis} (soft limit {limit:,})"
-        blames_sia = axis in system_level
-    elif walk_capped or (estimate.capped and estimate.relations_closed_form is False):
-        estimated = "more work than the guard's own counting budget could measure"
-        # The walk counts system partitions first, so a cap that left the
-        # distinction axis uncounted was reached on the system-level axis.
-        blames_sia = estimate.mechanism_partition_sweeps is None
-        if blames_sia and estimate.system_partitions is not None:
-            estimated += f" (at least {estimate.system_partitions:,} system partitions)"
-    else:
-        return
-
-    if blames_sia and compute != "sia":
-        cheaper = (
-            ", or use compute='distinctions', congruent=False for unfiltered "
-            "distinctions without the system-level searches"
-        )
-    elif compute in ("full", "ces") and solver != "iit3":
-        cheaper = ", or use compute='sia' for a cheaper system-level result"
-    else:
-        # Already the cheapest analysis the tool offers.
-        cheaper = ""
-    raise ValueError(
-        f"A '{compute}' analysis of this {n_units}-unit substrate is "
-        f"estimated to require {estimated}; it may run for a very long time "
-        "and outlive the tool call. Pass confirm_large=true to proceed "
-        "anyway, use the estimate_cost tool to inspect the workload, or "
-        "prepare it as a campaign that runs outside the server "
-        f"(prepare_ces_campaign or prepare_campaign){cheaper}."
     )

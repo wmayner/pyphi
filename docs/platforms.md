@@ -1,51 +1,54 @@
-# Platforms and optional dependencies
+# Platforms and optional features
 
-Use CPython 3.13 or 3.14. The [test suite](https://github.com/wmayner/pyphi/actions/workflows/test.yml)
-runs on Linux x86-64, macOS on Apple silicon and Windows x64. The
-[installation checks](https://github.com/wmayner/pyphi/actions/workflows/build.yml)
-run a published example from the built wheel on each platform and from
-the source distribution on Linux. They verify both φₛ and Φ, state order,
-a mixed alphabet, numerical precision and a saved result.
+PyPhi 2.0 needs Python 3.13 or 3.14 and runs on Linux, macOS and Windows.
+{ref}`install-pyphi` has the commands.
 
-PyPhi ships a single pure Python wheel. NumPy, SciPy and some optional
-dependencies need platform-specific binaries. The following table summarizes
-wheel availability from PyPI in December 2026. It records dependency
-resolution only. The [weekly checks](https://github.com/wmayner/pyphi/actions/workflows/platforms.yml)
-exercise additional native platforms. Free-threaded Python and Python 3.15
-are experimental.
+## Optional features
 
-| Platform | CPython 3.13 | CPython 3.14 |
+Some features need additional packages. To install them, put the names of the extras in
+brackets after `pyphi`, as in `pyphi[visualize,parquet]`.
+
+| Extra | What it is for | Packages |
 | --- | --- | --- |
-| Linux with glibc 2.28, x86-64 or ARM64 | All extras | All extras |
-| macOS 13, Intel or Apple silicon | All extras | All extras |
-| Windows x64 | All extras | All extras |
-| Windows ARM64 | Missing `emd`, `parquet` | Missing `emd`, `parquet` |
-| Linux with musl, x86-64 | Missing `emd` | Missing `emd` |
-| Linux with musl, ARM64 | Missing `emd`, `visualize` | Missing `emd`, `visualize` |
-| Linux with glibc 2.17, x86-64 | Missing `emd`, `parquet` | No NumPy wheel |
-| Linux with glibc 2.17, ARM64 | Missing `emd`, `parquet`, `visualize` | No NumPy wheel |
+| `visualize` | {doc}`Figures <howto/visualize>`, and networks as NetworkX graphs | Matplotlib, seaborn, Plotly, NetworkX |
+| `emd` | The earth mover's distance of {doc}`IIT 3.0 <howto/earlier-versions>` | POT |
+| `parquet` | {doc}`Saving your own tables <howto/save-load>` as parquet files | PyArrow |
+| `xarray` | {doc}`Exporting <howto/export>` probabilities as labeled arrays | xarray |
+| `cluster` | {doc}`Computing on a Dask cluster <howto/parallel>` | Dask, dask-jobqueue |
+| `mcp` | {doc}`The server for AI assistants <howto/mcp-server>` | MCP, Pydantic |
 
-The limiting dependencies are POT for `emd`, PyArrow for `parquet` and
-Matplotlib for `visualize`. The other extras provide labeled arrays
-(`xarray`), distributed execution (`cluster`) and the assistant server
-(`mcp`). Follow {doc}`getting-started/index` for installation, including
-PowerShell. With conda, create and activate a fresh environment with
-Python 3.13 and pip, then use the pip instructions there.
+Using several cores of one computer, and dividing work into
+{doc}`jobs for a cluster <howto/campaigns>`, need no extra.
 
-## Check a compute environment
+## Where they can be installed
 
-On the target compute node, use a fresh environment with the intended
-Python version. Substitute the exact wheel filename and selected extras.
+PyPhi itself is written in Python alone. NumPy, SciPy and some of the optional packages are
+compiled, and not all of them are published for every system. The table shows what could be
+installed without a compiler in December 2026.
 
-```bash
-uv venv --python 3.13
-uv pip install --dry-run --only-binary :all: "./pyphi-VERSION-py3-none-any.whl[cluster]"
-uv pip install --only-binary :all: "./pyphi-VERSION-py3-none-any.whl[cluster]"
-uv pip freeze > requirements.txt
-```
+| System | Python 3.13 | Python 3.14 |
+| --- | --- | --- |
+| Linux with glibc 2.28 or later, x86-64 or ARM64 | All extras | All extras |
+| macOS 13 or later, Intel or Apple silicon | All extras | All extras |
+| Windows, x64 | All extras | All extras |
+| Windows, ARM64 | All but `emd` and `parquet` | All but `emd` and `parquet` |
+| Linux with musl (such as Alpine), x86-64 | All but `emd` | All but `emd` |
+| Linux with musl, ARM64 | All but `emd` and `visualize` | All but `emd` and `visualize` |
+| Linux with glibc 2.17, x86-64 | All but `emd` and `parquet` | Not PyPhi |
+| Linux with glibc 2.17, ARM64 | All but `emd`, `parquet` and `visualize` | Not PyPhi |
 
-Keep the wheel and requirements alongside the system state, formalism,
-configuration, architecture and Python version. For one thread per worker,
-set `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` to `1`
-before importing NumPy. On older clusters use a recent glibc environment
-or container if a required wheel is missing. See {doc}`howto/parallel`.
+The last two rows are for older clusters. `ldd --version` prints the version of glibc. If a
+package you need is missing, use a container ({doc}`howto/chtc` shows how to build one).
+
+On Windows, PyPhi's output can contain characters, such as φ, that Python 3.13 and 3.14
+can't write to a file or a pipe. This raises a `UnicodeEncodeError`. Set the environment
+variable `PYTHONUTF8` to 1 to prevent it. The console and Jupyter don't need this.
+
+## What is tested
+
+- The [test suite](https://github.com/wmayner/pyphi/actions/workflows/test.yml) runs on
+  Linux (x86-64), macOS (Apple silicon) and Windows (x64) for every change.
+- [Every week](https://github.com/wmayner/pyphi/actions/workflows/platforms.yml), PyPhi is
+  also installed on Linux (ARM64), macOS (Intel) and Windows (ARM64), where it has to
+  reproduce a published example.
+- Python 3.15 and builds of Python without the global interpreter lock are experimental.

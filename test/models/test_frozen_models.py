@@ -1,7 +1,7 @@
 """Result models are immutable.
 
-Assigning to or deleting an attribute of a partition, a distinction, a state
-specification or a cause-effect structure raises
+Assigning to or deleting an attribute of a partition, a distinction, a relation, a
+collection of these, a state specification or a cause-effect structure raises
 ``dataclasses.FrozenInstanceError`` (an ``AttributeError``), while copying,
 pickling and ``dataclasses.replace`` keep working.
 """
@@ -20,8 +20,6 @@ from pyphi.labels import UnitLabels
 from pyphi.models import partitions as P
 from pyphi.models.frozen import Frozen
 from pyphi.models.frozen import set_fields
-from pyphi.partition import atomic_joint_partition
-from pyphi.partition import complete_joint_partition
 from test.conftest import IIT_4_CONFIG
 
 _CUT = np.array([[0, 1, 1], [0, 0, 0], [0, 0, 0]])
@@ -64,14 +62,6 @@ PARTITIONS = {
         lambda: P.JointTripartition(
             P.Part((0,), (1,)), P.Part((1,), (2,)), P.Part((2,), (0,))
         ),
-        ("parts", "unit_labels"),
-    ),
-    "CompleteJointPartition": (
-        lambda: complete_joint_partition((0, 1), (1, 2)),
-        ("parts", "unit_labels"),
-    ),
-    "AtomicJointPartition": (
-        lambda: atomic_joint_partition((0, 1, 2)),
         ("parts", "unit_labels"),
     ),
 }
@@ -179,51 +169,6 @@ def test_joint_partition_subclasses_do_not_duplicate_slots():
     assert jt.purview == (0, 1)
 
 
-def test_edge_cut_zero_normalization_factor_and_fast_methods():
-    zero = P.EdgeCut((0, 1, 2), np.zeros((3, 3), dtype=int))
-    assert zero.num_connections_cut() == 0
-    assert zero.normalization_factor() == 1.0
-    assert zero.normalization_factor(alphabet_sizes=[2, 2, 2]) == 1.0
-
-    # Contiguous and non-contiguous EdgeCut fast paths agree with _PartitionBase
-    cm = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], dtype=int)
-    for indices in ((0, 1, 2), (1, 3, 5)):
-        ec = P.EdgeCut(indices, cm)
-        assert ec.num_connections_cut() == len(ec.removed_edges()) == 3
-        assert ec.lex_key() == P._PartitionBase.lex_key(ec)
-        assert hash(ec) == hash(pickle.loads(pickle.dumps(ec)))
-        for a in ((), (indices[0],), (indices[0], indices[2]), (9,)):
-            for b in ((), (indices[1],), (indices[1], indices[2]), (9,)):
-                assert ec.cuts_connections(a, b) == (
-                    bool(a and b) and P._PartitionBase.cuts_connections(ec, a, b)
-                )
-
-    # NullCut, TotalCut, DirectedBipartition, JointPartition fast paths
-    null_empty = P.NullCut(())
-    assert null_empty.cuts_connections((), ()) is False
-    assert P._PartitionBase.cuts_connections(null_empty, (), ()) is False
-    assert null_empty.num_connections_cut() == 0
-
-    tc = P.TotalCut((0, 2))
-    assert tc.num_connections_cut() == len(tc.removed_edges()) == 4
-    assert tc.cuts_connections((0,), (2,)) is True
-    assert tc.cuts_connections((0,), (0,)) is True
-    assert tc.cuts_connections((0,), (1,)) is False
-    assert hash(tc) == hash(pickle.loads(pickle.dumps(tc)))
-
-    db = P.DirectedBipartition(pyphi.Direction.EFFECT, (0, 1), (1, 2))
-    assert db.num_connections_cut() == len(db.removed_edges()) == 4
-    assert db.cuts_connections((0,), (2,)) is True
-    assert db.cuts_connections((2,), (0,)) is False
-    assert db.cuts_connections((), (2,)) is False
-
-    jb = P.JointBipartition(P.Part((0, 1), (0,)), P.Part((2,), (1, 2)))
-    assert jb.num_connections_cut() == len(jb.removed_edges())
-    # Degenerate overlapping-mechanism JointPartition falls back safely
-    overlap = P.JointPartition(P.Part((0, 1), (0,)), P.Part((1, 2), (1, 2)))
-    assert overlap.num_connections_cut() == len(overlap.removed_edges())
-
-
 def test_distinction_is_frozen(analysis):
     distinction = analysis.ces.distinctions[0]
     before = hash(distinction)
@@ -245,7 +190,6 @@ def test_distinction_survives_copy_and_pickle(analysis):
     ):
         assert duplicate == distinction
         assert hash(duplicate) == hash(distinction)
-        assert duplicate.cause.parent is duplicate
         with pytest.raises(dataclasses.FrozenInstanceError):
             duplicate.mechanism = (0,)
 
@@ -254,6 +198,66 @@ def test_distinction_derived_values_still_compute(analysis):
     distinction = analysis.ces.distinctions[0]
     assert distinction.phi == min(distinction.cause.phi, distinction.effect.phi)
     assert distinction.to_dict()["mechanism"] == distinction.mechanism
+
+
+def test_analysis_of_a_mechanism_is_frozen(analysis):
+    ria = analysis.ces.distinctions[0].cause
+    before = hash(ria)
+    for field in dataclasses.fields(ria):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(ria, field.name, getattr(ria, field.name))
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ria.not_an_attribute = 1
+    for array in (ria.repertoire, ria.partitioned_repertoire):
+        with pytest.raises(ValueError, match="read-only"):
+            array[...] = 0
+    assert hash(ria) == before
+    for duplicate in (copy.deepcopy(ria), pickle.loads(pickle.dumps(ria))):
+        assert duplicate == ria
+        assert hash(duplicate) == before
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        copy.deepcopy,
+        *(
+            lambda result, protocol=protocol: pickle.loads(
+                pickle.dumps(result, protocol)
+            )
+            for protocol in range(2, pickle.HIGHEST_PROTOCOL + 1)
+        ),
+    ],
+)
+def test_arrays_of_a_copy_are_read_only(analysis, duplicate):
+    ria = duplicate(analysis.ces).distinctions[0].cause
+    spec = duplicate(_specification(analysis))
+    for array in (
+        ria.repertoire,
+        ria.partitioned_repertoire,
+        ria.specified_state.repertoire,
+        spec.repertoire,
+        spec.unconstrained_repertoire,
+    ):
+        with pytest.raises(ValueError, match="read-only"):
+            array[...] = 0
+
+
+def test_analysis_of_a_mechanism_does_not_share_the_array_it_is_given(analysis):
+    given = np.array([0.4, 0.6])
+    ria = dataclasses.replace(analysis.ces.distinctions[0].cause, repertoire=given)
+    given[0] = 1.0
+    assert ria.repertoire.tolist() == [0.4, 0.6]
+
+
+def test_dictionary_of_an_analysis_has_its_fields_and_labels(analysis):
+    ria = analysis.ces.distinctions[0].cause
+    names = {f.name for f in dataclasses.fields(ria) if not f.name.startswith("_")}
+    dictionary = ria.to_dict()
+    assert set(dictionary) == names | {"mechanism_label", "purview_label"}
+    assert dictionary["phi"] == ria.phi
+    assert dictionary["purview_label"] == ria.purview_label
+    assert dictionary["specified_state"] == ria.specified_state.to_dict()
 
 
 def _specification(analysis):
@@ -270,6 +274,7 @@ def test_state_specification_is_frozen(analysis):
         "intrinsic_specification",
         "repertoire",
         "unconstrained_repertoire",
+        "unit_labels",
         "_ties",
     ):
         with pytest.raises(dataclasses.FrozenInstanceError):
@@ -278,27 +283,24 @@ def test_state_specification_is_frozen(analysis):
             delattr(spec, attribute)
     with pytest.raises(dataclasses.FrozenInstanceError):
         spec.not_an_attribute = 1
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        del spec.unit_labels
     assert hash(spec) == before
 
 
-def test_state_specification_labels_are_write_once(analysis):
-    spec = dataclasses.replace(_specification(analysis), _unit_labels=None)
-    assert spec.unit_labels is None
+def test_tied_states_get_labels_together_and_keep_those_they_have(analysis):
+    spec, tied = (
+        dataclasses.replace(_specification(analysis), unit_labels=None) for _ in range(2)
+    )
+    spec.set_ties((spec, tied))
     labels = UnitLabels(("A", "B", "C"), (0, 1, 2))
-    spec.unit_labels = labels
-    assert spec.unit_labels is labels
-    # Attaching the same labels again is a no-op.
-    spec.unit_labels = labels
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        spec.unit_labels = UnitLabels(("X", "Y", "Z"), (0, 1, 2))
-    assert spec.unit_labels is labels
+    spec.set_unit_labels(labels)
+    assert spec.unit_labels is tied.unit_labels is labels
+    spec.set_unit_labels(UnitLabels(("X", "Y", "Z"), (0, 1, 2)))
+    assert spec.unit_labels is tied.unit_labels is labels
 
 
 def test_state_specification_labels_do_not_affect_value(analysis):
     spec = _specification(analysis)
-    bare = dataclasses.replace(spec, _unit_labels=None)
+    bare = dataclasses.replace(spec, unit_labels=None)
     assert bare == spec
     assert hash(bare) == hash(spec)
 
@@ -350,6 +352,45 @@ class _SlottedPoint(Frozen):
 
     def __init__(self, x, y):
         set_fields(self, x=x, y=y)
+
+
+# How to get each object from a structure, and one of its attributes.
+MEMBERS = {
+    "ResolvedDistinctions": (lambda ces: ces.distinctions, "composition"),
+    "AnalyticalRelations": (lambda ces: ces.relations, "distinctions"),
+    "AnalyticalFoldRelations": (
+        lambda ces: ces.fold(ces.distinctions[:1]).relations,
+        "distinctions",
+    ),
+    "ConcreteRelations": (lambda ces: ces.relations.materialize(), "self_relations"),
+    "Relation": (lambda ces: next(ces.relations.strongest(1)), "phi"),
+    "RelationFace": (
+        lambda ces: next(iter(next(ces.relations.strongest(1)).faces)),
+        "distinctions",
+    ),
+    "RelationSample": (lambda ces: ces.relations.sample(5, seed=0), "relations"),
+}
+
+
+@pytest.mark.parametrize("name", MEMBERS)
+def test_members_of_a_structure_are_frozen(analysis, name):
+    get, attribute = MEMBERS[name]
+    member = get(analysis.ces)
+    assert type(member).__name__ == name
+    value = getattr(member, attribute)
+    for x in (
+        member,
+        copy.copy(member),
+        copy.deepcopy(member),
+        pickle.loads(pickle.dumps(member)),
+    ):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(x, attribute, None)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            delattr(x, attribute)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            x.not_an_attribute = 1
+        assert getattr(x, attribute) == value
 
 
 @pytest.mark.parametrize("cls", [_Point, _SlottedPoint])

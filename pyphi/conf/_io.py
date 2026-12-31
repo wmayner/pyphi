@@ -1,9 +1,8 @@
-"""YAML I/O for the layered config system.
+"""Reading of YAML configuration files.
 
-The nested format groups options under three top-level keys
-(``formalism``, ``infrastructure``, ``numerics``). A flat format with
-uppercase top-level keys is detected and rejected with the 2.0 location of
-each of its options.
+A file has the groups ``formalism``, ``infrastructure`` and ``numerics`` at the
+top level. A file in the format of PyPhi 1.x, with uppercase names at the top
+level, raises an error that says where each of its options is.
 """
 
 from __future__ import annotations
@@ -14,19 +13,15 @@ from typing import Any
 
 import yaml
 
-from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import former_option_location
-from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
 from pyphi.constants import MIGRATION_GUIDE_URL
+from pyphi.exceptions import ConfigurationError
 
 KNOWN_LAYERS = frozenset({"formalism", "infrastructure", "numerics"})
 
 
 def _yaml_error_message(path: str | Path, error: yaml.YAMLError) -> str:
-    """Describe a YAML syntax error in the file at ``path``.
-
-    Names the line and column (counted from 1) when the parser reports them.
-    """
+    """Return a message for a YAML syntax error, with its line and column if known."""
     mark = getattr(error, "problem_mark", None)
     where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
     problem = getattr(error, "problem", None) or " ".join(str(error).split())
@@ -38,11 +33,9 @@ def _yaml_error_message(path: str | Path, error: yaml.YAMLError) -> str:
 
 
 def _require_option_names(path: str | Path, section: str, options: Any) -> None:
-    """Raise ``ConfigurationError`` if a key of the mapping ``options`` is not
-    a string.
+    """Raise ``ConfigurationError`` if an option name in a section is not a string.
 
-    ``options`` is the content of the section named ``section`` in the file at
-    ``path``. A value that is not a mapping is left for the caller to reject.
+    A section that is not a mapping is left for the caller to reject.
     """
     if not isinstance(options, Mapping):
         return
@@ -54,50 +47,30 @@ def _require_option_names(path: str | Path, section: str, options: Any) -> None:
         )
 
 
-def _drop_removed_options(data: dict[str, Any]) -> dict[str, Any]:
-    """Return ``data`` without the removed actual-causation options.
-
-    A file that sets an option in
-    :data:`~pyphi.conf.formalism.REMOVED_ACTUAL_CAUSATION_FIELDS` under
-    ``formalism.actual_causation`` loads as if it did not name the option.
-    Neither option affects a result, so dropping the key changes nothing.
-    """
-    formalism = data.get("formalism")
-    if not isinstance(formalism, Mapping):
-        return data
-    actual_causation = formalism.get("actual_causation")
-    if not isinstance(actual_causation, Mapping):
-        return data
-    if not REMOVED_ACTUAL_CAUSATION_FIELDS.intersection(actual_causation):
-        return data
-    kept = {
-        name: value
-        for name, value in actual_causation.items()
-        if name not in REMOVED_ACTUAL_CAUSATION_FIELDS
-    }
-    return {**data, "formalism": {**formalism, "actual_causation": kept}}
-
-
 def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
-    """Load a nested-format YAML config file.
+    """Return the groups of options in a YAML configuration file.
 
-    An empty file, or one that holds only comments, sets no options and
-    loads as an empty mapping. The options named in
-    :data:`~pyphi.conf.formalism.REMOVED_ACTUAL_CAUSATION_FIELDS` are dropped
-    from the ``formalism.actual_causation`` section.
+    ``pyphi.config.load_yaml`` reads a file and applies it.
+
+    Parameters
+    ----------
+    path : str or Path
+        The file.
 
     Returns
     -------
-    dict[str, dict[str, Any]]
-        The parsed top-level layer sections, keyed by layer name.
+    dict[str, dict]
+        The contents of each group in the file. An empty file gives an empty
+        dictionary.
 
     Raises
     ------
     ConfigurationError
-        If the file is not valid YAML or not text, does not parse to a
-        mapping, uses the flat format with uppercase top-level keys,
-        contains a top-level key outside ``formalism`` / ``infrastructure`` /
-        ``numerics``, or names an option with something other than a string.
+        If the file is not valid YAML in UTF-8, has something other than the
+        three groups at the top level, or has an option name that is not a
+        string.
+    FileNotFoundError
+        If there is no such file.
     """
     try:
         with open(path, encoding="utf-8") as f:
@@ -141,4 +114,4 @@ def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
         if section == "formalism" and isinstance(options, Mapping):
             for sub_section, sub_options in options.items():
                 _require_option_names(path, f"formalism.{sub_section}", sub_options)
-    return _drop_removed_options(data)
+    return data

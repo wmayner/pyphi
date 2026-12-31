@@ -77,27 +77,27 @@ def test_frog_accounts_have_composite_causes():
 
     from pyphi import actual
     from pyphi import config
-    from pyphi import iit3
 
     composite_counts = {}
     with config.override(
-        iit=replace(
-            iit3["iit"],
+        actual_causation=replace(
+            config.formalism.actual_causation,
             mechanism_partition_scheme="WEDGE_TRIPARTITION",
-            mechanism_phi_measure="AID",
+            alpha_measure="WPMI",
         ),
         validate_system_states=False,
-        alpha_measure="WPMI",
         progress_bars=False,
     ):
+        settings = config.formalism.actual_causation
+        assert settings.mechanism_partition_scheme == "WEDGE_TRIPARTITION"
+        assert settings.alpha_measure == "WPMI"
         for species in ("F1", "F2", "F3"):
             account = actual.account(examples.frog_transition(species))
             composite_counts[species] = sum(
                 1 for link in account if len(link.purview) >= 2
             )
 
-    assert all(count >= 1 for count in composite_counts.values())
-    assert composite_counts["F3"] > composite_counts["F1"]
+    assert composite_counts == {"F1": 2, "F2": 6, "F3": 13}
 
 
 def test_propagation_delay_d_gate_is_xor():
@@ -105,34 +105,23 @@ def test_propagation_delay_d_gate_is_xor():
     import itertools
 
     substrate = examples.propagation_delay_substrate()
-    tpm = substrate.tpm.to_array()
+    tpm = substrate.tpm.to_joint()
     for previous in itertools.product((0, 1), repeat=9):
         expected = (previous[1] == 1) ^ (previous[5] == 1)
         assert tpm[previous][3][1] == expected, previous
 
 
-def test_basic_substrate_honors_passed_cm():
-    full = np.ones((3, 3), dtype=int)
-    substrate = examples.basic_substrate(cm=full)
-    assert np.array_equal(substrate.cm, full)
-    # The default connectivity is unchanged.
-    default = examples.basic_substrate()
-    assert np.array_equal(default.cm, np.array([[0, 0, 1], [1, 0, 1], [1, 1, 0]]))
-    # An inconsistent matrix is rejected rather than silently replaced.
-    cycle = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]])
-    with pytest.raises(ValueError, match="under-specified"):
-        examples.basic_substrate(cm=cycle)
+def test_connections_of_the_basic_substrate():
+    """A reads B and C, B reads C, and C reads A and B."""
+    cm = examples.basic_substrate().cm
+    assert cm.tolist() == [[0, 0, 1], [1, 0, 1], [1, 1, 0]]
 
 
 def test_fig5b_gates_match_the_2014_paper():
     """Figure 5B of the 2014 paper: A = NULL, B = AND(A, C), C = OR(A, B)."""
-    substrate = examples.iit3_2014_fig5b_substrate()
-    for idx in range(8):
-        state = (idx & 1, (idx >> 1) & 1, (idx >> 2) & 1)
-        a, b, c = state
-        assert substrate.factored_tpm.factor(0)[(*state, 1)] == 1.0  # NULL: always ON
-        assert substrate.factored_tpm.factor(1)[(*state, 1)] == float(a and c)
-        assert substrate.factored_tpm.factor(2)[(*state, 1)] == float(a or b)
+    on = examples.iit3_2014_fig5b_substrate().joint_tpm()[..., 1]
+    for a, b, c in np.ndindex(2, 2, 2):
+        assert on[a, b, c].tolist() == [1.0, a and c, a or b]  # NULL: always ON
 
 
 def test_differentiation_macro_tpm_epsilon_zero_limit():
@@ -154,7 +143,7 @@ def test_differentiation_macro_tpm_epsilon_zero_limit():
 def _p_on_given_one_unit_on(substrate, unit, source):
     """Probability that ``unit`` turns on when ``source`` alone is on."""
     state = tuple(int(index == source) for index in range(substrate.size))
-    return float(substrate.factored_tpm.factor(unit)[state][1])
+    return float(substrate.tpm.factor(unit)[state][1])
 
 
 def test_marshall_2023_fig3_default_is_the_forward_variant():
@@ -269,11 +258,14 @@ def test_examples_catalog_info_and_legacy_name_resolution():
 def test_ac_2019_three_candidate_election_compact_factors():
     sub = examples.ac_2019_three_candidate_election_substrate()
     assert sub.size == 8
-    assert np.array_equal(np.asarray(sub.cm), np.ones((8, 8), dtype=int))
+    # The voters keep their votes, and the winner depends on all of them.
+    cm = np.eye(8, dtype=int)
+    cm[:, 7] = [1] * 7 + [0]
+    np.testing.assert_array_equal(sub.cm, cm)
     for i in range(7):
-        assert sub.factored_tpm.parents(i) == (i,)
-        np.testing.assert_array_equal(sub.factored_tpm.compact_factor(i), np.eye(3))
-    assert sub.factored_tpm.parents(7) == tuple(range(7))
+        assert sub.tpm.parents(i) == (i,)
+        np.testing.assert_array_equal(sub.tpm.compact_factor(i), np.eye(3))
+    assert sub.tpm.parents(7) == tuple(range(7))
     # 5 votes for candidate 0, 2 for candidate 1 -> W = 1; 3-3-1 tie -> W = 0.
-    assert sub.factored_tpm.row((0, 0, 0, 0, 0, 1, 1, 0))[7, 1] == 1.0
-    assert sub.factored_tpm.row((0, 0, 0, 1, 1, 1, 2, 0))[7, 0] == 1.0
+    assert sub.tpm.row((0, 0, 0, 0, 0, 1, 1, 0))[7, 1] == 1.0
+    assert sub.tpm.row((0, 0, 0, 1, 1, 1, 2, 0))[7, 0] == 1.0

@@ -1,24 +1,25 @@
 # timescale.py
-"""Markov powers of micro TPMs and their connectivity matrices.
+"""Transition probabilities and connections over more than one time step.
 
-The power Tᵗ advances dynamics on the same micro state space.
-See :mod:`pyphi.macro` for the coarse-grained TPMs of Marshall et al.
+A TPM describes one step. As a state-by-state matrix, its power Tᵗ describes ``t`` steps
+of the same units. For the TPMs of macro units, which combine several units or several
+steps into one, see :mod:`pyphi.macro`.
 """
 
 from numbers import Integral
 
 import numpy as np
-from scipy.sparse import csc_matrix
+from scipy.sparse import csc_array
+from scipy.sparse.linalg import matrix_power
 
 from . import convert
 from . import exceptions
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import checked_on_probabilities
-from .core.tpm.factored import probability_tolerance
 
 
 def _validate_time_scale(time_scale: int) -> int:
-    """Validate that ``time_scale`` is a nonnegative integer (not bool)."""
+    """Return a number of steps as an integer, or raise an error if it is not valid."""
     if isinstance(time_scale, bool) or not isinstance(time_scale, Integral):
         raise ValueError("time_scale must be a nonnegative integer")
     steps = int(time_scale)
@@ -28,9 +29,23 @@ def _validate_time_scale(time_scale: int) -> int:
 
 
 def sparse(matrix, threshold=0.1):
-    """Return whether ``matrix`` is sparse enough to benefit from a
-    scipy sparse matrix power: at most ``threshold`` of its entries are
-    nonzero."""
+    """Return whether a matrix has few enough positive entries for sparse arithmetic.
+
+    :func:`run_tpm` uses this to choose between :func:`sparse_time` and
+    :func:`dense_time`.
+
+    Parameters
+    ----------
+    matrix : array_like
+        A matrix of nonnegative numbers.
+    threshold : float, optional
+        The largest fraction of entries that can be positive. The default is 0.1.
+
+    Returns
+    -------
+    bool
+        Whether the fraction of positive entries is at most ``threshold``.
+    """
     arr = np.asarray(matrix)
     if arr.size == 0:
         return True
@@ -38,57 +53,83 @@ def sparse(matrix, threshold=0.1):
 
 
 def sparse_time(tpm, time_scale):
-    sparse_tpm = csc_matrix(tpm)
-    return (sparse_tpm**time_scale).toarray()
+    """Return a state-by-state TPM over several time steps, using sparse arithmetic.
+
+    Parameters
+    ----------
+    tpm : array_like
+        The state-by-state TPM: a square matrix whose entry ``[i, j]`` is the
+        probability of going from state ``i`` to state ``j`` in one step.
+    time_scale : int
+        The number of steps.
+
+    Returns
+    -------
+    numpy.ndarray
+        The matrix of the same shape for ``time_scale`` steps.
+    """
+    power = matrix_power(csc_array(tpm), time_scale)
+    return power.toarray()  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def dense_time(tpm, time_scale):
+    """Return a state-by-state TPM over several time steps, using ordinary arithmetic.
+
+    Parameters
+    ----------
+    tpm : array_like
+        The state-by-state TPM: a square matrix whose entry ``[i, j]`` is the
+        probability of going from state ``i`` to state ``j`` in one step.
+    time_scale : int
+        The number of steps.
+
+    Returns
+    -------
+    numpy.ndarray
+        The matrix of the same shape for ``time_scale`` steps.
+    """
     return np.linalg.matrix_power(tpm, time_scale)
 
 
 def run_tpm(tpm, time_scale):
-    """Compute a Markov power on the same binary micro state space.
+    """Return the state-by-unit TPM of binary units over several time steps.
 
     Parameters
     ----------
-    tpm : np.ndarray or FactoredTPM
-        A binary state-by-unit TPM with shape ``(2**n, n)`` or
-        ``(2, ..., 2, n)`` for n nodes.
+    tpm : array_like or FactoredTPM
+        The TPM for one step. An array has shape ``(2**n, n)`` or ``(2,) * n + (n,)`` for
+        ``n`` units.
     time_scale : int
-        The number of steps to run the TPM.
+        The number of steps. With 0 steps, every unit stays in its state.
 
     Returns
     -------
-    np.ndarray
-        The state-by-unit TPM advanced by ``time_scale`` steps.
+    numpy.ndarray
+        The TPM for ``time_scale`` steps, with shape ``(2,) * n + (n,)``. The first ``n``
+        axes are the units' current states. The last axis gives each unit's probability
+        of being in state 1 after the steps.
 
     Raises
     ------
     ValueError
-        If ``time_scale`` is not a nonnegative integer or the input does not
-        have a binary state-by-unit shape.
+        If ``time_scale`` is not a nonnegative integer, or if the TPM does not have one
+        of these shapes or has a unit with more than two states.
     pyphi.exceptions.ConditionallyDependentError
-        If the iterated dynamics are not conditionally independent, so
-        no state-by-unit TPM can represent them. Iterating typically
-        introduces conditional dependence between nodes that share inputs,
-        even though the single-step TPM is conditionally independent by
-        construction.
+        If the units' states after the steps are not independent given the current state.
+        No state-by-unit TPM can describe them then.
+    FloatingPointError
+        If a positive probability is rounded to 0.
 
     Notes
     -----
-    The TPM is converted to state-by-state form and raised to the
-    ``time_scale`` power there, then converted back. A scipy sparse matrix
-    power (:func:`sparse_time`) is used when the :func:`sparse` heuristic,
-    evaluated on the state-by-state matrix actually being raised to a power,
-    returns true — i.e. when at most 10% of its entries are nonzero — and a
-    dense power (:func:`dense_time`) otherwise.
-
-    See :mod:`pyphi.macro` for the coarse-grained TPMs of Marshall et al.
+    Units that share an input are independent after one step, because the current state
+    of that input is given. After two steps they usually are not, if the input's state in
+    between is random. In this case, use the state-by-state TPM instead:
+    ``dense_time(convert.state_by_unit2state_by_state(tpm), time_scale)``.
     """
     steps = _validate_time_scale(time_scale)
     if isinstance(tpm, FactoredTPM) and any(size != 2 for size in tpm.alphabet_sizes):
         raise ValueError("run_tpm requires a binary state-by-unit TPM")
-    tol = probability_tolerance()
     if isinstance(tpm, FactoredTPM) and not steps:
         return np.moveaxis(
             np.indices(tpm.alphabet_sizes, dtype=np.float64), 0, -1
@@ -111,7 +152,7 @@ def run_tpm(tpm, time_scale):
     ):
         raise FloatingPointError("Markov power lost positive transition probabilities")
     try:
-        factors = convert._binary_marginals(iterated, tolerance=tol)
+        factors = convert._binary_marginals(iterated, check_independence=True)
     except exceptions.ConditionallyDependentError as exc:
         raise exceptions.ConditionallyDependentError(
             f"the TPM iterated by {steps} steps is not conditionally "
@@ -123,22 +164,22 @@ def run_tpm(tpm, time_scale):
 
 
 def run_cm(cm, time_scale):
-    """Iterate a connectivity matrix the specified number of steps.
-
-    Boolean matrix multiplication tracks whether a directed path of exactly
-    ``time_scale`` steps exists between each pair of micro nodes.
+    """Return which units are connected by paths of a given number of connections.
 
     Parameters
     ----------
-    cm : np.ndarray
-        A connectivity matrix.
+    cm : array_like
+        The connectivity matrix.
     time_scale : int
-        The nonnegative number of steps to run.
+        The number of connections in a path, which is the number of time steps.
 
     Returns
     -------
-    np.ndarray
-        The connectivity matrix at the new timescale, with the input dtype.
+    numpy.ndarray
+        A matrix whose entry ``[i, j]`` is 1 if a path of exactly ``time_scale``
+        connections leads from unit ``i`` to unit ``j``, and 0 if not. A path can pass
+        through a unit more than once. The matrix has the data type of ``cm``. With 0
+        steps it is the identity matrix.
 
     Raises
     ------

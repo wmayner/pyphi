@@ -27,7 +27,6 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
-from pyphi.partition import complete_joint_partition
 from test.conftest import IIT_4_CONFIG
 
 SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
@@ -130,14 +129,28 @@ def test_cause_repertoire_is_exact_when_the_likelihood_product_is_subnormal(
     assert repertoire.sum() == pytest.approx(1.0, abs=1e-14)
 
 
-def test_unrepresentable_partitioned_probability_raises_instead_of_zero() -> None:
-    # The probability of (ON, ON) after the state (ON, ON) is 6e-320:
-    # positive, but below the smallest normal float. Reported as an ordinary
-    # number it would be compared by ratio with only a few significant bits.
+@pytest.mark.parametrize("scale", [1e-3, 1e-160])
+def test_effect_of_an_improbable_state(scale: float) -> None:
+    # At the smaller scale, the state (ON, ON) has the probability 6e-320 after itself.
+    # A float this small has only a few significant digits.
     with IIT_4_CONFIG:
-        system = System(_improbable_state_substrate(1e-160), (1, 1))
-        with pytest.raises(FloatingPointError, match="smallest normal float"):
-            system.find_mip(Direction.EFFECT, (0, 1), (0, 1))
+        system = System(_improbable_state_substrate(scale), (1, 1))
+        # Neither unit affects the other one.
+        both = system.find_mip(Direction.EFFECT, (0, 1), (0, 1))
+        state = system.intrinsic_specification(
+            Direction.EFFECT,
+            (0, 1),
+            (0, 1),
+            specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+            states=[(1, 1)],
+        )
+        severed = JointPartition(Part((), (0, 1)), Part((0, 1), ()))
+        whole = system.evaluate_partition(
+            Direction.EFFECT, (0, 1), (0, 1), severed, state=state
+        )
+    assert both.phi == 0
+    # On average, the factors are 3/2 and 2 times the scale instead of 2 and 3 times.
+    assert whole.phi == pytest.approx(6 * scale**2, rel=1e-3)
 
 
 def _rare_pair(k: int) -> System:
@@ -163,7 +176,7 @@ def test_rare_cause_specification_is_scale_invariant(k, states):
             specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
             states=states,
         )
-        raw = system.forward_cause_repertoire(pair, pair)
+        raw = system.forward_repertoire(Direction.CAUSE, pair, pair)
     assert [s.state for s in spec.ties] == [(1, 1)]
     assert spec.intrinsic_specification == pytest.approx(4 / 7 * math.log2(16 / 7))
     assert spec.runner_up_state == (0, 0)
@@ -172,7 +185,7 @@ def test_rare_cause_specification_is_scale_invariant(k, states):
     np.testing.assert_array_equal(spec.unconstrained_repertoire, raw.mean())
 
 
-def test_normal_total_with_subnormal_mean_rescales_dense_and_compact_causes():
+def test_normal_total_with_subnormal_mean_is_rescaled():
     factors = 1.01 + np.arange(4) / 9
     tpm = np.column_stack([factors, factors]) * 2.0**-512
     pair = (0, 1)
@@ -180,11 +193,10 @@ def test_normal_total_with_subnormal_mean_rescales_dense_and_compact_causes():
     expected /= expected.sum()
     with IIT_4_CONFIG:
         system = System(Substrate(tpm), (1, 1))
-        dense = system.cause_repertoire(pair, pair)
-        raw, compact, _ = ra.compact_cause_repertoire_bundle(system, pair, pair)
+        repertoire = system.cause_repertoire(pair, pair)
+        raw = system.forward_repertoire(Direction.CAUSE, pair, pair)
     assert raw.mean() < SMALLEST_NORMAL <= raw.sum()
-    np.testing.assert_array_equal(dense, expected)
-    np.testing.assert_array_equal(compact, expected)
+    np.testing.assert_array_equal(repertoire, expected)
 
 
 @pytest.mark.parametrize(
@@ -201,8 +213,7 @@ def test_noising_an_input_preserves_support_at_the_least_subnormal(weights):
     cause = Direction.CAUSE
     with IIT_4_CONFIG:
         system = System(Substrate(tpm), (1, 0))
-        dense = system.cause_repertoire(pair, pair)
-        _, compact, _ = ra.compact_cause_repertoire_bundle(system, pair, pair)
+        repertoire = system.cause_repertoire(pair, pair)
         spec = system.intrinsic_specification(
             cause, pair, pair, specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE"
         )
@@ -215,26 +226,24 @@ def test_noising_an_input_preserves_support_at_the_least_subnormal(weights):
                     ra.checked_forward_probability(system, cause, pair, pair, (state,))
                     == 0.0
                 )
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.find_mip(cause, pair, pair)
-    np.testing.assert_array_equal(dense.squeeze(), expected)
-    np.testing.assert_array_equal(compact, expected)
+        mip = system.find_mip(cause, pair, pair)
+    np.testing.assert_array_equal(repertoire.squeeze(), expected)
     assert spec.state == (int(expected.argmax()),)
-    assert spec.intrinsic_specification == pytest.approx(
-        expected.max() * math.log2(2 * expected.max())
-    )
+    # The only partition severs the unit from its only possible cause.
+    for value in (spec.intrinsic_specification, mip.phi):
+        assert value == pytest.approx(expected.max() * math.log2(2 * expected.max()))
 
 
-def test_underflow_does_not_create_a_spurious_zero_mip():
+@pytest.mark.parametrize("k", [3, 537, 538, 700])
+def test_phi_of_a_cause_does_not_depend_on_how_rare_the_state_is(k):
     pair = (0, 1)
     with IIT_4_CONFIG:
-        normal = _rare_pair(3).find_mip(Direction.CAUSE, pair, pair)
-        assert normal.phi == pytest.approx(4 / 7 * math.log2(64 / 25))
-        system = _rare_pair(700)
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.find_mip(Direction.CAUSE, pair, pair)
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.mic(pair, purviews=[(0,), (1,), pair])
+        system = _rare_pair(k)
+        mip = system.find_mip(Direction.CAUSE, pair, pair)
+        cause = system.mic(pair, purviews=[(0,), (1,), pair])
+    assert mip.phi == pytest.approx(4 / 7 * math.log2(64 / 25))
+    assert cause.purview == pair
+    assert cause.phi == mip.phi
 
 
 @pytest.mark.parametrize("direction", list(Direction.both()))
@@ -242,7 +251,7 @@ def test_underflow_inside_one_part_is_detected(direction):
     pair = (0, 1)
     with IIT_4_CONFIG:
         system = _rare_pair(700)
-        cut = complete_joint_partition(pair, pair)
+        cut = JointPartition(Part((), pair), Part(pair, ()))
         with pytest.raises(FloatingPointError, match="smallest normal"):
             system.partitioned_repertoire(
                 direction,
@@ -327,18 +336,15 @@ def test_cause_ratios_survive_rounding_the_background_marginal(n, mode):
         raw = system.proper_cause_marginal.compact_factor(0)[..., 1]
         # t/4 and 3t/4 round to 0 and t. Both events are possible.
         np.testing.assert_array_equal(raw, [0.0, t])
-        _, compact, _ = ra.compact_cause_repertoire_bundle(system, unit, unit)
-        np.testing.assert_allclose(compact, [0.25, 0.75], atol=1e-15, rtol=0)
-        if n == 2:
-            dense = system.cause_repertoire(unit, unit)
-            np.testing.assert_allclose(dense.squeeze(), compact, atol=1e-15, rtol=0)
+        repertoire = ra.cause_repertoire(system, unit, unit).squeeze()
+        np.testing.assert_allclose(repertoire, [0.25, 0.75], atol=1e-15, rtol=0)
         with pytest.raises(FloatingPointError, match="smallest normal"):
             ra.checked_forward_probability(system, cause, unit, unit, (0,))
-        with pytest.raises(FloatingPointError, match="smallest normal"):
-            system.find_mip(cause, unit, unit)
+        mip = system.find_mip(cause, unit, unit)
         result = system.sia(directions=[cause])
-    assert result.system_state.cause.state == (1,)
-    assert result.phi == pytest.approx(0.75 * math.log2(1.5), abs=1e-14, rel=0)
+    assert result.system_state.cause.state == mip.specified_state.state == (1,)
+    for value in (mip.phi, result.phi):
+        assert value == pytest.approx(0.75 * math.log2(1.5), abs=1e-14, rel=0)
 
 
 @pytest.mark.parametrize("cut", [False, True])
@@ -357,12 +363,10 @@ def test_cause_likelihood_before_averaging_a_free_or_cut_input(cut):
             system = system.apply_partition(
                 DirectedBipartition(Direction.EFFECT, (1,), (0,))
             )
-        dense = system.cause_repertoire(unit, unit)
-        _, compact, _ = ra.compact_cause_repertoire_bundle(system, unit, unit)
+        repertoire = system.cause_repertoire(unit, unit)
         with pytest.raises(FloatingPointError, match="smallest normal"):
             ra.checked_forward_probability(system, Direction.CAUSE, unit, unit, (0,))
-    np.testing.assert_array_equal(dense.squeeze(), [0.25, 0.75])
-    np.testing.assert_array_equal(compact, [0.25, 0.75])
+    np.testing.assert_array_equal(repertoire.squeeze(), [0.25, 0.75])
 
 
 def test_partition_shares_unrounded_marginals_on_convention_switch():
@@ -382,7 +386,7 @@ def test_partition_shares_unrounded_marginals_on_convention_switch():
                 np.testing.assert_array_equal(post.squeeze(), [0.25, 0.75])
 
 
-def test_compact_averaging_cannot_give_a_reducible_effect_positive_phi():
+def test_averaging_cannot_give_a_reducible_effect_positive_phi():
     # All 14 inputs affect the output. The only two perturbations cancel
     # when averaged over the first axis. The complete cut thus has φ = 0.
     # Summing all 16,384 rows together risks a spurious positive value
@@ -396,9 +400,7 @@ def test_compact_averaging_cannot_give_a_reducible_effect_positive_phi():
     substrate = Substrate.from_factors(factors, parents=[inputs] + [()] * (n - 1))
     with IIT_4_CONFIG, config.override(precision=13, shortcircuit_sia=True):
         system = System(substrate, (1,) * n, subset=inputs)
-        np.testing.assert_array_equal(
-            ra.compact_effect_repertoire(system, (), (0,)), [0.1, 0.9]
-        )
+        np.testing.assert_array_equal(ra.effect_repertoire(system, (), (0,)), [0.1, 0.9])
         result = system.find_mip(Direction.EFFECT, inputs, (0,))
         assert result.phi == 0
         assert result.signed_phi == 0
@@ -419,7 +421,7 @@ def test_wide_mean_preserves_each_output_across_blocks(monkeypatch):
             assert mean == pytest.approx(math.fsum(row) / n, rel=1e-15, abs=0)
 
 
-def test_compact_means_match_the_input_order_for_causes_and_shared_effects():
+def test_means_match_the_input_order_for_causes_and_shared_effects():
     # Both targets take input 0. Marginalizing the other inputs before
     # summing over 0 must match the ordinary per-unit calculation.
     rng = np.random.default_rng(12345)
@@ -436,11 +438,11 @@ def test_compact_means_match_the_input_order_for_causes_and_shared_effects():
         for axis in range(1, n):
             means = means.mean(axis=axis, keepdims=True)
         means = means.reshape(2, 2)
-        forward, _, _ = ra.compact_cause_repertoire_bundle(system, outputs, (0,))
-        np.testing.assert_array_equal(forward, means[:, 1] ** 2)
+        forward = system.forward_repertoire(Direction.CAUSE, outputs, (0,))
+        np.testing.assert_array_equal(forward.squeeze(), means[:, 1] ** 2)
         expected = (np.outer(means[0], means[0]) + np.outer(means[1], means[1])) / 2
-        joint = ra.compact_unconstrained_forward_effect_repertoire(system, (0,), outputs)
-        np.testing.assert_array_equal(joint, expected)
+        joint = system.unconstrained_forward_repertoire(Direction.EFFECT, (0,), outputs)
+        np.testing.assert_array_equal(joint.squeeze(), expected)
 
 
 class TestPotentialPurviewOrder:

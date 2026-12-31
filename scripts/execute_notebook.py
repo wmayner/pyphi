@@ -34,6 +34,8 @@ def execute(nb, path: Path) -> None:
     client = NotebookClient(
         nb,
         timeout=1800,
+        # Times would change in every cell each time the outputs are stored.
+        record_timing=False,
         kernel_name="python3",
         resources={"metadata": {"path": str(path.parent)}},
     )

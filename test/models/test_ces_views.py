@@ -2,6 +2,7 @@
 
 import pytest
 
+import pyphi
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -41,7 +42,7 @@ def test_view_members_are_a_set_after_label_resolution(preset, relations):
         system = examples.xor_system()
         ces = system.ces()
         first, second = ces.distinctions[:2]
-        aliases = system.unit_labels.indices2labels(first.mechanism)[::-1]
+        aliases = system.unit_labels.coerce_to_labels(first.mechanism)[::-1]
         for select in (ces.fold, ces.induce):
             expected = select([first, second])
             actual = select(iter([first, second, first.mechanism, aliases, second]))
@@ -216,16 +217,18 @@ def test_meet_across_substrates_same_shape_is_empty(xor_ces, grid3_ces):
     assert len(met.distinctions) == 0
 
 
-def test_structure_view_save_raises_clear_error(tmp_path):
-    import pytest
-
-    from pyphi.models.ces import InducedSubstructure
-
-    assert callable(getattr(InducedSubstructure, "save", None))
-    # Any concrete view raises the documented error rather than an opaque
-    # serializer-dispatch TypeError.
-    with pytest.raises(NotImplementedError, match="view into its parent"):
-        InducedSubstructure.save(object.__new__(InducedSubstructure), tmp_path / "x")
+@pytest.mark.parametrize(
+    "part",
+    [
+        lambda ces: ces.fold([(0, 1)]),
+        lambda ces: ces.induce([(0, 1)]),
+        lambda ces: ces.meet(ces),
+    ],
+    ids=["fold", "induce", "meet"],
+)
+def test_a_part_keeps_the_record_of_the_analysis(xor_ces, part):
+    """This record contains the note and the time of the computation."""
+    assert part(xor_ces).provenance is xor_ces.provenance
 
 
 def test_views_do_not_compare_equal_to_parent_structure(xor_ces):
@@ -242,3 +245,22 @@ def test_views_do_not_compare_equal_to_parent_structure(xor_ces):
     assert fold != induced
     # Value semantics within one kind still hold.
     assert induced == xor_ces.induce(list(xor_ces.distinctions))
+
+
+def test_a_view_can_be_plotted_but_not_saved(tmp_path):
+    sub = examples.basic_substrate()
+    with config.override(**pyphi.iit4_2026, progress_bars=False):
+        ces = pyphi.analyze(sub, (1, 0, 0)).ces
+        fold = ces.fold(["B"])
+        ind = ces.induce(["B"])
+
+        # PhiFold.plot() delegates to highlight_phi_fold
+        fig = fold.plot()
+        assert fig is not None
+
+        # Both .save() and pyphi.save() raise the same helpful NotImplementedError
+        for view in (fold, ind):
+            with pytest.raises(NotImplementedError, match="parent"):
+                view.save(tmp_path / "view.json")
+            with pytest.raises(NotImplementedError, match="parent"):
+                pyphi.save(view, tmp_path / "view.json")

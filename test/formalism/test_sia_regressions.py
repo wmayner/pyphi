@@ -16,6 +16,7 @@ from pyphi import connectivity
 from pyphi import examples
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.formalism.iit4 import _large_systems
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +38,7 @@ def test_monad_sia_under_cut_one_scheme_is_zero():
         pyphi.config.override(**presets.iit4_2026),
         pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"),
     ):
-        sia = pyphi.formalism.sia(pyphi.System(substrate, (1,), subset=(0,)))
+        sia = pyphi.System(substrate, (1,), subset=(0,)).sia()
     assert float(sia.phi) == 0.0
 
 
@@ -110,25 +111,6 @@ def test_sia_reuses_direction_iterators(search):
         assert system.sia(directions=iter(Direction.both())) == expected
 
 
-def test_stride_reuses_direction_iterator_across_tied_states():
-    from pyphi.formalism.iit4 import sia_stride_search
-    from pyphi.partition import system_partitions
-    from test.conftest import IIT_4_CONFIG
-
-    with IIT_4_CONFIG:
-        system = pyphi.System(examples.xor_substrate(), (0, 0, 0))
-
-        def search(directions):
-            return sia_stride_search(
-                system, system_partitions(system.unit_indices), directions=directions
-            )
-
-        cause = (Direction.CAUSE,)
-        expected = search(cause)
-        assert expected[0] == "pairs" and len(expected[1]) > 1
-        assert search(iter(cause)) == expected
-
-
 def test_single_direction_sia_is_deterministic():
     with pyphi.config.override(**presets.iit4_2026):
         system = pyphi.System(examples.xor_substrate(), (0, 0, 0), subset=(0, 1, 2))
@@ -178,35 +160,19 @@ def test_sia_ties_exclude_readings_that_lost_the_cascade(
     assert len(sia.system_state.cause.ties) == 2
 
 
-def test_replay_factored_state_tie_uses_the_integration_winner(
+def test_given_states_that_tie_are_compared_without_repertoires(
     asymmetric_tied_state_substrate, monkeypatch
 ):
-    from pyphi.formalism.iit4 import _upper_bound_mip
-
-    with pyphi.config.override(**presets.iit4_2026, mip_search="UPPER_BOUND"):
+    with pyphi.config.override(**presets.iit4_2026):
         system = pyphi.System(asymmetric_tied_state_substrate, (1, 0, 1))
         original = system.sia()
-        monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 1)
+        monkeypatch.setattr(_large_systems, "MAX_COMPARED_STATES", 1)
         replay = system.sia(system_state=original.system_state)
 
     assert len(replay.system_state.cause.ties) == 2
     assert len(replay.ties) == 1
     assert replay.system_state.cause.state == original.system_state.cause.state
     assert replay.phi == pytest.approx(original.phi, abs=1e-13, rel=0)
-
-
-def test_replay_factored_residual_tie_observes_the_dense_limit(monkeypatch):
-    from pyphi.core import repertoire_algebra as ra
-    from pyphi.formalism.iit4 import _upper_bound_mip
-
-    with pyphi.config.override(**presets.iit4_2026, mip_search="UPPER_BOUND"):
-        system = pyphi.System(examples.xor_substrate(), (0, 0, 0))
-        original = system.sia()
-        assert len(original.ties) == 2
-        monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 1)
-        monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 1)
-        with pytest.raises(ValueError, match="tied specified states"):
-            system.sia(system_state=original.system_state)
 
 
 def test_sia_ties_keep_genuinely_tied_readings():
@@ -219,68 +185,32 @@ def test_sia_ties_keep_genuinely_tied_readings():
     assert len(phis) == 1
 
 
-# ---- mechanism MIP determinism under shortcircuit_sia=False ----
-
-
-def test_never_shortcircuit_sentinel_preserves_enumeration_order():
-    """The never-short-circuit sentinel must not switch parallel collection
-    to completion order: MIP tie resolution depends on enumeration order."""
-    import time
-
-    from pyphi.formalism.queries import _never_shortcircuit
-    from pyphi.parallel import map_reduce
-
-    def slow_identity(i):
-        time.sleep((10 - i) * 0.01)
-        return i
-
-    out = map_reduce(
-        slow_identity,
-        list(range(10)),
-        parallel=True,
-        backend="thread",
-        sequential_threshold=1,
-        chunksize=1,
-        shortcircuit_func=_never_shortcircuit,
-        progress=False,
-    )
-    assert out == list(range(10))
-
-
 def test_mechanism_mip_deterministic_without_shortcircuit():
     """With ``shortcircuit_sia=False`` and parallel partition evaluation, the
     reported mechanism MIP must match the sequential result on every run."""
-    from pyphi.formalism import queries
-    from pyphi.measures.distribution import resolve_mechanism_measure
+    from pyphi.partition import mechanism_partitions
 
+    units = (0, 1, 2)
     with pyphi.config.override(**presets.iit4_2026):
         system = examples.xor_system()
-        mechanism_measure = resolve_mechanism_measure(
-            pyphi.config.formalism.iit.mechanism_phi_measure
-        )
-        specification_measure = resolve_mechanism_measure(
-            pyphi.config.formalism.iit.specification_measure
-        )
 
-        def run_mice(**overrides):
+        def run_mip(**overrides):
             with pyphi.config.override(
                 progress_bars=False, shortcircuit_sia=False, **overrides
             ):
-                return queries.find_mice(
-                    system,
-                    Direction.CAUSE,
-                    (0, 1, 2),
-                    mechanism_measure=mechanism_measure,
-                    specification_measure=specification_measure,
+                # Partitions that are given are evaluated one by one.
+                partitions = list(mechanism_partitions(units, units))
+                return system.find_mip(
+                    Direction.CAUSE, units, units, partitions=partitions
                 )
 
-        sequential = run_mice(parallel=False)
+        sequential = run_mip(parallel=False)
         forced = dict(
             pyphi.config.infrastructure.parallel_mechanism_partition_evaluation
         )
         forced.update(parallel=True, sequential_threshold=1, chunksize=1, progress=False)
         for _ in range(5):
-            parallel_result = run_mice(
+            parallel_result = run_mip(
                 parallel=True,
                 parallel_backend="thread",
                 parallel_mechanism_partition_evaluation=forced,
@@ -323,7 +253,7 @@ def test_iit4_2023_high_system_phi_with_zero_or_one_distinction(
             tpm[idx, 2 + q] = h_bit
     state = (1,) + (0,) * (n - 1)
     subset = tuple(range(1, n))
-    with pyphi.config.override(**presets.iit4_2023, precision=13, parallel=False):
+    with pyphi.config.override(**presets.iit4_2023, parallel=False):
         system = pyphi.System(pyphi.Substrate(tpm), state, subset=subset)
         sia = system.sia()
         ces = system.ces(sia=sia)

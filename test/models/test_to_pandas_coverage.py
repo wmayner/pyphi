@@ -1,9 +1,12 @@
-"""N9: every Displayable result type exports to a labeled pandas structure."""
+"""Every Displayable result type exports to a labeled pandas structure."""
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
+import pyphi
+from pyphi import Substrate
 from pyphi import examples
 from pyphi.conf import config
 from pyphi.conf import presets
@@ -25,6 +28,19 @@ def test_sia_to_pandas_series_has_phi():
     assert float(s["phi"]) == float(sia.phi)
 
 
+def test_tables_of_several_analyses_can_be_joined():
+    """A missing number is NaN, so a column has the same type in every table."""
+    integrated = pyphi.System(examples.basic_substrate(), examples.basic_state())
+    reducible = pyphi.System(Substrate([[0.0, 0.0], [1.0, 1.0]] * 2), (1, 1))
+    with config.override(**presets.iit4_2026):
+        tables = [system.sia().to_pandas() for system in (integrated, reducible)]
+    assert tables[0].partition_margin[0] >= 0
+    # pandas warns if a missing number has another type, and warnings are errors here.
+    joined = pd.concat(tables)
+    assert joined.partition_margin.dtype == float
+    assert np.isnan(joined.partition_margin.iloc[1])
+
+
 def test_iit3_sia_to_pandas_series_has_phi():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
@@ -42,7 +58,7 @@ def test_complex_and_excluded_to_pandas_series():
     state = examples.basic_state()
     with config.override(**presets.iit4_2023):
         sia = substrate.sia(state)
-    cx = Complex(sia=sia, substrate=substrate, is_maximal=True, excluded=())
+    cx = Complex(sia, substrate, unit_indices=sia.unit_indices, is_maximal=True)
     s = _one_row(cx.to_pandas())
     assert float(s["phi"]) == float(sia.phi)
     assert bool(s["is_maximal"]) is True
@@ -63,16 +79,44 @@ def test_ces_to_pandas_dataframe_of_distinctions():
 
 
 def test_relations_to_pandas_dataframe():
-    # A per-relation dataframe requires enumerating the relation set.
-    substrate = examples.basic_substrate()
-    state = examples.basic_state()
-    with config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
-        ces = substrate.ces(state)
-    relations = ces.relations
-    df = relations.to_pandas()
-    assert isinstance(df, pd.DataFrame)
-    assert set(df.columns) >= {"phi", "degree"}
-    assert len(df) == relations.num_relations()
+    # B and C both specify A in state 0, and are not related in any other way.
+    with config.override(**presets.iit4_2023):
+        relations = examples.basic_system().ces().relations.materialize()
+    purview = {"purview": ("A",), "specified_state": (0,)}
+    row = {"relata": (("B",), ("C",)), "phi": 0.125, "degree": 2, **purview}
+    assert relations.to_pandas().to_dict("records") == [row]
+    (relation,) = relations
+    (face,) = relation.faces
+    row = {**purview, "phi": 0.125, "degree": 2}
+    assert face.to_pandas().to_dict("records") == [row]
+
+
+def test_tables_have_values_of_built_in_types():
+    # A Parquet file, for example, cannot store a type of PyPhi's own.
+    from pyphi import actual
+
+    with config.override(**presets.iit4_2023):
+        system = examples.basic_system()
+        ces = system.ces()
+        complexes = system.substrate.complexes(system.state)
+        account = actual.account(_or_gate_transition())
+    relations = ces.relations.materialize()
+    relation = next(iter(relations))
+    face = next(iter(relation.faces))
+    distinction = ces.distinctions[0]
+
+    def values(cell):
+        if not isinstance(cell, tuple):
+            return [cell]
+        return [value for part in cell for value in values(part)]
+
+    for result in (
+        *(ces.sia, ces, distinction, distinction.cause, relations, relation, face),
+        *(complexes, complexes[0], account, account[0]),
+    ):
+        rows = result.to_pandas().to_dict("records")
+        types = {type(v) for row in rows for cell in row.values() for v in values(cell)}
+        assert types <= {str, bool, int, float, type(None)}, type(result).__name__
 
 
 def _or_gate_transition():
@@ -120,7 +164,7 @@ def test_ac_family_to_pandas():
 
 def test_factored_tpm_to_pandas_state_by_node():
     substrate = examples.basic_substrate()
-    tpm = substrate.factored_tpm
+    tpm = substrate.tpm
     df = tpm.to_pandas()
     assert isinstance(df, pd.DataFrame)
     assert df.shape[1] == tpm.n_units  # one column per unit (binary)
@@ -130,7 +174,7 @@ def test_substrate_to_pandas_delegates_to_tpm():
     substrate = examples.basic_substrate()
     df = substrate.to_pandas()
     assert isinstance(df, pd.DataFrame)
-    assert df.shape[1] == substrate.factored_tpm.n_units
+    assert df.shape[1] == substrate.tpm.n_units
 
 
 def test_system_to_pandas_per_unit_state():

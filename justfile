@@ -16,8 +16,13 @@ mutation-survey *args:
 
 # Measure branches in a separate Python 3.14 environment and write HTML and XML reports
 coverage-report *args:
-    UV_PROJECT_ENVIRONMENT=.venv-coverage uv run --locked --python 3.14 --all-extras \
-        pytest -m "not perf" --cov --cov-report=term --cov-report=xml --cov-report=html {{ args }}
+    UV_PROJECT_ENVIRONMENT=.venv-coverage uv sync --locked --python 3.14 --all-extras
+    .venv-coverage/bin/coverage erase
+    UV_PROJECT_ENVIRONMENT=.venv-coverage uv run --no-sync coverage run -m pytest {{ args }}
+    .venv-coverage/bin/coverage combine
+    .venv-coverage/bin/coverage xml
+    .venv-coverage/bin/coverage html
+    .venv-coverage/bin/coverage report
 
 # Run the coverage suite and open the HTML report
 coverage: coverage-report
@@ -29,6 +34,7 @@ coverage: coverage-report
 docs:
     PYPHI_WELCOME_OFF=1 PYPHI_AGENT_NOTE_OFF=1 uv run --all-extras --group docs python scripts/prune_autosummary.py
     uv run --all-extras --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+    uv run --no-sync python scripts/check_docs_html.py
 
 # Open the built docs in a browser, building them first if there is no build
 open-docs:
@@ -56,13 +62,9 @@ bench-dashboard:
 bench-compare:
     cd benchmarks && uv run asv continuous --python=same HEAD~1 HEAD
 
-# Run the deterministic perf-counter gate (the PR-blocking check)
-perf-gate:
-    uv run pytest test/integration/test_perf_counters.py
-
-# Regenerate the pinned perf call counts (review the diff like a golden)
-perf-pins:
-    uv run python scripts/gen_perf_counts.py
+# Print the number of calls that some analyses make, to update test_perf_counters.py
+call-counts:
+    uv run python -m test.integration.test_perf_counters
 
 # Render the unreleased changelog from changelog.d/ fragments (no files changed)
 changelog-draft:
@@ -75,12 +77,12 @@ dist: clean-dist
 
 # Clean build artifacts
 clean:
-    rm -rf dist __pycache__ **/__pycache__ **/pyphi.log htmlcov .coverage
+    rm -rf dist __pycache__ **/__pycache__ **/pyphi.log htmlcov .coverage .coverage.*
 
 [private]
 clean-dist:
     rm -rf dist
 
-# Re-execute the demo notebook and store its outputs (about 15 minutes)
+# Re-execute the demo notebook and store its outputs
 notebook-outputs:
     PYPHI_WELCOME_OFF=1 PYPHI_AGENT_NOTE_OFF=1 uv run python scripts/execute_notebook.py docs/examples/IIT_4.0_demo.ipynb

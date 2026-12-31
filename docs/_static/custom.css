@@ -1,6 +1,6 @@
 /* PyPhi docs: tokens and component rules. Every colour is a token with a
    light and a dark value; components never name a colour directly. The
-   cause and effect tones match the result cards' own (Okabe–Ito). */
+   cause and effect tones are those of the result cards. */
 
 html[data-theme="light"] {
   --pp-ground: #fbfaf7;
@@ -11,8 +11,8 @@ html[data-theme="light"] {
   --pp-primary: #007c85;
   --pp-link: #056b73;
   --pp-tint: #dff1f1;
-  --pp-cause: #d55c00;
-  --pp-effect: #009e73;
+  --pp-cause: #b04b00;
+  --pp-effect: #007a59;
 
   --pst-color-background: var(--pp-ground);
   --pst-color-on-background: var(--pp-raised);
@@ -45,8 +45,8 @@ html[data-theme="dark"] {
   --pp-primary: #48a0a4;
   --pp-link: #48a0a4;
   --pp-tint: #10302f;
-  --pp-cause: #d55c00;
-  --pp-effect: #009e73;
+  --pp-cause: #f28a3c;
+  --pp-effect: #22b88c;
 
   --pst-color-background: var(--pp-ground);
   --pst-color-on-background: var(--pp-raised);
@@ -105,7 +105,33 @@ html {
 html { scrollbar-gutter: stable; }
 body { line-height: 1.6; }
 h1, h2, h3, h4 { text-wrap: balance; }
-h1 { margin-bottom: 1.25rem; }
+/* The full name of a class can be longer than the line. site.js lets it break
+   after a dot first. */
+h1 { margin-bottom: 1.25rem; overflow-wrap: anywhere; }
+/* The theme shows nested entries of "On this page" only below the active one.
+   Where there is a single entry, such as on the page of a class, show what is
+   below it all the time. */
+.bd-toc .nav > .toc-entry:only-child > ul { display: block; }
+/* A name there is plain text without the box of inline code. */
+.bd-toc code { padding: 0; border: 0; background: none; font-weight: inherit; }
+/* A name longer than its line wraps where site.js allows it. Each line of
+   inline code then has its own box. */
+.pre:has(wbr) { white-space: normal; overflow-wrap: anywhere; }
+.bd-article code { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* A list of parameters stays as wide as the text, whatever is in it. */
+.bd-article dl[class] dl.field-list { grid-template-columns: minmax(0, 1fr); }
+/* The index: a long name stays in its column. */
+table.genindextable { width: 100%; table-layout: fixed; }
+table.genindextable td { overflow-wrap: anywhere; }
+table.modindextable code { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 480px) { table.genindextable td { display: block; width: 100% !important; } }
+/* The links to the previous and the next page show the whole title. */
+.prev-next-area a .prev-next-info { min-width: 0; }
+.prev-next-area a p.prev-next-title { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  h1 { font-size: 1.65rem; }
+  .prev-next-area a p.prev-next-title { font-size: 1rem; }
+}
 .bd-content code, .bd-content kbd, .bd-content samp { font-size: 0.9em; }
 /* Fira Code joins ->, !=, >= into ligatures; readers copy code from these
    pages, so show the characters as typed. */
@@ -113,10 +139,12 @@ h1 { margin-bottom: 1.25rem; }
 
 /* ---- Code blocks --------------------------------------------------------- */
 
+/* At this size, lines of 81 characters fit in the text column. */
 .bd-content div.highlight pre {
   border: 1px solid var(--pp-rule);
   border-radius: 6px;
   padding: 0.8rem 1rem;
+  font-size: 0.85rem;
 }
 /* MyST-NB accents executed cells with a thick coloured left bar; the plain
    border above is enough. */
@@ -127,17 +155,22 @@ h1 { margin-bottom: 1.25rem; }
 }
 .bd-content div.cell div.cell_input div.highlight pre { border: 0; }
 .bd-content .cell_output .output pre { border-radius: 6px; }
+/* A card, table or figure that follows printed output or another card. */
+.bd-content div.cell_output > .output + .output.text_html { margin-top: 0.9rem; }
 
 /* ---- Result cards -------------------------------------------------------- */
 
-.bd-content .pyphi-card {
+/* html[data-theme] makes this more specific than the colours that a card brings along
+   for each theme. */
+html[data-theme] .bd-content .pyphi-card {
   --pc-bg: var(--pp-ground);
   --pc-fg: var(--pp-text);
   --pc-line: var(--pp-rule);
   --pc-soft: var(--pp-raised);
   --pc-head: var(--pp-raised);
   --pc-muted: var(--pp-muted);
-  --pc-faint: var(--pp-muted);
+  --pc-cause: var(--pp-cause);
+  --pc-effect: var(--pp-effect);
   --pc-badge-bg: var(--pp-tint);
   --pc-badge-fg: var(--pp-primary);
   --pc-shadow: rgba(0, 0, 0, 0.06);
@@ -149,10 +182,13 @@ h1 { margin-bottom: 1.25rem; }
 .bd-content .pyphi-card .pyphi-leaf,
 .bd-content .pyphi-card table.pyphi-table td { font-family: var(--pst-font-family-monospace); }
 .bd-content .pyphi-card .pyphi-label { letter-spacing: 0.04em; }
-/* The cards set their own colours, so drop the light backdrop the theme adds
-   behind HTML outputs in dark mode. */
-html[data-theme="dark"] .bd-content div.cell_output .output.text_html:has(.pyphi-card) {
+/* Result cards, example networks and interactive figures bring their own colours,
+   so drop the light backdrop that the theme adds behind HTML outputs in dark mode,
+   with its text colour and padding. (:not() makes this as specific as its rule.) */
+html[data-theme="dark"] .bd-content div.cell_output .output.text_html:not(:has(table.dataframe)) {
   background-color: transparent;
+  color: inherit;
+  padding: 0;
 }
 
 /* ---- Tables -------------------------------------------------------------- */
@@ -169,10 +205,10 @@ html[data-theme="dark"] .bd-content div.cell_output .output.text_html:has(.pyphi
 .bd-content table.table thead th,
 .bd-content table.docutils thead th,
 .bd-content table.dataframe thead th {
-  font-size: 0.8rem;
+  /* No capitals: they would turn φ into Φ, and hide how a column is written. */
+  font-size: 0.85rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
   color: var(--pp-muted);
   background: transparent;
   border-bottom: 2px solid var(--pp-rule);
@@ -190,6 +226,12 @@ html[data-theme="dark"] .bd-content div.cell_output .output.text_html:has(.pyphi
 .bd-content table.docutils tbody tr:nth-child(even) td,
 .bd-content table.dataframe tbody tr:nth-child(even) td,
 .bd-content table.dataframe tbody tr:nth-child(even) th { background: var(--pp-raised); }
+/* The box of inline code can't be seen there, and its padding would indent it. */
+.bd-content :is(table.table, table.docutils) code { padding: 0 0.1em; border: 0; background: none; }
+/* A DataFrame: compact, with each heading above the left edge of its values. */
+.bd-content table.dataframe { font-size: 0.9rem; }
+.bd-content table.dataframe thead th { padding: 0.3rem 0.1rem 0.3rem 0.4rem; font-size: 0.76rem; }
+.bd-content table.dataframe :is(td, tbody th) { padding: 0.4rem; }
 .bd-content .pst-scrollable-table-container,
 .bd-content .table-responsive,
 .bd-content div.cell_output .output.text_html { overflow-x: auto; }
@@ -233,6 +275,42 @@ html[data-theme="dark"] .bd-content div.cell_output .output.text_html:has(.pyphi
   max-width: 60ch;
   margin: 0 0 1.5rem;
 }
+/* The home page figure (_templates/home-figure.html). Its drawings are inline SVG,
+   so they take the page's fonts and colours. In a row, each is as wide as its
+   viewBox relative to the others, so that all have the same scale. */
+.pp-figure { margin: 1.5rem 0 1.75rem; container-type: inline-size; }
+.pp-home-figure { display: flex; max-width: 800px; font-family: var(--pst-font-family-base); }
+.pp-home-figure svg { display: block; min-width: 0; height: auto; }
+.pp-home-figure .pp-fig-network { flex: 210 1 0; }
+.pp-home-figure .pp-fig-across { flex: 170 1 0; }
+.pp-home-figure .pp-fig-structure { flex: 395 1 0; }
+.pp-home-figure .pp-fig-down { display: none; }
+@container (max-width: 599px) {
+  .pp-home-figure { flex-direction: column; align-items: center; }
+  .pp-home-figure .pp-fig-network { flex: none; width: 190px; }
+  .pp-home-figure .pp-fig-down { display: block; width: 253px; }
+  .pp-home-figure .pp-fig-across { display: none; }
+  .pp-home-figure .pp-fig-structure { flex: none; width: 100%; max-width: 395px; }
+}
+.pp-home-figure text { fill: var(--pp-text); font-size: 14px; }
+.pp-home-figure .pp-fig-title { font-weight: 600; font-size: 15px; }
+.pp-home-figure .pp-fig-note { fill: var(--pp-muted); font-size: 13px; }
+.pp-home-figure .pp-fig-system { fill: var(--pp-link); font-size: 13px; }
+.pp-home-figure .pp-fig-code { font-family: var(--pst-font-family-monospace); font-size: 14px; }
+.pp-home-figure .pp-fig-value { font-size: 24px; font-weight: 600; fill: var(--pp-link); }
+.pp-home-figure .pp-fig-unit { font-size: 15px; font-weight: 600; }
+.pp-home-figure .pp-fig-inverse { fill: var(--pp-ground); }
+.pp-home-figure .pp-fig-boundary { fill: none; stroke: var(--pp-primary); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.pp-home-figure .pp-fig-edge path { fill: none; stroke: var(--pp-muted); stroke-width: 1.4; marker-end: url(#home-figure-arrow); }
+.pp-home-figure .pp-fig-arrowhead { fill: var(--pp-muted); }
+.pp-home-figure .pp-fig-off { fill: var(--pp-ground); stroke: var(--pp-text); stroke-width: 1.6; }
+.pp-home-figure .pp-fig-on { fill: var(--pp-text); stroke: var(--pp-text); stroke-width: 1.6; }
+.pp-home-figure .pp-fig-call { fill: none; stroke: var(--pp-muted); stroke-width: 1.8; }
+.pp-home-figure .pp-fig-face { fill: var(--pp-primary); opacity: 0.16; }
+.pp-home-figure .pp-fig-relation path,
+.pp-home-figure .pp-fig-relation circle { fill: none; stroke: var(--pp-primary); opacity: 0.75; }
+.pp-home-figure .pp-fig-distinction circle { fill: var(--pp-link); }
+.pp-figure .pp-fig-caption { max-width: 800px; margin: 0.5rem 0 0; color: var(--pp-muted); font-size: 0.875rem; line-height: 1.5; }
 .bd-content .sd-card {
   border-color: var(--pp-rule);
   background: var(--pp-raised);
@@ -243,6 +321,18 @@ html[data-theme="dark"] .bd-content div.cell_output .output.text_html:has(.pyphi
   margin-right: 0.4rem;
 }
 
+/* ---- Page lists on landing pages ----------------------------------------- */
+
+/* A definition list of links, each with a line on what the page is for. */
+.bd-content .pp-pages dl { margin: 0.5rem 0 1.5rem; display: grid; grid-template-columns: minmax(11rem, 15rem) 1fr; gap: 0.6rem 1.5rem; }
+.bd-content .pp-pages dt { font-weight: 600; margin: 0; }
+.bd-content .pp-pages dd { margin: 0; }
+.bd-content .pp-pages dd p { margin: 0; }
+@media (max-width: 720px) {
+  .bd-content .pp-pages dl { grid-template-columns: 1fr; gap: 0.1rem; }
+  .bd-content .pp-pages dd { margin-bottom: 0.8rem; }
+}
+
 /* ---- Progressive disclosure (dropdowns and tabs) ------------------------- */
 
 .bd-content details.sd-dropdown {
@@ -250,8 +340,9 @@ html[data-theme="dark"] .bd-content div.cell_output .output.text_html:has(.pyphi
   border-radius: 6px;
   background: var(--pp-ground);
   box-shadow: none !important;
-  margin-bottom: 0.45rem !important;
+  margin-bottom: 1.15rem !important;
 }
+.bd-content details.sd-dropdown:has(+ details.sd-dropdown) { margin-bottom: 0.45rem !important; }
 .bd-content details.sd-dropdown > summary.sd-card-header {
   background-color: var(--pp-raised) !important;
   color: var(--pp-text);
@@ -462,21 +553,22 @@ html .tippy-box {
 }
 html .tippy-box .tippy-content { padding: 0.6rem 0.8rem; }
 html .tippy-box .tippy-arrow { color: var(--pp-raised); }
+html .tippy-box .tippy-header { margin: 0 0 0.4rem; font-size: 1.15rem; }
 html .tippy-box p { margin: 0.3rem 0; }
+/* The buttons at the top of a page that is also a notebook. */
+html .tippy-box p:has(> a.download) { display: none; }
 html .tippy-box dt, .tippy-box .sig-name, .tippy-box .sig-prename { font-weight: 600; }
 html .tippy-box a { color: var(--pp-link); }
 html .tippy-box code { font-family: var(--pst-font-family-monospace); font-size: 0.85em; }
 
 /* ---- Configuration option list ------------------------------------------- */
 
-.pp-options h2 { margin-top: 2rem; }
-.pp-options h2 small { font-family: var(--pst-font-family-monospace); font-size: 0.8rem; font-weight: 400; color: var(--pp-muted); }
-.pp-options dl { margin: 0.5rem 0 0; }
-.pp-options dt { margin-top: 0.6rem; font-weight: 400; }
-.pp-options dt code { font-weight: 600; }
-.pp-options .pp-default { font-family: var(--pst-font-family-monospace); font-size: 0.85rem; color: var(--pp-muted); margin-left: 0.4rem; }
-.pp-options dd { margin: 0.15rem 0 0 1.2rem; max-width: 70ch; color: var(--pp-text); }
-.pp-options dd code { font-size: 0.85em; }
+.tag_options dl { margin: 0.5rem 0 0; }
+.tag_options dt { margin-top: 0.8rem; font-weight: 400; }
+.tag_options dt code { font-weight: 600; }
+.tag_options dt code ~ code { margin-left: 0.4rem; padding: 0; border: 0; background: none; font-weight: 400; color: var(--pp-muted); }
+.tag_options dd { margin: 0.15rem 0 0 1.2rem; max-width: 70ch; }
+.tag_options dd p { margin: 0; }
 
 /* Executed figures are transparent with mid-grey text (docs/matplotlib.rc), so
    the dark theme need not paint a white box behind them or dim them. */
@@ -484,6 +576,43 @@ html[data-theme="dark"] .bd-content div.cell_output img {
   background: none;
   filter: none;
   padding: 0;
+}
+/* Interactive figures, and drawings with black lines (cell tag "light-figure"),
+   keep a light ground. */
+html[data-theme="dark"] .bd-content div.cell_output .plotly-graph-div {
+  border-radius: 6px;
+  overflow: hidden;
+}
+html[data-theme="dark"] .bd-content div.cell.tag_light-figure div.cell_output img {
+  background: #fff;
+  border-radius: 6px;
+  padding: 0.75rem;
+}
+
+/* ---- Example networks ---------------------------------------------------- */
+
+/* The list made by docs/_ext/example_gallery.py: a drawing beside each description. */
+.pp-gallery { margin: 0.5rem 0 1.5rem; }
+.pp-example {
+  display: grid;
+  grid-template-columns: 10.6rem minmax(0, 1fr);
+  column-gap: 1.25rem;
+  align-items: center;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--pp-rule);
+}
+.pp-example:last-child { border-bottom: 1px solid var(--pp-rule); }
+.pp-example p { margin: 0 0 0.25rem; }
+.pp-example .pp-example-name { overflow-wrap: anywhere; }
+.pp-example .pp-example-name code { font-weight: 600; }
+.pp-example .pp-example-facts { margin: 0; font-size: 0.85rem; color: var(--pp-muted); }
+.pp-example svg { width: 100%; height: auto; color: var(--pp-text); }
+.pp-example svg line, .pp-example svg .pp-link { stroke: currentColor; fill: none; }
+.pp-example svg path { fill: currentColor; stroke: none; }
+.pp-example svg .pp-unit { fill: var(--pp-ground); stroke: var(--pp-primary); stroke-width: 1.5; }
+.pp-example svg text { fill: currentColor; stroke: none; text-anchor: middle; font-family: var(--pst-font-family-base); }
+@media (max-width: 576px) {
+  .pp-example { grid-template-columns: 6.5rem minmax(0, 1fr); column-gap: 0.75rem; }
 }
 
 /* ---- Sidebar collapse ------------------------------------------------------ */

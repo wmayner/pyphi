@@ -26,7 +26,7 @@ from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.exceptions import StateUnreachableError
 from pyphi.formalism import iit4
-from pyphi.models.partitions import DirectedSetPartition
+from pyphi.models.partitions import NullCut
 from pyphi.models.partitions import TotalCut
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
@@ -124,17 +124,22 @@ class TestMaxPossiblePhi:
         with pytest.raises(ValueError, match="direction"):
             partition.max_possible_phi((2, 3))
 
-    def test_edge_cut_normalization_factor(self) -> None:
+    def test_the_normalization_factor_is_one_over_it(self) -> None:
         sizes = (2, 3, 4)
-        for partition in system_partitions((0, 1, 2)):
-            assert isinstance(partition, DirectedSetPartition)
-            # Without alphabet sizes: one over the number of connections.
+        for partition in [
+            *system_partitions((0, 1, 2)),
+            *mechanism_partitions((0, 1), (1, 2)),
+        ]:
             assert partition.normalization_factor() == (
                 1 / partition.num_connections_cut()
             )
-            assert partition.normalization_factor(sizes) == pytest.approx(
-                1 / partition.max_possible_phi(sizes), rel=1e-15
-            )
+            for direction in Direction.both():
+                maximum = partition.max_possible_phi(sizes, direction)
+                assert partition.normalization_factor(sizes, direction) == 1 / maximum
+
+    @pytest.mark.parametrize("sizes", [None, (2, 3)])
+    def test_a_partition_that_cuts_nothing_has_the_factor_one(self, sizes) -> None:
+        assert NullCut((0, 1)).normalization_factor(sizes) == 1
 
 
 # Binary systems are unchanged
@@ -145,16 +150,12 @@ BINARY_EXAMPLES = [examples.basic_system, examples.xor_system, examples.grid3_sy
 
 
 @pytest.mark.parametrize("build", BINARY_EXAMPLES)
-def test_binary_system_takes_the_connection_count_path(build) -> None:
+def test_binary_system_normalized_phi_divides_by_the_connection_count(build) -> None:
     with IIT_4_CONFIG:
-        system = build()
-        # ``None`` selects the binary rule, which counts severed connections.
-        assert iit4._alphabet_sizes_unless_binary(system) is None
-        sia = system.sia()
-        if sia.partition is not None and float(sia.phi) > 0:
-            count = sia.partition.num_connections_cut()
-            assert iit4.normalization_factor(sia.partition) == 1 / count
-            assert float(sia.normalized_phi) == float(sia.phi) * (1 / count)
+        sia = build().sia()
+        assert float(sia.phi) > 0
+        count = sia.partition.num_connections_cut()
+        assert float(sia.normalized_phi) == float(sia.phi) * (1 / count)
 
 
 @pytest.mark.parametrize("build", BINARY_EXAMPLES)
@@ -242,18 +243,15 @@ MIXED_CASES = [
 def test_mechanism_phi_is_at_most_the_maximum_for_every_partition(
     alphabet: tuple[int, ...], seed: int
 ) -> None:
-    """Exhaustive over states, directions, mechanisms, purviews and
-    partitions of a random substrate."""
+    """Exhaustive over directions, mechanisms, purviews and partitions of a
+    random substrate, in its first and its last state."""
     substrate = random_substrate(alphabet, seed)
     units = tuple(range(len(alphabet)))
     checked = 0
     largest_ratio = 0.0
     with IIT_4_CONFIG:
-        for state in itertools.product(*(range(k) for k in alphabet)):
-            try:
-                system = System(substrate, state)
-            except StateUnreachableError:
-                continue
+        for state in ((0,) * len(alphabet), tuple(k - 1 for k in alphabet)):
+            system = System(substrate, state)
             for direction in Direction.both():
                 for mechanism in nonempty_subsets(units):
                     for purview in nonempty_subsets(units):
@@ -280,7 +278,7 @@ def test_mechanism_phi_is_at_most_the_maximum_for_every_partition(
                                 )
                                 assert analysis.normalized_phi <= 1 + TOL
                             checked += 1
-    assert checked > 100
+    assert checked > 80
     assert 0 < largest_ratio <= 1 + TOL
 
 

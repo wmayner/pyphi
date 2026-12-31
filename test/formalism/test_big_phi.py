@@ -1,28 +1,27 @@
-"""Full SIA references for IIT 3.0 and 4.0, including tied partitions.
+"""System irreducibility analyses under IIT 3.0 and 4.0.
 
-The 2023 cases compare the entire result. The symmetric IIT 3.0 XOR and
-Rule 152 examples allow any member of the stored set of co-optimal MIPs.
+:mod:`test.integration.test_iit4_reference` compares φₛ and Φ of IIT 4.0 with an
+independent implementation. :mod:`test.integration.test_golden_regression` and
+:mod:`test.integration.test_iit3_rule152` compare Φ of IIT 3.0 with PyPhi 1.2.0 and with the
+program before it.
 """
 
-from pathlib import Path
-
+import numpy as np
 import pytest
 
-from pyphi import cache as pyphi_cache
+from pyphi import Direction
 from pyphi import config
-from pyphi import serialize
+from pyphi import examples
+from pyphi import models
 from pyphi.conf import presets
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
+from pyphi.models.partitions import DirectedBipartition
+from pyphi.substrate import Substrate
+from pyphi.system import System
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 from test.conftest import skip_if_no_emd_backend
-
-DATA = Path(__file__).parents[1] / "data" / "sia"
-
-
-def _expected(name):
-    return serialize.load(DATA / f"{name}.json")
 
 
 @pytest.fixture(autouse=True)
@@ -34,47 +33,23 @@ def _pin_iit4_2023():
         yield
 
 
-@pytest.mark.parametrize(
-    "preset", [presets.iit4_2023, presets.iit4_2026], ids=["2023", "2026"]
-)
-def test_clear_system_caches_after_computing_sia_config_option(s, preset):
-    pyphi_cache.clear_all()
-    with config.override(
-        **preset,
-        clear_system_caches_after_computing_sia=False,
-        parallel=False,
-        cache_repertoires=True,
-    ):
-        s.sia()
-        assert any(stats["size"] > 0 for stats in s.cache_info().values())
-
-    with config.override(
-        **preset,
-        clear_system_caches_after_computing_sia=True,
-        parallel=False,
-        cache_repertoires=True,
-    ):
-        s.sia()
-        assert all(stats["size"] == 0 for stats in s.cache_info().values())
-
-
 @skip_if_no_emd_backend
 def test_conceptual_info(s):
     # IIT 3.0 conceptual information (Oizumi et al. 2014, Eq. 10) under the
     # complete IIT 3.0 preset.
     with IIT_3_CONFIG:
-        assert iit3.conceptual_info(s) == pytest.approx(2.812499, abs=1e-6)
+        assert iit3.conceptual_info(s) == pytest.approx(2.8125)
 
 
 def test_sia_empty_system(s_empty):
-    assert s_empty.sia() == iit4.NullSystemIrreducibilityAnalysis(
+    assert s_empty.sia() == models.NullSystemIrreducibilityAnalysis(
         unit_indices=s_empty.unit_indices,
         current_state=s_empty.proper_state,
     )
 
 
 def test_sia_disconnected_substrate(reducible):
-    assert reducible.sia() == iit4.NullSystemIrreducibilityAnalysis(
+    assert reducible.sia() == models.NullSystemIrreducibilityAnalysis(
         unit_indices=reducible.unit_indices,
         current_state=reducible.proper_state,
     )
@@ -82,26 +57,24 @@ def test_sia_disconnected_substrate(reducible):
 
 def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
     """EDGE_CUT_ALL enumerates every binary edge-cut matrix; sia() must
-    filter the enumeration to disconnecting cuts only before MIP search.
+    evaluate only the cuts that disconnect the system.
 
     Eq. 14 of Albantakis et al. 2023 requires partitions to yield
     non-empty disjoint parts covering all units of the system; edge
-    cuts that don't disconnect the system violate that. The filter is
-    installed inside ``iit4.sia`` when the scheme is ``EDGE_CUT_ALL``.
+    cuts that don't disconnect the system violate that.
     """
     from dataclasses import replace
 
     from pyphi import connectivity
-    from pyphi.partition import system_partitions as real_system_partitions
 
     seen: list = []
+    evaluate_partition = iit4.evaluate_partition
 
-    def capture(*args, **kwargs):
-        partitions = list(real_system_partitions(*args, **kwargs))
-        seen.extend(partitions)
-        return iter(partitions)
+    def capture(partition, *args, **kwargs):
+        seen.append(partition)
+        return evaluate_partition(partition, *args, **kwargs)
 
-    monkeypatch.setattr(iit4, "system_partitions", capture)
+    monkeypatch.setattr(iit4, "evaluate_partition", capture)
 
     with config.override(
         iit=replace(
@@ -111,7 +84,7 @@ def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
     ):
         s.sia()
 
-    assert seen, "system_partitions was not invoked"
+    assert seen, "no partition was evaluated"
     for partition in seen:
         cut_system = s.apply_partition(partition)
         assert not connectivity.is_strong(cut_system.proper_cm) or len(s) == 1, (
@@ -147,53 +120,19 @@ def test_sia_single_micro_nodes_without_selfloops_dont_have_phi(s_single):
     assert s_single.sia().phi == 0.0
 
 
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        "s",
-        "s_complete",
-        "s_noised",
-        "micro_s",
-        "macro_s",
-        "big_subsys_all_complete",
-        "big_subsys_0_thru_3",
-    ],
-)
-def test_iit4_sia_matches_golden(fixture, request):
-    """The standard and fully connected versions share the same SIA."""
-    system = request.getfixturevalue(fixture)
-    with config.override(parallel=False):
-        assert system.sia() == _expected("s" if fixture == "s_complete" else fixture)
-
-
 @pytest.mark.emd
 @skip_if_no_emd_backend
-def test_sia_basic_iit3_sequential(s):
-    with IIT_3_CONFIG, config.override(parallel=False):
-        assert s.sia() == _expected("basic_iit3_s")
+def test_iit3_minimum_partitions(s, xor_iit3_s):
+    """The basic network has one minimum partition, which cuts B and C from A.
 
-
-def _matches_tied_fixture(live, name):
-    expected = _expected(name)
-    return live in (expected.ties or (expected,))
-
-
-@pytest.mark.emd
-@skip_if_no_emd_backend
-def test_sia_xor_iit3_sequential(xor_iit3_s):
-    with IIT_3_CONFIG, config.override(parallel=False):
-        assert _matches_tied_fixture(xor_iit3_s.sia(), "xor_iit3_s")
-
-
-@pytest.mark.emd
-@pytest.mark.slow
-@skip_if_no_emd_backend
-@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
-def test_sia_rule152_s(rule152_s, parallel, forced_dispatch):
-    """The IIT 3.0 winner must be one of the recorded co-optimal partitions."""
-    mode = forced_dispatch() if parallel else config.override(parallel=False)
-    with IIT_3_CONFIG, mode:
-        assert _matches_tied_fixture(rule152_s.sia(), "rule152_s")
+    Three XOR gates are symmetric, so all six cuts tie. None of them leaves a concept.
+    """
+    with IIT_3_CONFIG:
+        basic, xor = s.sia(), xor_iit3_s.sia()
+    assert basic.partition == DirectedBipartition(Direction.EFFECT, (1, 2), (0,))
+    assert basic.ties == (basic,)
+    assert len({x.partition for x in xor.ties}) == 6
+    assert not any(x.partitioned_distinctions for x in xor.ties)
 
 
 @pytest.mark.emd
@@ -225,3 +164,98 @@ def test_runner_up_ranked_by_selection_quantity(s):
     assert float(gap.value) >= 0.0
     assert sia.explain().subject.startswith("φ_s =")
     assert sia.diff(sia).subject.startswith("Δφ_s =")
+
+
+@skip_if_no_emd_backend
+def test_iit3_partitioned_distinctions_are_in_order():
+    with (
+        IIT_3_CONFIG,
+        config.override(
+            assume_partitions_cannot_create_new_concepts=False,
+            progress_bars=False,
+        ),
+    ):
+        sub = examples.basic_substrate()
+        sys = System(sub, (1, 1, 0))
+        unpart = iit3._compute_distinctions(sys)
+        part = DirectedBipartition(Direction.CAUSE, (0,), (1, 2))
+        res1 = iit3.evaluate_partition(part, sys, unpart)
+        res2 = iit3.evaluate_partition(part, sys, unpart)
+        assert tuple(res1.partitioned_distinctions.mechanisms) == tuple(
+            res2.partitioned_distinctions.mechanisms
+        )
+        mechs = list(res1.partitioned_distinctions.mechanisms)
+        assert mechs == sorted(mechs, key=lambda m: (len(m), m))
+
+
+@pytest.mark.parametrize(("ignore_new", "phi"), [(False, 11 / 30), (True, 5 / 12)])
+def test_iit3_phi_with_and_without_new_concepts(ignore_new, phi):
+    """Some partitions of this system create a concept, which counts by default."""
+    tpm = [
+        [1, 0, 1],
+        [0, 0, 0],
+        [1, 0, 0],
+        [1, 0, 0],
+        [1, 1, 1],
+        [0, 1, 0],
+        [0, 0, 1],
+        [0, 1, 1],
+    ]
+    options = {
+        "ces_measure": "SUM_SMALL_PHI",
+        "assume_partitions_cannot_create_new_concepts": ignore_new,
+    }
+    with config.override({**presets.iit3, **options}):
+        sia = System(Substrate(tpm), (0, 1, 0)).sia()
+    assert float(sia.phi) == pytest.approx(phi, abs=1e-5)
+
+
+@skip_if_no_emd_backend
+@pytest.mark.parametrize(
+    ("scheme", "phi"),
+    [
+        ("JOINT_BIPARTITION", 0.333806),
+        ("WEDGE_TRIPARTITION", 0.830358),
+        ("JOINT_PARTITION_ALL", 0.828052),
+    ],
+)
+def test_iit3_phi_with_each_set_of_mechanism_partitions(scheme, phi):
+    """PyPhi 1.2.0 gives these values with ``PARTITION_TYPE`` BI, TRI and ALL."""
+    tpm = [
+        [0.186, 0.180, 0.856],
+        [0.239, 0.337, 0.325],
+        [0.723, 0.259, 0.659],
+        [0.510, 0.606, 0.612],
+        [0.299, 0.872, 0.853],
+        [0.296, 0.862, 0.785],
+        [0.935, 0.123, 0.184],
+        [0.785, 0.946, 0.435],
+    ]
+    with config.override({**presets.iit3, "iit.mechanism_partition_scheme": scheme}):
+        sia = System(Substrate(tpm), (0, 1, 0)).sia()
+    assert float(sia.phi) == pytest.approx(phi, abs=1e-5)
+
+
+@skip_if_no_emd_backend
+def test_iit3_unit_with_a_nonzero_index_and_a_selfloop():
+    f0 = np.array([0.5, 0.5])
+    f1 = np.array([[0.8, 0.2], [0.2, 0.8]])
+    monad_sub = Substrate.from_factors([f0, f1], [(), (1,)])
+    with (
+        IIT_3_CONFIG,
+        config.override(
+            single_micro_units_with_selfloops_have_phi=False,
+            progress_bars=False,
+        ),
+    ):
+        sia_off = System(monad_sub, (0, 0), subset=(1,)).sia()
+        assert sia_off.phi == 0
+    with (
+        IIT_3_CONFIG,
+        config.override(
+            single_micro_units_with_selfloops_have_phi=True,
+            progress_bars=False,
+        ),
+    ):
+        sia_on = System(monad_sub, (0, 0), subset=(1,)).sia()
+        assert sia_on.phi > 0

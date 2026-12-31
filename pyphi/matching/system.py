@@ -1,4 +1,4 @@
-"""PerceptualSystem: a system embedded in an environment via a sensory interface."""
+"""A system that receives stimuli from its environment through a sensory interface."""
 
 from __future__ import annotations
 
@@ -9,17 +9,18 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi._workflow import run_batch
+from pyphi.conf import config
+from pyphi.core.tpm._support import has_predecessor
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.exceptions import StateUnreachableForwardsError
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
 from pyphi.serializable import Serializable
+from pyphi.system import System
 
-from .matching import ExactMatchingResult
-from .matching import MatchingAnalysis
-from .matching import MatchingResult
 from .perception import Perception
 from .triggered_tpm import TriggeredTPM
 from .triggered_tpm import _full_state
@@ -32,6 +33,60 @@ if TYPE_CHECKING:
 
     from pyphi.scope import CESScope
     from pyphi.substrate import Substrate
+
+
+def _check_response_has_causes(system: System, sensory_indices: tuple[int, ...]) -> None:
+    """Check that some previous state can have led to the response to a stimulus.
+
+    The sensory units are held at the stimulus, so it doesn't matter by itself whether
+    they could take that state without being held. It does if the background's past is
+    inferred from the current state of the substrate, as in IIT 4.0.
+
+    Raises
+    ------
+    StateUnreachableForwardsError
+        If no previous state can.
+    """
+    state = system.state
+    stimulus = tuple(state[i] for i in sensory_indices)
+    response = system.proper_state
+    if system._resolved_background_conditioning() == "CONDITION_CURRENT_STATE":
+        if not has_predecessor(system.proper_effect_marginal, response):
+            raise StateUnreachableForwardsError(
+                state,
+                f"The response {response} to stimulus {stimulus} cannot occur while the "
+                "sensory units are held at the stimulus, which the configuration "
+                "assumes for the causes. Hold them until the response, with tau_clamp "
+                "equal to tau.",
+            )
+        return
+    tpm = system.substrate.tpm
+    if has_predecessor(tpm, state):
+        return
+    # Name the units that are never in their state. If each of them can be, but not
+    # all of them at once, name them all.
+    outside = system.external_indices
+    never = [i for i in outside if not tpm.compact_factor(i)[..., state[i]].any()]
+    named = never or outside
+    labels = system.substrate.unit_labels.coerce_to_labels(named)
+    message = (
+        f"No previous state of the substrate leads to stimulus {stimulus} and its "
+        f"response {response}, because of the transition probabilities of "
+        f"{', '.join(labels)}: they never give the "
+        f"state {tuple(state[i] for i in named)}"
+        f"{'' if never else ' together with this response'}. "
+    )
+    if not set(named) <= set(sensory_indices):
+        message += (
+            "Units that belong neither to the system nor to the sensory interface "
+            "are put in state 0. "
+        )
+    message += (
+        "These probabilities matter although the stimulus is imposed, because the "
+        "causes of the response are inferred from the current state of all units. "
+        "Let each of these units take every state with a positive probability."
+    )
+    raise StateUnreachableForwardsError(state, message)
 
 
 def _unfold_one_perception(
@@ -47,11 +102,7 @@ def _unfold_one_perception(
 
     Module-level and picklable so :meth:`PerceptualSystem.perceptions` can
     dispatch stimuli across worker processes via :func:`pyphi._workflow.run_batch`.
-    Uses :meth:`System.from_indices` so substrates with custom ``state_space``
-    labels receive positional state indices directly.
     """
-    from pyphi.system import System
-
     stimulus, triggered_state = item
     state = _full_state(
         sensory_indices,
@@ -60,48 +111,85 @@ def _unfold_one_perception(
         triggered_state,
         len(substrate.unit_indices),
     )
-    ces = System.from_indices(substrate, state, subset=system_indices).ces(scope=scope)
+    # The stimulus is imposed, so the usual check of the state doesn't apply.
+    with config.override(validate_system_states=False):
+        system = System(substrate, state, subset=system_indices)
+    _check_response_has_causes(system, sensory_indices)
+    ces = system.ces(scope=scope)
     return Perception(ces=ces, triggered_tpm=triggered_tpm, stimulus=stimulus)
 
 
 @dataclass(frozen=True, repr=False)
 class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
-    """A system S within a substrate U, coupled to its environment E = U∖S
-    through a sensory interface ∂S ⊆ E.
+    """A system and the sensory interface through which its environment affects it.
 
-    Produces the fixed-lag triggered TPM and the triggered response state for
-    each stimulus (a state of the sensory interface ∂S). Units may have any
-    number of states.
+    This is the starting point for an analysis of perception or matching. The
+    *system* S is a set of units of a substrate, and every other unit is its
+    environment. The *sensory interface* ∂S is the part of the environment that
+    affects the system within one update (Mayner, Juel & Tononi 2024, Section
+    2.1). A *stimulus* is a state of the sensory interface.
 
-    The sensory interface is the part of the environment that has an effect
-    on S over one update step, so that the next state of S depends only on
-    its own current state and the current state of ∂S (Mayner, Juel & Tononi
-    2024, section 2.1). Every environment unit with a connection into the
-    system must therefore be listed in ``sensory_indices``. An environment
-    unit without such a connection may be left out; its state has no effect
-    on the system.
-
-    The index arguments are keyword-only, as on :func:`build_triggered_tpm`
-    and :class:`TriggeredTPM`, so the two tuples cannot be swapped silently.
-
-    Attributes
+    Parameters
     ----------
     substrate : Substrate
-        The full substrate U.
-    system_indices : tuple of int
-        Indices of the units composing the system S.
-    sensory_indices : tuple of int
-        Indices of the sensory interface ∂S. Must be non-empty, disjoint
-        from ``system_indices``, and contain every environment unit that the
-        system's TPM depends on; the environment E is the units outside S.
+        The substrate, which contains both the system and its environment. Units
+        can have any number of states.
+    system_indices : tuple of int or str
+        The units of the system, as indices or labels, in substrate order.
+    sensory_indices : tuple of int or str
+        The units of the sensory interface, as indices or labels, in substrate
+        order. They must include every unit outside the system that has a
+        connection into it. A stimulus is a tuple with the state of each of these
+        units, in this order.
 
     Raises
     ------
     ValueError
-        If the indices are out of range, empty, overlapping or unsorted, or
-        if an environment unit outside ``sensory_indices`` has a connection
-        into the system. Connections are those the TPM implies, whatever the
-        declared connectivity matrix lists.
+        If either set of units is empty or out of order, if they overlap, or if
+        a unit outside both of them has a connection into the system. The
+        connections are those that the TPM implies.
+
+    Notes
+    -----
+    The methods take two durations, counted in updates of the substrate. ``tau``
+    is the delay τ between a stimulus and the response to it. ``tau_clamp`` is how
+    long the sensory interface is held at the stimulus. In the paper it is held
+    for the whole delay, so set both to the same number. The paper advises
+    choosing the τ at which the stimulus is most effective (Section 2.3.1).
+
+    Whether the system is a complex is not checked. The paper identifies meaning
+    and experience with the cause-effect structure of a complex only.
+
+    Examples
+    --------
+    Units A and B each receive input from their own sensory unit, X or Y, and
+    excite each other. The stimuli are the four states of X and Y:
+
+    >>> import numpy as np
+    >>> from pyphi.matching import MatchingAnalysis, PerceptualSystem
+    >>> from pyphi.substrate_generator import build_substrate
+    >>> weights = np.zeros((4, 4))
+    >>> weights[0, 2] = weights[1, 3] = 1  # X to A, and Y to B
+    >>> weights[2, 3] = weights[3, 2] = 1  # A to B, and B to A
+    >>> substrate = build_substrate(
+    ...     "sigmoid", weights, determinism=1, unit_labels=["X", "Y", "A", "B"]
+    ... )
+    >>> system = PerceptualSystem(
+    ...     substrate, system_indices=["A", "B"], sensory_indices=["X", "Y"]
+    ... )
+    >>> perceptions = system.perceptions(tau=2, tau_clamp=2)
+    >>> {x: round(p.richness, 2) for x, p in perceptions.items()}
+    {(0, 0): 0.67, (1, 0): 0.34, (0, 1): 0.34, (1, 1): 0.67}
+
+    The system matches a world in which X and Y are always in the same state, and
+    not one in which they are always in different states:
+
+    >>> same = {(0, 0): 0.5, (1, 1): 0.5}
+    >>> different = {(1, 0): 0.5, (0, 1): 0.5}
+    >>> round(MatchingAnalysis(perceptions, same).exact_matching(k=4).value, 2)
+    0.17
+    >>> round(MatchingAnalysis(perceptions, different).exact_matching(k=4).value, 2)
+    -0.46
     """
 
     substrate: Substrate
@@ -121,36 +209,37 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
 
     @property
     def environment_indices(self) -> tuple[int, ...]:
+        """The units outside the system, including those of the sensory interface."""
         system = set(self.system_indices)
         return tuple(i for i in self.substrate.unit_indices if i not in system)
 
     @property
     def unit_labels(self):
+        """The labels of the substrate's units."""
         return self.substrate.unit_labels
 
     def triggered_tpm(self, *, tau: int, tau_clamp: int) -> TriggeredTPM:
-        """The fixed-lag response distribution Pr(Sₜ | ∂S_{t−τ} = x).
+        """The probability of each response of the system to each stimulus.
 
         Parameters
         ----------
         tau : int
-            The lag τ >= 1 at which the stimulus's effect is evaluated.
+            The delay τ between the stimulus and the response, in updates. At least 1.
         tau_clamp : int
-            The number of initial steps for which the sensory interface is held
-            at the stimulus before being marginalized. Must satisfy
-            ``0 <= tau_clamp <= tau``.
+            For how many updates the sensory interface is held at the stimulus,
+            counted from its onset and at most ``tau``. In the paper it is held for
+            the whole delay (``tau_clamp`` equal to ``tau``).
 
         Returns
         -------
         TriggeredTPM
-            One system-state distribution per stimulus.
+            Pr(Sₜ = s | ∂S_{t−τ} = x) for every system state s and stimulus x.
 
         Notes
         -----
-        ``tau_clamp == tau`` is the procedure of the matching paper, which
-        defines no other case. With ``tau_clamp < tau``, each system unit
-        receives independent noise in place of its sensory input during the
-        unclamped steps; see :func:`build_triggered_tpm`.
+        If ``tau_clamp`` is less than ``tau``, each system unit receives independent
+        noise in place of its sensory input for the remaining updates; see
+        :func:`~pyphi.matching.build_triggered_tpm`.
         """
         return build_triggered_tpm(
             self.substrate,
@@ -161,23 +250,28 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         )
 
     def triggered_states(self, *, tau: int, tau_clamp: int) -> dict:
-        """Mapping ``{stimulus: response_state}`` over all stimuli.
+        """The most probable response of the system to each stimulus.
 
-        The response state is the most-probable (argmax) system state for each
-        stimulus, the triggered state the Φ-structure computation consumes.
-        When several states are equally probable up to
-        ``config.numerics.precision``, the first in little-endian order is
-        used; :meth:`TriggeredTPM.argmax_states` lists all of them.
+        :meth:`perceptions` unfolds the system's cause-effect structure in these
+        states.
+
+        Parameters
+        ----------
+        tau : int
+            The delay between the stimulus and the response, in updates.
+        tau_clamp : int
+            For how many updates the stimulus is held; see :meth:`triggered_tpm`.
+
+        Returns
+        -------
+        dict[tuple[int, ...], tuple[int, ...]]
+            The system state for each stimulus. If several states are equally
+            probable, up to ``config.numerics.precision``, it is the first in
+            little-endian order; :meth:`.TriggeredTPM.argmax_states` lists all of
+            them.
         """
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         return {x: ttpm.argmax_state(x) for x in ttpm.stimuli}
-
-    def triggered_state(
-        self, stimulus: Any, *, tau: int, tau_clamp: int
-    ) -> tuple[int, ...]:
-        """The response state (argmax system state) for a single stimulus."""
-        ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
-        return ttpm.argmax_state(tuple(stimulus))
 
     def perceptions(
         self,
@@ -189,43 +283,62 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> dict[tuple[int, ...], Perception]:
-        """The perceptual structure each stimulus triggers.
+        """The perception that each stimulus triggers in the system.
 
-        For every stimulus x, the system's Φ-structure is unfolded in the
-        state x triggers (:meth:`triggered_state`), with the sensory
-        interface in state x and every other environment unit in state 0
-        (those units have no connection into the system).
+        For each stimulus, the system's cause-effect structure is unfolded in the
+        system's most probable response, with the sensory interface in the state of
+        the stimulus. To compare several worlds, compute the perceptions once and make a
+        :class:`.MatchingAnalysis` for each world.
 
         Parameters
         ----------
         tau : int
-            The lag τ >= 1 at which the stimulus's effect is evaluated.
+            The delay between the stimulus and the response, in updates.
         tau_clamp : int
-            The number of initial steps for which the sensory interface is
-            held at the stimulus; see :meth:`triggered_tpm`.
-        formalism : str, mapping, or None, optional
-            The formalism to unfold under, as for
-            :meth:`pyphi.substrate.Substrate.ces`; the configured one when
-            ``None``.
-        scope : CESScope or None, optional
-            Optional scope restricting mechanisms and purviews evaluated during
-            each stimulus's CES unfolding.
-        parallel : bool or None, optional
-            Unfold stimuli in parallel when ``True``; ``None`` follows
-            configuration.
-        progress : bool or None, optional
-            Show progress bar across stimuli; ``None`` follows configuration.
+            For how many updates the stimulus is held; see :meth:`triggered_tpm`.
+        formalism : str or Mapping, optional
+            The version of IIT to unfold the structures under, as for
+            :meth:`pyphi.substrate.Substrate.ces`. By default the active
+            configuration is used.
+        scope : CESScope, optional
+            Restricts which mechanisms and purviews are evaluated. By default all of
+            them are.
+        parallel : bool, optional
+            Whether to unfold the structures in parallel. By default the
+            configuration decides.
+        progress : bool, optional
+            Whether to show a progress bar. By default the configuration decides.
 
         Returns
         -------
-        dict
-            ``{stimulus: Perception}`` over all stimuli, in little-endian
-            order.
+        dict[tuple[int, ...], Perception]
+            One perception for each stimulus, in little-endian order.
+
+        Raises
+        ------
+        ~pyphi.exceptions.StateUnreachableError
+            If no previous state of the substrate leads to a stimulus and its response,
+            because of the transition probabilities of the units outside the system.
 
         Notes
         -----
-        One Φ-structure is unfolded per stimulus, of which there are as many
-        as the sensory interface has states.
+        One structure is unfolded for every state of the sensory interface, so the
+        cost doubles with each additional binary sensory unit.
+
+        The structures are unfolded as for any system. In IIT 4.0, the previous state
+        of the units outside the system is inferred from the current state of the
+        substrate (Albantakis et al. 2023, Eq. 4). So the transition probabilities of
+        the sensory units affect the system's causes, although a clamped unit does not
+        follow them. The same is true for the units that belong neither to the system
+        nor to the interface, which are put in state 0. Neither matters with
+        ``background_conditioning="CONDITION_CURRENT_STATE"``, which holds all of them
+        in their current state, or under IIT 3.0.
+
+        The paper defines perceptual richness P(x, y) for a stimulus x and the
+        response y that occurred (Eq. 13). Taking the most probable response for y is
+        a choice made here. If several responses are equally probable, it is the first
+        in little-endian order, and the card of the perception shows how many others
+        there are.
         """
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         items = [(stimulus, ttpm.argmax_state(stimulus)) for stimulus in ttpm.stimuli]
@@ -244,124 +357,14 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
             parallel=parallel,
             progress=progress,
             desc="Unfolding perceptions",
-            chunksize=1,
         )
         return {p.stimulus: p for p in unfolded}
-
-    def matching(
-        self,
-        world_distribution: Any,
-        *,
-        tau: int,
-        tau_clamp: int,
-        seed: int,
-        n_trials: int,
-        k: int,
-        subsequence_max: bool = False,
-        formalism: Any = None,
-        scope: CESScope | None = None,
-        parallel: bool | None = None,
-        progress: bool | None = None,
-    ) -> MatchingResult:
-        """Estimate matching M (Eq. 21) between the system and a world by
-        seeded Monte Carlo sampling.
-
-        Unfolds the perceptual structures (:meth:`perceptions`) and delegates
-        to :meth:`MatchingAnalysis.matching`.
-        """
-        perceptions = self.perceptions(
-            tau=tau,
-            tau_clamp=tau_clamp,
-            formalism=formalism,
-            scope=scope,
-            parallel=parallel,
-            progress=progress,
-        )
-        return MatchingAnalysis(
-            perceptions=perceptions,
-            world_distribution=world_distribution,
-        ).matching(
-            seed=seed,
-            n_trials=n_trials,
-            k=k,
-            subsequence_max=subsequence_max,
-            parallel=parallel,
-            progress=progress,
-        )
-
-    def exact_matching(
-        self,
-        world_distribution: Any,
-        *,
-        tau: int,
-        tau_clamp: int,
-        k: int,
-        subsequence_max: bool = False,
-        formalism: Any = None,
-        scope: CESScope | None = None,
-        parallel: bool | None = None,
-        progress: bool | None = None,
-    ) -> ExactMatchingResult:
-        """Matching M (Eq. 21) between the system and a world, without sampling.
-
-        Unfolds the structure each stimulus triggers (:meth:`perceptions`)
-        and computes the expected gap in perceptual differentiation between
-        sequences of ``k`` stimuli drawn independently from
-        ``world_distribution`` and from the uniform distribution over all
-        stimuli.
-
-        Parameters
-        ----------
-        world_distribution : Mapping[tuple[int, ...], float]
-            The probability of each stimulus in the world.
-        tau : int
-            The lag τ >= 1 at which the stimulus's effect is evaluated.
-        tau_clamp : int
-            The number of initial steps for which the sensory interface is
-            held at the stimulus; see :meth:`triggered_tpm`.
-        k : int
-            Length of each stimulus sequence.
-        subsequence_max : bool, optional
-            Whether to take the largest gap over window lengths from 2 to
-            ``k`` instead of the gap of the full sequence.
-        formalism : str, mapping, or None, optional
-            The formalism to unfold under; the configured one when ``None``.
-        scope : CESScope or None, optional
-            Optional scope restricting mechanisms and purviews evaluated during
-            each stimulus's CES unfolding.
-        parallel : bool or None, optional
-            Unfold stimuli in parallel when ``True``; ``None`` follows
-            configuration.
-        progress : bool or None, optional
-            Show progress bar across stimuli; ``None`` follows configuration.
-
-        Returns
-        -------
-        ExactMatchingResult
-            The value and the two expectations it is the difference of.
-
-        See Also
-        --------
-        pyphi.matching.MatchingAnalysis.exact_matching : The computation,
-            given the perceptual structures.
-        """
-        return MatchingAnalysis(
-            perceptions=self.perceptions(
-                tau=tau,
-                tau_clamp=tau_clamp,
-                formalism=formalism,
-                scope=scope,
-                parallel=parallel,
-                progress=progress,
-            ),
-            world_distribution=world_distribution,
-        ).exact_matching(k=k, subsequence_max=subsequence_max)
 
     def _to_pandas(self) -> pd.DataFrame:
         """One row per substrate unit with its role (system, sensory, environment)."""
         system_set = set(self.system_indices)
         sensory_set = set(self.sensory_indices)
-        sizes = self.substrate.factored_tpm.alphabet_sizes
+        sizes = self.substrate.tpm.alphabet_sizes
         rows = []
         for idx in self.substrate.unit_indices:
             role = (
@@ -380,20 +383,17 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         return records_to_frame(rows, columns=["unit", "label", "role", "alphabet_size"])
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        labels = self.unit_labels
-        sys_str = ", ".join(map(str, labels.indices2labels(self.system_indices)))
-        sens_str = ", ".join(map(str, labels.indices2labels(self.sensory_indices)))
+        label = self.unit_labels.label_string
+        system = label(self.system_indices)
+        sensory = label(self.sensory_indices)
         rows = (
             Row("Substrate units", self.substrate.size),
-            Row("System units", f"{sys_str} {self.system_indices}"),
-            Row("Sensory interface", f"{sens_str} {self.sensory_indices}"),
-            Row("Environment units", self.environment_indices),
+            Row("System units", system),
+            Row("Sensory interface", sensory),
+            Row("Environment units", label(self.environment_indices)),
         )
         return Description(
             title="PerceptualSystem",
             sections=(Section(rows=rows),),
-            compact=(
-                f"PerceptualSystem(system={self.system_indices}, "
-                f"sensory={self.sensory_indices})"
-            ),
+            compact=f"PerceptualSystem(system={system}, sensory={sensory})",
         )

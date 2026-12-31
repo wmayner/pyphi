@@ -1,11 +1,5 @@
 # pyright: strict
-"""The ``Serializable`` mixin.
-
-Adds ``save``/``load`` convenience to user-facing result types. These methods
-are thin delegations to :mod:`pyphi.serialize` — all serialization logic lives
-there, never on the domain classes. The ``serialize`` import is deferred to call
-time so this module stays free of heavy imports and import cycles.
-"""
+"""The ``save`` and ``load`` methods that PyPhi's objects share."""
 
 from __future__ import annotations
 
@@ -14,25 +8,58 @@ from typing import Self
 
 
 class Serializable:
-    """Adds ``save``/``load`` that delegate to :mod:`pyphi.serialize`."""
+    """Gives a class the methods ``save`` and ``load``.
+
+    They use :func:`pyphi.save` and :func:`pyphi.load`, which describe the file
+    formats.
+    """
 
     def save(self, target: Any, *, format: str | None = None) -> None:
-        """Serialize this object to ``target`` (a path or binary file object)."""
+        """Save this object to a file.
+
+        Parameters
+        ----------
+        target : str, os.PathLike, or binary file object
+            Where to save it. A file that exists is replaced once the new one is
+            complete.
+        format : {"json", "msgpack"}, optional
+            The format of the file. By default it follows from the name, as in
+            :func:`pyphi.save`.
+        """
         from pyphi import serialize
 
         serialize.save(self, target, format=format)
 
     @classmethod
     def load(cls, target: Any, *, format: str | None = None) -> Self:
-        """Load an instance of this type from ``target``.
+        """Load an object of this class from a file.
 
-        Raises ``TypeError`` if the file holds a different type.
+        Parameters
+        ----------
+        target : str, os.PathLike, or binary file object
+            The file to read.
+        format : {"json", "msgpack"}, optional
+            The format of the file. By default it follows from the name, as in
+            :func:`pyphi.save`.
+
+        Returns
+        -------
+        Self
+            The object.
+
+        Raises
+        ------
+        TypeError
+            If the file holds an object of another type.
+        ValueError
+            If the file can't be read. See :func:`pyphi.load`.
         """
         from pyphi import serialize
 
         obj = serialize.load(target, format=format)
         if not isinstance(obj, cls):
             raise TypeError(
-                f"{target!r} contains a {type(obj).__name__}, not a {cls.__name__}"
+                f"{target!r} contains an object of type {type(obj).__name__}, "
+                f"not {cls.__name__}"
             )
         return obj

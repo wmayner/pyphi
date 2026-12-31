@@ -1,6 +1,11 @@
 # pyright: strict
 # registry.py
-"""Registries for named functions and instances."""
+"""Lookup tables from names to functions and objects.
+
+PyPhi's configuration refers to measures, partition schemes and formalisms by
+name. Each kind has a registry, a read-only mapping whose ``register`` method adds
+an entry. ``list(registry)`` gives the available names.
+"""
 
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -8,7 +13,7 @@ from collections.abc import Mapping
 
 
 class _Registry[T](Mapping[str, T]):
-    """Shared name lookup for measures, partition schemes and formalisms."""
+    """A mapping from names to registered objects."""
 
     desc = ""
 
@@ -16,7 +21,7 @@ class _Registry[T](Mapping[str, T]):
         self.store: dict[str, T] = {}
 
     def all(self) -> list[str]:
-        """Return a list of all registered names."""
+        """Return the registered names, in the order in which they were registered."""
         return list(self)
 
     def __contains__(self, name: object) -> bool:
@@ -41,15 +46,32 @@ class _Registry[T](Mapping[str, T]):
 
 
 class Registry[T](_Registry[Callable[..., T]]):
-    """Registry for functions returning ``T``, such as partition generators."""
+    """A mapping from names to functions, such as measures or partition schemes.
+
+    Examples
+    --------
+    >>> registry = Registry()
+    >>> @registry.register("DOUBLE")
+    ... def double(x):
+    ...     return 2 * x
+    >>> registry["DOUBLE"](3)
+    6
+    >>> list(registry)
+    ['DOUBLE']
+    """
 
     def register(self, name: str) -> Callable[[Callable[..., T]], Callable[..., T]]:
-        """Return a decorator that registers a function under ``name``.
+        """Register the decorated function under a name.
 
         Parameters
         ----------
         name : str
-            The name to register the function under.
+            The name. A function already registered under it is replaced.
+
+        Returns
+        -------
+        callable
+            The decorator, which returns the function itself.
         """
 
         def register_func(func: Callable[..., T]) -> Callable[..., T]:
@@ -60,13 +82,26 @@ class Registry[T](_Registry[Callable[..., T]]):
 
 
 class InstanceRegistry[T](_Registry[T]):
-    """Registry for instances of ``T``.
+    """A mapping from names to objects, such as formalisms.
 
-    Subclasses can validate each instance against a protocol when it is
-    registered. See :class:`pyphi.formalism.base.FormalismRegistry`.
+    A subclass can check each object when it is registered, as
+    :class:`pyphi.formalism.base.FormalismRegistry` does.
     """
 
     def register(self, name: str, instance: T) -> T:
-        """Register ``instance`` under ``name`` and return it."""
+        """Register an object under a name.
+
+        Parameters
+        ----------
+        name : str
+            The name. An object already registered under it is replaced.
+        instance : object
+            The object.
+
+        Returns
+        -------
+        object
+            The same object.
+        """
         self.store[name] = instance
         return instance

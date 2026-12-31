@@ -11,6 +11,9 @@ same float inputs the library starts from: one float density per distinction
 (φ_d divided by the size of its purview union, rounded once). The φ_r of a
 self-relation is the float product of its overlap size and that density,
 which is the value the library itself assigns.
+
+``enumerate_relations`` also tries every set of distinctions, and returns PyPhi's
+objects.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ from pyphi.models.mice import MaximallyIrreducibleCause
 from pyphi.models.mice import MaximallyIrreducibleEffect
 from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
+from pyphi.relations import ConcreteRelations
+from pyphi.relations import Relation
 
 
 def _ria(direction, mechanism, purview_states, phi, labels):
@@ -42,7 +47,7 @@ def _ria(direction, mechanism, purview_states, phi, labels):
         unconstrained_repertoire=None,
     )
     return RepertoireIrreducibilityAnalysis(
-        phi=phi,
+        signed_phi=phi,
         direction=direction,
         mechanism=tuple(mechanism),
         purview=purview,
@@ -64,10 +69,10 @@ def make_distinction(mechanism, phi, cause, effect, n_units=8):
     labels = UnitLabels(tuple(f"n{i}" for i in range(n_units)), tuple(range(n_units)))
     return Distinction(
         mechanism=tuple(mechanism),
-        cause=MaximallyIrreducibleCause(
+        cause=MaximallyIrreducibleCause.from_analysis(
             _ria(Direction.CAUSE, mechanism, cause, phi, labels)
         ),
-        effect=MaximallyIrreducibleEffect(
+        effect=MaximallyIrreducibleEffect.from_analysis(
             _ria(Direction.EFFECT, mechanism, effect, phi, labels)
         ),
     )
@@ -108,6 +113,13 @@ def random_specs(rng, n, n_units, phis):
         return {unit: (1 if rng.random() < 0.8 else 0) for unit in units}
 
     return [(mechanism, phis(rng), side(), side()) for mechanism in mechanisms(n)]
+
+
+def enumerate_relations(distinctions, max_degree=None):
+    """Return the relation of every set of distinctions that has one."""
+    sizes = range(1, (max_degree or len(distinctions)) + 1)
+    sets = (itertools.combinations(distinctions, size) for size in sizes)
+    return ConcreteRelations(filter(None, map(Relation, itertools.chain(*sets))))
 
 
 class Oracle:
@@ -203,9 +215,6 @@ class Oracle:
 
     def sum_phi_moment(self, k):
         return sum((r["phi"] ** k for r in self.relations.values()), Fraction(0))
-
-    def apportioned_sum_phi(self):
-        return sum((r["phi"] / len(s) for s, r in self.relations.items()), Fraction(0))
 
     def share_weighted_sum_phi(self, seeds):
         seeds = set(seeds)

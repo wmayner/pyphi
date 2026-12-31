@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import random
-from collections import Counter
 from dataclasses import dataclass
 
 from pyphi import combinatorics
 from pyphi import partition
 from pyphi import relations
 from pyphi import resolve_ties
+from pyphi.formalism.actual_causation._ties import AlphaTies
 from pyphi.models.distinctions import ResolvedDistinctions
 
 
@@ -45,36 +45,31 @@ class _Candidate:
 
 
 class Combinatorics:
-    """Bitmask overlap enumeration, closure/Möbius inversion, and subset-min sums."""
+    """Counts of overlapping sets, and sums of minima over subsets."""
 
     def setup(self) -> None:
         rng = random.Random(42)
         self.sets18 = [
             frozenset(i for i in range(10) if rng.random() < 0.45) for _ in range(18)
         ]
-        self.masks_sweep = [[rng.getrandbits(12) for _ in range(3)] for _ in range(20)]
-        self.values200 = [rng.uniform(0.01, 2.0) for _ in range(200)]
+        self.sets60 = [
+            frozenset(i for i in range(12) if rng.random() < 0.5) for _ in range(60)
+        ]
+        self.values200 = [
+            combinatorics.to_integer(rng.uniform(0.01, 2.0)) for _ in range(200)
+        ]
 
-    def time_combinations_with_nonempty_intersection_18(self) -> None:
-        sum(
-            1 for _ in combinatorics.combinations_with_nonempty_intersection(self.sets18)
-        )
+    def time_num_intersecting_combinations_18(self) -> None:
+        combinatorics.num_intersecting_combinations(self.sets18)
 
-    def time_exact_intersection_counts_18(self) -> None:
-        combinatorics.exact_intersection_counts(self.sets18)
+    def time_num_intersecting_combinations_60(self) -> None:
+        combinatorics.num_intersecting_combinations(self.sets60)
 
-    def time_bitmask_closure_mobius_sweep(self) -> None:
-        closure: set[int] = set()
-        counts: Counter[int] = Counter()
-        for batch in self.masks_sweep:
-            for mask in batch:
-                if mask:
-                    counts[mask] += 1
-            combinatorics._update_bitmask_closure(closure, batch)
-            combinatorics._bitmask_mobius_counts(closure, counts)
+    def time_num_intersecting_combinations_by_size_60(self) -> None:
+        combinatorics.num_intersecting_combinations_by_size(self.sets60)
 
     def time_sum_of_minimum_among_subsets_200(self) -> None:
-        combinatorics.sum_of_minimum_among_subsets(self.values200)
+        combinatorics.sum_of_minima(self.values200)
 
 
 class Partitions:
@@ -112,9 +107,8 @@ class AnalyticalRelationsQueries:
         rd = ResolvedDistinctions(ds)
         self.ar = relations.AnalyticalRelations(rd)
         weak = [min(ds, key=lambda d: d.phi / len(d.purview_union))]
-        self.fold = relations.AnalyticalFoldRelations(rd, weak)
-        # Warm atom_index and pandas import outside timed methods.
-        _ = self.ar._atom_index
+        self.fold = relations.AnalyticalFoldRelations(self.ar, weak)
+        # Fill the cache and import pandas outside of the timed methods.
         _ = self.ar.binding_matrix()
 
     def time_max_phi(self) -> None:
@@ -125,12 +119,6 @@ class AnalyticalRelationsQueries:
 
     def time_binding_matrix(self) -> None:
         self.ar.binding_matrix()
-
-    def time_sum_phi_moment_2(self) -> None:
-        self.ar.sum_phi_moment(2)
-
-    def time_sum_phi_moment_3(self) -> None:
-        self.ar.sum_phi_moment(3)
 
     def time_phi_histogram(self) -> None:
         self.ar.phi_histogram()
@@ -143,7 +131,7 @@ class AnalyticalRelationsQueries:
 
 
 class TieResolution:
-    """Cascade and φ-object tie resolution throughput."""
+    """Time to find ties among 500 candidates."""
 
     def setup(self) -> None:
         rng = random.Random(99)
@@ -156,23 +144,9 @@ class TieResolution:
             )
             for _ in range(500)
         ]
-        self.ctx = resolve_ties.ResolutionContext("Composition")
-        self.levels = [
-            resolve_ties.CascadeLevel("Integration", "argmax", lambda c: c.phi),
-            resolve_ties.CascadeLevel("Exclusion", "argmax", lambda c: -len(c.purview)),
-        ]
-
-    def time_cascade_500(self) -> None:
-        resolve_ties.cascade(self.candidates, self.levels, context=self.ctx)
 
     def time_resolve_multi_strategy_500(self) -> None:
-        list(
-            resolve_ties.resolve(
-                self.candidates,
-                ["NORMALIZED_PHI", "NEGATIVE_PHI", "NEGATIVE_PURVIEW_SIZE"],
-                operation=min,
-            )
-        )
+        resolve_ties.resolve(self.candidates, ["PHI", "PURVIEW_SIZE"])
 
     def time_ac_alpha_ties_500(self) -> None:
-        resolve_ties._ac_alpha_ties(self.candidates, maximize=True)
+        AlphaTies(maximize=True)(self.candidates)

@@ -1,15 +1,17 @@
 # pyright: strict
 # formalism/iit3/__init__.py
-"""IIT 3.0 (Oizumi et al. 2014) algorithms.
+"""IIT 3.0, the version of the theory of Oizumi et al. (2014).
 
-Distribution-distance-based phi computation. Partition scheme:
-``JOINT_BIPARTITION``. Compatible measures: ``EMD``, ``L1``, ``KLD``,
-``ENTROPY_DIFFERENCE``, ``PSQ2``, ``MP2Q``, ``AID`` (absolute intrinsic
-difference), ``ID`` (intrinsic difference).
+To analyze a system under this version, call :func:`pyphi.analyze` with
+``formalism="IIT_3_0"``. The functions here compute the steps of that analysis.
+Before you call them, select the version and its settings with
+``pyphi.config.override(**pyphi.iit3)``.
 
-The dispatch class :class:`IIT3Formalism` lives in :mod:`.formalism` and
-calls back into this module's ``sia`` / ``ces`` / etc. for the actual
-computation.
+A mechanism specifies a *concept* if its cause and effect are both irreducible
+(φ > 0). The concepts of a system are its cause-effect structure; IIT 3.0 has no
+relations. Φ is the distance between this structure before and after the minimum
+information partition of the system, the partition that makes the least
+difference.
 """
 
 from __future__ import annotations
@@ -17,17 +19,24 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
 
 from pyphi import conf
-from pyphi import connectivity
 from pyphi import numerics
-from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
+from pyphi.conf.constraints import incompatibility
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
+from pyphi.formalism._partition_search import search_partitions
+from pyphi.formalism._queries import distinction
+from pyphi.formalism._ranking import system_criterion
+from pyphi.formalism._reuse import record_search
+from pyphi.formalism._zero_phi import reason_for_zero_phi
+from pyphi.formalism.base import FORMALISM_REGISTRY
+from pyphi.measures.ces import _ground_distance  # pyright: ignore[reportPrivateUsage]
 from pyphi.measures.ces import ces_distance
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -41,7 +50,9 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.parallel import FilterFold
 from pyphi.parallel import map_fold
 from pyphi.partition import system_partition_types
+from pyphi.provenance import stamp_wall_time
 from pyphi.relations import NullRelations
+from pyphi.scope import _normalize_scope  # pyright: ignore[reportPrivateUsage]
 from pyphi.types import Mechanism
 from pyphi.types import Purview
 
@@ -58,28 +69,29 @@ def _item_cost(item: tuple[Mechanism, Any, Any]) -> int:
 
 
 def _check_active_version(system: System) -> None:
-    """Check the active version and the system's own background convention.
+    """Raise an error if IIT 3.0 is not selected or the system does not fit it.
 
-    Mechanism-level work dispatches through the *active* formalism, so
-    calling these functions under another version would silently mix
-    formalisms.
+    The analyses of mechanisms follow the version in the configuration, so with
+    another one selected the results would mix two versions of IIT. The system must
+    condition on its background units as IIT 3.0 does.
     """
-    from pyphi.conf._field_routing import ConfigurationError
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-    from pyphi.formalism.base import check_background_conditioning_compatible
-
     version = config.formalism.iit.version
     if version != "IIT_3_0":
-        raise ConfigurationError(
-            f"pyphi.formalism.iit3 functions dispatch mechanism-level work "
-            f"through the active formalism, which is {version!r}; pin "
-            f"IIT 3.0 first, e.g. with "
-            f"pyphi.config.override(**pyphi.conf.presets.iit3)"
+        raise conf.ConfigurationError(
+            f"The functions of pyphi.formalism.iit3 need the settings of IIT 3.0, but "
+            f"the selected version is {version!r}. Call them inside "
+            f"`with pyphi.config.override(**pyphi.iit3):`."
         )
-    check_background_conditioning_compatible(
-        FORMALISM_REGISTRY[version],
-        system._resolved_background_conditioning(),  # pyright: ignore[reportPrivateUsage]
-    )
+    pinned = system.background_conditioning
+    if pinned is not None and config.infrastructure.validate_config:
+        message = incompatibility(
+            FORMALISM_REGISTRY[version],
+            "background_conditioning",
+            pinned,
+            f"The system's background_conditioning={pinned!r}",
+        )
+        if message is not None:
+            raise conf.ConfigurationError(message)
     system._recheck_state()  # pyright: ignore[reportPrivateUsage]
 
 
@@ -91,38 +103,42 @@ def concept(
     effect_purviews: Iterable[Purview] | None = None,
     **kwargs: Any,
 ) -> Distinction:
-    """Return the IIT 3.0 concept specified by a mechanism.
+    """Return the concept that a mechanism specifies.
 
-    A concept pairs the mechanism's maximally irreducible cause (its MIC) with
-    its maximally irreducible effect (its MIE). The empty mechanism specifies
-    the null concept.
+    It consists of the mechanism's maximally irreducible cause and its maximally
+    irreducible effect, and its φ is the smaller of theirs. The mechanism does not
+    specify a concept if this is 0. The object returned is then false in a condition
+    such as ``if concept:``.
 
     Parameters
     ----------
     system : System
-        The system the mechanism belongs to.
-    mechanism : tuple[int]
-        The mechanism for which to determine the concept.
-    purviews : tuple[tuple[int]], optional
-        A list of purviews to consider.
-    cause_purviews : tuple[tuple[int]], optional
-        A list of cause purviews to consider, overriding ``purviews``.
-    effect_purviews : tuple[tuple[int]], optional
-        A list of effect purviews to consider, overriding ``purviews``.
-    **kwargs : Any
-        Passed to :func:`pyphi.formalism.queries.distinction`. ``parallel``,
-        ``progress`` and the other keys of
+        The system.
+    mechanism : Iterable[int or str]
+        The units of the mechanism, as indices or labels in any order.
+    purviews : Iterable[Iterable[int or str]], optional
+        The purviews to consider for the cause and for the effect. By default, all
+        those in the system.
+    cause_purviews : Iterable[Iterable[int or str]], optional
+        The purviews to consider for the cause, in place of ``purviews``.
+    effect_purviews : Iterable[Iterable[int or str]], optional
+        The purviews to consider for the effect, in place of ``purviews``.
+    **kwargs
+        ``parallel``, ``progress`` and the other keys of
         ``config.infrastructure.parallel_purview_evaluation`` override that
-        option for the evaluation of the candidate purviews. Keywords that
-        are not options of :func:`~pyphi.parallel.map_reduce` are ignored.
+        option. Any other name raises a TypeError.
 
     Returns
     -------
     Distinction
-        The concept of the given mechanism.
-    """
-    from pyphi.formalism.queries import distinction
+        The concept.
 
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
+    """
+    _check_active_version(system)
     return distinction(
         system,
         mechanism,
@@ -139,33 +155,44 @@ def ces(
     sia: IIT3SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
     scope: Any | None = None,
-    sia_kwargs: dict[str, Any] | None = None,
-    distinctions_kwargs: dict[str, Any] | None = None,
 ) -> CauseEffectStructure:
-    """Compute the cause-effect structure of a system under IIT 3.0.
+    """Return the cause-effect structure of a system.
 
-    Returns a :class:`CauseEffectStructure` wrapping the SIA, the resolved
-    distinctions, and an empty :class:`NullRelations` (IIT 3.0 does not
-    define relations between distinctions).
+    It contains the system's concepts and the analysis that gives its Φ.
 
-    Pass ``sia=`` or ``distinctions=`` to reuse pre-computed values, or
-    ``scope=`` (a :class:`~pyphi.scope.CESScope`) to compute a scoped
-    subset of mechanisms and purviews.
+    Parameters
+    ----------
+    system : System
+        The system.
+    sia : IIT3SystemIrreducibilityAnalysis, optional
+        The analysis of the system, if already computed.
+    distinctions : Distinctions, optional
+        The concepts of the system, if already computed.
+    scope : CESScope, optional
+        The mechanisms and purviews to consider. All of them by default. This
+        limits the concepts in the result; Φ is still that of the system.
+
+    Returns
+    -------
+    CauseEffectStructure
+        The structure. It has no relations.
+
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
+    ValueError
+        If both ``distinctions`` and ``scope`` are given, or ``sia`` or
+        ``distinctions`` belongs to another system or other settings.
     """
     import time
 
-    from pyphi.provenance import stamp_wall_time
-
     _check_active_version(system)
     start = time.perf_counter()
-    sia_kwargs_dict: dict[str, Any] = dict(sia_kwargs or {})
-    distinctions_kwargs_dict: dict[str, Any] = dict(distinctions_kwargs or {})
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.scope import _normalize_scope  # pyright: ignore[reportPrivateUsage]
-
-        resolved_scope = _normalize_scope(scope, system.unit_labels)
+        resolved_scope = _normalize_scope(scope, system.substrate.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 
@@ -173,19 +200,11 @@ def ces(
         sia=sia, distinctions=distinctions
     )
     if sia is None:
-        sia = _sia(system, **sia_kwargs_dict)
+        sia = _sia(system)
+    if distinctions is None and resolved_scope is None:
+        distinctions = sia.distinctions
     if distinctions is None:
-        cached = sia.distinctions
-        if (
-            cached is not None
-            and not distinctions_kwargs_dict
-            and resolved_scope is None
-        ):
-            distinctions = cached
-        else:
-            if resolved_scope is not None:
-                distinctions_kwargs_dict["scope"] = resolved_scope
-            distinctions = _compute_distinctions(system, **distinctions_kwargs_dict)
+        distinctions = _compute_distinctions(system, scope=resolved_scope)
 
     if not isinstance(distinctions, ResolvedDistinctions):
         distinctions = ResolvedDistinctions(distinctions)
@@ -200,33 +219,44 @@ def ces(
 
 
 def conceptual_info(system: System, **kwargs: Any) -> float:
-    """Return the conceptual information for a :class:`~pyphi.system.System`.
+    """Return the conceptual information of a system.
 
-    This is the distance from the system's
-    :class:`~pyphi.models.distinctions.Distinctions` to the null concept.
+    This is the distance between its concepts and a structure without concepts,
+    as measured by ``config.formalism.iit.ces_measure``.
+
+    Parameters
+    ----------
+    system : System
+        The system.
+    **kwargs
+        Options for computing the concepts, such as ``scope`` or ``parallel``.
+
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
     """
     _check_active_version(system)
-    ci = ces_distance(
+    return ces_distance(
         _compute_distinctions(system, **kwargs), ResolvedDistinctions(()), system=system
     )
-    return round(ci, config.numerics.precision)
 
 
 def _compute_partitioned_concept(
     item: tuple[Mechanism, Any, Any], *, system: System
 ) -> Distinction:
-    """Compute one mechanism's distinction on a partitioned system, reusing
-    any direction unaffected by the cut."""
-    mechanism, reused_cause, reused_effect = item
-    if reused_cause is not None and reused_effect is not None:
-        return Distinction(mechanism=mechanism, cause=reused_cause, effect=reused_effect)
-    if reused_cause is not None:
-        effect = system.find_mice(Direction.EFFECT, mechanism, progress=False)
-        return Distinction(mechanism=mechanism, cause=reused_cause, effect=effect)
-    if reused_effect is not None:
+    """Return the concept of one mechanism in a partitioned system.
+
+    The cause or effect is reused from the intact system where it is given.
+    """
+    mechanism, cause, effect = item
+    if cause is None and effect is None:
+        return distinction(system, mechanism, progress=False)
+    if cause is None:
         cause = system.find_mice(Direction.CAUSE, mechanism, progress=False)
-        return Distinction(mechanism=mechanism, cause=cause, effect=reused_effect)
-    return concept(system, mechanism, progress=False)
+    if effect is None:
+        effect = system.find_mice(Direction.EFFECT, mechanism, progress=False)
+    return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
 
 def _compute_partitioned_distinctions(
@@ -236,9 +266,11 @@ def _compute_partitioned_distinctions(
     cut_matrix: Any,
     **kwargs: Any,
 ) -> Distinctions:
-    """Compute a partitioned system's distinctions, reusing any unpartitioned
-    MIC (when no edge entering the mechanism is cut) or MIE (when no edge
-    leaving the mechanism is cut)."""
+    """Return the concepts of a partitioned system.
+
+    A mechanism's cause is the same as in the intact system if the partition severs
+    no input to the mechanism, and its effect is the same if it severs no output.
+    """
     uncut_by_mech: dict[Mechanism, Distinction] = {
         d.mechanism: d for d in cast(Iterable[Distinction], unpartitioned_ces)
     }
@@ -246,14 +278,10 @@ def _compute_partitioned_distinctions(
     for m in mechanisms:
         d = uncut_by_mech.get(m)
         reused_cause: Any = (
-            d.cause
-            if d is not None and d.cause is not None and not cut_matrix[:, m].any()
-            else None
+            d.cause if d is not None and not cut_matrix[:, m].any() else None
         )
         reused_effect: Any = (
-            d.effect
-            if d is not None and d.effect is not None and not cut_matrix[m, :].any()
-            else None
+            d.effect if d is not None and not cut_matrix[m, :].any() else None
         )
         items.append((m, reused_cause, reused_effect))
     parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
@@ -278,37 +306,37 @@ def evaluate_partition(
     unpartitioned_ces: Distinctions,
     **kwargs: Any,
 ) -> IIT3SystemIrreducibilityAnalysis:
-    """Compute the system irreducibility for a given partition.
+    """Return the irreducibility analysis of a system for one partition.
 
-    The partition is applied to the system, the partitioned system's
-    distinctions are computed, and φ is the CES distance
-    (:func:`pyphi.measures.ces.ces_distance`) between the unpartitioned and
-    partitioned distinctions.
+    Its ``phi`` is the distance between the concepts of the system before and after
+    the partition, as measured by ``config.formalism.iit.ces_measure``. :func:`sia`
+    finds the partition that makes the least difference.
 
     Parameters
     ----------
     partition : DirectedBipartition
-        The partition to evaluate.
+        The partition.
     unpartitioned_system : System
-        The system without a partition applied.
+        The system before the partition.
     unpartitioned_ces : Distinctions
-        The cause-effect structure of the unpartitioned system.
-    **kwargs : Any
-        Passed to ``_compute_distinctions``, which computes the partitioned
-        system's distinctions, with ``progress`` defaulting to ``False``.
-        These include ``purviews``, ``cause_purviews`` and
-        ``effect_purviews``, which restrict the purviews as in
-        :func:`concept`, and ``parallel``, ``progress`` and the other keys of
-        ``config.infrastructure.parallel_distinction_evaluation``, which
-        override that option for the evaluation of the mechanisms. A keyword
-        that is neither a parameter of ``_compute_distinctions`` nor an
-        option of :func:`~pyphi.parallel.map_reduce` is ignored.
+        Its concepts.
+    **kwargs
+        ``parallel``, ``progress`` and the other keys of
+        ``config.infrastructure.parallel_distinction_evaluation`` override that
+        option.
 
     Returns
     -------
     IIT3SystemIrreducibilityAnalysis
-        The Φ analysis for that partition.
+        The analysis for this partition.
+
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
     """
+    conf.reject_unknown_kwargs("evaluate_partition", kwargs)
+    _check_active_version(unpartitioned_system)
     log.debug("Evaluating %s...", partition)
 
     partitioned_system = unpartitioned_system.apply_partition(partition)
@@ -327,25 +355,13 @@ def evaluate_partition(
             key=lambda m: (len(m), m),
         )
 
-    kwargs = {"progress": False, **kwargs}
-    can_reuse_directions = (
-        kwargs.get("only_positive_phi", True)
-        and kwargs.get("purviews") is None
-        and kwargs.get("cause_purviews") is None
-        and kwargs.get("effect_purviews") is None
-        and kwargs.get("directions") is None
+    partitioned_ces = _compute_partitioned_distinctions(
+        partitioned_system,
+        mechanisms,
+        unpartitioned_ces,
+        partition.cut_matrix(unpartitioned_system.substrate.size),
+        **{"progress": False, **kwargs},
     )
-    if can_reuse_directions:
-        cut_matrix = partition.cut_matrix(unpartitioned_system.substrate.size)
-        partitioned_ces = _compute_partitioned_distinctions(
-            partitioned_system,
-            mechanisms,
-            unpartitioned_ces,
-            cut_matrix,
-            **kwargs,
-        )
-    else:
-        partitioned_ces = _compute_distinctions(partitioned_system, mechanisms, **kwargs)
 
     log.debug("Finished evaluating %s.", partition)
 
@@ -356,64 +372,43 @@ def evaluate_partition(
         partitioned_distinctions=partitioned_ces,
         partition=partitioned_system.partition,
         unit_indices=unpartitioned_system.unit_indices,
-        unit_labels=unpartitioned_system.substrate.unit_labels,
+        unit_labels=unpartitioned_system.unit_labels,
         current_state=unpartitioned_system.proper_state,
     )
 
 
 def sia_partitions(
-    nodes: tuple[int, ...], unit_labels: UnitLabels | None = None
+    units: tuple[int, ...], unit_labels: UnitLabels | None = None
 ) -> list[DirectedBipartition]:
-    """Return all Φ cuts for the given nodes.
+    """Return the partitions of a system that are evaluated to find its Φ.
 
-    The scheme is chosen by the
-    :const:`config.formalism.iit.system_partition_scheme` option, which for IIT
-    3.0 must be one of the schemes in
-    :attr:`IIT3Formalism.compatible_system_partition_schemes`
-    (``DIRECTED_BIPARTITION`` or ``DIRECTED_BIPARTITION_CUT_ONE``); any other
-    value raises :class:`ValueError`.
+    Each severs the connections from one part of the units to the others, in one
+    direction. ``config.formalism.iit.system_partition_scheme`` determines which
+    are included.
 
     Parameters
     ----------
-    nodes : tuple[int]
-        The node indices to partition.
+    units : tuple[int, ...]
+        The indices of the system's units.
     unit_labels : UnitLabels, optional
-        Enables printing the partition with labels.
+        Labels for displaying the partitions.
 
     Returns
     -------
     list[DirectedBipartition]
-        All unidirectional partitions.
-
-    Raises
-    ------
-    ValueError
-        If the configured system partition scheme is not compatible with IIT
-        3.0.
+        The partitions.
     """
-    scheme = config.formalism.iit.system_partition_scheme
-    from pyphi.formalism.iit3.formalism import IIT3Formalism
-
-    valid = IIT3Formalism.compatible_system_partition_schemes
-    if valid is not None and scheme not in valid:
-        raise ValueError(
-            "IIT 3.0 calculations must use one of the following system "
-            f"partition schemes: {sorted(valid)}; got {scheme}"
-        )
     scheme_fn: Any = system_partition_types[config.formalism.iit.system_partition_scheme]
-    return list(scheme_fn(nodes, unit_labels=unit_labels))
+    return list(scheme_fn(units, unit_labels=unit_labels))
 
 
-def _ces(system: System, **kwargs: Any) -> Distinctions:
-    """Compute the unpartitioned :class:`~pyphi.models.distinctions.Distinctions`
-    using the partition-evaluation parallel settings.
-    """
-    kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
-    return _compute_distinctions(system, **kwargs)
+def _absolute_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> float:
+    """Return how far Φ is from 0 for a partition."""
+    return abs(analysis.phi)
 
 
 def _has_zero_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> bool:
-    """Return whether a partition's Φ is zero up to the configured precision."""
+    """Return whether Φ is 0 up to rounding error for a partition."""
     return numerics.eq(analysis.phi, 0)
 
 
@@ -423,191 +418,152 @@ def _sia_map_reduce(
     unpartitioned_ces: Distinctions,
     **kwargs: Any,
 ) -> IIT3SystemIrreducibilityAnalysis:
-    """Evaluate the partitions and select the minimum information partition.
+    """Return the analysis for the minimum information partition of a system.
 
-    The minimum information partition is the partition of smallest |Φ|;
-    partitions tied at that magnitude are resolved by
-    ``config.formalism.iit.sia_tie_resolution``
-    (:func:`pyphi.resolve_ties.iit3_sias`).
+    This is the partition whose Φ is closest to 0. If several tie,
+    ``config.formalism.iit.sia_tie_resolution`` decides.
 
     Parameters
     ----------
     cuts : Iterable[DirectedBipartition]
-        The candidate system partitions.
+        The partitions to evaluate.
     system : System
-        The unpartitioned system.
+        The system before any partition.
     unpartitioned_ces : Distinctions
-        The distinctions of the unpartitioned system.
+        Its concepts.
     **kwargs
-        Options of :func:`~pyphi.parallel.map_reduce`.
+        Options of :func:`~pyphi.parallel.map_reduce`, which take the place of
+        those in ``config.infrastructure.parallel_partition_evaluation``.
 
     Returns
     -------
     IIT3SystemIrreducibilityAnalysis
-        The analysis of the minimum information partition, carrying the
-        partitions tied with it and, when every partition was evaluated, the
-        runner-up.
+        The analysis. It records the partitions that tie and, if all of them were
+        evaluated, the partition with the next larger Φ.
 
     Notes
     -----
-    The sweep stops at the first partition whose Φ is zero: no partition has
-    a smaller |Φ|, so the remaining ones cannot change the result. It does
-    not stop at a negative Φ (possible only with
-    ``ces_measure="SUM_SMALL_PHI"``), because a later partition can have a
-    smaller magnitude; stopping there would make the selected partition
-    depend on the order of evaluation.
+    Oizumi et al. (2014) define Φ as a distance between cause-effect structures, which
+    is never negative. It can be negative only with ``ces_measure="SUM_SMALL_PHI"``, the
+    summed φ of the whole system's cause-effect structure minus that of the partitioned
+    one, if a partition increases the summed φ. This is the measure of Gómez et al.
+    (2020, Section 5.2), who evaluate Φ from "the absolute sum of ϕ lost". So partitions
+    are compared by the absolute value, and the reported Φ keeps its sign. PyPhi 1.x
+    minimized the signed value, so it can select a different partition.
+
+    The search stops at the first partition with Φ = 0, because no other can be closer
+    to 0.
     """
-    kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
-    kwargs.pop("ordered", None)
-    null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
-    total = len(cuts) if isinstance(cuts, Sequence) else None
-    fold = iit3_system_partition_fold(
-        strategy=config.formalism.iit.sia_tie_resolution,
-        default=null,
+    options = conf.parallel_kwargs(
+        config.infrastructure.parallel_partition_evaluation, **kwargs
     )
-    selection = map_fold(
+    # The concepts are computed again for every partition, so one partition is
+    # enough work for a process, and a few of them are worth distributing.
+    options["chunksize"] = 1
+    options["sequential_threshold"] = min(options["sequential_threshold"], 8)
+    criterion = system_criterion(system)
+    found = search_partitions(
+        "system",
         evaluate_partition,
         cuts,
-        folder=fold,
+        criterion=replace(
+            criterion, rules=(_absolute_phi, *criterion.rules), margin_rule=None
+        ),
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
+            "parallel": kwargs.get("parallel"),
         },
-        ordered=True,
-        total=total,
+        total=len(cuts) if isinstance(cuts, Sequence) else None,
         shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",
-        **kwargs,
+        **options,
     )
-    if selection.evaluated == 0 or not selection.ties:
-        return null
-    winner: IIT3SystemIrreducibilityAnalysis = selection.ties[0]
-    # A short-circuited sweep evaluated only a prefix of the cuts, so its
-    # next-best candidate is not the runner-up over all of them.
-    if selection.complete:
-        winner.runner_up = selection.runner_up
-    phi_ties = selection.phi_ties
-    winner.set_ties(list(phi_ties) if len(phi_ties) > 1 else [winner])
-    return winner
+    if not len(found):
+        return _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
+    # The concepts of the whole system do not depend on the partition. They are added
+    # here, so that each process does not have to send a copy with every analysis.
+    tied = found.least(_absolute_phi).tolist()
+    ties = tuple(
+        replace(
+            found.analyses[row],
+            distinctions=unpartitioned_ces,
+            runner_up=found.runner_up,
+        )
+        for row in tied
+    )
+    for analysis in ties:
+        analysis.set_ties(ties)
+    return ties[tied.index(found.minimum[0])]
 
 
 def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
-    from pyphi.formalism._reuse import record_search
+    """Return the irreducibility analysis of a system, with its Φ.
 
-    return record_search(system, _search_sia(system, **kwargs))
-
-
-def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
-    """Return the minimal information partition of a system.
-
-    Φ is necessarily zero, and a null analysis is returned immediately, when the
-    system is empty, is not strongly connected, or is a single micro element
-    with no self-loop (or with a self-loop but
-    ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` unset).
-    Otherwise the unpartitioned distinctions are computed once, every system
-    partition is evaluated, and the partition of minimum φ is selected.
+    Φ is the distance between the concepts of the system before and after its minimum
+    information partition, as measured by ``config.formalism.iit.ces_measure``.
 
     Parameters
     ----------
     system : System
-        The candidate set of nodes.
+        The system.
     **kwargs
-        Options of the partition evaluation's
-        :func:`~pyphi.parallel.map_reduce` (``parallel``, ``progress``, ...).
-        Any other name raises ``TypeError``.
+        ``parallel``, ``progress`` and the other keys of
+        ``config.infrastructure.parallel_partition_evaluation`` override that
+        option.
 
     Returns
     -------
     IIT3SystemIrreducibilityAnalysis
-        A nested structure containing all the data from the intermediate
-        calculations. The top level contains the basic irreducibility
-        information for the given system.
+        The analysis for the minimum information partition. Its ``distinctions``
+        are the concepts of the system.
+
+    Raises
+    ------
+    ConfigurationError
+        If IIT 3.0 is not the selected version.
+    TypeError
+        If any other option is given.
+
+    Notes
+    -----
+    Φ is 0, and no partition is evaluated, if the system is empty, is not strongly
+    connected or has no concepts. The same holds for a single unit that has no
+    connection to itself. If it has one, Φ is also defined as 0 unless
+    ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` is True. The
+    ``reasons`` of the analysis say which of these applies.
     """
+    return record_search(system, _search_sia(system, **kwargs))
+
+
+def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
+    """Return what :func:`sia` returns, without the record of the system it describes."""
     conf.reject_unknown_kwargs("sia", kwargs)
     _check_active_version(system)
+    if config.formalism.iit.ces_measure == "EMD":
+        # Raise an error now, not after the concepts have been computed.
+        _ground_distance()
 
     log.info("Calculating big-phi data for %s...", system)
 
-    # Check for degenerate cases
-    # =========================================================================
-    # Phi is necessarily zero if the system is:
-    #   - not strongly connected;
-    #   - empty;
-    #   - an elementary micro mechanism (i.e. no nontrivial bipartitions).
-    # So in those cases we immediately return a null SIA.
-    if not system:
-        log.info("System %s is empty; returning null SIA immediately.", system)
-        return _null_sia(system, reasons=[NullResultReason.NO_SYSTEM])
+    reason = reason_for_zero_phi(system.cm, system.unit_indices)
+    if reason is not None:
+        return _null_sia(system, reasons=[reason])
 
-    if not connectivity.is_strong(system.cm, system.unit_indices):
-        log.info(
-            "%s is not strongly connected; returning null SIA immediately.",
-            system,
-        )
-        return _null_sia(system, reasons=[NullResultReason.NO_STRONG_CONNECTIVITY])
-
-    # Handle elementary micro mechanism cases.
-    # Single macro element systems have nontrivial bipartitions because their
-    #   bipartitions are over their micro elements.
-    if len(system.partition_indices) == 1:
-        unit = system.unit_indices[0]
-        # If the unit lacks a self-loop, phi is trivially zero.
-        if not system.cm[unit, unit]:
-            log.info(
-                "Single micro unit %s without self-loop cannot have "
-                "phi; returning null SIA immediately.",
-                system,
-            )
-            return _null_sia(system, reasons=[NullResultReason.MONAD_WITH_NO_SELFLOOP])
-        # Even if the unit has a self-loop, we may still define phi to be zero.
-        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
-            log.info(
-                "Single micro unit %s with self-loop cannot have "
-                "phi; returning null SIA immediately.",
-                system,
-            )
-            return _null_sia(
-                system,
-                reasons=[NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI],
-            )
-    # =========================================================================
-
-    log.debug("Finding unpartitioned Distinctions...")
-    unpartitioned_ces = _ces(system, progress=kwargs.get("progress"))
-
+    unpartitioned_ces = _compute_distinctions(
+        system, parallel=kwargs.get("parallel"), progress=kwargs.get("progress")
+    )
     if not unpartitioned_ces:
-        log.info("Empty unpartitioned Distinctions; returning null SIA immediately.")
-        # Short-circuit if there are no concepts in the unpartitioned CES.
         return _null_sia(system, reasons=[NullResultReason.EMPTY_CAUSE_EFFECT_STRUCTURE])
 
-    log.debug("Found unpartitioned Distinctions.")
-
-    # Only True if SINGLE_MICRO_NODES...=True, no?
-    if len(system.partition_indices) == 1:
-        cuts = [
-            DirectedBipartition(
-                Direction.EFFECT,
-                system.partition_indices,
-                system.partition_indices,
-                system.partition_unit_labels,
-            )
-        ]
+    units, labels = system.unit_indices, system.unit_labels
+    if len(units) == 1:
+        # The only partition of a single unit cuts its connection to itself.
+        cuts = [DirectedBipartition(Direction.EFFECT, units, units, labels)]
     else:
-        cuts = sia_partitions(system.partition_indices, system.partition_unit_labels)
+        cuts = sia_partitions(units, labels)
 
     result = _sia_map_reduce(cuts, system, unpartitioned_ces, **kwargs)
-
-    # Attach the unpartitioned distinctions already computed above so that
-    # ``ces`` can reuse them rather than recomputing. They are a property of
-    # the system and state, not of the partition, so every phi-tied peer
-    # shares the same CES; attaching it across the tie set keeps the
-    # alternatives comparable under ``__eq__`` (which compares distinctions).
-    for peer in result.ties:
-        peer.distinctions = unpartitioned_ces
-
-    if config.infrastructure.clear_system_caches_after_computing_sia:
-        log.debug("Clearing system caches.")
-        system.clear_caches()
 
     log.info("Finished calculating big-phi data for %s.", system)
 
@@ -615,8 +571,3 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
 
 
 sia = _sia
-
-
-def phi(system: System) -> float:
-    """Return the Φ value of a system."""
-    return sia(system).phi

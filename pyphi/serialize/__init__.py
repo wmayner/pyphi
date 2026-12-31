@@ -1,18 +1,27 @@
-"""Typed, compact (de)serialization of PyPhi results via msgspec.
+"""Save PyPhi objects to files and load them back.
 
-Supports two wire formats from one schema: ``"json"`` (default, readable
-structure) and ``"msgpack"`` (binary, compact). The document carries a single
-top-level ``format_version`` and a node-labels frame written once per
-document: nested objects whose labels match the frame store none and inherit
-it on decode. A path ending in ``.gz`` is transparently gzip-compressed on
-save and decompressed on load.
+:func:`save` and :func:`load` are also available as ``pyphi.save`` and
+``pyphi.load``. :func:`dumps` and :func:`loads` do the same with bytes in
+memory.
+
+A file is either JSON, which other programs can read, or MessagePack, which is
+smaller. The content is the same:
+
+- ``format``, the version of the format, which is :data:`FORMAT_VERSION`;
+- ``pyphi``, the version of PyPhi that wrote the file;
+- ``crc32``, the CRC-32 checksum of the content, by which :func:`load` notices a
+  file that is damaged or was changed;
+- ``content``, the object with all its parts, as described in
+  ``pyphi/serialize/convert.py``.
+
+Numbers are stored exactly, and arrays bit for bit.
+
+See :doc:`/howto/save-load` for a guide with examples.
 """
 
 import gzip
 import os
-import threading
 import zlib
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from typing import BinaryIO
@@ -20,87 +29,38 @@ from typing import BinaryIO
 import msgspec
 
 from pyphi._files import write_atomic
+from pyphi.provenance import _pyphi_version
 
-from . import _compat
 from . import convert
-from . import schema
 
-FORMAT_VERSION = 5
-"""The ``format_version`` that :func:`dumps` writes."""
-
-SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, 5})
-"""The ``format_version`` values that :func:`loads` reads. Version 1 stores
-every TPM factor in full. Version 2 permits storing a binary factor by
-its on-probability slice alone. Version 3 adds explicit nonfinite numbers
-and shared references for repeated analyses, repertoires and ties.
-Version 4 records system identity, search domain, numerical precision
-and evidence of ties at the system and mechanism levels. Version 5 adds
-symbolic partition families with references to their winning members."""
+FORMAT_VERSION = 6
+"""The version of the file format that :func:`save` and :func:`dumps` write."""
 
 
-class _Document(msgspec.Struct, frozen=True, omit_defaults=True):
-    format_version: int
-    payload: schema.Value
-    # The document's unit-labels frame: claimed once by the first labeled
-    # payload object, inherited on decode by every object that carries none.
-    unit_labels: (
-        schema.UnitLabelsSchema | schema.NodeLabelsSchema | None | msgspec.UnsetType
-    ) = msgspec.UNSET
-    # Legacy field name written before the Node→Unit rename; read on decode.
-    node_labels: (
-        schema.UnitLabelsSchema | schema.NodeLabelsSchema | None | msgspec.UnsetType
-    ) = msgspec.UNSET
+class _Document(msgspec.Struct, frozen=True):
+    format: int
+    pyphi: str
+    crc32: int
+    content: msgspec.Raw
 
 
-def _codec(fmt: str):
-    if fmt == "json":
-        return msgspec.json
-    if fmt == "msgpack":
-        return msgspec.msgpack
-    raise ValueError(f"Unknown format: {fmt!r}")
+def _codec(format: str) -> Any:
+    if format not in ("json", "msgpack"):
+        raise ValueError(f"Unknown format: {format!r}")
+    return getattr(msgspec, format)
 
 
-_DECODERS: dict[str, Callable[[bytes], _Document]] = {}
-_DECODER_LOCK = threading.Lock()
-
-
-def _document_decoder(fmt: str) -> Callable[[bytes], _Document]:
-    # Both formats populate the same msgspec annotation cache on first
-    # use. A concurrent build can observe an incomplete recursive type and
-    # crash the interpreter. Only construction needs the shared lock.
-    if fmt not in _DECODERS:
-        with _DECODER_LOCK:
-            if fmt not in _DECODERS:
-                _DECODERS[fmt] = _codec(fmt).Decoder(type=_Document).decode
-    return _DECODERS[fmt]
-
-
-_TOO_DEEP = (
-    "the document nests objects too deeply to decode within Python's recursion "
-    "limit; it is probably damaged or was not saved by pyphi.save"
-)
-
-
-def _decode(data: bytes, fmt: str) -> _Document:
+def _unreadable(data: bytes, format: str, error: Exception) -> str:
+    """Say why ``data`` is not a document that this version of PyPhi can read."""
     try:
-        return _document_decoder(fmt)(data)
-    except msgspec.MsgspecError as error:
-        raise ValueError(_unreadable(data, fmt, error)) from error
-    except RecursionError as error:
-        raise ValueError(_TOO_DEEP) from error
-
-
-def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
-    """Say why ``data`` is not a document this version of PyPhi can read."""
-    try:
-        content = _codec(fmt).decode(data)
-    except msgspec.MsgspecError:
+        content = _codec(format).decode(data)
+    except Exception:
         hint = (
             " If it was saved as msgpack, pass format='msgpack'."
-            if fmt == "json"
+            if format == "json"
             else ""
         )
-        return f"the data is not valid {fmt} ({error}).{hint}"
+        return f"the data is not valid {format} ({error}).{hint}"
     if isinstance(content, dict) and {"__class__", "__version__"} & content.keys():
         return (
             "this file was written by the jsonify module of PyPhi 1.x "
@@ -108,85 +68,96 @@ def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
             "cannot read; recompute the result. A saved 1.x network can be "
             "rebuilt from its JSON as pyphi.Substrate(data['tpm'], cm=data['cm'])."
         )
-    if not isinstance(content, dict) or "format_version" not in content:
-        return "not a file saved by pyphi.save: it has no format_version."
-    version = content["format_version"]
-    if (
-        fmt == "json"
-        and type(version) is int
-        and version in (1, 2)
-        and "got `null`" in str(error)
-    ):
+    if isinstance(content, dict) and "format_version" in content:
         return (
-            f"the format_version {version} document has an invalid field ({error}). "
-            "Earlier JSON writers could replace a nonfinite number with null. "
-            "If the original value is unavailable, recompute the result."
+            "this file was saved by a release candidate of PyPhi 2.0, which only that "
+            "version can read; recompute the result."
         )
-    return (
-        f"the file does not match this version's format ({error}); it may have "
-        "been saved by a newer version of PyPhi."
-    )
+    return f"not a file saved by pyphi.save ({error})."
 
 
 def dumps(obj: Any, *, format: str = "json") -> bytes:
-    payload, frame = convert.encode_document(obj, format=format)
-    doc = _Document(format_version=FORMAT_VERSION, payload=payload, unit_labels=frame)
-    return _codec(format).encode(doc)
+    """Convert a PyPhi object to bytes, in the format that :func:`save` writes.
+
+    Parameters
+    ----------
+    obj : object
+        The object. :func:`save` lists the types that are supported.
+    format : {"json", "msgpack"}, optional
+        The format of the bytes. Default ``"json"``.
+
+    Returns
+    -------
+    bytes
+        The converted object, for :func:`loads` to read.
+
+    Raises
+    ------
+    TypeError
+        If objects of this type can't be saved.
+    """
+    codec = _codec(format)
+    content = codec.encode(convert.encode(obj))
+    return codec.encode(
+        _Document(
+            FORMAT_VERSION, _pyphi_version(), zlib.crc32(content), msgspec.Raw(content)
+        )
+    )
 
 
 def loads(data: bytes, *, format: str = "json", unit_labels: Any = None) -> Any:
-    """Deserialize a document produced by :func:`dumps`.
+    """Convert bytes written by :func:`dumps` back to an object.
 
     Parameters
     ----------
     data : bytes
-        The serialized document.
+        The converted object.
     format : {"json", "msgpack"}, optional
-        Wire format. Defaults to ``"json"``.
+        The format of the bytes. Default ``"json"``.
     unit_labels : UnitLabels, optional
-        Replacement label frame. If given, it is used in place of the
-        document's stored frame; objects carrying their own per-object
-        labels keep them.
+        Labels to use instead of the saved ones for the same units.
+
+    Returns
+    -------
+    object
+        The object, with the type that it was saved with.
 
     Raises
     ------
     ValueError
-        If ``data`` is not a document produced by :func:`dumps` in a format
-        this version reads, including a ``format_version`` outside
-        :data:`SUPPORTED_FORMAT_VERSIONS`; the message says what the data
-        appears to be.
+        If ``data`` was not written by PyPhi 2, is damaged, or comes from a
+        newer version. The message says which.
     """
-    doc = _decode(data, format)
-    if doc.format_version not in SUPPORTED_FORMAT_VERSIONS:
-        readable = ", ".join(str(v) for v in sorted(SUPPORTED_FORMAT_VERSIONS))
-        reason = (
-            "the file was saved by a newer version of PyPhi"
-            if doc.format_version > FORMAT_VERSION
-            else "no version of PyPhi writes that format_version, so the file "
-            "is damaged or was not saved by pyphi.save"
-        )
+    codec = _codec(format)
+    try:
+        document = codec.decode(data, type=_Document)
+    except Exception as error:
+        raise ValueError(_unreadable(data, format, error)) from error
+    versions = (
+        f"PyPhi {document.pyphi} saved this file, and this is PyPhi {_pyphi_version()}"
+    )
+    if document.format != FORMAT_VERSION:
         raise ValueError(
-            f"cannot load format_version {doc.format_version}: this version of "
-            f"PyPhi reads format_version {readable}; {reason}"
+            f"{versions}, which reads files of format {FORMAT_VERSION}, not "
+            f"{document.format}; load it with a newer version of PyPhi"
+        )
+    if zlib.crc32(document.content) != document.crc32:
+        raise ValueError(
+            "the file is damaged or was changed: its content does not have the checksum "
+            "that was saved with it"
         )
     try:
-        frame = _compat.renamed(doc, "unit_labels", "node_labels", default=None)
-        return convert.decode_document(
-            doc.payload,
-            frame,
-            unit_labels=unit_labels,
-            format=format,
-            format_version=doc.format_version,
-        )
-    except RecursionError as error:
-        raise ValueError(_TOO_DEEP) from error
-    except (KeyError, IndexError, TypeError, AttributeError) as error:
-        # A damaged or hand-edited payload fails wherever the decoder first
-        # meets the bad field; report it as data that does not match.
+        return convert.decode(codec.decode(document.content), unit_labels)
+    except convert.UnknownNameError as error:
         raise ValueError(
-            "the document does not match the format this version of PyPhi "
-            f"writes; a field is missing or malformed ({type(error).__name__}: "
-            f"{error})"
+            f"{versions}, which does not have {error}; load it with a newer version of "
+            "PyPhi"
+        ) from error
+    except (MemoryError, Warning):
+        raise
+    except Exception as error:
+        raise ValueError(
+            f"{versions}, which can't read it ({type(error).__name__}: {error})"
         ) from error
 
 
@@ -210,31 +181,54 @@ def _infer_format(target: Any, format: str | None) -> str:
 
 
 def save(obj: Any, target: Any, *, format: str | None = None) -> None:
-    """Serialize ``obj`` to ``target``.
+    """Save a PyPhi object to a file, for :func:`load` to read.
 
     Parameters
     ----------
-    obj : Any
-        A registered PyPhi object, a boolean, integer, float or string,
-        or a tuple or list of these. Corresponding NumPy scalars load as
-        Python values.
-    target : str or os.PathLike or file object
-        Destination path, or an open binary file object to write to.
+    obj : object
+        A substrate, a system or a result: an :class:`~pyphi.analysis.Analysis`,
+        a system irreducibility analysis, a cause-effect structure,
+        distinctions, relations, an actual-causation account, a set of
+        complexes, a sweep, and so on. Numbers, text, ``None``, NumPy arrays and
+        pandas DataFrames can be saved too, as can lists, tuples, sets and
+        dictionaries of any of these.
+    target : str, os.PathLike, or binary file object
+        Where to save it. A file that exists is replaced once the new one is
+        complete.
     format : {"json", "msgpack"}, optional
-        Wire format. If None (the default), it is inferred from a path's
-        extension: ``.json`` gives ``"json"``; ``.msgpack`` or ``.mpk`` give
-        ``"msgpack"``; any other extension, or a non-path target, gives
-        ``"json"``.
+        The format of the file. By default it follows from the name: MessagePack
+        for ``.msgpack`` and ``.mpk``, and JSON for any other.
+
+    Raises
+    ------
+    TypeError
+        If ``obj`` is or contains an object of a type that can't be saved.
+    NotImplementedError
+        If ``obj`` is a part of a cause-effect structure, such as a Φ-fold. Save
+        the whole structure instead.
 
     Notes
     -----
-    Both formats preserve nonfinite scientific values. Free-form metadata
-    containing nonfinite numbers requires MessagePack.
+    If the name ends in ``.gz``, as in ``result.json.gz``, the file is
+    compressed.
 
-    Path destinations are replaced only after the new file is complete.
-    A path ending in ``.gz`` is gzip-compressed, with the wire format taken
-    from the inner suffix (``result.json.gz`` yields gzip-compressed JSON).
-    Compression is applied only to path targets, not to file objects.
+    The columns of a DataFrame can have numbers, dates, text or Python objects. For
+    another type, such as ``category``, the error says which column it is, so that
+    you can convert it.
+
+    A version of PyPhi older than this one may not be able to read the file.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> from pathlib import Path
+    >>> import pyphi
+    >>> substrate = pyphi.examples.basic_substrate()
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     path = Path(folder) / "substrate.json"
+    ...     pyphi.save(substrate, path)
+    ...     pyphi.load(path) == substrate
+    True
     """
     data = dumps(obj, format=_infer_format(target, format))
     if not isinstance(target, (str, os.PathLike)):
@@ -252,30 +246,47 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
 
 
 def load(target: Any, *, format: str | None = None) -> Any:
-    """Deserialize a PyPhi domain object from ``target``.
+    """Load an object that was saved with :func:`save`.
+
+    To check the type at the same time, use the ``load`` method of a class, as
+    in ``pyphi.Analysis.load(path)``.
 
     Parameters
     ----------
-    target : str or os.PathLike or file object
-        Source path, or an open binary file object to read from.
+    target : str, os.PathLike, or binary file object
+        The file to read.
     format : {"json", "msgpack"}, optional
-        Wire format. If None (the default), it is inferred from a path's
-        extension exactly as in :func:`save`.
+        The format of the file. By default it follows from the name, as in
+        :func:`save`.
 
     Returns
     -------
-    Any
-        The reconstructed PyPhi domain object.
+    object
+        The object, with the type that it was saved with. A NumPy number comes
+        back as a Python number.
 
     Raises
     ------
     ValueError
-        If the data is not a document saved by :func:`save`, for example a
-        PyPhi 1.x ``jsonify`` file. The error's notes give the path.
+        If the file was not saved by PyPhi 2, is damaged, or comes from a newer
+        version. The message says which. Results saved by PyPhi 1.x or by a release
+        candidate of 2.0 can't be loaded, so they have to be computed again.
+
+    Warns
+    -----
+    PyPhiWarning
+        If a part of the object has a type that it should not have. If PyPhi wrote
+        the file, please report this.
 
     Notes
     -----
-    A path ending in ``.gz`` is transparently decompressed.
+    Files saved by any earlier version since 2.0 can be loaded. A table keeps the
+    columns that it was saved with.
+
+    Loading a file doesn't run any code from it: only PyPhi's own types and
+    plain data are created, and nothing is unpickled. The amount of data is not
+    limited, though, so a file from someone you don't trust could use up the
+    memory.
     """
     fmt = _infer_format(target, format)
     try:

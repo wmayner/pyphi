@@ -1,10 +1,14 @@
 """Tests for pyphi.models.explanation (result.explain())."""
 
+import numpy as np
 import pytest
 
+import pyphi
+from pyphi import examples
+from pyphi.direction import Direction
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import binding_direction_finding
-from pyphi.models.explanation import runner_up_from_candidates
+from pyphi.models.explanation import requirement_binding_finding
 from test.conftest import IIT_4_CONFIG
 
 
@@ -22,6 +26,12 @@ def test_every_reason_has_a_structural_level():
         assert reason.level in {"system", "mechanism"}
 
 
+@pytest.mark.parametrize("reason", NullResultReason)
+def test_every_reason_is_explained_in_words(reason):
+    assert reason.description
+    assert reason.description != reason.name.replace("_", " ").lower()
+
+
 def test_level_partition_is_correct():
     system = {
         NullResultReason.NO_SYSTEM,
@@ -34,6 +44,7 @@ def test_level_partition_is_correct():
         NullResultReason.NO_EFFECT,
         NullResultReason.NONUNIQUE_SYSTEM_STATE,
         NullResultReason.EMPTY_CAUSE_EFFECT_STRUCTURE,
+        NullResultReason.NOT_COMPUTED,
     }
     mechanism = {
         NullResultReason.NO_PURVIEWS,
@@ -100,7 +111,6 @@ def test_iit3_null_sia_carries_reason(s_empty):
 def test_ac_null_sia_carries_reason():
     from pyphi import actual
     from pyphi import examples
-    from pyphi.direction import Direction
 
     substrate = examples.actual_causation_substrate()
     # Over the OR-AND substrate this transition has an empty unpartitioned
@@ -197,14 +207,13 @@ def test_mechanism_explain(s):
 def test_ac_explain():
     from pyphi import actual
     from pyphi import examples
-    from pyphi.direction import Direction
 
     # A null AC SIA explains its short-circuit reason.
     substrate = examples.actual_causation_substrate()
     null_t = actual.Transition(substrate, (1, 0), (1, 0), (0,), (1,))
     null_expl = actual.sia(null_t, Direction.CAUSE).explain()
     assert null_expl.level == "system"
-    assert null_expl.subject.startswith("α")
+    assert null_expl.subject == "𝒜 = 0.0"
     assert any(f.kind == "null_result" for f in null_expl.findings)
 
     # An account explains its causal links.
@@ -223,7 +232,6 @@ def test_explain_is_total(s):
     from pyphi import actual
     from pyphi import examples
     from pyphi.conf import presets
-    from pyphi.direction import Direction
     from pyphi.formalism import FORMALISM_REGISTRY
     from pyphi.formalism import iit3
     from pyphi.models.explanation import Explanation
@@ -232,9 +240,9 @@ def test_explain_is_total(s):
     with pyphi.config.override(**presets.iit3):
         results.append(iit3.sia(s))  # IIT3SystemIrreducibilityAnalysis
         distinction = iit3.concept(s, (1,))  # Distinction
+        results.append(s.find_mip(Direction.CAUSE, (1,), (0,)))  # RIA
     results.append(distinction)
     results.append(distinction.cause)  # MICE
-    results.append(distinction.cause.ria)  # RIA
 
     transition = examples.prevention_transition()
     account = actual.account(transition, Direction.BIDIRECTIONAL)
@@ -269,123 +277,34 @@ class TestBindingDirectionTies:
         finding = binding_direction_finding(0.3, 0.2)
         assert finding.value == "EFFECT"
 
-
-class TestRunnerUpTieBreak:
-    def test_equal_runner_ups_pick_lex_smallest_partition(self):
-        from dataclasses import dataclass
-
-        @dataclass(frozen=True)
-        class P:
-            key: bytes
-
-            def lex_key(self):
-                return self.key
-
-        @dataclass(frozen=True)
-        class C:
-            phi: float
-            partition: P
-
-        mip = C(0.1, P(b"\x00"))
-        r1 = C(0.5 + NOISE, P(b"\x02"))
-        r2 = C(0.5, P(b"\x01"))
-        out_a = runner_up_from_candidates([mip, r1, r2], mip.phi)
-        out_b = runner_up_from_candidates([mip, r2, r1], mip.phi)
-        assert out_a.partition == out_b.partition == P(b"\x01")
-
-    def test_approximate_tie_chain_uses_one_anchor_in_every_order(self):
-        from itertools import permutations
-        from types import SimpleNamespace
-
-        from pyphi import config
-
-        def rival(value, key):
-            return SimpleNamespace(
-                phi=value, partition=SimpleNamespace(lex_key=lambda: key)
-            )
-
-        # Adjacent scores tie but the endpoints differ. The last partition
-        # has the smallest key and lies outside the minimum's tie group.
-        candidates = (rival(0.1, b"z"), rival(0.100075, b"m"), rival(0.10015, b"a"))
-        with config.override(precision=4):
-            for order in permutations(candidates):
-                result = runner_up_from_candidates(iter(order), 0.0)
-                assert result.partition is candidates[1].partition
-                assert result.gap == candidates[1].phi
+    def test_a_direction_that_was_not_evaluated_does_not_bind(self):
+        assert binding_direction_finding(None, 0.0).value == "EFFECT"
+        assert binding_direction_finding(0.0, None).value == "CAUSE"
 
 
-class TestRunnerUpRankingKey:
-    """The runner-up must be ranked by the same quantity that selects the
-    MIP (``sia_tie_resolution``'s primary φ-valued component), not always
-    by raw φ."""
+@pytest.mark.parametrize(
+    ("mechanism", "binding"),
+    [
+        ((1,), "EFFECT"),
+        ((2,), "CAUSE"),
+        # The effect is reducible, so the cause was not evaluated.
+        ((0,), "EFFECT"),
+        # The cause is reducible, so the effect was not evaluated.
+        ((0, 1), "CAUSE"),
+    ],
+)
+def test_a_distinction_is_explained_by_the_direction_with_the_smaller_phi(
+    mechanism, binding
+):
+    system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
+    distinction = system.distinction(mechanism)
+    with pyphi.config.override(shortcircuit_distinctions=False):
+        both = system.distinction(mechanism)
+    assert (both.cause.phi < both.effect.phi) == (binding == "CAUSE")
 
-    def _candidates(self):
-        from dataclasses import dataclass
-
-        @dataclass(frozen=True)
-        class P:
-            key: bytes
-
-            def lex_key(self):
-                return self.key
-
-        @dataclass(frozen=True)
-        class C:
-            phi: float
-            normalized_phi: float
-            partition: P
-
-        mip = C(phi=0.3, normalized_phi=0.1, partition=P(b"\x00"))
-        # Nearest competitor by raw φ, but farthest by normalized φ.
-        raw_nearest = C(phi=0.4, normalized_phi=0.9, partition=P(b"\x01"))
-        # Nearest competitor by normalized φ, but farthest by raw φ.
-        norm_nearest = C(phi=0.8, normalized_phi=0.2, partition=P(b"\x02"))
-        return mip, raw_nearest, norm_nearest
-
-    def test_default_key_ranks_by_raw_phi(self):
-        mip, raw_nearest, norm_nearest = self._candidates()
-        out = runner_up_from_candidates([mip, raw_nearest, norm_nearest], mip.phi)
-        assert out.partition == raw_nearest.partition
-        assert out.normalized_phi is None
-
-    def test_normalized_key_ranks_by_normalized_phi(self):
-        from pyphi.models.explanation import sia_runner_up_key
-
-        key, normalized = sia_runner_up_key(("NORMALIZED_PHI", "NEGATIVE_PHI"))
-        assert normalized
-        mip, raw_nearest, norm_nearest = self._candidates()
-        out = runner_up_from_candidates(
-            [mip, raw_nearest, norm_nearest],
-            key(mip),
-            key=key,
-            normalized=normalized,
-        )
-        assert out.partition == norm_nearest.partition
-        assert out.phi == norm_nearest.phi
-        assert out.normalized_phi == norm_nearest.normalized_phi
-
-    def test_non_phi_strategy_falls_back_to_raw_phi(self):
-        from pyphi.models.explanation import sia_runner_up_key
-
-        key, normalized = sia_runner_up_key(("PARTITION_LEX",))
-        assert not normalized
-        mip, raw_nearest, norm_nearest = self._candidates()
-        out = runner_up_from_candidates(
-            [mip, raw_nearest, norm_nearest],
-            key(mip),
-            key=key,
-            normalized=normalized,
-        )
-        assert out.partition == raw_nearest.partition
-        assert out.normalized_phi is None
-
-    def test_string_strategy_accepted(self):
-        from pyphi.models.explanation import sia_runner_up_key
-
-        key, normalized = sia_runner_up_key("PHI")
-        assert not normalized
-        _mip, raw_nearest, _ = self._candidates()
-        assert float(key(raw_nearest)) == raw_nearest.phi
+    direction, *others = distinction.explain().findings
+    assert direction.value == binding
+    assert others == list(distinction[Direction[binding]].explain().findings)
 
 
 class TestRequirementBindingFinding:
@@ -413,25 +332,52 @@ class TestRequirementBindingFinding:
 
     def test_fires_when_ii_is_the_minimum_under_2026(self):
         from pyphi import numerics
-        from pyphi.direction import Direction
 
         sia = self._sia("IIT_4_0_2026")
         assert numerics.eq(float(sia.phi), sia.intrinsic_information)
         finding = next(
             f for f in sia.explain().findings if f.kind == "requirement_binding"
         )
-        assert finding.value in {"differentiation", "specification"}
+        assert finding.value == "differentiation (EFFECT)"
+        assert finding.tone == "effect"
         detail = dict(finding.detail)
-        assert detail["direction"] in {"CAUSE", "EFFECT"}
         assert detail["ii"] == pytest.approx(sia.intrinsic_information)
-        # The named term is the one whose value equals ii(s).
-        direction = Direction[detail["direction"]]
-        term = (
-            sia.intrinsic_differentiation[direction]
-            if finding.value == "differentiation"
-            else sia.intrinsic_specification[direction]
+        # The named term is the only one whose value equals ii(s).
+        assert {
+            (name, direction.name)
+            for name, values in (
+                ("differentiation", sia.intrinsic_differentiation),
+                ("specification", sia.intrinsic_specification),
+            )
+            for direction, value in values.items()
+            if float(value) == pytest.approx(sia.intrinsic_information)
+        } == {("differentiation", "EFFECT")}
+        assert detail["differentiation"] == ("EFFECT",)
+        assert "specification" not in detail
+        assert "Requirement binds           differentiation (EFFECT)" in str(sia)
+
+    def test_all_the_terms_that_are_equal_are_named(self):
+        """A unit that usually keeps its state has as few alternatives for its cause as
+        for its effect."""
+        unit = pyphi.Substrate(np.array([[0.1], [0.9]]))
+        with pyphi.config.override(**pyphi.iit4_2026):
+            sia = pyphi.System(unit, (1,)).sia()
+        (finding,) = (
+            f for f in sia.explain().findings if f.kind == "requirement_binding"
         )
-        assert max(0.0, float(term)) == pytest.approx(sia.intrinsic_information)
+        assert finding.value == "differentiation (CAUSE, EFFECT)"
+        assert dict(finding.detail)["differentiation"] == ("CAUSE", "EFFECT")
+        assert finding.tone is None
+        assert "Requirement binds           differentiation (CAUSE, EFFECT)" in str(sia)
+
+    def test_a_term_of_each_kind_can_limit_phi(self):
+        finding = requirement_binding_finding(
+            0.5,
+            0.5,
+            specification={Direction.CAUSE: 0.5, Direction.EFFECT: 0.7},
+            differentiation={Direction.CAUSE: 0.6, Direction.EFFECT: 0.5},
+        )
+        assert finding.value == "differentiation (EFFECT), specification (CAUSE)"
 
     def test_never_fires_under_2023(self):
         sia = self._sia("IIT_4_0_2023")
@@ -455,3 +401,15 @@ class TestRequirementBindingFinding:
         if numerics.eq(float(sia.phi), sia.intrinsic_information):
             pytest.skip("the fixture binds on ii; pick another")
         assert not any(f.kind == "requirement_binding" for f in sia.explain().findings)
+
+
+def test_a_structure_explains_itself_as_its_analysis_does():
+    with IIT_4_CONFIG:
+        analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
+        assert analysis.ces.explain() == analysis.explain()
+
+
+def test_a_complex_explains_what_it_excludes():
+    with IIT_4_CONFIG:
+        found = examples.basic_substrate().maximal_complex((1, 0, 0))
+    assert {"is_maximal", "n_excluded"} <= {f.kind for f in found.explain().findings}

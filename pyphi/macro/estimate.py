@@ -1,225 +1,242 @@
-"""Analytic pre-flight for the bounded intrinsic-unit search.
+"""The number of candidate systems in a search across grains, counted beforehand.
 
-Counts the candidate systems a :func:`pyphi.macro.complexes` sweep would
-evaluate, without constructing macro TPMs or computing φₛ. The counting
-walk mirrors the search's own control flow and drives the search's own
-enumeration functions with lightweight stand-in units, so the counts
-reflect the implementation exactly.
-
-Because the search prunes adaptively — only decompositions that pass the
-intrinsic-unit criteria spawn mapped variants — counts beyond the first
-macroing level assume every candidate passes: an exact worst case. At
-``max_depth=0`` no judgment happens and the enumeration is exact. Even
-then, a candidate whose state is unreachable under its own TPM is
-discarded at run time, which the enumeration cannot predict, so counts
-bound the candidates *enumerated*, and ``ComplexesResult.records`` can be
-smaller.
+:func:`estimate_search` counts the systems that :func:`pyphi.macro.complexes`
+would consider, without computing any TPM or φₛ.
 """
 
 from __future__ import annotations
 
-import itertools
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
+from math import comb
 from typing import Any
 
 from pyphi.conf import presets
-from pyphi.cost import _Counter
-from pyphi.cost import _LimitReached
 from pyphi.cost import _partition_counts
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display.numbers import format_count
 from pyphi.macro.search import SearchBounds
-from pyphi.macro.search import _apportionments
-from pyphi.macro.search import _assemble_systems
-from pyphi.macro.search import _competitor_members
-from pyphi.macro.search import _decompositions
-from pyphi.macro.search import _max_tau
-from pyphi.macro.search import _require_macro_formalism
+from pyphi.macro.search import _num_sequences
 from pyphi.macro.search import _update_grains
-from pyphi.macro.search import candidate_mappings
+from pyphi.macro.system import _require_macro_formalism
+from pyphi.macro.tpm import _require_binary
 from pyphi.models.pandas import ToPandasMixin
 
 
 @dataclass(frozen=True)
-class _StandIn:
-    """One unit shape standing for every mapped variant that shares it.
-
-    Carries exactly the attributes the search's enumeration functions
-    read, plus the number of concrete units it represents.
-    """
-
-    micro_constituents: tuple[int, ...]
-    micro_grain: int
-    background_apportionment: tuple[int, ...]
-    multiplicity: int = 1
-
-
-def _shape_key(unit):
-    return (
-        unit.micro_constituents,
-        unit.micro_grain,
-        unit.background_apportionment,
-    )
-
-
-def _combo_count(combo) -> int:
-    total = 1
-    for unit in combo:
-        total *= unit.multiplicity
-    return total
-
-
-def _merged(units) -> list[_StandIn]:
-    """Merge stand-ins sharing a shape key, summing multiplicities."""
-    acc: dict[tuple, _StandIn] = {}
-    for unit in units:
-        key = _shape_key(unit)
-        prior = acc.get(key)
-        if prior is None:
-            acc[key] = unit
-        else:
-            acc[key] = _StandIn(
-                unit.micro_constituents,
-                unit.micro_grain,
-                unit.background_apportionment,
-                prior.multiplicity + unit.multiplicity,
-            )
-    return list(acc.values())
-
-
-def _variant_standins(V, W, bounds: SearchBounds, base: int) -> list[_StandIn]:
-    """Stand-ins for the mapped and grained variants ``base`` concrete
-    decompositions of shape ``V`` would spawn, mirroring the search's
-    variant construction (a single-constituent decomposition is pure
-    grain raising, so its variants start at update grain 2)."""
-    size = len(V)
-    grain = V[0].micro_grain
-    footprint = tuple(sorted(set().union(*(set(u.micro_constituents) for u in V))))
-    min_grain = 2 if size == 1 else 1
-    out = []
-    for update_grain in range(min_grain, bounds.max_update_grain + 1):
-        num_mappings = len(candidate_mappings(size, update_grain, bounds))
-        if num_mappings:
-            out.append(_StandIn(footprint, update_grain * grain, W, base * num_mappings))
-    return out
-
-
-@dataclass(frozen=True)
 class SearchEstimate(Displayable, ToPandasMixin):
-    """The size and shape of a grain search, before running it.
+    """How many candidate systems a search across grains would consider.
 
-    All quantities are exact worst cases under the assumption that every
-    judged decomposition passes the intrinsic-unit criteria; the search
-    itself can only do less. See the module docstring for what "exact"
-    can and cannot promise.
+    :func:`estimate_search` returns one. A search only uses the macro units that
+    :func:`~pyphi.macro.search.is_intrinsic_unit` would accept. Which ones those are is
+    not known beforehand, so the counts are upper bounds that assume all of them. They
+    include the systems that a search leaves out because no earlier state could have led
+    to their current one. They also count a macro unit or a system again for every way
+    of describing it (see :class:`~pyphi.macro.search.SearchBounds`).
 
     Attributes
     ----------
     n : int
-        Micro universe size the estimate was computed for.
+        The number of micro units.
     bounds : SearchBounds
-        The bounds the estimate describes.
+        The limits of the search.
     judgments_by_level : tuple[int, ...]
-        Judgments per macroing level, one per candidate decomposition and
-        update grain (the first level's count is exact; deeper levels are
-        worst-case).
+        For each level of macro units, how many candidates have to be checked. A
+        candidate is a set of constituents with an update grain and a background
+        apportionment.
     worst_case_pool_by_level : tuple[int, ...]
-        Concrete units in the pool after each level, all-pass.
-    assemblies_upper_bound : int
-        Candidate systems the final sweep assembles (Eq. 19).
+        For each level, how many units there are after it, including the micro units.
     distinct_systems_upper_bound : int
-        Deduplicated candidate systems across judgment candidates,
-        judgment competitors, and the final sweep — the number to compare
-        with ``len(ComplexesResult.records)``.
+        How many systems can be formed from those units (Marshall et al. 2026, Eq. 19).
+        Compare it with ``len(ComplexesResult.records)``. The systems that are needed to
+        check macro units are among them.
     systems_by_unit_count : dict[int, int]
-        Final-sweep candidates bucketed by macro unit count m.
+        These systems, by their number of units.
     partitions_by_unit_count : dict[int, int]
-        Partitions per system irreducibility analysis at each m, under
-        the active system partition scheme.
+        The number of partitions of one system, by its number of units, in the
+        configured partition scheme.
     partition_sweeps_upper_bound : int
-        Σ over m of systems × partitions — the SIA-cost axis.
-    construction_keys_upper_bound : int
-        Distinct (footprint, grain) pairs. The cost per pair depends on
-        apportionment and the number of histories the mapping reads.
+        The total number of partitions of all those systems. This many have to be
+        evaluated to compute φₛ of every one.
     is_exact : bool
-        Whether the enumeration is exact rather than an upper bound
-        (``max_depth == 0`` and not truncated).
-    truncated : bool
-        The counting hit its ``limit``; counts are then lower bounds of
-        the bound.
+        Whether the counts are exact rather than upper bounds. They are when
+        ``bounds.max_depth`` is 0.
     partitions_capped : bool
-        At least one bucket has a macro unit count m above the
-        partition-count cap and so has no partition count;
-        ``partition_sweeps_upper_bound`` then covers only the counted
-        buckets. Independent of ``truncated`` and ``is_exact``.
+        Whether ``partition_sweeps_upper_bound`` leaves out systems with many units.
+        This happens only with a partition scheme that is not built in, whose partitions
+        have to be listed to be counted.
     """
 
     n: int
     bounds: SearchBounds
     judgments_by_level: tuple[int, ...]
     worst_case_pool_by_level: tuple[int, ...]
-    assemblies_upper_bound: int
     distinct_systems_upper_bound: int
     systems_by_unit_count: dict[int, int]
     partitions_by_unit_count: dict[int, int]
     partition_sweeps_upper_bound: int
-    construction_keys_upper_bound: int
     is_exact: bool
-    truncated: bool
     partitions_capped: bool
-
-    def _qualifier(self) -> str:
-        if self.truncated:
-            return "≥"
-        return "=" if self.is_exact else "≤"
 
     def _pandas_record(self) -> dict:
         return {
             "n": self.n,
             "distinct_systems_upper_bound": self.distinct_systems_upper_bound,
-            "assemblies_upper_bound": self.assemblies_upper_bound,
             "partition_sweeps_upper_bound": self.partition_sweeps_upper_bound,
-            "construction_keys_upper_bound": self.construction_keys_upper_bound,
             "is_exact": self.is_exact,
-            "truncated": self.truncated,
             "partitions_capped": self.partitions_capped,
         }
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        q = self._qualifier()
+        q = "=" if self.is_exact else "≤"
         sweeps_q = "≥" if self.partitions_capped else q
+        systems = f"{q} {format_count(self.distinct_systems_upper_bound)}"
+        sweeps = f"{sweeps_q} {format_count(self.partition_sweeps_upper_bound)}"
         rows = [
-            Row("Candidate systems", f"{q} {self.distinct_systems_upper_bound}"),
-            Row("Assembly sweep", f"{q} {self.assemblies_upper_bound}"),
-            Row("Partition sweeps", f"{sweeps_q} {self.partition_sweeps_upper_bound}"),
-            Row("Construction keys", f"{q} {self.construction_keys_upper_bound}"),
+            Row("Candidate systems", systems),
+            Row("Partition sweeps", sweeps),
             Row("Judgments by level", str(self.judgments_by_level)),
             Row("Pool by level", str(self.worst_case_pool_by_level)),
             Row("Exact", self.is_exact),
-            Row("Truncated", self.truncated),
         ]
-        bucket_rows = tuple(
-            Row(
-                f"m = {m}",
-                f"{self.systems_by_unit_count[m]} systems × "
-                f"{self.partitions_by_unit_count.get(m, '>cap')} partitions",
+        by_size = []
+        for m, number in sorted(self.systems_by_unit_count.items()):
+            partitions = self.partitions_by_unit_count.get(m)
+            each = ">cap" if partitions is None else format_count(partitions)
+            by_size.append(
+                Row(f"m = {m}", f"{format_count(number)} systems × {each} partitions")
             )
-            for m in sorted(self.systems_by_unit_count)
-        )
-        sections = [Section(rows=tuple(rows))]
-        if bucket_rows:
-            sections.append(Section(label="Systems by unit count", rows=bucket_rows))
         return Description(
             title="SearchEstimate",
             subtitle=f"{self.n} micro units",
-            sections=tuple(sections),
-            compact=(
-                f"SearchEstimate(n={self.n}, systems "
-                f"{q} {self.distinct_systems_upper_bound})"
+            sections=(
+                Section(rows=tuple(rows)),
+                Section(label="Systems by unit count", rows=tuple(by_size)),
             ),
+            compact=f"SearchEstimate(n={self.n}, systems {systems})",
         )
+
+
+def _num_mappings(num_constituents: int, update_grain: int, bounds: SearchBounds) -> int:
+    """Return the number of mappings that ``candidate_mappings`` lists.
+
+    There is a black box for each set of output constituents. For an update grain of 1,
+    there is also a coarse-graining for each set of counts and its complement. The unit
+    that is 1 when all its constituents are is both.
+    """
+    if bounds.mappings == "EXHAUSTIVE":
+        return 2 ** (_num_sequences(num_constituents, update_grain, bounds) - 1) - 1
+    black_boxes = 2**num_constituents - 1
+    return black_boxes if update_grain > 1 else 2 * black_boxes - 1
+
+
+def _num_choices(n: int, size: int, background: int) -> int:
+    """Return in how many ways micro constituents and background units can be chosen."""
+    return comb(n, size) * comb(n - size, background)
+
+
+def _count_sets(
+    units: Mapping[tuple[int, int], int],
+    n: int,
+    max_size: int,
+    max_background: int,
+    *,
+    spare: bool = False,
+) -> Counter[tuple[int, int, int]]:
+    """Count the sets of units of which no two have a micro unit in common.
+
+    Parameters
+    ----------
+    units : Mapping[tuple[int, int], int]
+        ``units[k, b]`` is the number of units with ``k`` given micro constituents and
+        ``b`` given apportioned background units. It is the same whichever they are.
+    n : int
+        The number of micro units in the substrate.
+    max_size, max_background : int
+        The largest numbers of micro constituents and of apportioned background units in
+        a set.
+    spare : bool, optional
+        Whether some of the background units can be left over.
+
+    Returns
+    -------
+    Counter[tuple[int, int, int]]
+        For ``(m, k, b)``, the number of sets of ``m`` units that together have ``k``
+        given micro constituents and ``b`` given background units.
+    """
+    sets: Counter[tuple[int, int, int]] = Counter()
+    last = {(0, b): 1 for b in range(max_background + 1 if spare else 1)}
+    for m in range(1, max_size + 1):
+        larger: Counter[tuple[int, int]] = Counter()
+        for (old_size, old_background), number in last.items():
+            for (k, b), choices in units.items():
+                size = old_size + k
+                background = old_background + b
+                if (
+                    size <= max_size
+                    and background <= max_background
+                    and size + background <= n
+                ):
+                    # The added unit has the first of the micro constituents, so that
+                    # every set is counted once.
+                    larger[size, background] += (
+                        number * choices * comb(size - 1, k - 1) * comb(background, b)
+                    )
+        sets.update({(m, *shape): number for shape, number in larger.items()})
+        last = larger
+    return sets
+
+
+def _count_units(
+    n: int, bounds: SearchBounds
+) -> tuple[Counter[tuple[int, int, int]], list[int], list[int]]:
+    """Count the units within some bounds, as if every candidate were an intrinsic unit.
+
+    Returns
+    -------
+    pool : Counter[tuple[int, int, int]]
+        For ``(k, b, grain)``, the number of units with ``k`` given micro constituents,
+        ``b`` given apportioned background units and a micro grain of ``grain``.
+    judgments_by_level, pool_by_level : list[int]
+        As in :class:`SearchEstimate`.
+    """
+    pool = Counter({(1, 0, 1): 1})
+    judgments_by_level = []
+    pool_by_level = []
+    max_size = min(n, bounds.max_micro_units)
+    # Over a single micro update, apportionment makes no difference, so none is tried.
+    max_background = bounds.max_background if bounds.max_micro_grain > 1 else 0
+    # The candidates by their numbers of constituents, micro constituents and
+    # apportioned background units, and by the micro grain of the constituents.
+    judged: Counter[tuple[int, int, int, int]] = Counter()
+    for _ in range(bounds.max_depth):
+        candidates: Counter[tuple[int, int, int, int]] = Counter()
+        for grain in {grain for _, _, grain in pool}:
+            units = {(k, b): pool[k, b, g] for k, b, g in pool if g == grain}
+            # Background units that no constituent has are apportioned to the candidate.
+            sets = _count_sets(units, n, max_size, max_background, spare=True)
+            candidates.update({(*shape, grain): sets[shape] for shape in sets})
+        judgments = 0
+        # Candidates made only of units from lower levels have been judged.
+        new = candidates - judged
+        for (m, size, background, grain), number in new.items():
+            for update_grain in _update_grains(m, bounds):
+                judgments += number * _num_choices(n, size, background)
+                pool[size, background, grain * update_grain] += number * _num_mappings(
+                    m, update_grain, bounds
+                )
+        judged = candidates
+        judgments_by_level.append(judgments)
+        pool_by_level.append(
+            sum(pool[k, b, grain] * _num_choices(n, k, b) for k, b, grain in pool)
+        )
+        if not judgments:
+            break
+    return pool, judgments_by_level, pool_by_level
 
 
 def estimate_search(
@@ -227,177 +244,75 @@ def estimate_search(
     *,
     bounds: SearchBounds | None = None,
     formalism: str | None = None,
-    limit: int = 1_000_000,
 ) -> SearchEstimate:
-    """Count the candidate systems a grain search over ``substrate`` would
-    evaluate under ``bounds``, without running it.
+    """Count the candidate systems in a search across grains, without running it.
 
-    The same estimate as :meth:`SearchBounds.estimate
-    <pyphi.macro.search.SearchBounds.estimate>`. Only the substrate's size is
-    read: no TPM is constructed and no φₛ is computed.
+    The number grows extremely fast with the size of the substrate, so check it before a
+    search over more than a few units.
+    :meth:`SearchBounds.estimate() <pyphi.macro.search.SearchBounds.estimate>` does the
+    same.
 
     Parameters
     ----------
     substrate : Substrate
-        The micro substrate the search would run over.
+        The substrate to search. Only the number of its units matters, all of which must
+        be binary.
     bounds : SearchBounds, optional
-        The search bounds. ``None`` uses the default ``SearchBounds()``, as
-        :func:`pyphi.macro.complexes` does.
-    formalism : str or None, optional
-        Leave unset to count under the active configuration. A version name
-        applies that preset for this call only, matching
-        :func:`pyphi.estimate_analysis`.
-    limit : int, optional
-        The count at which the walk stops and the estimate is reported as
-        truncated.
+        The limits of the search. By default, ``SearchBounds()``, as in
+        :func:`pyphi.macro.complexes`.
+    formalism : str, optional
+        The version of IIT to count for, such as ``"IIT_4_0_2023"``. By default, the
+        configuration decides.
 
     Returns
     -------
     SearchEstimate
-        The counts of candidate systems and partitions.
+        The counts.
 
-    Notes
-    -----
-    ``limit`` bounds the *reported counts* and stops the walk at
-    enumeration-phase granularity (``truncated=True``): one
-    ``_assemble_systems`` call completes before the limit is checked, so
-    wall time is not strictly bounded by ``limit``.
+    Raises
+    ------
+    ValueError
+        If ``bounds.mappings`` is ``"EXHAUSTIVE"`` and a macro unit within the bounds
+        has more than ``bounds.exhaustive_cap`` sequences of constituent states. (The
+        search itself raises this error only if the constituents of such a unit meet the
+        requirements.) Also if the substrate is not binary, or if the active settings are
+        those of IIT 3.0.
 
-    ``mappings="EXHAUSTIVE"`` above ``exhaustive_cap`` raises a
-    ``ValueError``. The search itself raises only when such a
-    decomposition passes judgment; the estimate assumes every
-    decomposition passes, so it raises unconditionally.
+    Examples
+    --------
+    >>> import pyphi
+    >>> from pyphi.macro import SearchBounds
+    >>> substrate = pyphi.examples.basic_substrate()
+    >>> estimate_search(substrate).distinct_systems_upper_bound
+    50
+    >>> bounds = SearchBounds(max_depth=2)
+    >>> estimate_search(substrate, bounds=bounds).distinct_systems_upper_bound
+    125
     """
-    with presets.use(formalism):
-        return _estimate_search(substrate, bounds=bounds, limit=limit)
-
-
-def _estimate_search(
-    substrate: Any,
-    *,
-    bounds: SearchBounds | None = None,
-    limit: int = 1_000_000,
-) -> SearchEstimate:
-    _require_macro_formalism()
-    if bounds is None:
-        bounds = SearchBounds()
+    bounds = bounds or SearchBounds()
+    _require_binary(substrate)
     n = substrate.size
-    counter = _Counter(limit)
-    truncated = False
-
-    # Global registry of distinct unit-combos (the memo's worst case).
-    # A key re-recorded with a larger count supersedes: concrete variants
-    # only accumulate, so the later set contains the earlier one.
-    combos: dict[tuple, int] = {}
-
-    def record_combo(combo) -> None:
-        key = tuple(sorted(_shape_key(u) for u in combo))
-        count = _combo_count(combo)
-        prior = combos.get(key, 0)
-        if count > prior:
-            counter.charge(count - prior)
-            combos[key] = count
-
-    indices = tuple(range(n))
-    pool: list[_StandIn] = [_StandIn((i,), 1, ()) for i in indices]
-
-    judgments_by_level: list[int] = []
-    pool_by_level: list[int] = []
-    # Shape-level judgment ledger: concrete decompositions already judged
-    # per (decomposition shape, W). A shape re-encountered after its
-    # members gained variants is re-judged for the new concretes only.
-    judged: dict[tuple, int] = {}
-    min_size = 1 if bounds.max_update_grain > 1 else 2
-    max_size = min(n, bounds.max_constituents)
-    assemblies = 0
-    sweep_buckets: dict[int, int] = {}
-
-    judged_this_level = 0
-    level_open = False
-    try:
-        for unit in pool:
-            record_combo((unit,))
-        for _level in range(bounds.max_depth):
-            pool_prev = tuple(pool)
-            judged_this_level = 0
-            level_open = True
-            emitted_any = False
-            for size in range(min_size, max_size + 1):
-                pool_at_class_start = tuple(pool)
-                new_units: list[_StandIn] = []
-                for footprint in itertools.combinations(indices, size):
-                    for V in _decompositions(
-                        footprint,
-                        pool_prev,
-                        allow_singleton=bounds.max_update_grain > 1,
-                    ):
-                        inherited = set().union(
-                            *(set(u.background_apportionment) for u in V)
-                        )
-                        for W in _apportionments(n, footprint, inherited, bounds):
-                            key = (
-                                tuple(sorted(_shape_key(u) for u in V)),
-                                W,
-                            )
-                            base = _combo_count(V)
-                            delta = base - judged.get(key, 0)
-                            if delta <= 0:
-                                continue
-                            judged[key] = base
-                            # The search judges a decomposition once per
-                            # update grain its variants take.
-                            judgments = delta * len(_update_grains(V, bounds))
-                            counter.charge(judgments)
-                            judged_this_level += judgments
-                            record_combo(V)
-                            members = _competitor_members(
-                                pool_at_class_start, footprint, W, _max_tau(V, bounds)
-                            )
-                            for combo in _assemble_systems(
-                                members, bounds.max_background
-                            ):
-                                record_combo(combo)
-                            new_units.extend(_variant_standins(V, W, bounds, delta))
-                pool = _merged([*pool, *new_units])
-                emitted_any = emitted_any or bool(new_units)
-            judgments_by_level.append(judged_this_level)
-            pool_by_level.append(sum(u.multiplicity for u in pool))
-            level_open = False
-            if not emitted_any:
-                break
-        for combo in _assemble_systems(pool, bounds.max_background):
-            record_combo(combo)
-            count = _combo_count(combo)
-            counter.charge(count)
-            assemblies += count
-            m = len(combo)
-            sweep_buckets[m] = sweep_buckets.get(m, 0) + count
-    except _LimitReached:
-        truncated = True
-        # Flush the partial level's tallies so a mid-level cutoff still
-        # reports the judgments and pool it charged before stopping.
-        if level_open:
-            judgments_by_level.append(judged_this_level)
-            pool_by_level.append(sum(u.multiplicity for u in pool))
-
-    partitions = _partition_counts(sorted(sweep_buckets))
-    partitions_capped = any(m not in partitions for m in sweep_buckets)
-    partition_sweeps = sum(
-        count * partitions[m] for m, count in sweep_buckets.items() if m in partitions
-    )
-    construction_keys = len({(u.micro_constituents, u.micro_grain) for u in pool})
+    with presets.use(formalism):
+        _require_macro_formalism()
+        pool, judgments_by_level, pool_by_level = _count_units(n, bounds)
+        partitions = _partition_counts(range(1, n + 1))
+    units: Counter[tuple[int, int]] = Counter()
+    for (k, b, _), number in pool.items():
+        units[k, b] += number
+    # The competitors of a macro unit, and the system of its constituents, consist of
+    # these units too. So the search considers no other systems.
+    systems: Counter[int] = Counter()
+    for (m, k, b), number in _count_sets(units, n, n, bounds.max_background).items():
+        systems[m] += number * _num_choices(n, k, b)
     return SearchEstimate(
         n=n,
         bounds=bounds,
         judgments_by_level=tuple(judgments_by_level),
         worst_case_pool_by_level=tuple(pool_by_level),
-        assemblies_upper_bound=assemblies,
-        distinct_systems_upper_bound=sum(combos.values()),
-        systems_by_unit_count=sweep_buckets,
+        distinct_systems_upper_bound=systems.total(),
+        systems_by_unit_count=dict(systems),
         partitions_by_unit_count=partitions,
-        partition_sweeps_upper_bound=partition_sweeps,
-        construction_keys_upper_bound=construction_keys,
-        is_exact=bounds.max_depth == 0 and not truncated,
-        truncated=truncated,
-        partitions_capped=partitions_capped,
+        partition_sweeps_upper_bound=sum(systems[m] * partitions[m] for m in partitions),
+        is_exact=bounds.max_depth == 0,
+        partitions_capped=partitions.keys() != systems.keys(),
     )

@@ -8,7 +8,6 @@ from pyphi import config
 from pyphi import convert
 from pyphi import examples
 from pyphi import numerics
-from pyphi import utils
 from pyphi.conf import presets
 from pyphi.formalism import iit3
 from pyphi.measures import ces
@@ -37,25 +36,17 @@ class Conversions:
 
 
 class NumericsAndUtils:
-    """Tolerant array masks and hashable NumPy wrapper throughput."""
+    """Tolerant array masks."""
 
     def setup(self) -> None:
         rng = np.random.default_rng(7)
         self.arr4096 = rng.uniform(-1.0, 1.0, 4096)
-        self.wrapped = utils.np_hashable(rng.random((32, 32)))
-        # Prime cached hash outside the timed repeated-lookup benchmark.
-        hash(self.wrapped)
 
     def time_positive_mask_4096(self) -> None:
         numerics.positive_mask(self.arr4096)
 
     def time_eq_mask_4096(self) -> None:
         numerics.eq_mask(self.arr4096, 0.5)
-
-    def time_np_hashable_repeated_1000(self) -> None:
-        h = self.wrapped
-        for _ in range(1000):
-            hash(h)
 
 
 class DistributionMeasures:
@@ -72,8 +63,6 @@ class DistributionMeasures:
         self.p8 = rng.dirichlet(np.ones(256)).reshape((2,) * 8)
         self.q8 = rng.dirichlet(np.ones(256)).reshape((2,) * 8)
         self.s8 = rng.dirichlet(np.ones(256)).reshape((2,) * 8)
-        self.p10 = rng.dirichlet(np.ones(1024)).reshape((2,) * 10)
-        self.q10 = rng.dirichlet(np.ones(1024)).reshape((2,) * 10)
         # Warm ground-metric caches outside timed calls.
         mdist.hamming_emd(self.p322, self.q322)
 
@@ -95,27 +84,16 @@ class DistributionMeasures:
     def time_information_density_8u(self) -> None:
         mdist.information_density(self.p8, self.q8)
 
-    def time_approximate_specified_state_10u(self) -> None:
-        mdist.approximate_specified_state(self.p10, self.q10)
-
 
 class CESMeasures:
-    """Cause-effect structure EMD ground distance and full IIT 3.0 CES EMD."""
+    """The IIT 3.0 distance between two cause-effect structures."""
 
     def setup(self) -> None:
-        rng = np.random.default_rng(11)
-        self.p22 = rng.dirichlet(np.ones(4)).reshape(2, 2)
-        self.q22 = rng.dirichlet(np.ones(4)).reshape(2, 2)
         self.system = examples.basic_system()
         with config.override(**presets.iit3):
             ces_obj = iit3.ces(self.system)
             self.unpartitioned = ces_obj.distinctions
             self.partitioned = ces_obj.sia.partitioned_distinctions
-
-    def time_emd_ground_distance_2x2_x100(self) -> None:
-        with config.override(**presets.iit3):
-            for _ in range(100):
-                ces.emd_ground_distance(self.p22, self.q22)
 
     def time_ces_emd_basic_iit3(self) -> None:
         with config.override(**presets.iit3):

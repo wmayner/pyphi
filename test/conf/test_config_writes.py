@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 
 import pyphi
-from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.exceptions import ConfigurationError
+from pyphi.exceptions import UnregisteredValueError
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +32,7 @@ def test_unknown_version_raises_at_assignment():
         pyphi.config["iit.version"] = "IIT4"
 
 
-def test_ambiguity_message_recommends_a_preset():
+def test_the_error_for_a_version_alone_recommends_a_preset():
     with pytest.raises(ConfigurationError, match=r"iit4_2023|formalism="):
         pyphi.config.version = "IIT_4_0_2023"
 
@@ -92,16 +93,6 @@ class TestEveryWritePathIsChecked:
         assert config.parallel is True
         assert config.progress_bars is False
 
-    def test_install_snapshot_is_not_checked(self):
-        """Workers install the parent's snapshot wholesale, without the check."""
-        snap = config.snapshot()
-        iit = dataclasses.replace(snap.formalism.iit, version="IIT_3_0")
-        mixed = dataclasses.replace(
-            snap, formalism=dataclasses.replace(snap.formalism, iit=iit)
-        )
-        config.install_snapshot(mixed)
-        assert config.formalism.iit.version == "IIT_3_0"
-
 
 class TestDocumentedVersionSwitches:
     """Each way earlier-versions.md, the migration guide and the tutorials
@@ -126,7 +117,7 @@ class TestDocumentedVersionSwitches:
     @pytest.mark.parametrize("name", ["iit4_2023", "iit4_2026"])
     def test_replacing_the_formalism_layer(self, name):
         preset = getattr(pyphi, name)
-        config.formalism = dataclasses.replace(config.formalism, **preset)
+        config.formalism = dataclasses.replace(config.formalism, iit=preset["iit"])
         assert config.formalism.iit == preset["iit"]
 
     def test_assigning_each_preset_entry(self):
@@ -186,6 +177,20 @@ class TestFormerNames:
         with pytest.raises(AttributeError, match="parallel_partition_evaluation"):
             _ = config.PARALLEL_CUT_EVALUATION
 
+    @pytest.mark.parametrize("name", ["precision", "mechanism_partition_scheme"])
+    def test_a_name_in_upper_case_suggests_the_same_in_lower_case(self, name):
+        with pytest.raises(AttributeError, match=f"Did you mean '{name}'"):
+            getattr(config, name.upper())
+        with pytest.raises(ConfigurationError, match=f"Did you mean '{name}'"):
+            config.override(**{name.upper(): 6}).__enter__()
+
+    @pytest.mark.parametrize(
+        "name", ["PARALLEL_CUT_EVALUATION", "parallel_complex_evaluation"]
+    )
+    def test_an_option_that_was_a_bool_shows_the_mapping_that_it_takes(self, name):
+        with pytest.raises(ValueError, match=r"mapping, such as \{'parallel': False\}"):
+            setattr(config, name, False)
+
     def test_removed_option_says_so(self):
         with pytest.raises(ConfigurationError, match="enable_logging"):
             config.LOG_STDOUT_LEVEL = "INFO"
@@ -230,15 +235,15 @@ class TestAWriteOfTheWrongTypeIsUndone:
             assert config.formalism.iit.sia_tie_resolution == ("PHI", "PARTITION_LEX")
 
     def test_any_failure_of_the_check_rolls_back(self, monkeypatch):
-        from pyphi.conf import constraints
+        from pyphi.conf import _global
 
         def explode(_config):
             raise RuntimeError("check failed")
 
         before = config.snapshot()
-        monkeypatch.setattr(constraints, "check_config_constraints", explode)
+        monkeypatch.setattr(_global, "check_config_constraints", explode)
         with pytest.raises(RuntimeError, match="check failed"):
-            config.precision = 3
+            config.shortcircuit_sia = False
         assert config.snapshot() == before
 
 
@@ -249,9 +254,8 @@ class TestValuesThatWouldFailLaterAreRejected:
     @pytest.mark.parametrize(
         ("path", "value", "match"),
         [
-            ("actual_causation.version", "NOPE", "actual-causation formalism"),
-            ("actual_causation.alpha_measure", "NOPE", "alpha measure"),
-            ("actual_causation.alpha_measure", "KLD", "alpha measure"),
+            ("actual_causation.alpha_measure", "NOPE", "not a registered name"),
+            ("actual_causation.alpha_measure", "KLD", "not a registered name"),
             ("infrastructure.parallel_workers", 0, "must not be 0"),
             ("infrastructure.parallel_backend", "nope", "parallel_backend"),
             ("infrastructure.memory_ceiling_percentage", 200, "between 0 and 100"),
@@ -266,7 +270,7 @@ class TestValuesThatWouldFailLaterAreRejected:
                 {"chunksize": 0},
                 "at least 1",
             ),
-            ("iit.mip_tie_resolution", [], "non-empty"),
+            ("iit.mip_tie_resolution", [], "not a registered name"),
             ("infrastructure.repr_max_table_rows", "x", "must be int"),
             ("infrastructure.repr_max_table_rows", -1, "at least 0"),
             ("infrastructure.memory_ceiling_bytes", -5, "number of bytes"),
@@ -279,21 +283,16 @@ class TestValuesThatWouldFailLaterAreRejected:
             config[path] = value
         assert config.snapshot() == before
 
-    def test_an_alpha_measure_the_version_does_not_accept_is_not_called_unregistered(
-        self,
-    ):
-        from pyphi.measures.distribution import actual_causation_measures
-
-        @actual_causation_measures.register("ALWAYS_ZERO_TEST")
-        def always_zero(a, b):
-            return 0
-
-        try:
-            with pytest.raises(ValueError, match="accepts") as error:
-                config["actual_causation.alpha_measure"] = "ALWAYS_ZERO_TEST"
-            assert "not a registered" not in str(error.value)
-        finally:
-            actual_causation_measures.store.pop("ALWAYS_ZERO_TEST", None)
+    @pytest.mark.parametrize("name", ["iit", "actual_causation"])
+    @pytest.mark.parametrize("value", ["IIT_3_0", pyphi.iit3, None])
+    def test_a_group_has_to_be_of_its_own_type(self, name, value):
+        with (
+            pytest.raises(ValueError, match=f"{name} must be"),
+            config.override(**{name: value}),
+        ):
+            pass
+        with pytest.raises(ValueError, match=f"{name} must be"):
+            setattr(config, name, value)
 
     def test_numpy_values_are_accepted_in_level_settings(self):
         import numpy as np
@@ -324,18 +323,6 @@ class TestValuesThatWouldFailLaterAreRejected:
         with config.override(memory_ceiling_bytes=0):
             assert config.infrastructure.memory_ceiling_bytes == 0
 
-    def test_an_actual_causation_measure_error_does_not_recommend_iit_presets(self):
-        from pyphi.formalism.actual_causation.formalism import _resolve_ac_measures
-        from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
-        from pyphi.formalism.base import MeasureNotCompatibleError
-
-        with pytest.raises(MeasureNotCompatibleError) as raised:
-            _resolve_ac_measures(
-                ACTUAL_CAUSATION_FORMALISM_REGISTRY["AC_2019"], alpha_measure_name="KLD"
-            )
-        assert "iit3" not in str(raised.value)
-        assert "actual_causation.alpha_measure" in str(raised.value)
-
 
 class TestEveryWritePathReportsATypoAlike:
     """A misspelt option raises ConfigurationError with a suggestion, whichever
@@ -364,9 +351,14 @@ class TestEveryWritePathReportsATypoAlike:
         with pytest.raises(ConfigurationError) as raised:
             config.mechanism_phi_measure = "INTRINSIC_INFO"
         message = str(raised.value)
-        assert "not a registered measure" in message
+        assert "not a registered name" in message
         assert "Did you mean 'INTRINSIC_INFORMATION'" in message
         assert "must agree" not in message
+
+    @pytest.mark.parametrize("version", [4.0, "IIT_4_0"])
+    def test_a_version_that_does_not_exist_recommends_the_presets(self, version):
+        with pytest.raises(UnregisteredValueError, match=r"override\(\*\*pyphi\.iit4"):
+            config["iit.version"] = version
 
     def test_override_of_the_version_alone_recommends_its_preset(self):
         with (

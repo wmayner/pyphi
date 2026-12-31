@@ -1,38 +1,31 @@
 # API reference
 
-The modules a user of PyPhi works with, grouped by what they do. Each entry
-opens the module's page: its functions, classes, and submodules. Modules
-that only serve the package's internals (import deferral, registries,
-protocols, type aliases, utilities) are not listed.
+This page has two parts: the functions and classes for everyday work, by task, and all
+modules with what each is for. The networks in `pyphi.examples` have
+[a page of their own](examples.md), and so do [the settings](configuration.md).
 
-## The top-level namespace
+## By task
 
-`import pyphi` gives the everyday API in one place:
-{class}`~pyphi.substrate.Substrate`, {class}`~pyphi.system.System`,
-{class}`~pyphi.direction.Direction`,
-{class}`~pyphi.core.tpm.factored.FactoredTPM`,
-{class}`~pyphi.core.tpm.joint.JointTPM`, {func}`~pyphi.analyze`,
-{func}`~pyphi.analyze_trajectory`, {func}`~pyphi.sweep`,
-{class}`~pyphi.scope.CESScope`,
-{class}`~pyphi.scope.AxisScope`,
-{func}`~pyphi.cost.estimate_analysis`,
-{class}`~pyphi.cost.AnalysisEstimate`,
-{func}`~pyphi.landscape.landscape_section`,
-{class}`~pyphi.landscape.LandscapeSection`,
-{func}`~pyphi.landscape.perturb`,
-{class}`~pyphi.landscape.Perturbation`,
-{func}`~pyphi.landscape.weight_axis`,
-{func}`~pyphi.landscape.weight_axes`,
-{func}`~pyphi.optimize`, {func}`~pyphi.estimate.estimate_substrate`,
-{func}`~pyphi.estimate.phi_posterior`, {func}`~pyphi.serialize.save`,
-{func}`~pyphi.serialize.load`, {func}`~pyphi.log.enable_logging`,
-{class}`~pyphi.actual.Transition`, `examples`,
-`config`, and the formalism presets (`iit4_2026`, `iit4_2023`, `iit3`). The
-analysis entry points and their result classes appear below under their
-top-level names; the modules that define them are listed under Analysis.
+After `import pyphi`, everything in this table is available without further imports.
 
-The [example networks](examples.md) page shows every registered example
-rendered from the objects themselves.
+| Task | Functions and classes |
+| --- | --- |
+| Describe a network | {class}`pyphi.Substrate`, {func}`pyphi.substrate_generator.build_substrate`, {func}`pyphi.substrate_generator.create_substrate`, {mod}`pyphi.examples` |
+| Estimate a network from data | {func}`pyphi.estimate_substrate`, {func}`pyphi.phi_posterior` |
+| Simulate or change a network | {meth}`Substrate.simulate <pyphi.substrate.Substrate.simulate>`, {meth}`~pyphi.substrate.Substrate.lesion`, {meth}`~pyphi.substrate.Substrate.intervene`, {meth}`~pyphi.substrate.Substrate.inactivate` |
+| Analyze a system | {func}`pyphi.analyze`, which returns an {class}`pyphi.Analysis` |
+| Compute single quantities of a system | {class}`pyphi.System` |
+| Find the complexes of a network | {meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>` |
+| Analyze many states, systems or networks | {func}`pyphi.sweep`, {func}`pyphi.analyze_trajectory`, {class}`pyphi.campaign.Campaign` |
+| Know the work in advance | {func}`pyphi.estimate_analysis` |
+| Restrict an analysis that is too large | {class}`pyphi.CESScope` |
+| Find the grain with the highest φₛ | {func}`pyphi.macro.complexes`, {class}`pyphi.macro.SearchBounds` |
+| Vary the parameters of a network | {func}`pyphi.landscape_section`, {func}`pyphi.optimize` |
+| Find what caused what in a transition | {class}`pyphi.Transition`, {mod}`pyphi.actual` |
+| Study perception and matching | {class}`pyphi.matching.PerceptualSystem`, {class}`pyphi.matching.MatchingAnalysis` |
+| Plot results | {func}`pyphi.visualize.plot_ces`, and [more plots](#plots) |
+| Save and load results | {func}`pyphi.save`, {func}`pyphi.load` |
+| Change settings | {doc}`pyphi.config <configuration>`, and the [presets](../howto/earlier-versions.md) `pyphi.iit4_2026`, `pyphi.iit4_2023` and `pyphi.iit3` |
 
 ```{eval-rst}
 .. autosummary::
@@ -49,7 +42,7 @@ rendered from the objects themselves.
    pyphi.OptimizationResult
 ```
 
-## Substrates and systems
+## Networks
 
 ```{eval-rst}
 .. autosummary::
@@ -57,17 +50,18 @@ rendered from the objects themselves.
    :recursive:
 
    pyphi.substrate
-   pyphi.system
    pyphi.substrate_generator
    pyphi.examples
-   pyphi.estimate
-   pyphi.labels
+   pyphi.inference
+   pyphi.dynamics
+   pyphi.graph
    pyphi.connectivity
    pyphi.convert
-   pyphi.validate
+   pyphi.timescale
+   pyphi.labels
 ```
 
-## Analysis
+## Analyses
 
 ```{eval-rst}
 .. autosummary::
@@ -75,22 +69,27 @@ rendered from the objects themselves.
    :recursive:
 
    pyphi.analysis
+   pyphi.system
    pyphi.sweeps
+   pyphi.campaign
    pyphi.scope
    pyphi.cost
-   pyphi.conf
-   pyphi.formalism
-   pyphi.partition
-   pyphi.direction
-   pyphi.relations
-   pyphi.resolve_ties
-   pyphi.condensation
    pyphi.macro
    pyphi.actual
    pyphi.matching
    pyphi.landscape
    pyphi.optimization
-   pyphi.dynamics
+```
+
+These classes are part of {mod}`pyphi.campaign` too:
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+
+   pyphi.campaign.Campaign
+   pyphi.campaign.CampaignPlan
+   pyphi.campaign.CampaignBackend
 ```
 
 ## Results
@@ -101,17 +100,71 @@ rendered from the objects themselves.
    :recursive:
 
    pyphi.models
-   pyphi.display
-   pyphi.numerics
-   pyphi.measures
+   pyphi.relations
+   pyphi.visualize
    pyphi.serialize
    pyphi.provenance
-   pyphi.graph
-   pyphi.visualize
+   pyphi.display
+   pyphi.numerics
    pyphi.exceptions
+   pyphi.warnings
 ```
 
-## Infrastructure
+(plots)=
+### Plots
+
+{func}`pyphi.visualize.plot_system` plots a network, {func}`pyphi.visualize.plot_tpm` its
+transition probabilities and {func}`pyphi.visualize.plot_repertoires` the repertoires of a
+system. These are for cause-effect structures and other results:
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+
+   pyphi.visualize.plot_ces
+   pyphi.visualize.highlight_phi_fold
+   pyphi.visualize.plot_complexes
+   pyphi.visualize.plot_diff
+   pyphi.visualize.plot_sweep
+   pyphi.visualize.plot_trajectory
+   pyphi.visualize.plot_landscape
+   pyphi.visualize.plot_optimization
+   pyphi.visualize.plot_phi_posterior
+   pyphi.visualize.plot_edge_probability
+   pyphi.visualize.plot_coverage
+   pyphi.visualize.plot_perception
+   pyphi.visualize.plot_differentiation
+   pyphi.visualize.plot_matching
+   pyphi.visualize.HypergraphGeometry
+```
+
+## Settings and rules of the analysis
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+   :recursive:
+
+   pyphi.conf
+   pyphi.formalism
+   pyphi.partition
+   pyphi.measures
+   pyphi.resolve_ties
+   pyphi.condensation
+```
+
+These are part of {mod}`pyphi.conf` too:
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+
+   pyphi.conf.fallback
+   pyphi.conf.parallel_kwargs
+   pyphi.conf.reject_unknown_kwargs
+```
+
+## Running
 
 ```{eval-rst}
 .. autosummary::
@@ -119,13 +172,16 @@ rendered from the objects themselves.
    :recursive:
 
    pyphi.parallel
+   pyphi.parallel.get_num_processes
    pyphi.cache
-   pyphi.campaign
-   pyphi.mcp
    pyphi.log
+   pyphi.mcp
 ```
 
-## Lower-level building blocks
+## Building blocks
+
+These modules contain what the classes above are built from. You need them only to extend
+PyPhi or to compute an intermediate quantity yourself.
 
 ```{eval-rst}
 .. autosummary::
@@ -134,6 +190,7 @@ rendered from the objects themselves.
 
    pyphi.core
    pyphi.distribution
-   pyphi.timescale
+   pyphi.direction
    pyphi.automorphism
+   pyphi.validate
 ```

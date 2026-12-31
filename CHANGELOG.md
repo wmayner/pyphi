@@ -7,11 +7,8 @@ Changelog
 ------------------
 
 PyPhi 2.0 is a comprehensive rework of the library around IIT 4.0 (Albantakis et
-al. 2023; Mayner et al. 2026): new core value types, first-class formalism
-objects covering IIT 3.0, both IIT 4.0 variants, and actual causation,
-multi-valued units, closed-form relations, distributed computation, and
-rebuilt configuration, serialization, and display. Changes are described
-relative to PyPhi 1.2.0.
+al. 2023; Mayner et al. 2026), with a new API, configuration, display and file
+format. Changes are described relative to PyPhi 1.2.0.
 
 **Python 3.13 or later is required.** Start with [What's new in 2.0](docs/whats-new-in-2.0.md)
 and the [migration guide](docs/migration/migration-2.0.md). The MCP server
@@ -19,36 +16,34 @@ also provides the `migration` topic and the `migrate_code` prompt.
 
 ### Upgrading from rc1–rc4
 
-Revisit analyses with weak connections, mixed alphabets, rare transitions
-or ambiguous cause and effect readings. A small positive minimum can now
-qualify a complex. An indeterminate structure can have several readings
-with the same Φ and different relation faces. See [Auditing earlier
-analyses](docs/migration/migration-2.0.md#auditing-earlier-analyses) for
-the changes that can affect scientific results.
-
-Upgrade readers before sharing new files. PyPhi 2.0.0 writes format 5
-and reads formats 1 through 5. Older files cannot supply evidence they
-did not record.
+Some results differ from those of the release candidates, for example with
+units of different numbers of states, tables from pandas, very small
+probabilities or φ, ties, gates, or matching. [Upgrade from a release
+candidate](docs/migration/from-release-candidates.md#results-to-compute-again)
+says which results to compute again, which calls and names have changed, and
+how to read files that they saved.
 
 ### Highlights
 
 - IIT 4.0 is the default. `analysis.phi` is system integrated information
   φₛ and `analysis.big_phi` is structure integrated information Φ.
-  Select a full preset to reproduce IIT 3.0 or a specific IIT 4.0 formalism.
+  `formalism="IIT_3_0"` and `formalism="IIT_4_0_2023"` select earlier versions.
 - `Substrate`, `System`, `Unit` and `Distinction` replace `Network`,
   `Subsystem`, `Node` and `Concept`. The migration guide lists API and
   configuration changes, including removed options.
-- `pyphi.analyze` returns an analysis with provenance, explanations and
-  selection margins. Use `pyphi.estimate_analysis` to estimate work,
-  `pyphi.sweep` for batches and `pyphi.campaign` for distributed runs.
-- Multi-valued units, intrinsic-unit macro systems, actual causation,
-  perception and matching support a wider range of models.
-- Analytical relations compute totals, counts and degree spectra without
-  enumerating every relation. Exact search optimizations include partition
-  bounds and joint resolution of congruent distinction readings.
-- Results support notebook and terminal displays, labeled data, JSON
-  and MessagePack. Use `pyphi.save` and `pyphi.load` to share results.
-- The optional `mcp` extra provides `pyphi-mcp` for assistant integration.
+- `pyphi.analyze` returns an analysis that explains its result, reports ties
+  and records its settings. Use `pyphi.estimate_analysis` to estimate the time,
+  `pyphi.sweep` for many analyses and `pyphi.campaign` for a cluster.
+- Units can have more than two states. PyPhi also covers macro systems and
+  searches across grains, actual causation, perception and matching.
+- Φ, the number of relations and their degrees are computed without listing
+  every relation. The searches for minimum partitions and distinctions skip
+  candidates that can't win, and their results are exact.
+- Results have displays for notebooks and terminals, and tables with
+  labels. Use `pyphi.save` and `pyphi.load` to share them as JSON or
+  MessagePack.
+- The optional `mcp` extra provides `pyphi-mcp`, a server that lets AI
+  assistants use PyPhi.
 
 1.2.0
 -----

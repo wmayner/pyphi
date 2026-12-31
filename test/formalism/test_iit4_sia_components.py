@@ -1,53 +1,31 @@
-"""
-Component-level tests for System Irreducibility Analysis (SIA).
+"""Parts of a system irreducibility analysis under IIT 4.0.
 
-These tests complement the golden tests in test_big_phi.py by providing:
-1. Serialization-independent phi value checks
-2. Component-level validation (partitions, repertoires)
-3. Better failure diagnostics
-4. Fast-running regression tests
-
-Unlike the golden tests which compare entire SIA objects against JSON
-fixtures, these tests check individual components, so a data-model change
-does not break them.
-
-Expected values are extracted from the same JSON fixtures used by golden
-tests, ensuring consistency.
+:mod:`test.integration.test_iit4_reference` compares the values with an independent
+implementation. Here are the cases without a value to compare: no partition, one
+direction, given partitions, and no cause or effect.
 """
 
+import math
+from types import SimpleNamespace
+
+import numpy as np
 import pytest
 
+from pyphi import Substrate
+from pyphi import System
 from pyphi import config
 from pyphi.conf import presets
-from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.direction import Direction
+from pyphi.formalism.iit4 import _has_no_cause_or_effect
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models import NullSystemIrreducibilityAnalysis
+from pyphi.models.explanation import NullResultReason
+from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import NullCut
+from pyphi.models.state_specification import StateSpecification
+from pyphi.partition import system_partition_types
 from test.conftest import IIT_4_CONFIG
-
-# Expected phi values extracted from JSON fixtures in test/data/sia/
-# These values serve as golden references, extracted once to avoid
-# repeated JSON parsing in tests.
-EXPECTED_PHI_VALUES = {
-    "s": 0.41503749927884376,
-    "s_noised": 1.5232604640011718,
-    "micro_s": 1.3317633845170522,
-    "macro_s": 1.6562000000000006,
-    "big_subsys_0_thru_3": 0.0,
-    "big_subsys_all_complete": 0.0,
-    "rule152_s": 0.8300749985576875,
-}
-
-
-@pytest.mark.parametrize("fixture,expected", EXPECTED_PHI_VALUES.items())
-def test_phi_value(fixture, expected, request):
-    """Keep a scalar oracle independent of the SIA serialization format."""
-    with IIT_4_CONFIG:
-        result = request.getfixturevalue(fixture).sia()
-        assert float(result.phi) == pytest.approx(expected, rel=1e-13, abs=1e-13)
-        if expected > 0:
-            assert result.partition is not None
-            assert not isinstance(result.partition, NullCut)
 
 
 @pytest.mark.parametrize("fixture", ["s_empty", "reducible"])
@@ -72,330 +50,63 @@ def test_directional_results(s):
             assert ria.specified_state.state == state.state
 
 
-# ============================================================================
-# Eq. 23: ii(s) cap and GID-only partition evaluation
-# ============================================================================
-
-
-class TestEq23IntrinsicInformationCap:
-    """Test that sia() implements Eq. 23 from Mayner, Marshall, & Tononi 2025.
-
-    φ_s(s) = min{φ_c(s), φ_e(s), ii(s)}
-
-    where ii(s) = min{ii_c(s), ii_e(s)} and ii_d = min{i_diff_d, i_spec_d}.
-
-    Partition evaluation uses GID only (Eqs. 19-20); i_diff and i_spec are
-    applied as the ii(s) cap separately.
-    """
-
-    @staticmethod
-    def _noisy_copy_system(p, state):
-        """Create a 2-node noisy COPY system.
-
-        Each node copies the other with probability p (LOLI state ordering).
-        """
-        import numpy as np
-
-        from pyphi import Substrate
-        from pyphi import System
-
-        tpm = np.array(
-            [
-                [1 - p, 1 - p],  # (0,0)
-                [1 - p, p],  # (1,0)
-                [p, 1 - p],  # (0,1)
-                [p, p],  # (1,1)
-            ]
+def _specification(direction, repertoire, by_chance):
+    """Return a specification in which all states of the purview tie."""
+    repertoire, by_chance = np.array(repertoire), np.array(by_chance)
+    states = [
+        StateSpecification(
+            direction,
+            purview=tuple(range(repertoire.ndim)),
+            state=state,
+            intrinsic_specification=p * math.log2(p / by_chance[state]),
+            repertoire=repertoire,
+            unconstrained_repertoire=by_chance,
         )
-        cm = np.array([[0, 1], [1, 0]])
-        substrate = Substrate(tpm, cm=cm, unit_labels=["A", "B"])
-        return System(substrate, state)
-
-    def test_phi_capped_by_ii(self):
-        """phi is capped by ii(s) = min(i_diff, i_spec) per direction.
-
-        With p=0.8, state (1,1): GID(MIP) ≈ 0.868 but i_diff ≈ 0.644,
-        so ii(s) ≈ 0.644 caps phi below GID(MIP).
-        """
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import sia
-        from pyphi.formalism.iit4 import system_intrinsic_specification
-
-        system = self._noisy_copy_system(0.8, (1, 1))
-        with config.override(
-            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
-        ):
-            sys_state = system_intrinsic_specification(
-                system,
-                specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
-                ),
-            )
-            result = sia(
-                system,
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
-                specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
-                ),
-            )
-
-            # Compute ii(s) from components
-            ii_cause = min(
-                float(sys_state.cause.intrinsic_specification),
-                float(result.intrinsic_differentiation[Direction.CAUSE]),
-            )
-            ii_effect = min(
-                float(sys_state.effect.intrinsic_specification),
-                float(result.intrinsic_differentiation[Direction.EFFECT]),
-            )
-            ii_s = min(ii_cause, ii_effect)
-
-            # phi must equal ii(s), not GID(MIP)
-            assert float(result.phi) == pytest.approx(ii_s, abs=1e-9)
-            # GID(MIP) is larger than ii(s) — cap is binding
-            gid_mip = min(float(result.cause.phi), float(result.effect.phi))
-            assert gid_mip > ii_s + 1e-6
-
-    def test_partition_evaluation_uses_gid_only(self):
-        """Per-direction phi values at MIP are GID, not min(GID, i_diff).
-
-        With p=0.8: GID ≈ 0.868, i_diff ≈ 0.644. The cause/effect phi
-        values on the SIA should be the GID values (un-folded), not the
-        old min(GID, i_diff).
-        """
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import sia
-
-        system = self._noisy_copy_system(0.8, (1, 1))
-        with config.override(
-            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
-        ):
-            result = sia(
-                system,
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
-                specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
-                ),
-            )
-
-            i_diff = float(result.intrinsic_differentiation[Direction.CAUSE])
-            cause_phi = float(result.cause.phi)
-            effect_phi = float(result.effect.phi)
-
-            # cause/effect phi should be GID, which is LARGER than i_diff
-            assert cause_phi > i_diff + 1e-6
-            assert effect_phi > i_diff + 1e-6
-
-    def test_gid_distance_unaffected(self, s):
-        """GID-based computation is unchanged by the Eq. 23 logic.
-
-        The ii(s) cap and GID-only partition override only activate when
-        repertoire_distance=INTRINSIC_INFORMATION.
-        """
-        with IIT_4_CONFIG:
-            from pyphi.formalism.iit4 import sia
-
-            # Default config uses GENERALIZED_INTRINSIC_DIFFERENCE
-            result = sia(
-                s,
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
-                specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
-                ),
-            )
-            assert float(result.phi) == pytest.approx(EXPECTED_PHI_VALUES["s"], abs=1e-9)
+        for state, p in np.ndenumerate(repertoire)
+    ]
+    states[0].set_ties(states)
+    return states[0]
 
 
-# ============================================================================
-# Paper examples: Mayner, Marshall, & Tononi 2025 (arXiv:2510.03881)
-# ============================================================================
-
-
-class TestPaperExamples:
-    """Regression tests for the paper's worked examples.
-
-    These verify that PyPhi reproduces the analytical results from
-    Mayner, Marshall, & Tononi 2025, "Intrinsic cause-effect power:
-    the tradeoff between differentiation and specification."
-    """
-
-    @staticmethod
-    def _monad_system(p):
-        """Single-node system that stays in current state with probability p."""
-        import numpy as np
-
-        from pyphi import Substrate
-        from pyphi import System
-
-        tpm = np.array([[1 - p], [p]])
-        cm = np.array([[1]])
-        substrate = Substrate(tpm, cm=cm)
-        return System(substrate, state=(1,))
-
-    def test_monad_intrinsic_information(self):
-        """Example 1, Eq. 27: ii(s) = min{p*log(2p), -log(p)}.
-
-        At p=0.744 (near the optimal): i_diff ≈ i_spec ≈ 0.427.
-        The paper reports φ_s = 0.427 (Figure 2C).
-        """
-        import numpy as np
-
-        from pyphi.formalism.iit4 import system_intrinsic_specification
-
-        p = 0.744
-        system = self._monad_system(p)
-        i_diff_expected = -np.log2(p)
-        i_spec_expected = p * np.log2(2 * p)
-        ii_expected = min(i_diff_expected, i_spec_expected)
-
-        with config.override(
-            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
-        ):
-            sys_state = system_intrinsic_specification(
-                system,
-                specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
-                ),
-            )
-            # system_intrinsic_specification uses INTRINSIC_SPECIFICATION,
-            # so it returns i_spec
-            i_spec_pyphi = float(sys_state.effect.intrinsic_specification)
-            assert i_spec_pyphi == pytest.approx(i_spec_expected, abs=1e-6)
-            # Verify the analytical ii value matches the paper
-            assert ii_expected == pytest.approx(0.427, abs=0.001)
-
-    @pytest.mark.parametrize(
-        "p,i_diff_expected,i_spec_expected",
-        [
-            (0.744, 0.426625, 0.426591),  # crossover point (Figure 2C)
-            (0.9, 0.152003, 0.763197),  # high determinism
-            (0.6, 0.736966, 0.157821),  # high noise
-        ],
+@pytest.mark.parametrize(
+    ("repertoire", "by_chance", "smallest", "specified"),
+    [
+        ([0.3, 0.7], [0.5, 0.5], 0.3, True),
+        ([0.5, 0.5], [0.5, 0.5], 0.5, False),
+        # The relative difference is 2⁻⁴⁹. Rounding can't explain it for one unit, but for two,
+        ([0.5 - 2**-50, 0.5 + 2**-50], [0.5, 0.5], 0.5, True),
+        ([[0.25, 0.25], [0.25 - 2**-51, 0.25 + 2**-51]], [[0.25] * 2] * 2, 0.5, False),
+        # or if a probability from which they are calculated is smaller.
+        ([0.5 - 2**-50, 0.5 + 2**-50], [0.5, 0.5], 0.2, False),
+        # It never explains more than a millionth.
+        ([0.5 - 2**-20, 0.5 + 2**-20], [0.5, 0.5], 1e-15, True),
+        # The intrinsic specification of the second state is about 5e-17 in both of these.
+        # In the last one it is only rounding: 0.1 * 3 is not the float closest to 0.3.
+        ([1.0, 3e-17], [1.0, 1e-17], 0.5, True),
+        ([0.7, 0.1 * 3], [0.7, 0.3], 0.3, False),
+    ],
+)
+def test_no_cause_or_effect(repertoire, by_chance, smallest, specified):
+    """One state that is more probable than by chance is enough for a cause or an effect."""
+    units = range(np.ndim(repertoire))
+    system = SimpleNamespace(
+        unit_indices=units,
+        proper_state=units,
+        _unit_tables=lambda _: SimpleNamespace(smallest=lambda *_: smallest),
     )
-    def test_monad_i_diff_i_spec_tradeoff(self, p, i_diff_expected, i_spec_expected):
-        """Verify i_diff and i_spec values across the tradeoff curve (Figure 2C).
-
-        i_diff = -log2(p), i_spec = p*log2(2p) for a monad in its ON state.
-        """
-        from pyphi import direction
-        from pyphi import measures
-        from pyphi.formalism.iit4 import system_intrinsic_specification
-
-        system = self._monad_system(p)
-
-        with config.override(
-            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
-        ):
-            sys_state = system_intrinsic_specification(
-                system,
-                specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
-                ),
-            )
-            i_spec = float(sys_state.effect.intrinsic_specification)
-            assert i_spec == pytest.approx(i_spec_expected, abs=1e-5)
-
-            # Compute i_diff from forward repertoire
-            fr = system.forward_repertoire(
-                direction.Direction.EFFECT,
-                system.unit_indices,
-                system.unit_indices,
-                None,
-            )
-            i_diff = float(
-                measures.distribution.intrinsic_differentiation(
-                    fr, state=system.proper_state
-                )
-            )
-            assert i_diff == pytest.approx(i_diff_expected, abs=1e-5)
-
-
-class TestNoCauseOrEffectShortCircuit:
-    """The no-cause/no-effect short-circuit treats a noise-level intrinsic
-    specification as zero."""
-
-    @staticmethod
-    def _system_state(cause_ii, effect_ii):
-        from types import SimpleNamespace
-
-        from pyphi.direction import Direction
-
-        return {
-            Direction.CAUSE: SimpleNamespace(intrinsic_specification=cause_ii, ties=()),
-            Direction.EFFECT: SimpleNamespace(
-                intrinsic_specification=effect_ii, ties=()
-            ),
+    for direction, reason in (
+        (Direction.CAUSE, NullResultReason.NO_CAUSE),
+        (Direction.EFFECT, NullResultReason.NO_EFFECT),
+    ):
+        other = direction.flip()
+        states = {
+            direction: _specification(direction, repertoire, by_chance),
+            other: _specification(other, [0.3, 0.7], [0.5, 0.5]),
         }
-
-    def test_small_positive_specification_runs_the_search(self):
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        assert _has_no_cause_or_effect(self._system_state(3.2e-16, 0.5)) == []
-
-    def test_negative_noise_is_no_effect(self):
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-        from pyphi.models.explanation import NullResultReason
-
-        reasons = _has_no_cause_or_effect(self._system_state(0.5, -3.2e-16))
-        assert reasons == [NullResultReason.NO_EFFECT]
-
-    def test_genuinely_positive_ii_passes(self):
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        assert _has_no_cause_or_effect(self._system_state(0.5, 0.25)) == []
-
-    def test_tied_family_with_a_positive_member_is_not_short_circuited(self):
-        """One strictly positive specification suffices to run the search."""
-        from types import SimpleNamespace
-
-        from pyphi import numerics
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        tolerance = 10.0**-config.numerics.precision
-        representative = SimpleNamespace(intrinsic_specification=0.0)
-        peer = SimpleNamespace(intrinsic_specification=0.75 * tolerance)
-        assert numerics.eq(
-            representative.intrinsic_specification, peer.intrinsic_specification
-        )
-        representative.ties = (representative, peer)
-        peer.ties = (representative, peer)
-        system_state = {
-            Direction.CAUSE: representative,
-            Direction.EFFECT: SimpleNamespace(intrinsic_specification=0.5, ties=()),
-        }
-        assert _has_no_cause_or_effect(system_state) == []
-
-    def test_tied_family_with_no_positive_member_is_short_circuited(self):
-        from types import SimpleNamespace
-
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-        from pyphi.models.explanation import NullResultReason
-
-        tolerance = 10.0**-config.numerics.precision
-        first = SimpleNamespace(intrinsic_specification=-0.25 * tolerance)
-        second = SimpleNamespace(intrinsic_specification=0.0)
-        first.ties = second.ties = (first, second)
-        system_state = {
-            Direction.CAUSE: SimpleNamespace(intrinsic_specification=0.5, ties=()),
-            Direction.EFFECT: first,
-        }
-        assert _has_no_cause_or_effect(system_state) == [NullResultReason.NO_EFFECT]
-
-    def test_unrequested_direction_gives_no_reason(self):
-        from pyphi.direction import Direction
-        from pyphi.formalism.iit4 import _has_no_cause_or_effect
-
-        system_state = self._system_state(0.5, 0.25)
-        system_state[Direction.CAUSE] = None
-        assert _has_no_cause_or_effect(system_state) == []
+        expected = [] if specified else [reason]
+        assert _has_no_cause_or_effect(system, states) == expected
+        # A direction that isn't analyzed gives no reason.
+        assert _has_no_cause_or_effect(system, {**states, other: None}) == expected
 
 
 def test_sia_single_direction_with_shortcircuit():
@@ -419,6 +130,38 @@ def test_sia_single_direction_with_shortcircuit():
         )
 
 
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_given_partitions_are_evaluated_whatever_the_connections(preset):
+    # A and B are both noisy copies of A, so nothing connects B to A.
+    substrate = Substrate([[0.1, 0.2], [0.9, 0.8], [0.1, 0.2], [0.9, 0.8]])
+    # Without the connection from A to B, B is ON with probability 1/2 and not 0.8. The
+    # cause is the smaller side: state (1, 1) has probability 0.72 after two of the four
+    # states, and 0.02 after the others.
+    phi = 0.72 / (2 * 0.72 + 2 * 0.02) * math.log2(0.8 / 0.5)
+    with config.override(**preset):
+        system = System(substrate, (1, 1))
+        a_to_b = DirectedBipartition(Direction.EFFECT, (0,), (1,))
+        b_to_a = DirectedBipartition(Direction.EFFECT, (1,), (0,))
+        found = system.sia(partitions=[a_to_b])
+        assert found.partition == a_to_b
+        assert found.phi == pytest.approx(phi, abs=1e-12)
+        assert system.sia(partitions=[a_to_b, b_to_a]).phi == 0
+        # φₛ of the system itself is 0 with every scheme.
+        for scheme in system_partition_types.all():
+            assert system.sia(partition_scheme=scheme).phi == 0
+
+
+def test_given_partitions_of_a_system_without_an_effect():
+    # After state (0, 0), every state has probability 1/4, the same as by chance. A
+    # partition changes these probabilities.
+    substrate = Substrate([[0.5, 0.5], [0.2, 0.7], [0.8, 0.7], [0.5, 0.1]])
+    with config.override(**presets.iit4_2023):
+        cut = DirectedBipartition(Direction.EFFECT, (0,), (1,))
+        found = System(substrate, (0, 0)).sia(partitions=[cut])
+    assert found.phi == 0
+    assert found.reasons == [NullResultReason.NO_EFFECT]
+
+
 class TestNullSIAIntrinsicInformation:
     """Null SIAs must not fabricate a zero intrinsic differentiation.
 
@@ -432,11 +175,6 @@ class TestNullSIAIntrinsicInformation:
     def _reducible_system():
         """A 2-unit substrate that is not strongly connected (A→A, A→B, B→B)
         with noisy dynamics, so ii(s) is well-defined and nonzero."""
-        import numpy as np
-
-        from pyphi import Substrate
-        from pyphi import System
-
         tpm = np.array(
             [
                 [0.2, 0.1],
@@ -450,16 +188,14 @@ class TestNullSIAIntrinsicInformation:
         return System(substrate, state=(1, 1))
 
     def test_null_sia_with_real_system_state_reports_none(self):
-        from pyphi.formalism.base import FORMALISM_REGISTRY
         from pyphi.formalism.iit4 import sia as iit4_sia
         from pyphi.formalism.iit4 import system_intrinsic_specification
-        from pyphi.formalism.iit4.formalism import _resolve_system_measures
 
         with config.override(**presets.iit4_2026):
             system = self._reducible_system()
-            formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-            system_measure, specification_measure = _resolve_system_measures(
-                formalism, None, None
+            system_measure = resolve_system_measure(config.system_phi_measure)
+            specification_measure = resolve_mechanism_measure(
+                config.specification_measure
             )
             system_state = system_intrinsic_specification(
                 system, specification_measure=specification_measure

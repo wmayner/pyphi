@@ -1,58 +1,52 @@
 # pyright: strict
-"""Protocol types for measure callables.
+"""The kinds of measure that PyPhi's registries accept.
 
-Four Protocol classes capture the shape diversity in pyphi's measure
-machinery. Each registered measure satisfies exactly one of these
-Protocols; the registries are typed against the corresponding Protocol.
+A measure is an ordinary function, and its parameters determine its kind:
 
-- ``DistributionMeasure``: (p, q) -> float | DistanceResult.
-  Distribution-to-distribution distance. Symmetric or asymmetric (see
-  ``asymmetric`` attribute). Most implementations return a plain float,
-  but several (ID, AID, L1, EMD, etc.) return DistanceResult.
-- ``StateAwareMeasure``: (p, state) -> float | DistanceResult. Pointwise
-  probability at a specified state. INTRINSIC_DIFFERENTIATION returns
-  DistanceResult.
-- ``CompositeMeasure``: (forward, partitioned, selectivity, \\*, state)
-  -> DistanceResult. Multi-input measure returning rich metadata; used
-  by GID / INTRINSIC_INFORMATION / INTRINSIC_SPECIFICATION at the
-  system level.
-- ``StatefulDistributionMeasure``: (p, q, state) -> float | DistanceResult.
-  Two-distribution measure evaluated at a specified state. Both
-  distributions contribute to the result. IIT_4.0_SMALL_PHI variants return
-  DistanceResult.
+- :class:`DistributionMeasure` takes ``(p, q)`` and compares two distributions.
+- :class:`CompositeMeasure` takes the forward, partitioned and selectivity
+  repertoires, and optionally a state. IIT 4.0 defines φ and intrinsic information
+  with these.
 
-Plain functions don't carry the class-level ``name``/``asymmetric``
-attributes the runtime-checkable Protocols declare, so ``isinstance``
-returns False for them. The ``satisfies_*`` helpers below capture the
-structural intent by inspecting parameter names with
-``inspect.signature``; the typed registries use these at registration
-time.
+Each returns a ``float`` or a :class:`~pyphi.measures.distribution.DistanceResult`.
+
+The ``satisfies_*`` functions tell which kind a function is from the names of its
+parameters, and a :class:`MeasureRegistry` checks them when a function is registered.
+``isinstance`` cannot tell the kinds apart, because it looks only for attributes such
+as ``name`` and not at the parameters.
 """
 
 from __future__ import annotations
 
-import functools
 import inspect
 from typing import TYPE_CHECKING
+from typing import Any
 from typing import Protocol
 from typing import runtime_checkable
 
 from numpy.typing import ArrayLike
 
-from pyphi.cache import registry as _cache_registry
-from pyphi.cache.policy import (
-    _FunctoolsCacheAdapter,  # pyright: ignore[reportPrivateUsage]
-)
+from pyphi.cache import cache
+from pyphi.registry import Registry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Sequence
 
     from pyphi.measures.distribution import DistanceResult
 
 
 @runtime_checkable
 class DistributionMeasure(Protocol):
-    """Distribution-to-distribution distance."""
+    """A measure of the difference between two distributions ``p`` and ``q``.
+
+    Attributes
+    ----------
+    name : str
+        The name it is registered under.
+    asymmetric : bool
+        Whether it depends on the order of the two distributions.
+    """
 
     name: str
     asymmetric: bool
@@ -61,28 +55,23 @@ class DistributionMeasure(Protocol):
 
 
 @runtime_checkable
-class StateAwareMeasure(Protocol):
-    """Pointwise probability at a specified state."""
-
-    name: str
-
-    def __call__(self, p: ArrayLike, state: object) -> float | DistanceResult: ...
-
-
-@runtime_checkable
 class CompositeMeasure(Protocol):
-    """Multi-input measure returning DistanceResult metadata.
+    """A measure that combines forward, partitioned and selectivity repertoires.
 
-    ``applies_intrinsic_information_requirement`` is True only for
-    ``INTRINSIC_INFORMATION``; it says the measure applies the
-    intrinsic-information requirement (Mayner et al. 2026, Eq. 23),
-    ``φ_s = min(φ_c, φ_e, ii(s))``.
+    PyPhi passes the repertoires as the keyword arguments ``forward_repertoire``,
+    ``partitioned_forward_repertoire`` and ``selectivity_repertoire``.
 
-    ``partition_measure`` names the measure used to score partitions
-    when this composite is the system measure. ``None`` means
-    "use self"; ``INTRINSIC_INFORMATION`` sets it to GID so that
-    partition integration is computed with GID and the requirement is
-    applied on top.
+    Attributes
+    ----------
+    name : str
+        The name it is registered under.
+    applies_intrinsic_information_requirement : bool
+        Whether φₛ computed with this measure is limited by the intrinsic
+        information of the system's specified state, φₛ = min(φ_c, φ_e, ii(s))
+        (Mayner et al. 2026, Eq. 23). This is so for ``INTRINSIC_INFORMATION`` only.
+    partition_measure : CompositeMeasure or None
+        The measure that scores each partition when this one is selected for the
+        system. ``None`` means this measure itself.
     """
 
     name: str
@@ -91,30 +80,11 @@ class CompositeMeasure(Protocol):
 
     def __call__(
         self,
-        forward: ArrayLike,
-        partitioned: ArrayLike,
-        selectivity: ArrayLike | None = None,
-        *,
-        state: object | None = None,
-    ) -> DistanceResult: ...
-
-
-@runtime_checkable
-class StatefulDistributionMeasure(Protocol):
-    """Two-distribution measure evaluated at a specified state.
-
-    Both distributions contribute to the result; the state selects a
-    single element from the resulting pointwise array.
-    """
-
-    name: str
-
-    def __call__(
-        self,
-        p: ArrayLike,
-        q: ArrayLike,
-        state: object,
-    ) -> float | DistanceResult: ...
+        forward_repertoire: ArrayLike,
+        partitioned_forward_repertoire: ArrayLike,
+        selectivity_repertoire: ArrayLike,
+        state: Any = None,
+    ) -> Any: ...
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +93,7 @@ class StatefulDistributionMeasure(Protocol):
 
 
 def _required_params(func: Callable[..., object]) -> list[str]:
-    """Return the names of required positional parameters (no default)."""
+    """Return the names of a function's parameters that have no default."""
     sig = inspect.signature(func)
     return [
         p.name
@@ -134,60 +104,115 @@ def _required_params(func: Callable[..., object]) -> list[str]:
     ]
 
 
-def _all_params(func: Callable[..., object]) -> list[str]:
-    """Return all parameter names (required and optional)."""
-    return list(inspect.signature(func).parameters.keys())
+# The names of the parameters that PyPhi passes to a composite measure.
+COMPOSITE_PARAMETERS = (
+    "forward_repertoire",
+    "partitioned_forward_repertoire",
+    "selectivity_repertoire",
+)
 
 
 # These classifiers introspect ``func``'s signature, which is immutable, and
 # are called per partition on the hot path with stable registered-measure
 # singletons; memoizing by function identity collapses the repeated
 # ``inspect.signature`` work to one call per measure.
-@functools.cache
+@cache()
 def satisfies_distribution_measure(func: Callable[..., object]) -> bool:
-    """Return True if ``func`` has the (p, q) shape of a DistributionMeasure."""
+    """Return whether a function's only required parameters are ``p`` and ``q``."""
     return _required_params(func) == ["p", "q"]
 
 
-@functools.cache
-def satisfies_state_aware_measure(func: Callable[..., object]) -> bool:
-    """Return True if ``func`` has the (p, state) shape of a StateAwareMeasure."""
-    return _required_params(func) == ["p", "state"]
-
-
-@functools.cache
+@cache()
 def satisfies_composite_measure(func: Callable[..., object]) -> bool:
-    """Return True if ``func`` has the (forward, partitioned, selectivity, ...)
-    shape of a CompositeMeasure.
+    """Return whether a function's required parameters are those of a composite measure.
 
-    Matches on parameter-name substrings to permit the canonical PyPhi
-    spellings (``forward_repertoire``, ``partitioned_forward_repertoire``,
-    ``selectivity_repertoire``).
+    They are ``forward_repertoire``, ``partitioned_forward_repertoire`` and
+    ``selectivity_repertoire``.
     """
-    params = _all_params(func)
-    if len(params) < 3:
-        return False
-    return (
-        "forward" in params[0]
-        and "partitioned" in params[1]
-        and "selectivity" in params[2]
-    )
+    return _required_params(func) == list(COMPOSITE_PARAMETERS)
 
 
-@functools.cache
-def satisfies_stateful_distribution_measure(func: Callable[..., object]) -> bool:
-    """Return True if ``func`` has the (p, q, state) shape of a
-    StatefulDistributionMeasure."""
-    return _required_params(func) == ["p", "q", "state"]
+class MeasureRegistry(Registry[Any]):
+    """A registry for measures of one kind.
 
+    PyPhi's own are in :mod:`pyphi.measures.distribution` and
+    :mod:`pyphi.measures.ces`.
 
-for _cache_name, _cached_fn in (
-    ("measures.satisfies_distribution_measure", satisfies_distribution_measure),
-    ("measures.satisfies_state_aware_measure", satisfies_state_aware_measure),
-    ("measures.satisfies_composite_measure", satisfies_composite_measure),
-    (
-        "measures.satisfies_stateful_distribution_measure",
-        satisfies_stateful_distribution_measure,
-    ),
-):
-    _cache_registry.register(_FunctoolsCacheAdapter(_cache_name, _cached_fn))
+    Parameters
+    ----------
+    desc : str
+        What the measures are, for error messages.
+    parameters : sequence of str, optional
+        The names of the parameters that every measure of this kind requires. By
+        default, functions are registered without a check.
+
+    Examples
+    --------
+    >>> registry = MeasureRegistry("distances", ("p", "q"))
+    >>> @registry.register("MAX_DIFFERENCE")
+    ... def max_difference(p, q):
+    ...     return max(abs(a - b) for a, b in zip(p, q))
+    >>> registry["MAX_DIFFERENCE"]([0.75, 0.25], [0.5, 0.5])
+    0.25
+    """
+
+    def __init__(self, desc: str, parameters: Sequence[str] | None = None) -> None:
+        super().__init__()
+        self.desc = desc
+        self._parameters = None if parameters is None else list(parameters)
+
+    def register(
+        self,
+        name: str,
+        asymmetric: bool = False,
+        applies_intrinsic_information_requirement: bool = False,
+        partition_measure: Callable[..., Any] | None = None,
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """Register the decorated function as a measure.
+
+        The arguments are stored as attributes of the function.
+
+        Parameters
+        ----------
+        name : str
+            The name to register the measure under.
+        asymmetric : bool, optional
+            Whether the measure depends on the order of the two things it compares.
+        applies_intrinsic_information_requirement : bool, optional
+            For a composite measure, whether φₛ computed with it is limited by the
+            intrinsic information of the system's specified state (Mayner et al.
+            2026, Eq. 23).
+        partition_measure : callable, optional
+            The composite measure that scores each partition when this one is
+            selected for the system. ``None`` uses this measure itself.
+
+        Returns
+        -------
+        callable
+            The decorator, which returns the function itself.
+
+        Raises
+        ------
+        TypeError
+            From the decorator, if the function's required parameters are not those
+            of this kind of measure.
+        """
+
+        def register_func(func: Callable[..., Any]) -> Callable[..., Any]:
+            required = _required_params(func)
+            if self._parameters not in (None, required):
+                raise TypeError(
+                    f"Cannot register {func!r} as {name!r}: the required parameters "
+                    f"of {self.desc} are {self._parameters}; got {required}."
+                )
+            measure: Any = func
+            measure.name = name
+            measure.asymmetric = asymmetric
+            measure.applies_intrinsic_information_requirement = (
+                applies_intrinsic_information_requirement
+            )
+            measure.partition_measure = partition_measure
+            self.store[name] = func
+            return func
+
+        return register_func

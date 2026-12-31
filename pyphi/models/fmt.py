@@ -1,10 +1,12 @@
 # pyright: strict
 # models/fmt.py
-"""Helper functions for formatting pretty representations of PyPhi models."""
+"""Functions that write sets of units and numbers as text."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
+from collections.abc import Sequence
 from fractions import Fraction
 from typing import TYPE_CHECKING
 from typing import Any
@@ -13,39 +15,31 @@ from pyphi import numerics
 from pyphi.conf import config
 
 if TYPE_CHECKING:
-    from pyphi.actual import Transition
-    from pyphi.direction import Direction
     from pyphi.labels import UnitLabels
-    from pyphi.models.partitions import DirectedJointPartition
-    from pyphi.models.partitions import Part
 
 # Unicode symbols
 SMALL_PHI = "φ"
-HORIZONTAL_BAR = "─"
-LINE = "━"
-ARROW_RIGHT = LINE * 2 + "▶"
 EMPTY_SET = "∅"
 
 NICE_DENOMINATORS = [*list(range(16)), 16, 32, 64, 128]
 _NICE_DENOMINATORS_SET: frozenset[int] = frozenset(NICE_DENOMINATORS)
 
 
-def labels(
-    indices: tuple[int, ...], unit_labels: UnitLabels | None = None
-) -> tuple[str, ...]:
-    """Get the labels for a tuple of mechanism indices."""
-    if unit_labels is None:
-        return tuple(map(str, indices))
-    return unit_labels.indices2labels(indices)
-
-
 def fmt_number(p: Any) -> str:
-    """Format a number.
+    """Return a number as text, rounded to the configured precision.
 
-    It will be printed as a fraction if the denominator isn't too big and as a
-    decimal otherwise.
+    Parameters
+    ----------
+    p : float
+        The number.
 
-    If formatting fails, return the input unmodified.
+    Returns
+    -------
+    str
+        The decimal with ``config.numerics.precision`` places. If
+        ``config.infrastructure.print_fractions`` is on and the number equals a
+        fraction with a denominator up to 16, or 32, 64 or 128, that fraction.
+        Anything that is not a number is returned as ``str(p)``.
     """
     try:
         formatted = format(p, f".{config.numerics.precision}f")
@@ -67,83 +61,49 @@ def fmt_number(p: Any) -> str:
     )
 
 
-def fmt_units(nodes: tuple[int, ...], unit_labels: UnitLabels | None = None) -> str:
-    """Format nodes, optionally with labels."""
-    return ",".join(labels(nodes, unit_labels)) if nodes else EMPTY_SET
-
-
-def fmt_mechanism(
-    indices: tuple[int, ...], unit_labels: UnitLabels | None = None
+def fmt_units(
+    indices: Sequence[int],
+    unit_labels: UnitLabels | None = None,
+    state: Sequence[int] | None = None,
 ) -> str:
-    """Format a mechanism or purview."""
-    return "[" + fmt_units(indices, unit_labels=unit_labels) + "]"
+    """Return a set of units as text.
 
+    Parameters
+    ----------
+    indices : Sequence[int]
+        The indices of the units.
+    unit_labels : UnitLabels, optional
+        Their labels. By default the indices themselves are used.
+    state : Sequence[int], optional
+        The state of each of the units, which the text then shows too.
 
-def fmt_part(part: Part, unit_labels: UnitLabels | None = None) -> str:
-    """Format a :class:`~pyphi.models.partitions.Part`.
-
-    The returned string looks like::
-
-        0,1
-        ───
-         ∅
+    Returns
+    -------
+    str
+        For example ``"AB"``, ``"V1,MT"`` or ``"0,1"``; see
+        :meth:`pyphi.labels.UnitLabels.label_string`. ``"∅"`` if there are none.
     """
-    numer = fmt_units(part.mechanism, unit_labels=unit_labels)
-    denom = fmt_units(part.purview, unit_labels=unit_labels)
+    if unit_labels is None:
+        # ``pyphi.labels`` imports this module.
+        from pyphi.labels import UnitLabels
 
-    w = max(3, len(numer), len(denom))
-    divider = HORIZONTAL_BAR * w
-    return ("{numer:^{width}}\n{divider}\n{denom:^{width}}").format(
-        numer=numer, divider=divider, denom=denom, width=w
-    )
+        unit_labels = UnitLabels([str(i) for i in indices], indices)
+    return unit_labels.label_string(indices, state)
 
 
-def fmt_partition_arrow(
-    cut: Any, direction: Direction | None = None, name: bool = True
+def fmt_groups(
+    groups: Iterable[Sequence[int]], unit_labels: UnitLabels | None = None
 ) -> str:
-    """Format a :class:`~pyphi.models.partitions.DirectedBipartition` as an
-    arrow expression.
+    """Return several sets of units as text, such as ``"AB | C"``.
 
-    The arrow always points from ``from_units`` to ``to_units`` — the
-    connections the cut severs (matching :meth:`removed_edges` and the
-    severed-connections grid). The causal ``direction`` the cut is evaluated
-    against is annotated textually.
+    This is how the parts of a partition and the units of a macro system are
+    written.
+
+    Parameters
+    ----------
+    groups : Iterable[Sequence[int]]
+        The sets, each as unit indices.
+    unit_labels : UnitLabels, optional
+        The labels of the units. By default the indices themselves are used.
     """
-    try:
-        if name:
-            name_str = cut.__class__.__name__ + " "
-        else:
-            name_str = ""
-        direction_str = "" if direction is None else f"({direction.name.lower()}) "
-        from_units = fmt_mechanism(cut.from_units, cut.unit_labels)
-        to_units = fmt_mechanism(cut.to_units, cut.unit_labels)
-        symbol = ARROW_RIGHT if direction is None else LINE * 2 + "/ /" + ARROW_RIGHT
-        return f"{name_str}{direction_str}{from_units} {symbol} {to_units}"
-    except AttributeError:
-        return str(cut)
-
-
-def fmt_directed_joint_partition(cut: DirectedJointPartition) -> str:
-    """Format a :class:`~pyphi.models.partitions.DirectedJointPartition`."""
-    return f"DirectedJointPartition {cut.direction}\n{cut.partition}"
-
-
-def fmt_extended_purview(
-    extended_purview: Any, unit_labels: UnitLabels | None = None
-) -> str:
-    """Show each minimal purview as a separate alternative."""
-    return " or ".join(
-        fmt_mechanism(purview, unit_labels=unit_labels) for purview in extended_purview
-    )
-
-
-def fmt_transition(t: Transition) -> str:
-    """Format a :class:`~pyphi.actual.Transition`."""
-    cause = fmt_mechanism(t.cause_indices, t.unit_labels)
-    effect = fmt_mechanism(t.effect_indices, t.unit_labels)
-    return f"Transition({cause} {ARROW_RIGHT} {effect})"
-
-
-def state(state: tuple[int, ...]) -> str:
-    """Format a state."""
-    return "(" + ",".join(map(str, state)) + ")"
+    return " | ".join(fmt_units(group, unit_labels) for group in groups)

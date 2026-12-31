@@ -13,15 +13,12 @@ from pyphi import numerics
 from pyphi import relations as R
 from pyphi.models.ces import CauseEffectStructure
 from test.relations.oracle import Oracle
+from test.relations.oracle import enumerate_relations
 from test.relations.oracle import make_distinctions
 from test.relations.oracle import mechanisms
 from test.relations.oracle import random_specs
 
 SEED = 20261207
-
-
-def enumerate_relations(distinctions):
-    return R.ConcreteRelations(R.all_relations(distinctions))
 
 
 def incident(relations, seeds):
@@ -93,7 +90,7 @@ def test_values_straddling_a_rounding_boundary_share_a_bucket():
         (first, {numerics.round_to_precision(2 * a): 4}),
         (third, {numerics.round_to_precision(2 * a): 3, 1.8: 1}),
     ):
-        fold = R.AnalyticalFoldRelations(distinctions, [seed])
+        fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), [seed])
         assert fold.phi_histogram() == expected_fold
         assert incident(enumerated, [seed]).phi_histogram() == expected_fold
 
@@ -135,7 +132,7 @@ def test_histograms_agree_across_backends():
             continue
         for _ in range(3):
             seeds = rng.sample(listed, rng.randint(1, len(listed)))
-            fold = R.AnalyticalFoldRelations(distinctions, seeds)
+            fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), seeds)
             held = incident(enumerated, seeds)
             assert fold.phi_histogram() == held.phi_histogram()
             assert sum(fold.phi_histogram().values()) == fold.num_relations()
@@ -239,8 +236,6 @@ def test_concrete_fold_reports_only_incident_maximal_relations():
         folds[name] = structure.fold([a]).relations
         assert folds[name].num_relations() == 2
         assert as_sets(folds[name].maximal_relations()) == expected
-        by_distinction = folds[name].maximal_relations_by_distinction([a, b, c])
-        assert [len(facets) for facets in by_distinction] == [2, 1, 1]
     assert isinstance(folds["concrete"], R.ConcreteRelations)
     assert isinstance(folds["analytical"], R.AnalyticalFoldRelations)
     assert as_sets(folds["concrete"].maximal_faces()) == as_sets(
@@ -280,7 +275,7 @@ def test_maximal_relations_and_faces_match_enumeration():
             seeds = rng.sample(listed, rng.randint(1, len(listed)))
             held = incident(enumerated, seeds)
             fold_maximal, fold_faces = maximal_by_enumeration(held)
-            fold = R.AnalyticalFoldRelations(distinctions, seeds)
+            fold = R.AnalyticalFoldRelations(R.AnalyticalRelations(distinctions), seeds)
             for backend in (held, fold):
                 assert as_sets(backend.maximal_relations()) == fold_maximal
                 assert as_sets(backend.maximal_faces()) == fold_faces
@@ -395,3 +390,17 @@ def test_self_relation_requires_a_congruent_overlap():
     assert analytical.num_relations_of_degree(1) == 1
     assert sum(1 for r in enumerate_relations(distinctions) if len(r) == 1) == 1
     assert sum(1 for s in Oracle(distinctions).relations if len(s) == 1) == 1
+
+
+def test_relations_with_large_purviews_are_counted():
+    """The subsets of a large purview are not listed when there are few distinctions."""
+    causes, effects = dict.fromkeys(range(40), 0), dict.fromkeys(range(40), 1)
+    distinctions = make_distinctions(
+        [((i,), phi, causes, effects) for i, phi in enumerate((0.25, 0.5, 1.0))],
+        n_units=40,
+    )
+    analytical = R.AnalyticalRelations(distinctions)
+    assert analytical.num_relations() == 4
+    assert analytical.num_faces() == 8
+    assert analytical.phi_histogram() == {0.25: 3, 0.5: 1}
+    assert [analytical.num_relations_of_degree(k) for k in range(5)] == [0, 0, 3, 1, 0]

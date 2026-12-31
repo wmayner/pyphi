@@ -1,0 +1,351 @@
+---
+jupytext:
+  text_representation:
+    extension: .md
+    format_name: myst
+kernelspec:
+  display_name: Python 3
+  language: python
+  name: python3
+---
+
+# Algorithms
+
+The definitions of IIT ask for the minimum over all partitions and the maximum over all
+purviews. Going through all of them is possible only for tiny systems: with 12 units there
+are 3.8 billion partitions of the system alone. PyPhi finds the same results with much less
+work. This page explains how, for readers who want to check the methods or work on the
+code. You don't need it to use PyPhi.
+
+(exact-comparison)=
+## What "exact" means
+
+By default, PyPhi is exact in this sense: $\varphi_s$, and the $\varphi$ of each mechanism's
+cause and effect, are the same as if every candidate had been evaluated. It skips a
+candidate only if it has proved that these values can't change.
+
+The probabilities and the results are ordinary double-precision numbers. When two
+partitions are so close that rounding could change their order, or when a value is close to
+zero, PyPhi calculates them again from exact fractions.
+
+The fractions are those of the probabilities as the computer stores them, and most decimal
+numbers, such as 0.3, are stored with a tiny error. Partitions that tie on paper can
+therefore differ, even in an exact comparison. For this reason, a partition ties with the one
+that has the lowest normalized $\varphi$, $m$, if its own is higher by no more than
+
+$$
+\max\bigl(10^{-14}\,|m|,\; \min(5 \times 10^{-16}\,p/q,\; 10^{-6}\,|m|)\bigr).
+$$
+
+Here, $p$ is the probability of the specified state, which multiplies the logarithm in the
+{doc}`definition <system-integration>` of $\varphi$, and $q$ is the smallest probability of a
+unit's state that can occur in the logarithm. For a system, the larger $p/q$ of its cause and
+its effect counts. The error is large relative to a small $q$ if a unit is OFF although it is
+nearly always ON, because $q$ is then calculated as 1 − P(ON) and has the error of P(ON), about
+$10^{-16}$.
+
+Zero ties only with zero, and a negative value only with a negative one. This rule is for the
+partitions of IIT 4.0. All other values are compared to `config.numerics.precision` decimal
+places ({doc}`ties`).
+
+In this example, two units copy each other's state with 30% noise. Cutting one of the two
+connections has the same normalized $\varphi$ as cutting both, but the computer stores 0.3 and
+1 − 0.7 as different numbers. PyPhi finds the tie, and takes the partition with the larger
+$\varphi$, which cuts both:
+
+```{code-cell} python
+import numpy as np
+import pyphi
+
+p_on = np.array([[0.3, 0.3], [0.3, 0.7], [0.7, 0.3], [0.7, 0.7]])
+sia = pyphi.analyze(pyphi.Substrate(p_on), (1, 0), compute="sia")
+
+print("φ_s:", round(float(sia.phi), 6))
+print("connections cut:", sia.partition.num_connections_cut())
+print("margin to the next partition:", sia.partition_margin)
+```
+
+For IIT 4.0, two settings give up exactness: `mip_search="UPPER_BOUND"`, which is described
+{ref}`below <faster-search>`, and `allow_greedy_composition`
+({ref}`ties in a structure <unresolved-composition>`). Results record when they were used.
+
+## Repertoires
+
+The units are {ref}`conditionally independent <conditional-independence>`. An effect
+repertoire is therefore a product with one factor for each unit of the purview, and a cause
+repertoire is a product with one factor for each unit of the mechanism, divided by its sum.
+A unit's factor depends only on the unit's own inputs, so PyPhi keeps one small table for
+each unit and never lists all states of the substrate. Two calculations need more than a
+product.
+
+**Averages over the states of a mechanism.** The unconstrained effect repertoire is the
+average of the effect repertoire over all states of the mechanism
+([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465), Eq. 31). PyPhi
+multiplies the tables one after the other, and averages over an input as soon as no other
+table depends on it. This keeps the products small.
+
+**The previous states of the background.** For causes, PyPhi averages over the previous
+states of the background units, weighted by their probabilities given the current state
+(Eq. 4 of the same paper). These come from a sum over the previous states of all units. PyPhi
+sums over one unit at a time, and multiplies only the tables that depend on this unit. In a
+ring or another sparse network, the work grows in proportion to the number of units. If
+every unit is connected with every other, it doubles with each unit.
+
+## Partitions of a system
+
+**Reading probabilities from tables.** A partition replaces some inputs of some units with
+noise. The probability of a state under a partition is still a product with one factor for
+each unit, and a unit's factor depends only on *which of its inputs* are replaced. A unit
+with $m$ inputs has $2^m$ possible factors, however many partitions there are. PyPhi
+calculates them once and then reads the probability under any partition from these tables.
+
+**Finding the minimum.** What happens next depends on the number of units:
+
+| Units | Partitions | Method |
+| --- | --- | --- |
+| Up to 7 | Up to 61,888 | All are evaluated at once, as arrays. |
+| 8 to 20 | 510,313 to $1.4 \times 10^{18}$ | A branch-and-bound search rules out most of them without evaluating them. |
+| More than 20 | | Only a {ref}`faster search <faster-search>`, which can miss the minimum, is practical. |
+
+The search uses the fact that the logarithm turns the product into a sum. The $\varphi$ of a
+partition is therefore a sum with one term for each unit, $a_i$. So is its largest possible
+value, by which it is normalized. For binary units, this is the number of connections that
+the partition cuts. If $b_i$ are the terms of that sum, the normalized $\varphi$ is at most
+$r$ exactly if
+
+$$
+\sum_i \left( a_i - r\, b_i \right) \le 0
+$$
+
+([Dinkelbach, 1967](https://doi.org/10.1287/mnsc.13.7.492)). The search has three steps:
+
+1. PyPhi evaluates simple partitions, such as all those with two parts. The second-lowest
+   normalized $\varphi$ among them becomes $r$. The minimum and the runner-up can't be
+   above it.
+2. PyPhi builds up the other partitions one part at a time. After each part, it calculates
+   the lowest value that the sum can still reach, however the remaining units are divided.
+   This is quick, because the lowest value for a set of units follows from those for smaller
+   sets. If it is above zero, all partitions that begin with these parts are ruled out
+   together.
+3. When a better partition turns up, $r$ becomes lower, and PyPhi can rule out more.
+
+This leaves the minimum partition, all partitions that tie with it, and the runner-up. The
+$\varphi$ of a partition is the smaller of its values for the cause and for the effect, so
+PyPhi does these steps for each of the two.
+
+(too-many-ties)=
+If all connections are equally strong, millions of partitions can tie. If more than 65,536
+do, PyPhi lists only those with the largest $\varphi$, because the minimum partition is chosen
+among these ({doc}`ties`), and doesn't report a runner-up. If more than 65,536 have this
+$\varphi$ too, the list ends there. $\varphi$ is correct all the same, but not every partition
+that ties is listed, and which one is reported can depend on how the units are numbered.
+{ref}`Rules of your own <list-tied-partitions>` that don't compare $\varphi$ choose among the
+listed partitions. If more than 65,536 partitions tie for second place, the margin is correct,
+but which one is reported as the runner-up can depend on the numbering, too.
+
+The [docstring of the module](https://github.com/wmayner/pyphi/blob/main/pyphi/formalism/iit4/_search.py)
+has the details.
+
+## Partitions of a mechanism
+
+The same tables and the same search work for a mechanism and its purview. The search runs for
+every pair of a mechanism and a purview, though, and the numbers of partitions are larger:
+
+| Units in mechanism and purview | Partitions |
+| --- | --- |
+| 2 and 2 | 9 |
+| 4 and 4 | 2,085 |
+| 6 and 6 | 1,444,149 |
+| 8 and 8 | 2,540,606,805 |
+
+All partitions of small pairs, such as four and five units, are evaluated at once. The search
+finds the minimum for larger pairs, with up to 16 units in the mechanism and in the purview.
+
+## Purviews that can be skipped
+
+Every mechanism has up to $2^n - 1$ purviews in each direction. PyPhi skips a purview if one
+of these arguments applies:
+
+- **No connection.** If a unit of the mechanism has no connection with the purview, or if
+  the mechanism divides into two groups that are connected with different units of the
+  purview, some partition cuts nothing, and $\varphi$ is zero.
+- **No dependence.** A connection may have no effect once other inputs are averaged out. An
+  XOR gate with one unknown input is an example: the other input alone tells us nothing
+  about its output. PyPhi finds such cases from the probabilities, and then treats the
+  connection as missing.
+- **Too low.** $\varphi$ of the partition that cuts everything is quick to calculate. If it is
+  already lower than what other purviews achieve, this one can't be the maximum.
+- **Units that add nothing.** Adding a unit to the purview that isn't connected with the
+  mechanism, or doesn't depend on it, can't increase $\varphi$.
+
+The last argument shows that such a purview can't win, but its $\varphi$ can be positive and
+even equal to the best one. PyPhi leaves out purviews with unconnected units before it
+compares the others, so they don't count as ties, and `purview_margin` doesn't take them into
+account ({ref}`missing-margins`). In a system that isn't strongly connected, one of these
+purviews could give a larger $\Phi$, although `ces.reading_status` is `"unique"`. PyPhi finds
+the connections in the probabilities, so {ref}`whether you declare them
+<substrate-connections>` makes no difference.
+
+(tie-early-stop)=
+## When a partition counts as zero
+
+If one partition makes no difference to the system, $\varphi_s$ is zero, whatever the others
+do. By default, PyPhi therefore stops at the first partition with a value of zero or less.
+$\varphi_s$ is the same, but there is no margin, and the partition that is reported need not be
+the one with the lowest value. With `shortcircuit_sia=False`, PyPhi finds that partition and
+the margin as well.
+
+The option also gives you the margins of mechanisms with $\varphi = 0$. But any of the
+partitions with a value of zero or less can be reported there. To get the one with the lowest
+value, add `SIGNED_NORMALIZED_PHI` to `mip_tie_resolution`, after `NORMALIZED_PHI`.
+
+When PyPhi looks for the minimum, a positive value never counts as zero, however small. In
+this example one partition makes no difference at all, and the next best one costs about
+$10^{-13}$:
+
+```{code-cell} python
+a, b, e = 0.25, 0.875, 3 * 2.0**-44
+tpm = np.array([
+    [a, a, a],
+    [a + e, a, a],
+    [a, a, a + 4 * e],
+    [a + e, a, b],
+    [a + 4 * e, a, a],
+    [a + 5 * e, b, a],
+    [b, a, a + 4 * e],
+    [b + e, b, b],
+])
+
+with pyphi.config.override(shortcircuit_sia=False):
+    sia = pyphi.analyze(pyphi.Substrate(tpm), (0, 0, 0), compute="sia")
+
+print("φ_s:", sia.phi)
+print("margin to the next partition:", sia.partition_margin)
+```
+
+`sia.tied_selections` still lists this partition as tied, because it compares the margin with
+zero to 13 decimal places.
+
+```{note}
+Passing `formalism=` to {func}`pyphi.analyze` sets all options of that version, including
+this one. To change it, use `config.override` without `formalism=`.
+```
+
+## Relations without listing them
+
+The number of possible relations grows as $2^{2^n - 1}$. PyPhi doesn't list them, because
+the sum of their $\varphi_r$ can be calculated from the distinctions alone.
+
+The $\varphi_r$ of a set of distinctions is the number of units on which all of them agree,
+times the smallest value of $q_d = \varphi_d / |z_d|$ among them, where $|z_d|$ is the number of
+units in the cause and effect of distinction $d$ together. So each unit $u$ can be considered
+separately. Suppose that $m$ distinctions specify $u$ in the same state, and
+sort their values: $q_1 \le q_2 \le \dots \le q_m$. In how many sets with two or more distinctions
+is $q_i$ the smallest value? In all sets that combine it with some of the $m - i$ larger ones,
+which are $2^{m-i} - 1$. Hence
+
+$$
+\sum \varphi_r = \sum_{u} \sum_{i=1}^{m_u - 1} \left(2^{m_u - i} - 1\right) q_i
+\; + \; \sum_d \varphi_r(\{d\}),
+$$
+
+where the last sum is over the relations of a distinction with itself. If some distinctions
+specify $u$ in one state and some in the other, each state has its own term in the first
+sum, and $|z_d|$ counts both. The result is exact and takes almost no time. Listing the
+relations is impossible for all but small structures.
+([S3 Text](https://doi.org/10.1371/journal.pcbi.1011465.s003) of the 2023 paper derives the
+same result.)
+
+When you do want to see relations, {doc}`/howto/query-relations` shows how to get the
+strongest ones without listing the rest.
+
+## Choosing among tied causes and effects
+
+A mechanism can have several causes or effects with the same $\varphi$. PyPhi chooses the
+combination that gives the structure the largest $\Phi$ ({doc}`ties`). With 20 mechanisms and
+two options each, there are a million combinations. PyPhi compares up to 4,096
+directly and otherwise uses a branch-and-bound search. It divides the combinations into
+groups, for example by whether a certain unit is in the cause or effect of every mechanism
+that can have it there. It drops a group as soon as an upper bound on its $\Phi$ is below
+the best one found. The search has a limit, which takes about half a minute to reach. PyPhi
+then raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
+({doc}`/reference/errors`). This happens in large systems with a lot of symmetry, such as a
+ring of ten identical units.
+
+(faster-search)=
+## Very large systems
+
+**A partition with low $\varphi$.** With `mip_search="UPPER_BOUND"`, PyPhi looks for a
+partition with low normalized $\varphi$ without proving that it is the minimum. Systems of up to
+12 units are searched exactly in any case, because that takes no longer.
+
+$\varphi_s$ is the smaller of $\varphi_c$ and $\varphi_e$, so PyPhi looks for a partition with low
+$\varphi_c$ and for one with low $\varphi_e$ separately. It starts from partitions that are
+likely to be good and from random ones. The good ones divide the system where the connections
+are weak in both directions, or in one of them. PyPhi improves each start step by step: it
+merges two parts, moves a unit to another part, makes it a part of its own, or changes which
+connections of a part are cut. In each step it evaluates all of these changes, and makes the
+best one or several of the best ones together. It stops when no change helps.
+
+The value that is minimized, `sia.partition_score`, is never below the true minimum for the
+same specified state. {doc}`/howto/large-systems` shows how often it was above it in a test,
+and how to use this search.
+
+**The specified state.** A system of 20 units has a million states. For larger ones PyPhi
+doesn't compare all states, whichever search for the partition you choose. The specified cause
+state is the most probable one. PyPhi finds it by taking out one unit at a time, as for the
+previous states of the background above, but with the maximum in place of the sum. The
+specified effect state doesn't have to be the most probable one. But a state with
+probability $p$ can't have more intrinsic specification than $p$ times the logarithm of the
+number of states. So PyPhi goes through the states from the most probable one down, until this
+limit is below the best value found. If that doesn't happen within 64 states, it improves
+the best one by changing single units, and `sia.specified_state_certified` is `False`.
+
+(upper-bounds)=
+## Upper bounds
+
+How large can the quantities become? {mod}`pyphi.formalism.iit4.bounds` has functions for
+the known limits, most of them from
+[Zaeemzadeh & Tononi (2024)](https://doi.org/10.1371/journal.pcbi.1012323). For $n$ binary
+units:
+
+| Quantity | Upper bound | With 4 units |
+| --- | --- | --- |
+| $\varphi_d$ of a mechanism with $\lvert M \rvert$ units over a purview with $\lvert Z \rvert$ units | $\lvert M \rvert \lvert Z \rvert$ | 16 |
+| $\varphi_s$ in the 2023 version | $n(n-1)$ | 12 |
+| $\varphi_s$ in the 2026 version | the $g$ for which $g(2^g + 1) = n$ | 1.21 |
+| The sum of $\varphi_d$ over all distinctions | $n^2\, 2^{n-1}$ | 128 |
+
+The third row follows from the intrinsic-information requirement. A system can't be both
+fully differentiated and fully specific, so $\mathit{ii}(s)$ grows slowly with its size:
+
+```{code-cell} python
+from pyphi.formalism.iit4.bounds import intrinsic_information_upper_bound
+
+{n: round(intrinsic_information_upper_bound(n).value, 2) for n in (2, 4, 8, 16)}
+```
+
+For the relations there is only a very loose limit that depends on size alone. If you have
+the distinctions, {func}`~pyphi.formalism.iit4.bounds.big_phi_measured_bound` gives a much
+closer limit on $\Phi$.
+
+## Transition probabilities of macro units
+
+To analyze a grouping of units, PyPhi needs the transition probabilities of the
+groups. A macro unit's state depends on the states of its micro units over $\tau$ steps, so
+in principle PyPhi has to sum over all sequences of $\tau$ states of the network. But each
+micro unit depends only on its own inputs, and the macro unit only on its own constituents.
+The probability of a sequence is therefore a product of small tables, and PyPhi can sum over
+the states of one unit at a time, beginning with the last step. The work depends on how many
+units can affect the macro unit within $\tau$ steps, and not on the size of the network.
+
+The sums use exact integers, and each probability is rounded only once, at the end.
+Otherwise two equal probabilities could come out slightly different, and a reducible system
+could get a tiny $\varphi_s$ instead of zero. Only if a table would need more than $2^{18}$
+integers does PyPhi use floating-point numbers instead.
+
+## Where to go next
+
+- {doc}`computational-complexity` for how long analyses take.
+- {doc}`ties` for how IIT resolves ties.
+- {doc}`/contributing` if you want to work on these algorithms.

@@ -1,0 +1,1 @@
+A network can have hundreds of units. `Substrate.from_factors` takes one table for each unit, over that unit's own inputs. IIT 4.0 can analyze small systems in such a network exactly if each unit has few inputs, for example in a grid of 12 by 12 units that are connected with their neighbors. IIT 3.0 and the methods that return repertoires work with at most 63 units.

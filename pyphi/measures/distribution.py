@@ -1,14 +1,64 @@
-# metrics/distribution.py
-"""Metrics on probability distributions."""
+"""Measures of the difference between probability distributions.
+
+A φ value measures how much a probability distribution changes when a mechanism
+or system is partitioned. The functions here compute that change. Each one is
+registered under the name that selects it in the configuration:
+
+- Under IIT 4.0, ``GENERALIZED_INTRINSIC_DIFFERENCE``
+  (:func:`generalized_intrinsic_difference`) gives the φ of mechanisms. That
+  measure or ``INTRINSIC_INFORMATION`` (:func:`intrinsic_information`) gives φₛ.
+- Under IIT 3.0, the default is ``EMD``, the earth mover's distance (:func:`emd`).
+- For actual causation, the choices are ``PMI``
+  (:func:`pointwise_mutual_information`) and ``WPMI``
+  (:func:`weighted_pointwise_mutual_information`).
+
+Logarithms of probability ratios are in bits. Weighted by the probability of a
+single state, they are in intrinsic bits, or ibits (Albantakis et al. 2023).
+
+Notes
+-----
+To add a measure, register a function with the registry for its kind, such as
+:data:`distribution_measures` or :data:`composite_measures`. The function can then be
+called directly. Under IIT 3.0, its name can also be given as the
+``repertoire_distance`` of :meth:`System.cause_info <pyphi.system.System.cause_info>`
+and :meth:`System.effect_info <pyphi.system.System.effect_info>`.
+
+The configuration accepts only the measures that the selected version of IIT
+defines, because any other measure gives a different quantity from that version's
+φ. To compute φ with a new measure, also register a formalism that accepts it, and
+select both::
+
+    from pyphi.formalism.base import FORMALISM_REGISTRY
+    from pyphi.formalism.iit4.formalism import IIT4_2023Formalism
+    from pyphi.measures.distribution import composite_measures
+
+    @composite_measures.register("MY_MEASURE")
+    def my_measure(
+        forward_repertoire,
+        partitioned_forward_repertoire,
+        selectivity_repertoire,
+        state=None,
+    ):
+        ...
+
+    class MyFormalism(IIT4_2023Formalism):
+        name = "MY_IIT_4_0"
+        compatible_measures = IIT4_2023Formalism.compatible_measures | {"MY_MEASURE"}
+        compatible_mechanism_measures = frozenset({"MY_MEASURE"})
+
+    FORMALISM_REGISTRY.register("MY_IIT_4_0", MyFormalism())
+
+    options = {"iit.version": "MY_IIT_4_0", "mechanism_phi_measure": "MY_MEASURE"}
+    with pyphi.config.override(**pyphi.iit4_2023), pyphi.config.override(options):
+        ...
+"""
 
 from __future__ import annotations
 
-import functools
 import inspect
 import math
 import warnings
 from collections.abc import Callable
-from collections.abc import Iterable
 from contextlib import ContextDecorator
 from math import frexp
 from math import inf
@@ -20,64 +70,67 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from pyphi import numerics
-from pyphi import utils
 from pyphi import validate
-from pyphi.cache import joblib_memory
-from pyphi.cache import registry as _cache_registry
-from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.conf import config
+from pyphi.cache import cache
 from pyphi.direction import Direction
 from pyphi.distribution import flatten
 from pyphi.distribution import marginal
 from pyphi.distribution import marginal_zero
 from pyphi.exceptions import MissingOptionalDependenciesError
+from pyphi.measures.protocols import COMPOSITE_PARAMETERS
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
-from pyphi.measures.protocols import StateAwareMeasure
-from pyphi.measures.protocols import StatefulDistributionMeasure
-from pyphi.measures.protocols import satisfies_composite_measure
+from pyphi.measures.protocols import MeasureRegistry
 from pyphi.measures.protocols import satisfies_distribution_measure
-from pyphi.measures.protocols import satisfies_state_aware_measure
-from pyphi.measures.protocols import satisfies_stateful_distribution_measure
-from pyphi.registry import Registry
+from pyphi.models import fmt
 from pyphi.types import Repertoire
 from pyphi.types import State
 
 _LN_OF_2 = math.log(2.0)
 
-# The smallest positive normal float64. A quotient below it is subnormal or
-# zero and has lost some or all of its significant bits.
-_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 # |log₂| of every normal positive float64 is at most 1024, and at most 1022
 # for the smallest; a logarithm within ±1022 came from a normal quotient.
 _LOG2_NORMAL_BOUND = 1022.0
 
 
-def _log2_ratio_by_exponent(p: Any, q: Any) -> Any:
-    """Return log₂(p / q) elementwise without forming the quotient p / q.
+def _scipy_special() -> Any:
+    """Return the module ``scipy.special``, imported when it is first needed.
 
-    Each argument is split into a mantissa in ``[0.5, 1)`` and a binary
-    exponent; the result is log₂ of the mantissa quotient, which lies in
-    ``(0.5, 2)``, plus the exact integer difference of the exponents.
+    ``scipy.linalg`` is imported before it. In the other order, SciPy 1.18 and 2.0 raise
+    an error if another thread is importing ``scipy.linalg``, as :func:`emd` does.
+    """
+    import scipy.linalg
+    import scipy.special
+
+    return scipy.special
+
+
+def _log2_ratio_by_exponent(p: Any, q: Any) -> Any:
+    """Return log₂(p / q) for each pair, computed without the quotient p / q.
+
+    This is for quotients that are too large or too small for a float. Each argument is
+    split into a mantissa, at least 0.5 and less than 1, and a binary exponent. The
+    result is log₂ of the quotient of the mantissas plus the difference of the exponents.
 
     Parameters
     ----------
     p, q : float or numpy.ndarray
-        Positive numbers, subnormal values included.
+        Positive numbers. They can be smaller than the smallest normal float.
 
     Returns
     -------
     float or numpy.ndarray
-        log₂(p / q), accurate to about one unit in the last place of the
-        result for every pair of positive floats.
+        log₂(p / q).
 
     Notes
     -----
-    ``log2(p / q)`` is exact to the same accuracy whenever the quotient is a
-    normal float, and is the form used in that range. It fails outside it:
-    ``0.5 / 2**-1074`` overflows to ``inf`` although the logarithm is 1073,
-    and a quotient that underflows returns ``-inf`` or the logarithm of a
-    subnormal number that kept only a few significant bits.
+    For quotients outside the range of a float, the result is accurate to about one unit
+    in its last place. For a quotient near 1 it is not, because the two terms can nearly
+    cancel.
+
+    The direct form ``log2(p / q)`` fails outside that range: ``0.5 / 2**-1074`` is
+    ``inf``, although the logarithm is 1073, and a quotient that is too small gives
+    ``-inf`` or a logarithm that is correct to only a few digits.
     """
     mantissa_p, exponent_p = np.frexp(p)
     mantissa_q, exponent_q = np.frexp(q)
@@ -89,113 +142,39 @@ def _log2_ratio_by_exponent(p: Any, q: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _any_alphabet(_alphabet_sizes: tuple[int, ...]) -> bool:
-    """Return ``True`` for any combination of node cardinalities."""
-    return True
-
-
 class DistanceResult(float):
-    """A :class:`float` that carries auxiliary data about its computation.
+    """A distance or φ value that also records how it was computed.
 
-    A distance or φ value with arbitrary metadata attached, so the provenance of
-    a result (the measure used, the direction, the winning partition, and so on)
-    remains inspectable after the number has been produced. Each keyword
-    argument given at construction is set as an attribute of the instance,
-    alongside the attributes of :class:`float`.
-
-    Comparison and arithmetic follow exact :class:`float` semantics. Metadata is
-    preserved through :func:`min` / :func:`max` and copying, but is dropped by
-    plain arithmetic, which returns an ordinary float. Tolerant comparison of φ
-    values at decision points — where two values equal to within
-    ``config.numerics.precision`` should be treated as equal — is performed
-    explicitly through :mod:`pyphi.numerics` and
-    :func:`pyphi.resolve_ties.resolve_ties`, not by the comparison operators of
-    this type.
+    It is a :class:`float`, so it can be compared and used in arithmetic like any
+    other number. Each keyword argument given when it is created becomes an
+    attribute, such as the name of the measure in ``method``.
 
     Parameters
     ----------
     value : float
-        The numeric value, passed to the :class:`float` constructor.
-    **kwargs : Any
-        Arbitrary keyword arguments stored as metadata attributes.
+        The number.
+    **kwargs
+        What to record, with one attribute per keyword argument.
 
     Notes
     -----
-    To build a NumPy float64 array from a collection of ``DistanceResult``
-    objects, use ``DistanceResult.values_array(results)``: it extracts the
-    float values and drops the metadata. The metadata stays available on
-    the individual results.
+    Copies, and the results of :func:`min` and :func:`max`, keep the attributes.
+    Arithmetic returns an ordinary ``float`` without them. Comparisons are exact.
+    Where PyPhi treats values within ``config.numerics.precision`` as equal, it uses
+    the functions of :mod:`pyphi.numerics` instead.
 
     Examples
     --------
-        Basic usage with metadata:
-
-        >>> from pyphi.measures.distribution import DistanceResult
-        >>> result = DistanceResult(0.5, method='EMD', direction='CAUSE')
-        >>> float(result)  # Extract numeric value
-        0.5
-        >>> result.method  # Access metadata
-        'EMD'
-        >>> result.direction
-        'CAUSE'
-
-        Mathematical operations preserve the numeric value:
-
-        >>> result + 0.3
-        0.8
-        >>> result * 2
-        1.0
-        >>> result > 0.3
-        True
-
-        Type preservation in min/max with metadata:
-
-        >>> results = [
-        ...     DistanceResult(0.5, method='EMD'),
-        ...     DistanceResult(0.3, method='L1'),
-        ...     DistanceResult(0.7, method='GID')
-        ... ]
-        >>> min_result = min(results)
-        >>> float(min_result)
-        0.3
-        >>> min_result.method  # Metadata from the minimum value is preserved
-        'L1'
-
-        NumPy array creation (explicit float extraction):
-
-        >>> results = [DistanceResult(0.5), DistanceResult(0.3), DistanceResult(0.7)]
-        >>> arr = DistanceResult.values_array(results)
-        >>> arr.dtype
-        dtype('float64')
-        >>> arr
-        array([0.5, 0.3, 0.7])
-
-        Serialization through :mod:`pyphi.serialize` preserves the auxiliary
-        metadata:
-
-        >>> from pyphi import serialize
-        >>> result = DistanceResult(0.5, method='EMD', direction='CAUSE')
-        >>> restored = serialize.loads(serialize.dumps(result))
-        >>> restored.method
-        'EMD'
-
-        Typical scientific workflow:
-
-        >>> # Compute multiple phi values
-        >>> phi_values = [
-        ...     DistanceResult(0.5, method='EMD', system='ABC'),
-        ...     DistanceResult(0.3, method='L1', system='ABC'),
-        ...     DistanceResult(0.7, method='GID', system='DEF')
-        ... ]
-        >>> # Find maximum
-        >>> max_phi = max(phi_values)
-        >>> print(f"Max φ = {max_phi:.3f} using {max_phi.method}")
-        Max φ = 0.700 using GID
-        >>> # Statistical analysis
-        >>> # Explicitly extract floats for statistics (metadata dropped):
-        >>> phi_array = DistanceResult.values_array(phi_values)
-        >>> float(np.mean(phi_array))
-        0.5
+    >>> from pyphi.measures.distribution import DistanceResult
+    >>> result = DistanceResult(0.5, method="EMD")
+    >>> result.method
+    'EMD'
+    >>> result > 0.3
+    True
+    >>> min(result, DistanceResult(0.3, method="L1")).method
+    'L1'
+    >>> result + 0.3
+    0.8
     """
 
     def __new__(cls, value, **kwargs):
@@ -205,10 +184,7 @@ class DistanceResult(float):
         return instance
 
     def _public_aux_data(self) -> dict:
-        """Auxiliary data the user attached at construction or via setattr.
-
-        Excludes underscore-prefixed names, which are reserved for internal
-        use."""
+        """Return the attached attributes that do not start with an underscore."""
         return {k: v for k, v in self.__dict__.items() if not k.startswith("_")}
 
     def __repr__(self):
@@ -219,17 +195,15 @@ class DistanceResult(float):
         return f"DistanceResult({float(self)})"
 
     def __str__(self):
-        """Short representation for use in formatted output."""
-        from pyphi.models import fmt
-
+        """Return the number, formatted as in PyPhi's displays."""
         return fmt.fmt_number(float(self))
 
     def __copy__(self):
-        """Ensure auxiliary data is preserved when copying."""
+        """Return a copy with the same attributes."""
         return DistanceResult(float(self), **self._public_aux_data())
 
     def __deepcopy__(self, memo):
-        """Ensure auxiliary data is preserved when deep copying."""
+        """Return a copy with copies of the attributes."""
         import copy
 
         aux_data = {
@@ -237,52 +211,12 @@ class DistanceResult(float):
         }
         return DistanceResult(float(self), **aux_data)
 
-    @classmethod
-    def values_array(
-        cls, results: Iterable[DistanceResult], dtype: Any = None
-    ) -> np.ndarray:
-        """Return the float values of an iterable of ``DistanceResult``\\ s
-        as a NumPy array.
-
-        Auxiliary metadata (``method``, ``state``, etc.) is intentionally
-        dropped — callers that need it should iterate the input directly.
-        Use this method when you want explicit control over the metadata-loss
-        boundary, rather than relying on implicit ``np.array(results)``
-        coercion, which silently drops metadata.
-
-        Parameters
-        ----------
-        results : Iterable[DistanceResult]
-            Iterable of DistanceResult objects.
-        dtype : numpy.typing.DTypeLike, optional
-            Optional NumPy dtype for the array (default: float64).
-
-        Returns
-        -------
-        np.ndarray
-            1-D array of the float values.
-
-        Examples
-        --------
-            >>> results = [DistanceResult(0.5, method='EMD'),
-            ...            DistanceResult(0.3, method='L1')]
-            >>> arr = DistanceResult.values_array(results)
-            >>> arr.dtype
-            dtype('float64')
-            >>> arr
-            array([0.5, 0.3])
-        """
-        import numpy as np
-
-        if dtype is None:
-            dtype = np.float64
-        return np.fromiter((float(r) for r in results), dtype=dtype)
-
 
 class OptionalEMD:
-    """Class to handle EMD computations via POT (Python Optimal Transport).
+    """The solver for the earth mover's distance, from the optional ``ot`` package.
 
-    Allows deferring import of ``ot`` in case it is not needed.
+    ``ot`` is Python Optimal Transport (POT). It is imported when it is first
+    needed.
     """
 
     def __init__(self) -> None:
@@ -290,6 +224,13 @@ class OptionalEMD:
 
     @property
     def ot(self) -> Any:
+        """The ``ot`` package.
+
+        Raises
+        ------
+        MissingOptionalDependenciesError
+            If it is not installed.
+        """
         if self._ot is None:
             try:
                 with warnings.catch_warnings():
@@ -300,23 +241,44 @@ class OptionalEMD:
 
                 self._ot = ot
             except ModuleNotFoundError as exc:
-                raise ModuleNotFoundError(
+                raise MissingOptionalDependenciesError(
                     MissingOptionalDependenciesError.MSG.format(dependencies="emd")
                 ) from exc
         return self._ot
 
     def compute(self, first_histogram, second_histogram, distance_matrix) -> float:
+        """Return the earth mover's distance between two histograms.
+
+        Parameters
+        ----------
+        first_histogram, second_histogram : array_like
+            The amount at each point. The two totals must be equal.
+        distance_matrix : array_like
+            The cost of moving one unit from each point of the first histogram (rows) to
+            each point of the second (columns).
+
+        Returns
+        -------
+        float
+            The least total cost of turning the first histogram into the second. It
+            is 0 when both are all zeros.
+        """
         first = np.ascontiguousarray(first_histogram, dtype=float)
         second = np.ascontiguousarray(second_histogram, dtype=float)
+        # The native solver consumes C doubles, including for precomputed
+        # ground metrics read from a machine of another byte order.
+        distance_matrix = np.ascontiguousarray(distance_matrix, dtype=float)
+        # Everything moves from or to a single point.
+        if first.size == 1:
+            return float(distance_matrix[0] @ second)
+        if second.size == 1:
+            return float(first @ distance_matrix[:, 0])
         # POT's network simplex normalizes by total mass and returns NaN (with a
         # divide-by-zero warning) when both signatures are empty; pyemd returned
         # 0, and the EMD between two zero-mass distributions is 0 by definition
         # (e.g. the CES-distance between two empty constellations).
         if not first.any() and not second.any():
             return 0.0
-        # The native solver consumes C doubles, including for precomputed
-        # ground metrics read from a machine of another byte order.
-        distance_matrix = np.ascontiguousarray(distance_matrix, dtype=float)
         # ``ot.emd2`` returns the exact EMD *cost* (the unique optimal-transport
         # objective). ``check_marginals=False`` skips POT's mass-balance warning:
         # callers pass equal-mass distributions (normalized repertoires, or the
@@ -329,456 +291,128 @@ class OptionalEMD:
 EMD = OptionalEMD()
 
 
-class DistributionMeasureRegistry(Registry):
-    """Storage for ``(p, q) -> float | DistanceResult`` distance functions.
+distribution_measures = MeasureRegistry("distances between distributions", ("p", "q"))
+"""The registered measures that compare two whole distributions.
 
-    Each registered function is validated at registration time to have
-    exactly two required positional parameters named ``p`` and ``q``;
-    signature drift fails at import rather than deep in a phi
-    computation. The ``asymmetric`` flag attaches to the function as an
-    attribute so callers can filter without consulting a parallel list.
+A measure takes two distributions ``p`` and ``q``, arrays of the same shape, and returns
+a ``float`` or a :class:`DistanceResult`. If it has an optional ``direction`` parameter,
+PyPhi passes the causal direction to it. IIT 3.0 takes its measure for mechanisms from
+this registry (``config.formalism.iit.mechanism_phi_measure``).
+"""
 
-    Examples
-    --------
-        >>> registry = DistributionMeasureRegistry()
-        >>> @registry.register('ALWAYS_ZERO')
-        ... def always_zero(p, q):
-        ...     return 0
-        >>> registry['ALWAYS_ZERO']([1.0], [1.0])
-        0
-    """
+composite_measures = MeasureRegistry("composite measures", COMPOSITE_PARAMETERS)
+"""The registered measures for φ and intrinsic information in IIT 4.0.
 
-    # pylint: disable=arguments-differ
+``mechanism_phi_measure``, ``system_phi_measure`` and ``specification_measure`` of
+``config.formalism.iit`` take their values from it. PyPhi calls a measure with the
+keyword arguments ``forward_repertoire``, ``partitioned_forward_repertoire`` and
+``selectivity_repertoire``. They are arrays when every state is evaluated, and single
+probabilities when one state is. The function also takes an optional ``state``: if it is
+given, the function returns the value at that state as a :class:`DistanceResult`. See
+:func:`generalized_intrinsic_difference` for an example.
+"""
 
-    desc = "distribution-to-distribution distance functions"
+actual_causation_measures = MeasureRegistry("measures of causal strength")
+"""The registered measures of causal strength for actual causation.
 
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Decorator for registering a :class:`DistributionMeasure`.
-
-        Parameters
-        ----------
-        name : str
-            The name of the measure.
-        asymmetric : bool, optional
-            ``True`` if the measure is asymmetric. Stored as
-            an attribute on the function.
-        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
-            Callable ``(alphabet_sizes) -> bool``
-            indicating whether the measure handles the given node
-            cardinalities. Defaults to :data:`_any_alphabet`.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if not satisfies_distribution_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as DistributionMeasure {name!r}: "
-                    f"required params must be exactly (p, q); got "
-                    f"{list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-class StateAwareMeasureRegistry(Registry):
-    """Storage for ``(p, state) -> float | DistanceResult`` measures.
-
-    The function reads off a single state's value from a single
-    distribution.
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "pointwise state-aware measures"
-
-    def register(
-        self,
-        name: str,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Decorator for registering a :class:`StateAwareMeasure`.
-
-        Parameters
-        ----------
-        name : str
-            The name of the measure.
-        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
-            Callable ``(alphabet_sizes) -> bool``
-            indicating whether the measure handles the given node
-            cardinalities. Defaults to :data:`_any_alphabet`.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if not satisfies_state_aware_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as StateAwareMeasure {name!r}: "
-                    f"required params must be exactly (p, state); got "
-                    f"{list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-class CompositeMeasureRegistry(Registry):
-    """Storage for composite measures of shape
-    ``(forward, partitioned, selectivity, *, state) -> DistanceResult``.
-
-    Used at the system / mechanism boundary by GID, INTRINSIC_SPECIFICATION,
-    and INTRINSIC_INFORMATION.
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "composite measures"
-
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        applies_intrinsic_information_requirement: bool = False,
-        partition_measure: Callable[..., Any] | None = None,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-        """Decorator for registering a :class:`CompositeMeasure`.
-
-        Parameters
-        ----------
-        name : str
-            The name of the measure.
-        asymmetric : bool, optional
-            ``True`` if the measure is asymmetric.
-        applies_intrinsic_information_requirement : bool, optional
-            ``True`` if the measure applies the intrinsic-information
-            requirement (Mayner et al. 2026, Eq. 23;
-            ``INTRINSIC_INFORMATION`` only).
-        partition_measure : Callable[..., Any] or None, optional
-            The composite measure used to score
-            partitions when this measure is the system measure;
-            ``None`` means "use self".
-        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
-            Callable ``(alphabet_sizes) -> bool``
-            indicating whether the measure handles the given node
-            cardinalities. Defaults to :data:`_any_alphabet`.
-        """
-
-        def register_func(func: Callable[..., Any]) -> Callable[..., Any]:
-            if not satisfies_composite_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as CompositeMeasure {name!r}: "
-                    f"first three params must include 'forward', "
-                    f"'partitioned', and 'selectivity'; got "
-                    f"{list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
-            func.applies_intrinsic_information_requirement = (  # pyright: ignore[reportFunctionMemberAccess]
-                applies_intrinsic_information_requirement
-            )
-            func.partition_measure = partition_measure  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-class StatefulDistributionMeasureRegistry(Registry):
-    """Storage for ``(p, q, state) -> float | DistanceResult`` measures.
-
-    Both distributions contribute to the result; the state selects an
-    element. Used by IIT_4.0_SMALL_PHI variants and APMI.
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "two-distribution state-aware measures"
-
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Decorator for registering a :class:`StatefulDistributionMeasure`.
-
-        Parameters
-        ----------
-        name : str
-            The name of the measure.
-        asymmetric : bool, optional
-            ``True`` if the measure is asymmetric. Stored as
-            an attribute on the function.
-        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
-            Callable ``(alphabet_sizes) -> bool``
-            indicating whether the measure handles the given node
-            cardinalities. Defaults to :data:`_any_alphabet`.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if not satisfies_stateful_distribution_measure(func):
-                raise TypeError(
-                    f"Cannot register {func!r} as StatefulDistributionMeasure "
-                    f"{name!r}: required params must be exactly (p, q, state); "
-                    f"got {list(inspect.signature(func).parameters)}."
-                )
-            # Measure metadata is stored as attributes on the function object.
-            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
-            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-
-distribution_measures = DistributionMeasureRegistry()
-state_aware_measures = StateAwareMeasureRegistry()
-composite_measures = CompositeMeasureRegistry()
-stateful_distribution_measures = StatefulDistributionMeasureRegistry()
-
-
-class ActualCausationMeasureRegistry(Registry):
-    """Storage for distance functions used in :mod:`pyphi.actual`.
-
-    Users can register custom measures and call them directly:
-
-    Examples
-    --------
-        >>> registry = ActualCausationMeasureRegistry()
-        >>> @registry.register('ALWAYS_ZERO')
-        ... def always_zero(a, b):
-        ...     return 0
-        >>> registry['ALWAYS_ZERO'](0.5, 0.5)
-        0
-
-    ``config.formalism.actual_causation.alpha_measure`` accepts only the
-    measures that the active actual-causation formalism defines (``PMI`` and
-    ``WPMI`` for ``AC_2019``), so a registered measure cannot be selected
-    through the configuration.
-    """
-
-    # pylint: disable=arguments-differ
-
-    desc = "distance functions for use in actual causation calculations"
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._asymmetric: list[str] = []
-
-    def register(
-        self,
-        name: str,
-        asymmetric: bool = False,
-        supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
-    ) -> Callable[[Callable[..., float]], Callable[..., float]]:
-        """Decorator for registering an actual causation measure with PyPhi.
-
-        Parameters
-        ----------
-        name : string
-            The name of the measure.
-        asymmetric : boolean
-            ``True`` if the measure is asymmetric.
-        supports_alphabet
-            Callable ``(alphabet_sizes) -> bool``
-            indicating whether the measure handles the given node
-            cardinalities. Defaults to :data:`_any_alphabet`.
-        """
-
-        def register_func(func: Callable[..., float]) -> Callable[..., float]:
-            if asymmetric:
-                if name not in self._asymmetric:
-                    self._asymmetric.append(name)
-            elif name in self._asymmetric:
-                self._asymmetric.remove(name)
-            # Measure metadata is stored as attributes on the function object.
-            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
-            self.store[name] = func
-            return func
-
-        return register_func
-
-    def asymmetric(self) -> list[str]:
-        """Return a list of asymmetric measures."""
-        return list(self._asymmetric)
-
-
-actual_causation_measures = ActualCausationMeasureRegistry()
+A measure takes two probabilities ``p`` and ``q`` and returns a ``float``. The option
+``config.formalism.actual_causation.alpha_measure`` takes its value from this registry.
+"""
 
 
 class np_suppress(np.errstate, ContextDecorator):
-    """Decorator to suppress NumPy warnings about divide-by-zero and
-    multiplication of ``NaN``.
+    """Ignore NumPy's warnings about division by zero and invalid operations.
 
-    .. note::
-        This should only be used in cases where you are *sure* that these
-        warnings are not indicative of deeper issues in your code.
+    It can decorate a function or be used in a ``with`` statement. Use it only where
+    these warnings are known not to point to a deeper problem.
     """
 
     def __init__(self) -> None:
         super().__init__(divide="ignore", invalid="ignore")
 
 
-# Precomputed hamming matrices are loaded lazily on first use so IIT 4.0 runs
-# and worker processes do not read 2.7 MB of IIT 3.0 tables at import time.
-_NUM_PRECOMPUTED_HAMMING_MATRICES = 10
+def _hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
+    """Return the number of units that differ between two states, for every pair.
 
-
-@functools.cache
-def _precomputed_hamming_matrices() -> list[np.ndarray]:
-    matrices = utils.load_data("hamming_matrices", _NUM_PRECOMPUTED_HAMMING_MATRICES)
-    # Convert once per process, even on a big-endian host.
-    return [np.ascontiguousarray(matrix, dtype=float) for matrix in matrices]
-
-
-_cache_registry.register(
-    _FunctoolsCacheAdapter(
-        "measures.precomputed_hamming_matrices", _precomputed_hamming_matrices
-    )
-)
-
-
-def _hamming_matrix(N: int) -> np.ndarray:
-    """Return a matrix of Hamming distances for the possible states of ``N``
-    binary nodes.
-
-    For units with more than two states, see :func:`_kary_hamming_matrix`.
-
-    Parameters
-    ----------
-    N : int
-        The number of nodes under consideration.
-
-    Returns
-    -------
-    np.ndarray
-        A ``2**N`` by ``2**N`` matrix whose ``(i, j)`` element is the Hamming
-        distance between state ``i`` and state ``j``.
+    States are in the little-endian order of :func:`~pyphi.distribution.flatten`.
 
     Examples
     --------
-    >>> _hamming_matrix(2)
+    >>> _hamming_matrix((2, 2))
     array([[0., 1., 1., 2.],
            [1., 0., 2., 1.],
            [1., 2., 0., 1.],
            [2., 1., 1., 0.]])
     """
-    if N < _NUM_PRECOMPUTED_HAMMING_MATRICES:
-        return _precomputed_hamming_matrices()[N]
-    return _compute_hamming_matrix(N)
+    matrix = np.zeros((1, 1))
+    for k in alphabet_sizes:
+        # The distances within the next unit are added to those within the units before.
+        differs = 1.0 - np.eye(k)
+        n = k * len(matrix)
+        matrix = (differs[:, None, :, None] + matrix[None, :, None, :]).reshape(n, n)
+    return matrix
 
 
-@joblib_memory.cache
-def _compute_hamming_matrix(N: int) -> np.ndarray:
-    """Compute and store a Hamming matrix for ``N`` nodes.
+_cached_hamming_matrix = cache(maxsize=64)(_hamming_matrix)
 
-    Hamming matrices have the following sizes::
 
-        N   MBs
-        ==  ===
-        9   2
-        10  8
-        11  32
-        12  128
-        13  512
+@cache()
+def _cube_potentials(n: int) -> np.ndarray:
+    """Return the functions of the states of binary units that give their EMD.
 
-    Because these matrices grow large and are needed infrequently, computed
-    matrices are stored in the joblib filesystem cache rather than added to
-    the in-memory ``_hamming_matrices`` global.
+    The distance between two distributions ``p`` and ``q`` is the largest value of
+    ``f @ (p - q)`` over all functions ``f`` of the states that differ between two
+    states by at most their distance (Kantorovich-Rubinstein duality). The largest
+    value is reached at a corner of this set. For binary units, the corners are the
+    functions that change by exactly 1 whenever one unit changes its state.
 
-    This function is only called when ``N`` exceeds
-    ``_NUM_PRECOMPUTED_HAMMING_MATRICES``. Do not call it directly; use
-    ``_hamming_matrix`` instead.
+    Parameters
+    ----------
+    n : int
+        The number of units.
+
+    Returns
+    -------
+    numpy.ndarray
+        One function per row, with a value for each state. Its negative is left out,
+        and so is adding a constant. There are 3, 19 and 495 rows for 2, 3 and 4 units.
     """
-    if N == 0:
-        return np.zeros((1, 1), dtype=float)
-    from scipy.spatial.distance import cdist
-
-    possible_states = (
-        np.arange(1 << N, dtype=np.uint32)[:, None] >> np.arange(N, dtype=np.uint32)
-    ) & 1
-    return cdist(possible_states, possible_states, "hamming") * N
-
-
-@joblib_memory.cache
-def _kary_hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
-    """Hamming ground-distance matrix over a (possibly non-binary) state space.
-
-    Generalizes ``_hamming_matrix`` to heterogeneous alphabets: the ``(i, j)``
-    entry is the number of nodes whose state differs between the ``i``th and
-    ``j``th joint states, with states enumerated in the little-endian order used
-    by :func:`~pyphi.distribution.flatten` (so the matrix indices align with a
-    flattened repertoire).
-    """
-    if not alphabet_sizes:
-        return np.zeros((1, 1), dtype=float)
-    from scipy.spatial.distance import cdist
-
-    states = (
-        np.indices(alphabet_sizes, dtype=np.intp)
-        .reshape(len(alphabet_sizes), -1, order="F")
-        .T
-    )
-    return cdist(states, states, "hamming") * len(alphabet_sizes)
-
-
-# In-memory k-ary ground metrics, mirroring the precomputed binary matrices:
-# matrices for small state spaces are kept in memory (a filesystem-cache load
-# per EMD call is ~500x slower than the binary path's dict lookup); larger
-# ones stay in the joblib filesystem cache only. Bounded and registered so
-# cache.info() / cache.clear_all() observe and release entries.
-_MAX_IN_MEMORY_GROUND_METRIC_STATES = 2**_NUM_PRECOMPUTED_HAMMING_MATRICES
-
-
-@functools.lru_cache(maxsize=64)
-def _cached_kary_hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
-    return _kary_hamming_matrix(alphabet_sizes)
-
-
-_cache_registry.register(
-    _FunctoolsCacheAdapter("measures.kary_hamming_matrices", _cached_kary_hamming_matrix)
-)
-
-
-def _ground_metric(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
-    """Return the Hamming ground-distance matrix for the given alphabet sizes.
-
-    Binary substrates (every alphabet size 2) use the precomputed and cached
-    ``_hamming_matrix`` path; non-binary substrates use
-    ``_kary_hamming_matrix``, memoized in memory for state spaces up to
-    ``_MAX_IN_MEMORY_GROUND_METRIC_STATES`` states.
-    """
-    if all(k == 2 for k in alphabet_sizes):
-        return _hamming_matrix(len(alphabet_sizes))
-    if math.prod(alphabet_sizes) < _MAX_IN_MEMORY_GROUND_METRIC_STATES:
-        return _cached_kary_hamming_matrix(alphabet_sizes)
-    return _kary_hamming_matrix(alphabet_sizes)
+    functions = [[0]]
+    for state in range(1, 2**n):
+        # The states with one unit less ON have their values already.
+        lower = [state & ~(1 << unit) for unit in range(n) if state >> unit & 1]
+        functions = [
+            [*f, value]
+            for f in functions
+            for value in (f[lower[0]] - 1, f[lower[0]] + 1)
+            if all(abs(value - f[other]) == 1 for other in lower)
+        ]
+    return np.array([f for f in functions if f[1] == 1], dtype=float)
 
 
 def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
-    """Return the Earth Mover's Distance between two distributions (indexed
-    by state, one dimension per node) using the Hamming distance between states
-    as the transportation cost function.
+    """Return the earth mover's distance between two distributions over states.
 
-    Supports non-binary (k-ary) substrates: the ground metric is the number of
-    nodes whose state differs, taken over the substrate's actual (possibly
-    heterogeneous) state space. Singleton dimensions are squeezed out.
+    This is the least total cost of turning one distribution into the other, when
+    moving probability between two states costs the number of units that differ
+    between them (their Hamming distance). It is a number of units, not of bits.
+
+    Parameters
+    ----------
+    p, q : array_like
+        The distributions, with one axis per unit. Axes of size 1 are ignored,
+        and the other axes must have equal sizes. Units may have any number of
+        states.
+
+    Returns
+    -------
+    float
+        The distance.
+
+    Raises
+    ------
+    ValueError
+        If the distributions are over different states.
     """
     p = np.asarray(p)
     q = np.asarray(q)
@@ -803,42 +437,37 @@ def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
             if p_flat.size == 2:
                 return float(abs(diff[0]))
             return float(0.5 * np.abs(diff).sum())
-    elif alphabet_sizes == (2, 2):
+    elif len(alphabet_sizes) <= 4 and set(alphabet_sizes) == {2}:
         diff = p_flat - q_flat
         if abs(float(diff.sum())) <= 1e-12:
-            # Exact Kantorovich-Rubinstein dual on the 2-cube C_4 (little-endian
-            # indices 0=00, 1=10, 2=01, 3=11; antipodal pairs (0, 3) and (1, 2)).
-            return float(
-                max(
-                    0.5 * float(np.abs(diff).sum()),
-                    abs(float(diff[0] - diff[3])),
-                    abs(float(diff[1] - diff[2])),
-                )
-            )
-    return EMD.compute(p_flat, q_flat, _ground_metric(alphabet_sizes))
+            return float(np.abs(_cube_potentials(len(alphabet_sizes)) @ diff).max())
+    # A larger matrix takes over 8 MB, and is quickly computed compared with the EMD.
+    distances = _cached_hamming_matrix if p_flat.size < 1024 else _hamming_matrix
+    return EMD.compute(p_flat, q_flat, distances(alphabet_sizes))
 
 
 def effect_emd(p: ArrayLike, q: ArrayLike) -> float:
-    """Compute the EMD between two effect repertoires.
+    """Return the earth mover's distance between two effect repertoires.
 
-    Because the nodes are independent, the EMD between effect repertoires equals
-    the sum of the EMDs between each node's marginal distributions (this is exact
-    for product distributions under the additive Hamming ground metric). For a
-    node, that per-node EMD is the total variation between its marginals; for a
-    binary node this reduces to the absolute difference in the probabilities that
-    the node is OFF.
+    In an effect repertoire the units are independent, so the distance is the sum of
+    one distance per unit: half of the summed absolute differences between the
+    probabilities of the unit's states. The result equals :func:`hamming_emd` for
+    such distributions only.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first repertoire.
-    q : np.ndarray
-        The second repertoire.
+    p, q : array_like
+        The effect repertoires, with one axis per unit and equal shapes.
 
     Returns
     -------
     float
-        The EMD between ``p`` and ``q``.
+        The distance.
+
+    Raises
+    ------
+    ValueError
+        If the shapes differ.
     """
     p = np.asarray(p)
     q = np.asarray(q)
@@ -855,41 +484,38 @@ def effect_emd(p: ArrayLike, q: ArrayLike) -> float:
         if size == 2:
             total += abs(marginal_zero(p, i) - marginal_zero(q, i))
         else:
-            # Total variation = 1/2 * L1 between the node's k-ary marginals.
+            # Total variation = 1/2 * L1 between the unit's k-ary marginals.
             total += 0.5 * np.abs(marginal(p, i) - marginal(q, i)).sum()
     return float(total)
 
 
 @distribution_measures.register("EMD")
 def emd(p: ArrayLike, q: ArrayLike, direction: Direction | None = None) -> float:
-    """Compute the EMD between two repertoires for a given direction.
+    """Return the earth mover's distance (EMD) between two repertoires.
 
-    The full EMD computation (:func:`hamming_emd`) is used for cause
-    repertoires. A fast analytic solution (:func:`effect_emd`) is used for
-    effect repertoires, exploiting the independence of the nodes in an effect
-    repertoire.
+    This is IIT 3.0's default measure of the difference between a repertoire and its
+    partitioned form. It is the least total cost of turning one distribution into the
+    other, when moving probability between two states costs the number of units that
+    differ between them.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first repertoire.
-    q : np.ndarray
-        The second repertoire.
-    direction : Direction or None
-        ``CAUSE`` or ``EFFECT``. If ``EFFECT``, :func:`effect_emd` is used;
-        otherwise :func:`hamming_emd` is used. ``None`` is treated as
-        ``CAUSE``.
+    p, q : array_like
+        The repertoires, with one axis per unit and equal shapes.
+    direction : Direction, optional
+        With ``EFFECT``, the faster :func:`effect_emd` is used, which is correct
+        only for effect repertoires. With ``CAUSE`` or ``None``,
+        :func:`hamming_emd` is used.
 
     Returns
     -------
     DistanceResult
-        The EMD between ``p`` and ``q``, carrying ``method="EMD"`` and the
-        ``direction`` as metadata. The value is not rounded.
+        The distance, as a number of units. It is not rounded.
 
     Raises
     ------
     ValueError
-        If ``direction`` is invalid.
+        If ``direction`` is anything else, or the shapes differ.
     """
     if (direction == Direction.CAUSE) or (direction is None):
         func = hamming_emd
@@ -904,19 +530,18 @@ def emd(p: ArrayLike, q: ArrayLike, direction: Direction | None = None) -> float
 
 @distribution_measures.register("L1")
 def l1(p: ArrayLike, q: ArrayLike) -> float:
-    """Return the L1 distance between two distributions.
+    """Return the L1 distance between two distributions, ``Σᵢ |pᵢ − qᵢ|``.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
+    p, q : array_like
+        The distributions, of equal shape.
 
     Returns
     -------
-    float
-        The sum of absolute differences of ``p`` and ``q``.
+    DistanceResult
+        The distance, between 0 and 2. It is a sum of probabilities and has no
+        unit.
     """
     p = np.asarray(p)
     q = np.asarray(q)
@@ -925,8 +550,21 @@ def l1(p: ArrayLike, q: ArrayLike) -> float:
 
 @distribution_measures.register("ENTROPY_DIFFERENCE")
 def entropy_difference(p: ArrayLike, q: ArrayLike) -> float:
-    """Return the difference in entropy between two distributions."""
-    from scipy.special import entr
+    """Return the absolute difference of the entropies of two distributions, in bits.
+
+    This is ``|H(p) − H(q)|``, where ``H(p) = −Σᵢ pᵢ log₂ pᵢ``.
+
+    Parameters
+    ----------
+    p, q : array_like
+        The distributions.
+
+    Returns
+    -------
+    DistanceResult
+        The difference.
+    """
+    entr = _scipy_special().entr
 
     hp = entr(p).sum() / _LN_OF_2
     hq = entr(q).sum() / _LN_OF_2
@@ -935,21 +573,26 @@ def entropy_difference(p: ArrayLike, q: ArrayLike) -> float:
 
 @distribution_measures.register("PSQ2")
 def psq2(p: ArrayLike, q: ArrayLike) -> float:
-    r"""Compute the PSQ2 measure.
+    r"""Return the PSQ2 difference between two distributions.
 
-    This is defined as :math:`\mid f(p) - f(q) \mid`, where
+    It is :math:`\lvert f(p) - f(q) \rvert`, where
 
     .. math::
-        f(x) = \sum_{i=0}^{N-1} p_i^2 \log_2 (p_i N)
+        f(x) = \sum_{i=1}^{N} x_i^2 \log_2 (N x_i)
+
+    and :math:`N` is the number of states.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first distribution.
-    q : np.ndarray
-        The second distribution.
+    p, q : array_like
+        The distributions.
+
+    Returns
+    -------
+    DistanceResult
+        The difference.
     """
-    from scipy.special import entr
+    entr = _scipy_special().entr
 
     p = np.asarray(p)
     q = np.asarray(q)
@@ -961,25 +604,26 @@ def psq2(p: ArrayLike, q: ArrayLike) -> float:
 @distribution_measures.register("MP2Q", asymmetric=True)
 @np_suppress()
 def mp2q(p: ArrayLike, q: ArrayLike) -> float:
-    r"""Compute the MP2Q measure.
+    r"""Return the MP2Q difference between two distributions.
 
-    This is defined as
+    It is
 
     .. math::
         \frac{1}{N}
-        \sum_{i=0}^{N-1} \frac{p_i^2}{q_i} \log_2\left(\frac{p_i}{q_i}\right)
+        \sum_{i=1}^{N} \frac{p_i^2}{q_i} \log_2\left(\frac{p_i}{q_i}\right)
+
+    where :math:`N` is the number of states.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first distribution.
-    q : np.ndarray
-        The second distribution.
+    p, q : array_like
+        The distributions, of equal shape.
 
     Returns
     -------
-    float
-        The distance.
+    DistanceResult
+        The difference. States with pᵢ = 0 contribute 0, and a state with
+        pᵢ > 0 and qᵢ = 0 makes it infinite.
     """
     p = np.asarray(p, dtype=float)
     q = np.asarray(q, dtype=float)
@@ -998,31 +642,29 @@ def mp2q(p: ArrayLike, q: ArrayLike) -> float:
 
 
 def information_density(p: ArrayLike, q: ArrayLike) -> np.ndarray:
-    """Return the information density of p relative to q, in base 2.
+    """Return the elementwise information density pᵢ log₂(pᵢ / qᵢ) of two distributions.
 
-    This is also known as the element-wise relative entropy; see
-    :func:`scipy.special.rel_entr`.
+    This is also called the elementwise relative entropy (see
+    :obj:`scipy.special.rel_entr`). It is measured in ibits.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
+    p, q : array_like
+        The distributions, of equal shape.
 
     Returns
     -------
-    np.ndarray
-        The information density of ``p`` relative to ``q``.
+    numpy.ndarray
+        One value per state: 0 where pᵢ = 0, and ``+inf`` where pᵢ > 0 and
+        qᵢ = 0.
 
     Notes
     -----
-    The density is ``0`` where ``p`` is zero and ``+inf`` where ``p`` is
-    positive and ``q`` is zero. Where both are positive it is finite, also
-    when the quotient ``p / q`` itself leaves the float range: those entries
-    are computed from the binary exponents of ``p`` and ``q``.
+    Where both probabilities are positive the value is finite, even when the
+    quotient pᵢ / qᵢ is too large or too small for a float. Those entries are
+    computed from the binary exponents of pᵢ and qᵢ.
     """
-    from scipy.special import rel_entr
+    rel_entr = _scipy_special().rel_entr
 
     density = rel_entr(p, q) / _LN_OF_2
     if not np.all(np.isfinite(density)):
@@ -1046,225 +688,63 @@ def information_density(p: ArrayLike, q: ArrayLike) -> np.ndarray:
 
 @distribution_measures.register("KLD", asymmetric=True)
 def kld(p: ArrayLike, q: ArrayLike) -> float:
-    """Return the Kullback-Leibler Divergence (KLD) between two distributions.
+    """Return the Kullback-Leibler divergence of ``p`` from ``q``, in bits.
+
+    This is Σᵢ pᵢ log₂(pᵢ / qᵢ).
 
     Parameters
     ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
+    p, q : array_like
+        The distributions, of equal shape.
 
     Returns
     -------
-    float
-        The KLD of ``p`` from ``q``.
+    DistanceResult
+        The divergence. It is infinite if a state has pᵢ > 0 and qᵢ = 0.
     """
     return DistanceResult(information_density(p, q).sum(), method="KLD", asymmetric=True)
 
 
 def absolute_information_density(p: ArrayLike, q: ArrayLike) -> np.ndarray:
-    """Return the absolute information density function of two distributions.
+    """Return each state's absolute information density, ``|pᵢ log₂(pᵢ / qᵢ)|``.
 
-    The information density is also known as the element-wise relative
-    entropy; see :func:`scipy.special.rel_entr`.
+    See :func:`information_density`.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
+    p, q : array_like
+        The distributions, of equal shape.
 
     Returns
     -------
-    np.ndarray
-        The absolute information density of ``p`` relative to ``q``.
+    numpy.ndarray
+        One value per state, in ibits.
     """
     return np.abs(information_density(p, q))
 
 
-def approximate_specified_state(
-    repertoire: ArrayLike, partitioned_repertoire: ArrayLike
-) -> np.ndarray:
-    """Estimate the purview state that maximizes the AID between the repertoires.
-
-    This returns only the state of the purview nodes (i.e., there is one element
-    in the state vector for each purview node, not for each node in the
-    substrate).
-
-    .. note::
-        Although deterministic, *results are only a good guess*. This function
-        should only be used in cases where running :func:`specified_state`
-        becomes unfeasible.
-
-    .. note::
-        The derivation below assumes binary units; units with more than two
-        states are not supported. When a node's states tie, the first is
-        taken.
-
-    This algorithm runs in linear time as a function of purview size, as opposed
-    to the exponential (on average) exhaustive exact search. Single-node
-    (i.e. marginal) repertoires are considered one by one, and their state is
-    determined according to the following heuristics:
-
-    If the most probable state in the unpartitioned repertoire (:math:`p > 1/2`)
-    becomes less probable in the partitioned one (:math:`p > q`), we should pick
-    that state for that node. Note that there can be ties. In that case, the
-    state with the lowest index is arbitrarily chosen.
-
-    Now suppose that was enough to specify the state of only :math:`k` nodes,
-    with joint point unpartitioned probability :math:`p_k` and partitioned
-    probability :math:`q_k`, and suppose we add node :math:`z`.  Let the node
-    :math:`z` have probability :math:`p_z` for the state ``0``. For the
-    complementary state ``1``, the probability is :math:`1 - p_z`.  We want to
-    know which state of :math:`z` gives higher intrinsic information when it is
-    added to the :math:`k` nodes. In other words, we want to compare :math:`I_x`
-    and :math:`I_y`:
-
-    .. math::
-        I_x = \\left( p_k p_z \\right) \\log_2 \\left( \\frac{p_k p_z}{q_k q_z} \\right)
-
-    .. math::
-        I_y = \\left( p_k (1-p_z) \\right) \\log_2 \\left(
-        \\frac{p_k (1-p_z)}{q_k(1-q_z)} \\right)
-
-    For state ``1`` to give higher intrinsic information (i.e., :math:`I_y >
-    I_x`), :math:`p_z` and :math:`q_z` must satisfy two equations:
-
-    .. math::
-        p_z < 1/2
-
-    .. math::
-        \\log_2 \\left( \\frac{p_k}{q_k} \\right) < \\left( \\frac{1}{1-2p_z}
-        \\right) \\left( p_z \\log_2 \\left( \\frac{p_z}{q_z} \\right) - (1-p_z)
-        \\log_2 \\left( \\frac{1-p_z}{1-q_z} \\right) \\right)
-
-    Otherwise, we should pick the state ``0`` as the state of node :math:`z`.
-
-    Parameters
-    ----------
-    repertoire : np.ndarray
-        The first probability distribution.
-    partitioned_repertoire : np.ndarray
-        The second probability distribution.
-
-    Returns
-    -------
-    np.ndarray
-        A 2D array where the single row is the approximate
-        :func:`specified_state`.
-
-    """
-
-    def joint_to_marginals(rep: np.ndarray) -> np.ndarray:
-        """Convert a joint repertoire in multidimensional form to a 2D array of
-        single-node marginal repertoires.
-        """
-        rep = np.asarray(rep, dtype=float).squeeze()
-        if rep.ndim == 1:
-            return rep.reshape(1, -1)
-        axes = tuple(range(rep.ndim))
-        return np.vstack([rep.sum(axes[:n] + axes[n + 1 :]) for n in axes])
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        P = joint_to_marginals(np.asarray(repertoire))
-        Q = joint_to_marginals(np.asarray(partitioned_repertoire))
-
-        purview_size = P.shape[0]
-        specified_states = np.empty(purview_size, dtype=int)
-
-        # Find "fixed" nodes: those whose most selective state (p >= 1/2) is
-        # also informative (p >= q, up to numerical tolerance for equal marginals).
-        is_selective = P >= 0.5
-        informativeness = np.where((P == 0.0) & (Q == 0.0), 0.0, P / Q)
-        is_informative = (informativeness >= 1.0) | numerics.eq_mask(
-            informativeness, 1.0
-        )
-        fixed_mask = np.any(is_selective & is_informative, axis=1)
-        fixed_nodes = np.flatnonzero(fixed_mask)
-
-        # Lowest index wins ties, matching the documented tie-break rule.
-        inf_states = np.argmax(informativeness, axis=1)
-
-        tmp_inform = 0.0
-        for fixed_node in fixed_nodes:
-            # Tied states (e.g. P == Q == [0.5, 0.5]): lowest index wins.
-            state = int(
-                np.flatnonzero(is_selective[fixed_node] & is_informative[fixed_node])[0]
-            )
-            specified_states[fixed_node] = state
-            tmp_inform += float(np.log2(P[fixed_node, state] / Q[fixed_node, state]))
-
-        if fixed_nodes.size == purview_size:
-            return specified_states.reshape(1, -1)
-
-        # Estimate the state of remaining (non-fixed) nodes greedily by their
-        # discriminant, updating temporary informativeness incrementally.
-        nonfixed_nodes = np.flatnonzero(~fixed_mask)
-        nonfixed_inf = inf_states[nonfixed_nodes]
-        p = P[nonfixed_nodes, nonfixed_inf]
-        q = Q[nonfixed_nodes, nonfixed_inf]
-        discriminants = (p * np.log2(p / q) - (1 - p) * np.log2((1 - p) / (1 - q))) / (
-            1 - 2 * p
-        )
-
-        # Smaller discriminant -> more likely the true specified state violates
-        # p > q, so consider non-fixed nodes in ascending discriminant order.
-        for index in np.argsort(discriminants):
-            discriminant = float(discriminants[index])
-            nonfixed_node = nonfixed_nodes[index]
-            inf_state = int(inf_states[nonfixed_node])
-
-            # Binary units only: the alternative to a node's informative state is
-            # its complement. Exact comparison is intended: this is a documented
-            # approximation, so a sub-precision tie degrades an explicit guess,
-            # not an exact result.
-            if discriminant < tmp_inform:
-                state = 1 - inf_state
-            else:
-                state = inf_state
-
-            specified_states[nonfixed_node] = state
-            tmp_inform += float(
-                np.log2(P[nonfixed_node, state] / Q[nonfixed_node, state])
-            )
-
-    return specified_states.reshape(1, -1)
-
-
 @distribution_measures.register("ID", asymmetric=True)
 def intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
-    r"""Compute the intrinsic difference (ID) between two distributions.
+    """Return the intrinsic difference (ID) between two distributions, in ibits.
 
-    This is defined as
-
-    .. math::
-        \max_i \left\{
-            p_i \log_2 \left( \frac{p_i}{q_i} \right)
-        \right\}
-
-    where :math:`p_i \log_2 \left( \frac{p_i}{q_i} \right)` is :math:`0`
-    when :math:`p_i = 0`, and :math:`+\infty` when :math:`p_i > 0` and
-    :math:`q_i = 0`.
-
-    See the following paper:
-
-        Barbosa LS, Marshall W, Streipert S, Albantakis L, Tononi G (2020).
-        A measure for intrinsic information.
-        *Sci Rep*, 10, 18803. https://doi.org/10.1038/s41598-020-75943-4
+    This is maxᵢ pᵢ log₂(pᵢ / qᵢ), the largest contribution of any one state to the
+    Kullback-Leibler divergence (Mayner et al. 2026, Eq. 3) [1]_.
 
     Parameters
     ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
+    p, q : array_like
+        The distributions, of equal shape.
 
     Returns
     -------
-    float
-        The intrinsic difference.
+    DistanceResult
+        The difference. It is infinite if a state has pᵢ > 0 and qᵢ = 0.
+
+    References
+    ----------
+    .. [1] Barbosa LS, Marshall W, Streipert S, Albantakis L, Tononi G (2020).
+       A measure for intrinsic information. *Sci Rep* 10, 18803.
+       https://doi.org/10.1038/s41598-020-75943-4
     """
     return DistanceResult(
         np.max(information_density(p, q)), method="ID", asymmetric=True
@@ -1272,100 +752,36 @@ def intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
 
 
 @distribution_measures.register("AID", asymmetric=True)
-@distribution_measures.register("KLM", asymmetric=True)  # Backwards-compatible alias
-@distribution_measures.register("BLD", asymmetric=True)  # Backwards-compatible alias
 def absolute_intrinsic_difference(p: ArrayLike, q: ArrayLike) -> float:
-    """Compute the absolute intrinsic difference (AID) between two
-    distributions.
+    """Return the absolute intrinsic difference (AID) of two distributions, in ibits.
 
-    This is the same as the ID, but with the absolute value taken before the
-    maximum is taken.
-
-    See documentation for :func:`intrinsic_difference` for further details
-    and references.
+    This is ``maxᵢ |pᵢ log₂(pᵢ / qᵢ)|``, the :func:`intrinsic_difference` with the
+    absolute value taken before the maximum.
 
     Parameters
     ----------
-    p : float
-        The first probability distribution.
-    q : float
-        The second probability distribution.
+    p, q : array_like
+        The distributions, of equal shape.
 
     Returns
     -------
-    float
-        The absolute intrinsic difference.
+    DistanceResult
+        The difference. It is infinite if a state has pᵢ > 0 and qᵢ = 0.
     """
     return DistanceResult(
         np.max(absolute_information_density(p, q)), method="AID", asymmetric=True
     )
 
 
-@stateful_distribution_measures.register("IIT_4.0_SMALL_PHI", asymmetric=True)
-def iit_4_small_phi(p: ArrayLike, q: ArrayLike, state: State) -> float:
-    r"""Absolute intrinsic difference between two distributions at one state.
-
-    Returns :math:`\left| p_i \log_2 (p_i / q_i) \right|` evaluated at
-    ``state`` (the pointwise absolute information density; see
-    :func:`absolute_information_density`). Unlike
-    :func:`absolute_intrinsic_difference`, which maximizes over states, this
-    reads off the value at a single specified purview state.
-
-    Parameters
-    ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
-    state : State
-        Index into the squeezed pointwise array selecting the value returned.
-
-    Returns
-    -------
-    DistanceResult
-        The absolute information density at ``state``, with
-        ``method="IIT_4.0_SMALL_PHI"``.
-    """
-    return DistanceResult(
-        absolute_information_density(p, q).squeeze()[state],
-        method="IIT_4.0_SMALL_PHI",
-        asymmetric=True,
-        state=state,
-    )
-
-
-@stateful_distribution_measures.register(
-    "IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE", asymmetric=True
-)
-def iit_4_small_phi_no_absolute_value(p: ArrayLike, q: ArrayLike, state: State) -> float:
-    r"""Signed intrinsic difference between two distributions at one state.
-
-    Like :func:`iit_4_small_phi`, but without the absolute value: returns
-    the signed pointwise information density
-    :math:`p_i \log_2 (p_i / q_i)` (see :func:`information_density`)
-    evaluated at ``state``. The result may be negative.
-
-    Parameters
-    ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
-    state : State
-        Index into the squeezed pointwise array selecting the value returned.
-
-    Returns
-    -------
-    DistanceResult
-        The signed information density at ``state``, with
-        ``method="IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE"``.
-    """
-    return DistanceResult(
-        information_density(p, q).squeeze()[state],
-        method="IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE",
-        asymmetric=True,
-        state=state,
-    )
+def _at(values, state):
+    """Return the value at the index of a state."""
+    value = values[state]
+    if np.ndim(value):
+        raise ValueError(
+            f"state={state!r} needs a number for each of the {np.ndim(values)} axes of "
+            "the distribution"
+        )
+    return value
 
 
 @composite_measures.register("GENERALIZED_INTRINSIC_DIFFERENCE", asymmetric=True)
@@ -1376,43 +792,41 @@ def generalized_intrinsic_difference(
     selectivity_repertoire: ArrayLike,
     state: State | None = None,
 ) -> Repertoire | float:
-    r"""Generalized intrinsic difference (GID) between two repertoires.
+    r"""Return the generalized intrinsic difference (GID) of two repertoires, in ibits.
 
-    Pointwise, this is the selectivity repertoire weighting the
-    pointwise mutual information between the unpartitioned (forward) and
-    partitioned repertoires:
+    For each state it is
 
     .. math::
-        \text{gid}_i = s_i \, \log_2 \left( \frac{f_i}{f^{\text{part}}_i} \right)
+        s \, \log_2 \left( \frac{f}{f^{\theta}} \right)
 
-    where :math:`f` is ``forward_repertoire``, :math:`f^{\text{part}}` is
-    ``partitioned_forward_repertoire``, and :math:`s` is
-    ``selectivity_repertoire``. Terms where :math:`f_i` or
-    :math:`f^{\text{part}}_i` is zero are set to zero, and the logarithm is
-    finite for every pair of positive probabilities, including pairs whose
-    quotient leaves the float range (see
-    :func:`pointwise_mutual_information_vector`). This is the default
-    mechanism- and system-level φ measure, and is also registered under the
-    name ``INTRINSIC_SPECIFICATION``.
+    where :math:`f` is the forward probability, :math:`f^{\theta}` the same probability
+    under a partition, and :math:`s` the selectivity: the probability of the state in
+    the cause or effect repertoire. For effects, :math:`s = f`.
+
+    This is the measure of φ in IIT 4.0, for mechanisms and for systems, before taking
+    the positive part (Albantakis et al. 2023, Eqs. 19, 20, 41 and 44). With the
+    unconstrained probability in place of the partitioned one, it is the intrinsic
+    information of the state (Eqs. 5, 7, 34 and 35). It is registered under the names
+    ``GENERALIZED_INTRINSIC_DIFFERENCE`` and ``INTRINSIC_SPECIFICATION``.
 
     Parameters
     ----------
-    forward_repertoire : np.ndarray
-        The unpartitioned repertoire.
-    partitioned_forward_repertoire : np.ndarray
-        The repertoire under the partition.
-    selectivity_repertoire : np.ndarray
-        The per-state weighting applied to the pointwise mutual information.
-    state : State or None
-        If ``None``, the full pointwise GID array is returned. Otherwise the
-        single value at ``state`` is returned as a
-        :class:`DistanceResult`.
+    forward_repertoire : array_like
+        The forward probabilities, or one of them.
+    partitioned_forward_repertoire : array_like
+        The forward probabilities under the partition.
+    selectivity_repertoire : array_like
+        The probabilities of the states in the cause or effect repertoire.
+    state : tuple of int, optional
+        The index of the state to evaluate, with a number for each axis of the
+        distribution. ``None`` evaluates every state.
 
     Returns
     -------
-    np.ndarray or DistanceResult
-        The full pointwise GID array when ``state`` is ``None``; otherwise
-        the value at ``state`` with ``method="GENERALIZED_INTRINSIC_DIFFERENCE"``.
+    numpy.ndarray or DistanceResult
+        The value of each state, or the value at ``state`` if it is given. A value
+        is negative where the partition increases the probability, and 0 where
+        either forward probability is 0.
     """
     selectivity_repertoire = np.asarray(selectivity_repertoire)
     informativeness = pointwise_mutual_information_vector(
@@ -1422,68 +836,41 @@ def generalized_intrinsic_difference(
     if state is None:
         return gid
     return DistanceResult(
-        gid[state],
+        _at(gid, state),
         method="GENERALIZED_INTRINSIC_DIFFERENCE",
         asymmetric=True,
         state=state,
     )
 
 
-intrinsic_specification = generalized_intrinsic_difference  # alias
+def intrinsic_differentiation(p, state=None):
+    """Return the intrinsic differentiation −log₂ p of a state, in ibits.
 
-
-def pointwise_intrinsic_differentiation(p):
-    r"""Pointwise surprisal :math:`-\log_2 p_i` of a distribution.
-
-    Entries where :math:`p_i = 0` are set to ``0`` rather than ``+inf``.
+    It is 0 when the state is certain, and grows as the state becomes less probable
+    (Mayner et al. 2026, Eqs. 4 and 6).
 
     Parameters
     ----------
-    p : np.ndarray
-        A probability distribution.
+    p : array_like
+        The distribution.
+    state : int or tuple of int, optional
+        The index of the state to evaluate, with a number for each axis of the
+        distribution. ``None`` evaluates every state.
 
     Returns
     -------
-    np.ndarray
-        The elementwise surprisal, with zeros where ``p`` is zero.
+    numpy.ndarray or DistanceResult
+        The value of each state, or the value at ``state`` if it is given. A value
+        is 0 where it isn't positive to within ``config.numerics.precision``, and
+        also, instead of infinite, where p = 0.
     """
     p = np.asarray(p, dtype=float)
-    out = np.zeros_like(p)
-    return -np.log2(p, out=out, where=(p > 0))
-
-
-@state_aware_measures.register("INTRINSIC_DIFFERENTIATION")
-def intrinsic_differentiation(p, state):
-    r"""Smallest positive surprisal in a repertoire slice.
-
-    Selects ``p.squeeze()[state]``, takes its pointwise intrinsic
-    differentiation (the surprisal :math:`-\log_2 p_i`; see
-    :func:`pointwise_intrinsic_differentiation`), and returns the minimum
-    over the entries that are positive up to ``config.numerics.precision``.
-    If no entry is positive (every selected probability equals ``1`` up to
-    floating-point noise), the result is ``0.0``.
-
-    Parameters
-    ----------
-    p : np.ndarray
-        A probability distribution.
-    state : State
-        Index into the squeezed distribution selecting the slice to score.
-
-    Returns
-    -------
-    DistanceResult
-        The minimum positive surprisal of the selected slice (of the whole
-        repertoire when ``state`` is ``None``), with
-        ``method="INTRINSIC_DIFFERENTIATION"``.
-    """
-    p = p.squeeze()
-    if state is not None:
-        p = p[state]
-    surprisal = pointwise_intrinsic_differentiation(p)
-    positive_entries = surprisal[numerics.positive_mask(surprisal)]
+    surprisal = -np.log2(p, out=np.zeros_like(p), where=p > 0)
+    surprisal = np.where(numerics.positive_mask(surprisal), surprisal, 0.0)
+    if state is None:
+        return surprisal
     return DistanceResult(
-        np.min(positive_entries) if positive_entries.size > 0 else 0.0,
+        _at(surprisal, state),
         method="INTRINSIC_DIFFERENTIATION",
         asymmetric=False,
         state=state,
@@ -1502,45 +889,40 @@ def intrinsic_information(
     selectivity_repertoire,
     state=None,
 ):
-    r"""Intrinsic information (ii) between two repertoires.
+    r"""Return a state's intrinsic information, limited by its differentiation, in ibits.
 
-    The pointwise minimum of two quantities: the intrinsic specification
-    (:func:`generalized_intrinsic_difference`) and the intrinsic
-    differentiation (:func:`intrinsic_differentiation`) of the cause/effect
-    repertoire (the Bayes posterior on the cause side; Mayner et al. 2026,
-    Eqs. 6 and 11), both evaluated at ``state``:
+    It is the lesser of the state's intrinsic specification
+    (:func:`generalized_intrinsic_difference`) and its intrinsic differentiation
+    (:func:`intrinsic_differentiation`), as defined by Mayner et al. (2026):
 
     .. math::
         \text{ii}(s) = \min\bigl(\text{specification}(s),
         \text{differentiation}(s)\bigr)
 
-    When ``state`` is ``None``, both operands are arrays and the elementwise
-    minimum array is returned. When ``state`` selects a scalar, a
-    :class:`DistanceResult` is returned that also carries the two operands as
-    ``specification`` and ``differentiation`` metadata. As the system φ
-    measure this measure applies the intrinsic-information requirement
-    (Mayner et al. 2026, Eq. 23) and scores partitions with generalized
-    intrinsic difference.
+    When it is selected for the system
+    (``config.formalism.iit.system_phi_measure = "INTRINSIC_INFORMATION"``), partitions
+    are still scored with the generalized intrinsic difference, and φₛ cannot exceed
+    the intrinsic information of the system's specified state (Eq. 23 in that paper).
 
     Parameters
     ----------
-    forward_repertoire : np.ndarray
-        The unpartitioned repertoire.
-    partitioned_forward_repertoire : np.ndarray
-        The repertoire under the partition.
-    selectivity_repertoire : np.ndarray
-        The cause/effect repertoire: the per-state weighting passed to the
-        intrinsic specification, and the distribution the intrinsic
-        differentiation is taken over.
-    state : State or None
-        The purview state to evaluate, or ``None`` for the full array.
+    forward_repertoire : array_like
+        The forward probabilities, or one of them.
+    partitioned_forward_repertoire : array_like
+        The forward probabilities under the partition, or the unconstrained ones.
+    selectivity_repertoire : array_like
+        The probabilities of the states in the cause or effect repertoire. The
+        differentiation is also computed from these.
+    state : tuple of int, optional
+        The index of the state to evaluate, with a number for each axis of the
+        distribution. ``None`` evaluates every state.
 
     Returns
     -------
-    np.ndarray or DistanceResult
-        The elementwise minimum array when ``state`` is ``None``; otherwise
-        the scalar minimum at ``state`` with
-        ``method="INTRINSIC_INFORMATION"``.
+    numpy.ndarray or DistanceResult
+        The value of each state, or the value at ``state`` if it is given. In that
+        case the result's ``specification`` and ``differentiation`` attributes hold
+        the two quantities.
     """
     specification = generalized_intrinsic_difference(
         forward_repertoire,
@@ -1548,32 +930,14 @@ def intrinsic_information(
         selectivity_repertoire,
         state=state,
     )
-    # The differentiation operand is the cause/effect repertoire
-    # (``selectivity_repertoire``): on the cause side that is the Bayes
-    # posterior of Mayner et al. 2026, Eq. 11 — the distribution Eqs. 4 and 6
-    # define i_diff over — while on the effect side it coincides with the
-    # forward repertoire. The forward repertoire itself is unnormalized on
-    # the cause side and would overstate the surprisal by -log2 of its
-    # normalizer.
+    # On the cause side, the forward probabilities of the states do not sum to 1.
+    # The repertoire (Mayner et al. 2026, Eq. 11) does, and Eqs. 4 and 6 define the
+    # differentiation with it.
+    differentiation = intrinsic_differentiation(selectivity_repertoire, state=state)
     if state is None:
-        # Per-state i_diff vector, kept at the repertoire's canonical rank so
-        # the elementwise minimum with the specification array aligns axis by
-        # axis (a squeezed operand would broadcast against the singleton axes
-        # of non-purview nodes, yielding wrong values and wrong-rank states).
-        # Entries with p = 0 carry surprisal 0.0; they cannot win a
-        # downstream argmax because the specification term vanishes at zero
-        # forward probability as well.
-        differentiation = pointwise_intrinsic_differentiation(
-            np.asarray(selectivity_repertoire, dtype=float)
-        )
-    else:
-        differentiation = intrinsic_differentiation(selectivity_repertoire, state=state)
-    # Assumes single value at this point; state selection delegated to sub-functions.
-    if not np.isscalar(specification) or not np.isscalar(differentiation):
         return np.minimum(specification, differentiation)
-    # Single value
     return DistanceResult(
-        min(specification, differentiation),  # pyright: ignore[reportArgumentType]
+        min(specification, differentiation),
         method="INTRINSIC_INFORMATION",
         asymmetric=True,
         state=state,
@@ -1582,53 +946,8 @@ def intrinsic_information(
     )
 
 
-@stateful_distribution_measures.register("APMI", asymmetric=True)
-def absolute_pointwise_mutual_information(
-    p: ArrayLike, q: ArrayLike, state: int | tuple[int, ...]
-) -> float:
-    r"""Absolute pointwise mutual information between two distributions at
-    one state.
-
-    Returns :math:`\left| \log_2 (p_i / q_i) \right|` evaluated at ``state``:
-    the pointwise mutual information of :func:`pointwise_mutual_information`
-    without its sign.
-
-    Parameters
-    ----------
-    p : np.ndarray
-        The first probability distribution.
-    q : np.ndarray
-        The second probability distribution.
-    state : int or tuple[int, ...]
-        Index into the squeezed pointwise array selecting the value returned.
-
-    Returns
-    -------
-    float
-        The absolute pointwise mutual information at ``state``. It is
-        ``+inf`` when exactly one of the two probabilities is zero, and ``0``
-        when both are.
-
-    Notes
-    -----
-    Unlike the information density of :func:`information_density`, the
-    logarithm carries no factor of ``p``, so a zero ``p`` against a positive
-    ``q`` is an infinite difference, as is a positive ``p`` against a zero
-    ``q``. The result is never a large finite stand-in for infinity. No
-    formalism preset selects this measure.
-    """
-    p_i = float(np.asarray(p, dtype=float).squeeze()[state])
-    q_i = float(np.asarray(q, dtype=float).squeeze()[state])
-    if p_i == 0.0 and q_i == 0.0:
-        return 0.0
-    if p_i == 0.0 or q_i == 0.0:
-        return inf
-    return abs(_scalar_log2_ratio(p_i, q_i))
-
-
 def _scalar_log2_ratio(p: float, q: float) -> float:
-    """Return log₂(p / q) for nonzero floats, finite whenever both are
-    positive and finite.
+    """Return log₂(p / q), which is finite if both are positive and finite.
 
     Where ``0.5 < p / q < 2.0`` (equivalently ``0.5·q < p < 2·q`` in exact
     arithmetic), evaluates ``log1p((p - q) / q) / ln(2)``: Sterbenz's lemma
@@ -1643,7 +962,7 @@ def _scalar_log2_ratio(p: float, q: float) -> float:
     ratio = p / q
     if 0.5 < ratio < 2.0:
         return log1p((p - q) / q) / _LN_OF_2
-    if _SMALLEST_NORMAL <= ratio < inf:
+    if numerics.SMALLEST_NORMAL <= ratio < inf:
         return log2(ratio)
     if p > 0.0 and q > 0.0 and p < inf and q < inf:
         mantissa_p, exponent_p = frexp(p)
@@ -1654,23 +973,26 @@ def _scalar_log2_ratio(p: float, q: float) -> float:
 
 
 def pointwise_mutual_information_vector(p: ArrayLike, q: ArrayLike) -> np.ndarray:
-    r"""Elementwise pointwise mutual information :math:`\log_2(p_i / q_i)`.
+    """Return the pointwise mutual information log₂(pᵢ / qᵢ) of each state, in bits.
 
-    Entries where the ratio is undefined (:math:`p_i = 0` or
-    :math:`q_i = 0`) are set to ``0``, matching
-    :func:`pointwise_mutual_information`.
+    Parameters
+    ----------
+    p, q : array_like
+        The distributions, of equal shape.
+
+    Returns
+    -------
+    numpy.ndarray
+        One value per state. It is 0 where either probability is 0, and finite
+        for every pair of positive probabilities.
 
     Notes
     -----
-    Every pair of positive probabilities gives a finite value. Where
-    ``0.5 < p / q < 2.0`` and ``p != q``, evaluates
-    ``log1p((p - q) / q) / ln(2)`` so Sterbenz's lemma keeps ``p - q``
-    exact and preserves full relative accuracy near unity. Outside that
-    band, uses ``log2(p / q)`` when the quotient is a normal float, and
-    assembles the logarithm from the binary exponents of ``p`` and ``q``
-    where the quotient overflows, underflows, or is subnormal, so that an
-    exactly zero probability (set to ``0`` here) and a positive one too
-    small for its quotient to be represented are never confused.
+    Where ``0.5 < p / q < 2.0`` and ``p != q``, the value is computed as
+    ``log1p((p - q) / q) / ln(2)``. The difference ``p - q`` is then exact (Sterbenz's
+    lemma), which keeps full relative accuracy near 1. Elsewhere it is ``log2(p / q)``,
+    or is computed from the binary exponents of ``p`` and ``q`` when the quotient is
+    too large or too small for a float.
     """
     p = np.asarray(p, dtype=float)
     q = np.asarray(q, dtype=float)
@@ -1701,14 +1023,9 @@ def pointwise_mutual_information_vector(p: ArrayLike, q: ArrayLike) -> np.ndarra
 
 @actual_causation_measures.register("PMI", asymmetric=True)
 def pointwise_mutual_information(p: float, q: float) -> float:
-    """Compute the pointwise mutual information (PMI).
+    """Return the pointwise mutual information (PMI) log₂(p / q), in bits.
 
-    This is defined as
-
-    .. math::
-        \\log_2\\left(\\frac{p}{q}\\right)
-
-    when :math:`p \\neq 0` and :math:`q \\neq 0`, and :math:`0` otherwise.
+    This is the default measure of causal strength for actual causation.
 
     Parameters
     ----------
@@ -1720,14 +1037,9 @@ def pointwise_mutual_information(p: float, q: float) -> float:
     Returns
     -------
     float
-        the pointwise mutual information.
-
-    Notes
-    -----
-    Two positive probabilities always give a finite value, including when
-    their quotient leaves the float range (``p = 0.5`` against
-    ``q = 2**-1074`` gives 1073 bits); only an exactly zero probability
-    gives ``0``.
+        The value. It is 0 if either probability is exactly 0, and finite
+        otherwise, even when the quotient ``p / q`` is too large or too small for
+        a float.
     """
     # Exact comparison is intended: probabilities from the transition plumbing
     # are exactly 0 or bounded away from 0; see
@@ -1739,26 +1051,19 @@ def pointwise_mutual_information(p: float, q: float) -> float:
 
 @actual_causation_measures.register("WPMI", asymmetric=True)
 def weighted_pointwise_mutual_information(p: float, q: float) -> float:
-    """Compute the weighted pointwise mutual information (WPMI).
-
-    This is defined as
-
-    .. math::
-        p \\log_2\\left(\\frac{p}{q}\\right)
-
-    when :math:`p \\neq 0` and :math:`q \\neq 0`, and :math:`0` otherwise.
+    """Return the weighted pointwise mutual information (WPMI) p log₂(p / q), in ibits.
 
     Parameters
     ----------
     p : float
-        The first probability.
+        The first probability, which is also the weight.
     q : float
         The second probability.
 
     Returns
     -------
     float
-        The weighted pointwise mutual information.
+        The value. It is 0 if either probability is exactly 0.
     """
     return p * pointwise_mutual_information(p, q)
 
@@ -1768,221 +1073,128 @@ def weighted_pointwise_mutual_information(p: float, q: float) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _resolve(name: str, kind: str, *registries: MeasureRegistry) -> Any:
+    """Return the measure with this name from the first registry that has it."""
+    for registry in registries:
+        if name in registry:
+            return registry[name]
+    available = sorted({name for registry in registries for name in registry})
+    raise ValueError(f"Unknown {kind} measure {name!r}. Available: {available}")
+
+
 def resolve_mechanism_measure(
     name: str,
-    alphabet_sizes: tuple[int, ...] | None = None,
-) -> (
-    DistributionMeasure
-    | StateAwareMeasure
-    | StatefulDistributionMeasure
-    | CompositeMeasure
-):
-    """Look up a measure usable at the mechanism level.
+) -> DistributionMeasure | CompositeMeasure:
+    """Return the measure registered under a name in any of the registries for IIT.
 
-    Mechanism-level integration accepts distribution measures (IIT 3.0
-    EMD/L1/KLD/...), state-aware pointwise measures, stateful-distribution
-    measures (IIT 4.0 small-phi variants), or composite measures (GID at
-    the partition layer).
+    Parameters
+    ----------
+    name : str
+        The name of a measure in :data:`distribution_measures` or
+        :data:`composite_measures`.
 
-    When ``alphabet_sizes`` is provided, the resolved measure's
-    ``supports_alphabet`` predicate is evaluated and
-    :class:`NotImplementedError` is raised for any measure that declares
-    itself incompatible with those cardinalities.
+    Returns
+    -------
+    callable
+        The measure.
+
+    Raises
+    ------
+    ValueError
+        If no measure has that name.
     """
-    from typing import cast
-
-    if name in distribution_measures:
-        measure = cast(DistributionMeasure, distribution_measures[name])
-    elif name in state_aware_measures:
-        measure = cast(StateAwareMeasure, state_aware_measures[name])
-    elif name in stateful_distribution_measures:
-        measure = cast(StatefulDistributionMeasure, stateful_distribution_measures[name])
-    elif name in composite_measures:
-        measure = cast(CompositeMeasure, composite_measures[name])
-    else:
-        available = sorted(
-            set(distribution_measures)
-            | set(state_aware_measures)
-            | set(stateful_distribution_measures)
-            | set(composite_measures)
-        )
-        raise ValueError(f"Unknown mechanism measure {name!r}. Available: {available}")
-    if alphabet_sizes is not None:
-        supports = getattr(measure, "supports_alphabet", None)
-        if supports is not None and not supports(alphabet_sizes):
-            raise NotImplementedError(
-                f"Measure {name!r} does not support alphabet sizes "
-                f"{alphabet_sizes}. "
-                f"For multi-valued substrates, use an alphabet-generic "
-                f"measure (AID, GID, INTRINSIC_INFORMATION, "
-                f"GENERALIZED_INTRINSIC_DIFFERENCE). "
-                f"See Gomez et al. 2021 §2.3 "
-                f"(https://doi.org/10.3390/e23010006) for the theoretical "
-                f"rationale."
-            )
-    return measure
+    return _resolve(name, "mechanism", distribution_measures, composite_measures)
 
 
 def resolve_system_measure(name: str) -> CompositeMeasure:
-    """Look up a measure usable at the system level.
+    """Return the measure for φₛ that is registered under a name.
 
-    Only composite measures are valid system-level measures; the return
-    type is :class:`CompositeMeasure`.
+    Parameters
+    ----------
+    name : str
+        The name of a measure in :data:`composite_measures`.
+
+    Returns
+    -------
+    callable
+        The measure.
+
+    Raises
+    ------
+    ValueError
+        If no composite measure has that name.
     """
-    from typing import cast
-
-    if name in composite_measures:
-        return cast(CompositeMeasure, composite_measures[name])
-    raise ValueError(
-        f"Unknown system measure {name!r}. Available: {sorted(composite_measures)}"
-    )
+    return _resolve(name, "system", composite_measures)
 
 
 def resolve_distribution_measure(name: str) -> DistributionMeasure:
-    """Look up a distribution measure for EMD ground distance and IIT-side dispatch.
+    """Return the measure between two distributions that is registered under a name.
 
-    Only distribution measures (two-distribution distances) are valid
-    here; the return type is :class:`DistributionMeasure`.
+    Parameters
+    ----------
+    name : str
+        The name of a measure in :data:`distribution_measures`.
+
+    Returns
+    -------
+    callable
+        The measure.
+
+    Raises
+    ------
+    ValueError
+        If no distribution measure has that name.
     """
-    from typing import cast
-
-    if name in distribution_measures:
-        return cast(DistributionMeasure, distribution_measures[name])
-    raise ValueError(
-        f"Unknown distribution measure {name!r}. "
-        f"Available: {sorted(distribution_measures)}"
-    )
+    return _resolve(name, "distribution", distribution_measures)
 
 
-def resolve_actual_causation_measure(name: str) -> DistributionMeasure:
-    """Look up a measure registered in :data:`actual_causation_measures`.
-
-    The actual-causation alpha computation uses ``(p, q) -> float``
-    distribution-shape callables from :data:`actual_causation_measures`
-    (e.g., ``PMI``, ``WPMI``). The return type is :class:`DistributionMeasure`.
-    """
-    from typing import cast
-
-    if name in actual_causation_measures:
-        return cast(DistributionMeasure, actual_causation_measures[name])
-    raise ValueError(
-        f"Unknown actual-causation measure {name!r}. "
-        f"Available: {sorted(actual_causation_measures)}"
-    )
-
-
-@functools.cache
-def _distribution_measure_params(
-    func: Callable[..., object],
-) -> tuple[frozenset[str], bool]:
-    """Return ``(parameter_names, accepts_direction)`` for a distribution measure."""
-    params = frozenset(inspect.signature(func).parameters)
-    return params, "direction" in params
-
-
-_cache_registry.register(
-    _FunctoolsCacheAdapter(
-        "measures.distribution_measure_params", _distribution_measure_params
-    )
-)
+@cache()
+def _takes_direction(func: Callable[..., object]) -> bool:
+    """Return whether a measure has a parameter for the causal direction."""
+    return "direction" in inspect.signature(func).parameters
 
 
 def repertoire_distance(
     r1: ArrayLike,
     r2: ArrayLike,
-    direction: Direction | None = None,
-    repertoire_distance: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
-        | None
-    ) = None,
-    **kwargs,
+    direction: Direction | None,
+    measure: DistributionMeasure,
 ) -> float:
-    """Compute the distance between two repertoires for the given direction.
-
-    Dispatches on the measure's signature: a stateful measure ``(p, q, state)``
-    is given ``state`` from ``kwargs``; a distribution measure ``(p, q)`` is
-    given ``direction`` and any other keyword arguments its signature accepts.
+    """Return the difference between two repertoires according to a given measure.
 
     Parameters
     ----------
-    r1 : np.ndarray
-        The first repertoire.
-    r2 : np.ndarray
-        The second repertoire.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    repertoire_distance : DistributionMeasure or StateAwareMeasure or \
-StatefulDistributionMeasure or CompositeMeasure
-        A Protocol-typed measure callable. Required for callers below the
-        formalism-class boundary; public-API callers (``System.cause_info``,
-        etc.) resolve from config at their method boundary and pass the object
-        through.
-    **kwargs : Any
-        Keyword arguments for the measure. A stateful measure is given
-        ``state`` and none of the others. A distribution measure is given
-        those named in its signature; the rest are dropped.
+    r1, r2 : array_like
+        The repertoires, of equal shape.
+    direction : Direction or None
+        The causal direction, ``CAUSE`` or ``EFFECT``, for measures that take one, such
+        as :func:`emd`.
+    measure : callable
+        The measure itself, not its name: a function from
+        :data:`distribution_measures`.
 
     Returns
     -------
     float
-        The distance between ``r1`` and ``r2``, rounded to
-        ``config.numerics.precision``.
+        The difference.
 
     Raises
     ------
-    ValueError
-        If ``repertoire_distance`` is ``None``.
     TypeError
-        If a stateful measure is passed without a ``state`` keyword argument,
-        or the measure's signature matches no dispatchable Protocol.
+        If the measure does not compare two distributions.
+
+    Examples
+    --------
+    >>> from pyphi import Direction
+    >>> from pyphi.measures.distribution import emd, repertoire_distance
+    >>> repertoire_distance([0.5, 0.5], [0.0, 1.0], Direction.CAUSE, emd)
+    0.5
     """
-    if repertoire_distance is None:
-        raise ValueError(
-            "repertoire_distance must be provided explicitly; callers below "
-            "the formalism boundary thread the measure object as a kwarg."
-        )
-    func = repertoire_distance
-    if satisfies_stateful_distribution_measure(func):
-        # (p, q, state) — caller threads ``state`` via kwargs. ``direction``
-        # is not part of the stateful measure signature.
-        try:
-            state = kwargs.pop("state")
-        except KeyError as exc:
-            raise TypeError(
-                f"StatefulDistributionMeasure "
-                f"{getattr(func, 'name', repr(func))!r} requires a 'state' "
-                f"keyword argument, but none was provided."
-            ) from exc
-        # Narrowed at runtime to the stateful ``(p, q, state)`` signature.
-        distance = func(r1, r2, state)  # pyright: ignore[reportCallIssue]
-    elif satisfies_distribution_measure(func):
-        # (p, q) — may accept an optional ``direction`` parameter (e.g. EMD)
-        # and/or additional keyword arguments. Pass only those that appear
-        # in the measure's signature so unrecognized kwargs do not produce
-        # signature-mismatch TypeErrors masquerading as bugs.
-        sig_params, accepts_direction = _distribution_measure_params(func)
-        dist_func: Any = func
-        if kwargs:
-            call_kwargs: dict[str, Any] = {
-                name: value for name, value in kwargs.items() if name in sig_params
-            }
-            if accepts_direction:
-                call_kwargs["direction"] = direction
-            distance = dist_func(r1, r2, **call_kwargs)
-        elif accepts_direction:
-            distance = dist_func(r1, r2, direction=direction)
-        else:
-            distance = dist_func(r1, r2)
-    else:
-        observed_params = list(inspect.signature(func).parameters)
+    if not satisfies_distribution_measure(measure):
+        parameters = ", ".join(inspect.signature(measure).parameters)
         raise TypeError(
-            f"Cannot dispatch repertoire_distance with measure "
-            f"{getattr(func, 'name', repr(func))!r}: signature parameters "
-            f"{observed_params} do not match any registered measure Protocol "
-            f"that takes two repertoires (DistributionMeasure or "
-            f"StatefulDistributionMeasure)."
+            f"{measure!r} does not compare two distributions. Such a measure requires "
+            f"the arguments (p, q), not ({parameters})."
         )
-    return round(distance, config.numerics.precision)
+    options = {"direction": direction} if _takes_direction(measure) else {}
+    return float(measure(r1, r2, **options))

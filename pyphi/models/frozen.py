@@ -1,15 +1,11 @@
 # models/frozen.py
-"""Immutability for result objects.
+"""Base class of results that cannot be changed after they are created.
 
-A result object is a value: its fields are fixed when it is constructed, so
-that its hash, its printed card and its saved form always agree.
-:class:`Frozen` makes attribute assignment and deletion on an instance raise
-:class:`dataclasses.FrozenInstanceError` (a subclass of
-:class:`AttributeError`), which is the error a frozen dataclass raises.
-
-Constructors of a frozen class, and the few places in the library that
-complete a result after it is built (a tie family, a lazily computed value),
-write with :func:`set_fields`, which names the write as deliberate.
+This keeps the hash, the printed form and the saved form of a result in
+agreement. :class:`Frozen` raises :class:`dataclasses.FrozenInstanceError`, a
+subclass of :class:`AttributeError`, when an attribute is assigned or deleted.
+Code that must complete a result after creating it, for example to record ties,
+uses :func:`set_fields`.
 """
 
 from __future__ import annotations
@@ -19,38 +15,30 @@ from typing import Any
 
 
 def set_fields(obj: object, **fields: Any) -> None:
-    """Set attributes on a frozen object, bypassing its assignment guard.
+    """Set attributes of an object even if it is immutable.
 
     Parameters
     ----------
     obj : object
-        The object to write to.
+        The object to change.
     **fields : Any
-        Attribute names and the values to store.
+        The names and new values of the attributes.
 
     Notes
     -----
-    For use by the constructor of a frozen class and by code that completes
-    a result it has just built. A value that takes part in equality or
-    hashing must not be changed once the object is visible to a caller.
+    This is for constructors, and for code that completes a result that it has just
+    created. Do not change a value that takes part in equality or hashing once
+    other code can see the object.
     """
     for name, value in fields.items():
         object.__setattr__(obj, name, value)
 
 
 class Frozen:
-    """Mixin for classes whose instances cannot be changed after construction.
+    """Base class of objects whose attributes cannot be assigned or deleted.
 
-    Assigning to or deleting any attribute of an instance raises
-    :class:`dataclasses.FrozenInstanceError`. Values computed on first
-    access by :func:`functools.cached_property` are unaffected, since they
-    are stored without attribute assignment.
-
-    Notes
-    -----
-    Instances remain picklable and copyable: :meth:`__setstate__` restores
-    state without attribute assignment, for classes with and without
-    ``__slots__``.
+    Trying to do so raises :class:`dataclasses.FrozenInstanceError`. A
+    :func:`functools.cached_property` still works, and so do copying and pickling.
     """
 
     __slots__ = ()

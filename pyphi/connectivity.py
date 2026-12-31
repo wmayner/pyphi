@@ -1,34 +1,44 @@
 # connectivity.py
-"""Functions for determining substrate connectivity properties."""
+"""Functions on connectivity matrices.
+
+Entry ``[i, j]`` of a connectivity matrix is 1 if there is a connection from
+unit ``i`` to unit ``j``, and 0 if there is not. Rows are therefore sources and
+columns are targets. See :ref:`cm-conventions`.
+"""
 
 from __future__ import annotations
 
-from functools import lru_cache
+from collections.abc import Callable
+from collections.abc import Iterable
 
 import numpy as np
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
-from pyphi.cache.policy import _FunctoolsCacheAdapter
-from pyphi.cache.registry import register as _register_cache
+from pyphi.cache import cache
+from pyphi.direction import Direction
 
 
 def subadjacency(
     cm: ArrayLike, source: tuple[int, ...], target: tuple[int, ...] | None = None
 ) -> NDArray[np.int_]:
-    """Return the sub-adjacency matrix for two groups of nodes.
-
-    This gives the connections from the first group to the second group.
+    """Return the connections from one group of units to another, as a matrix.
 
     Parameters
     ----------
-    cm : ArrayLike
+    cm : array_like
         A connectivity matrix.
-    source : tuple[int]
-        The source nodes.
-    target : tuple[int] or None
-        The target nodes. If ``None``, defaults to the same nodes as
+    source : tuple of int
+        The units that the connections come from.
+    target : tuple of int, optional
+        The units that the connections go to. ``None`` uses the units in
         ``source``.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array of shape ``(len(source), len(target))``. Entry ``[i, j]`` is the
+        connection from ``source[i]`` to ``target[j]``.
 
     Examples
     --------
@@ -46,112 +56,35 @@ def subadjacency(
     return cm_array[np.ix_(source, target)]
 
 
-def apply_boundary_conditions_to_cm(
-    external_indices: tuple[int, ...], cm: ArrayLike
-) -> NDArray[np.int_]:
-    """Remove connections to or from external nodes."""
-    cm_array = np.asarray(cm).copy()
-    cm_array[external_indices, :] = 0  # Zero-out row
-    cm_array[:, external_indices] = 0  # Zero-out column
-    return cm_array
-
-
-def get_inputs_from_cm(index: int, cm: ArrayLike) -> tuple[int, ...]:
-    """Return indices of inputs to the node with the given index."""
-    cm_array = np.asarray(cm)
-    return tuple(i for i in range(cm_array.shape[0]) if cm_array[i][index])
-
-
-def get_outputs_from_cm(index: int, cm: ArrayLike) -> tuple[int, ...]:
-    """Return indices of the outputs of node with the given index."""
-    cm_array = np.asarray(cm)
-    return tuple(i for i in range(cm_array.shape[0]) if cm_array[index][i])
-
-
 def causally_significant_units(cm: ArrayLike) -> tuple[int, ...]:
-    """Return indices of nodes that have both inputs and outputs."""
-    cm_array = np.asarray(cm)
-    inputs = cm_array.sum(0)
-    outputs = cm_array.sum(1)
-    nodes_with_inputs_and_outputs = np.logical_and(inputs > 0, outputs > 0)
-    return tuple(int(i) for i in np.where(nodes_with_inputs_and_outputs)[0])
+    """Return the units that have at least one input and at least one output.
 
-
-def relevant_connections(
-    n: int, _from: tuple[int, ...], to: tuple[int, ...]
-) -> NDArray[np.float64]:
-    """Construct a connectivity matrix.
+    A system that contains any other unit has φₛ = 0, because it is not strongly
+    connected or is a single unit with no connection to itself. A search for
+    complexes therefore needs to consider only the units returned here.
 
     Parameters
     ----------
-    n : int
-        The number of nodes (the matrix is ``n`` × ``n``).
-    _from : tuple[int]
-        Nodes with outgoing connections to ``to``.
-    to : tuple[int]
-        Nodes with incoming connections from ``_from``.
+    cm : array_like
+        A connectivity matrix.
 
     Returns
     -------
-    np.ndarray
-        An ``n`` × ``n`` connectivity matrix whose ``(i, j)``-th entry is ``1``
-        if ``i`` is in ``_from`` and ``j`` is in ``to``, and ``0`` otherwise.
-    """
-    cm = np.zeros((n, n))
-
-    # An empty source or target set gives an all-zero matrix.
-    if not _from or not to:
-        return cm
-
-    cm[np.ix_(_from, to)] = 1
-    return cm
-
-
-def block_cm(cm: ArrayLike) -> bool:
-    """Return whether ``cm`` can be arranged as a block connectivity matrix.
-
-    If so, the corresponding mechanism/purview is trivially reducible.
-    Technically, only square matrices are "block diagonal", but the notion of
-    connectivity carries over.
-
-    We test for block connectivity by trying to grow a block of nodes such
-    that:
-
-    - 'source' nodes only input to nodes in the block
-    - 'sink' nodes only receive inputs from source nodes in the block
-
-    For example, the following connectivity matrix represents connections from
-    ``nodes1 = A, B, C`` to ``nodes2 = D, E, F, G`` (without loss of
-    generality, note that ``nodes1`` and ``nodes2`` may share elements)::
-
-         D  E  F  G
-      A [1, 1, 0, 0]
-      B [1, 1, 0, 0]
-      C [0, 0, 1, 1]
-
-    Since nodes AB only connect to nodes DE, and node C only connects to
-    nodes FG, the subgraph is reducible, because the cut ::
-
-      A,B    C
-      ─── ✕ ───
-      D,E   F,G
-
-    does not change the structure of the graph.
+    tuple of int
+        The indices of those units, in ascending order.
     """
     cm_array = np.asarray(cm)
-    if cm_array.size == 0:
-        return True
-    if cm_array.ndim != 2:
-        raise ValueError(f"connectivity matrix must be 2-D; got shape {cm_array.shape}")
-    nrows, ncols = cm_array.shape
-    return block_reducible(cm_array, tuple(range(nrows)), tuple(range(ncols)))
+    inputs = cm_array.sum(0)
+    outputs = cm_array.sum(1)
+    used = np.logical_and(inputs > 0, outputs > 0)
+    return tuple(int(i) for i in np.where(used)[0])
 
 
-@lru_cache(maxsize=8)
+@cache(maxsize=8)
 def _row_masks(
     shape: tuple[int, ...], dtype: np.dtype, edges: bytes
 ) -> tuple[list[int], list[int]]:
-    """Pack outgoing edges into integers, keyed by the current matrix contents."""
+    """Pack the outgoing connections of each unit into the bits of an integer."""
     array = np.frombuffer(edges, dtype=dtype).reshape(shape)
     packed = np.packbits(array, axis=1, bitorder="little")
     return [int.from_bytes(row, "little") for row in packed], [
@@ -159,72 +92,125 @@ def _row_masks(
     ]
 
 
-_register_cache(_FunctoolsCacheAdapter("connectivity.row_masks", _row_masks))
-
-
 def _cm_masks(cm: ArrayLike) -> tuple[list[int], list[int]]:
-    """Return cached ``(row_masks, bit_masks)`` for connectivity matrix ``cm``."""
+    """Return the rows of a connectivity matrix as integers, and each column's bit."""
     matrix = np.asarray(cm)
     if matrix.dtype.kind not in "biu":
         matrix = matrix.astype(bool)
     return _row_masks(matrix.shape, matrix.dtype, matrix.tobytes())
 
 
-def _block_reducible_masks(
-    rows: list[int],
-    bits: list[int],
-    nodes1: tuple[int, ...],
-    nodes2: tuple[int, ...],
-) -> bool:
-    """Return whether connections from ``nodes1`` to ``nodes2`` are reducible
-    using precomputed ``(rows, bits)`` from :func:`_cm_masks`."""
-    if not nodes1 or not nodes2:
-        return True
-    targets = 0
-    for j in nodes2:
-        targets |= bits[j]
+def _mechanism_links(
+    cm: ArrayLike, direction: Direction, mechanism: tuple[int, ...]
+) -> tuple[list[int], int]:
+    """Return which mechanism units each unit is connected with, as bits of an integer.
 
-    # Grow the component of the first source on the sink side of the
-    # bipartite graph. Every source must touch it and every sink be reached.
-    reached = rows[nodes1[0]] & targets
-    while reached:
-        previous = reached
-        all_sources = True
-        for i in nodes1:
-            neighbors = rows[i] & targets
-            if not neighbors:
-                return True
-            if neighbors & reached:
-                reached |= neighbors
-            else:
-                all_sources = False
-        if reached == previous or all_sources:
-            return reached != targets or not all_sources
-    return True
+    For ``CAUSE`` these are the mechanism units that the unit has a connection to, and
+    for ``EFFECT`` those that have a connection to the unit. The second value has the
+    bits of all the mechanism's units.
+    """
+    matrix = np.asarray(cm)
+    rows, bits = _cm_masks(matrix if direction == Direction.CAUSE else matrix.T)
+    whole = 0
+    for i in mechanism:
+        whole |= bits[i]
+    return [row & whole for row in rows], whole
 
 
-def block_reducible(
-    cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]
-) -> bool:
-    """Return whether connections from ``nodes1`` to ``nodes2`` are reducible.
+def reachable_units(
+    cm: ArrayLike,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    units: Iterable[int],
+) -> tuple[int, ...]:
+    """Return the units that a mechanism is directly connected with.
 
     Parameters
     ----------
-    cm : np.ndarray
-        The substrate's connectivity matrix.
-    nodes1 : tuple[int]
-        Source nodes.
-    nodes2 : tuple[int]
-        Sink nodes.
+    cm : array_like
+        A connectivity matrix.
+    direction : Direction
+        ``CAUSE`` for units with a connection to the mechanism, or ``EFFECT`` for units
+        with a connection from it.
+    mechanism : tuple of int
+        The indices of the mechanism's units.
+    units : iterable of int
+        The units to consider.
+
+    Returns
+    -------
+    tuple of int
+        Those of ``units`` that are connected with at least one mechanism unit.
     """
-    if not nodes1 or not nodes2:
-        return True
-    rows, bits = _cm_masks(cm)
-    return _block_reducible_masks(rows, bits, nodes1, nodes2)
+    links, _ = _mechanism_links(cm, direction, mechanism)
+    return tuple(u for u in units if links[u])
+
+
+def irreducibility_test(
+    cm: ArrayLike, direction: Direction, mechanism: tuple[int, ...]
+) -> Callable[[tuple[int, ...]], bool]:
+    """Return a function that tells whether φ over a purview can be positive.
+
+    φ is zero if some mechanism unit has no connection with the purview, or if the
+    connections between them fall into separate groups. Some partition of the mechanism
+    and the purview then cuts no connection.
+
+    A purview unit that has no connection with the mechanism is not enough to make φ
+    zero. IIT 4.0 has no partition that separates only this unit, because the whole
+    mechanism would then stay together with the rest of the purview (Albantakis et al.
+    2023, Eq. 38).
+
+    Parameters
+    ----------
+    cm : array_like
+        A connectivity matrix.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism : tuple of int
+        The indices of the mechanism's units.
+
+    Returns
+    -------
+    callable
+        A function of the purview, given as unit indices. If it returns True, φ can
+        still be zero because of the transition probabilities.
+
+    Examples
+    --------
+    A and B are inputs to D, and C is an input to E.
+
+    >>> cm = np.zeros((5, 5), dtype=int)
+    >>> cm[[0, 1, 2], [3, 3, 4]] = 1
+    >>> allows_phi = irreducibility_test(cm, Direction.EFFECT, (0, 1))
+    >>> allows_phi((3,)), allows_phi((3, 4)), allows_phi((4,))
+    (True, True, False)
+    >>> irreducibility_test(cm, Direction.EFFECT, (0, 1, 2))((3, 4))
+    False
+    """
+    links, whole = _mechanism_links(cm, direction, mechanism)
+
+    def irreducible(purview: tuple[int, ...]) -> bool:
+        apart = [links[u] for u in purview if links[u]]
+        # Grow one group of mechanism units from the first link.
+        group = apart[0] if apart else 0
+        while apart:
+            before = group
+            rest = []
+            for link in apart:
+                if link & group:
+                    group |= link
+                else:
+                    rest.append(link)
+            if rest and group == before:
+                return False
+            apart = rest
+        return 0 < group == whole
+
+    return irreducible
 
 
 def _reaches_all(adj: list[int], n: int) -> bool:
-    """Return whether vertex 0 reaches all ``n`` vertices along bitmask edges."""
+    """Return whether vertex 0 reaches all ``n`` vertices, given their edges as bits."""
     visited = 1
     frontier = 1
     full = (1 << n) - 1
@@ -242,9 +228,9 @@ def _reaches_all(adj: list[int], n: int) -> bool:
     return False
 
 
-def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) -> bool:
-    """Test connectivity for the connectivity matrix."""
-    cm_arr = np.asarray(subadjacency(cm, nodes) if nodes is not None else cm)
+def _connected(cm: ArrayLike, units: tuple[int, ...] | None, connection: str) -> bool:
+    """Return whether units are connected, in the ``"weak"`` or ``"strong"`` sense."""
+    cm_arr = np.asarray(subadjacency(cm, units) if units is not None else cm)
     n = cm_arr.shape[0]
     if n <= 1:
         return True
@@ -269,60 +255,45 @@ def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) ->
     )
 
 
-def is_strong(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
-    """Return whether the connectivity matrix is strongly connected.
+def is_strong(cm: ArrayLike, units: tuple[int, ...] | None = None) -> bool:
+    """Return whether a set of units is strongly connected.
 
-    Remember that a singleton graph is strongly connected.
+    It is if every unit can be reached from every other unit along the direction of
+    the connections. A single unit is strongly connected, with or without a
+    connection to itself. A system that is not strongly connected has φₛ = 0
+    (Albantakis et al. 2023).
 
     Parameters
     ----------
-    cm : np.ndarray
+    cm : array_like
         A square connectivity matrix.
-    nodes : tuple[int] or None
-        A subset of nodes to consider. If ``None`` (the default), all nodes
-        are considered.
-    """
-    return _connected(cm, nodes, "strong")
-
-
-def is_weak(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
-    """Return whether the connectivity matrix is weakly connected.
-
-    Parameters
-    ----------
-    cm : np.ndarray
-        A square connectivity matrix.
-    nodes : tuple[int] or None
-        A subset of nodes to consider. If ``None`` (the default), all nodes
-        are considered.
-    """
-    return _connected(cm, nodes, "weak")
-
-
-def is_full(cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]) -> bool:
-    """Test connectivity of one set of nodes to another.
-
-    Parameters
-    ----------
-    cm : np.ndarray
-        The connectivity matrix.
-    nodes1 : tuple[int]
-        The nodes whose outputs to ``nodes2`` will be tested.
-    nodes2 : tuple[int]
-        The nodes whose inputs from ``nodes1`` will be tested.
+    units : tuple of int, optional
+        The units to consider, using only the connections among them. ``None``
+        considers every unit.
 
     Returns
     -------
     bool
-        ``True`` if all elements in ``nodes1`` output to some element in
-        ``nodes2`` and all elements in ``nodes2`` have an input from some
-        element in ``nodes1``, or if either set of nodes is empty; ``False``
-        otherwise.
     """
-    if not nodes1 or not nodes2:
-        return True
+    return _connected(cm, units, "strong")
 
-    cm_sub = subadjacency(cm, nodes1, nodes2)
 
-    # Do all nodes have at least one connection?
-    return bool(cm_sub.sum(0).all() and cm_sub.sum(1).all())
+def is_weak(cm: ArrayLike, units: tuple[int, ...] | None = None) -> bool:
+    """Return whether a set of units is weakly connected.
+
+    It is if every unit can be reached from every other unit when the direction of
+    the connections is ignored. A single unit is weakly connected.
+
+    Parameters
+    ----------
+    cm : array_like
+        A square connectivity matrix.
+    units : tuple of int, optional
+        The units to consider, using only the connections among them. ``None``
+        considers every unit.
+
+    Returns
+    -------
+    bool
+    """
+    return _connected(cm, units, "weak")

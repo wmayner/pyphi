@@ -64,8 +64,8 @@ def test_analytical_fold_relations_seed_order_is_normalized():
     d1, d2 = ces.distinctions[0], ces.distinctions[1]
     parent = ces.distinctions
 
-    forward = AnalyticalFoldRelations(parent, [d1, d2])
-    reversed_ = AnalyticalFoldRelations(parent, [d2, d1])
+    forward = AnalyticalFoldRelations(AnalyticalRelations(parent), [d1, d2])
+    reversed_ = AnalyticalFoldRelations(AnalyticalRelations(parent), [d2, d1])
 
     assert forward == reversed_
     assert hash(forward) == hash(reversed_)

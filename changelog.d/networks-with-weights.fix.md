@@ -1,0 +1,1 @@
+`Substrate.from_networkx` accepts a graph with weights, `random_substrate` a connectivity matrix (`cm=`), and `compensatory_pareto` the argument `normalize_input_weights=False`. All three raised an error. `nearest_neighbor` raises an error for an argument that it does not have, which it ignored before.

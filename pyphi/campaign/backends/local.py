@@ -1,25 +1,41 @@
-"""Local execution backend (process pool, thread pool, or sequential)."""
+"""Run a campaign's tasks on this machine."""
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from collections.abc import Iterator
+from collections.abc import Mapping
 from collections.abc import Sequence
+from concurrent.futures import FIRST_COMPLETED
+from concurrent.futures import Executor
+from concurrent.futures import Future
 from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import as_completed
+from concurrent.futures import wait
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from dataclasses import field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Literal
 
+from loky import ProcessPoolExecutor
+
+from pyphi._progress import tqdm
 from pyphi.campaign.backends.base import resolve_task_ids
 from pyphi.campaign.models import CampaignStatus
+from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.runner import run_task
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import task_filename
-from pyphi.parallel._resources import BLAS_ENV
+from pyphi.campaign.store import write_output
+from pyphi.conf import config
+from pyphi.conf import fallback
+from pyphi.parallel._pool import start_processes
 from pyphi.parallel._resources import cpu_budget
-from pyphi.parallel.backends.progress import LocalProgressBar
+from pyphi.parallel._resources import share_memory
+from pyphi.parallel._resources import worker_share
 
 if TYPE_CHECKING:
     from pyphi.campaign.campaign import Campaign
@@ -29,36 +45,104 @@ __all__ = ["LocalBackend"]
 _LOCAL_MODES = ("process", "thread", "sequential")
 
 
-def _run_local_task(
-    task_path: str,
-    substrates_dir: str,
-    outputs_dir: str,
-    shared_path: str | None,
-    extra_sys_path: tuple[str, ...],
-) -> int:
-    for entry in extra_sys_path:
-        if entry not in sys.path:
-            sys.path.insert(0, entry)
-    return run_task(
-        task_path,
-        substrates_dir=substrates_dir,
-        outputs_dir=outputs_dir,
-        shared_path=shared_path,
-    )
+def _worker_limit(mode: str) -> int:
+    """Return how many tasks can run at once on this machine."""
+    limit = cpu_budget()
+    if mode == "process" and sys.platform != "win32":
+        import resource  # Windows doesn't have it.
+
+        open_files, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if open_files != resource.RLIM_INFINITY:
+            limit = min(limit, open_files // 8)  # Each process needs seven.
+    return max(1, limit)
+
+
+def _start_worker(mode: str) -> Executor:
+    """Start a thread or process that runs one task at a time."""
+    if mode == "thread":
+        return ThreadPoolExecutor(max_workers=1)
+    return start_processes(1)
+
+
+def _run_with_share(share: int | None, run: Callable[[Path], int], path: Path) -> int:
+    """Run a task in a process whose caches may grow until it uses ``share`` bytes."""
+    worker_share.set(share)
+    return run(path)
+
+
+def _run_in_workers(
+    run: Callable[[Path], int], paths: Mapping[int, Path], mode: str, workers: int
+) -> Iterator[tuple[int, str | None]]:
+    """Run tasks in threads or processes, and yield each number when it is finished.
+
+    With the number comes the reason if the process of the task was killed, or
+    None. No process has more than one task, so it is clear which one was lost. A
+    new process takes over.
+    """
+    waiting = list(paths)[::-1]
+    idle = [_start_worker(mode) for _ in range(workers)]
+    running: dict[Future[int], tuple[int, Executor]] = {}
+    try:
+        while waiting or running:
+            while waiting and idle:
+                task_id, worker = waiting.pop(), idle.pop()
+                running[worker.submit(run, paths[task_id])] = task_id, worker
+            for future in wait(running, return_when=FIRST_COMPLETED).done:
+                task_id, worker = running.pop(future)
+                idle.append(worker)
+                killed = None
+                try:
+                    future.result()
+                except BrokenProcessPool as exc:
+                    killed = f"{exc}\nThe process of this task crashed or was killed"
+                    idle[-1] = _start_worker(mode)
+                yield task_id, killed
+    finally:
+        for worker in idle:
+            worker.shutdown(wait=False)
+        # After an interruption, processes are killed in the middle of a task.
+        # Threads can't be. They finish theirs.
+        for _, worker in running.values():
+            if isinstance(worker, ProcessPoolExecutor):
+                worker.shutdown(wait=False, kill_workers=True)
+            else:
+                worker.shutdown(wait=False)
 
 
 @dataclass(frozen=True)
 class LocalBackend:
-    """Execute campaign tasks locally using processes, threads, or sequentially.
+    """Run the tasks of a campaign on this machine.
 
-    Respects the active CPU budget (:func:`~pyphi.parallel._resources.cpu_budget`)
-    and pins single-threaded BLAS variables inside worker processes so parallel
-    tasks do not oversubscribe cores.
+    Parameters
+    ----------
+    workers : int, optional
+        The number of tasks to run at once, up to the number of CPUs that this
+        process may use. By default, as many as possible. Separate processes are
+        also limited by the number of files that a program may open
+        (``ulimit -n``), with eight for each process.
+    mode : {"process", "thread", "sequential"}, optional
+        Whether to run the tasks in separate processes (the default), in
+        threads, or one after another in this process.
+    progress : bool, optional
+        Whether to show a progress bar. By default,
+        ``pyphi.config.progress_bars``.
+
+    Raises
+    ------
+    ValueError
+        If ``workers`` is less than 1 or ``mode`` is unknown.
+
+    Notes
+    -----
+    In the ``"process"`` mode, a task whose process is killed, for example
+    because memory ran out, counts as failed, and the others continue. Numerical
+    libraries use one thread in each process, so that tasks don't compete for
+    CPUs.
     """
 
     workers: int | None = None
     mode: Literal["process", "thread", "sequential"] = "process"
-    progress: bool = True
+    progress: bool | None = None
     name: str = field(default="local", init=False)
 
     def __post_init__(self) -> None:
@@ -74,7 +158,7 @@ class LocalBackend:
             )
 
     def stage(self, campaign: Campaign) -> list[Path]:  # noqa: ARG002
-        """No scheduler files are required for local execution."""
+        """Return an empty list, since local runs need no job files."""
         return []
 
     def run(
@@ -83,75 +167,48 @@ class LocalBackend:
         *,
         task_ids: Sequence[int] | None = None,
     ) -> CampaignStatus:
-        """Execute remaining (or explicit ``task_ids``) tasks and return fresh status."""
+        """Run the tasks of a campaign that are not done.
+
+        Parameters
+        ----------
+        campaign : Campaign
+            The campaign.
+        task_ids : sequence of int, optional
+            The tasks to run. By default, all that are failed or pending.
+
+        Returns
+        -------
+        CampaignStatus
+            The task numbers in each state afterwards.
+        """
         ids = resolve_task_ids(campaign, task_ids)
         if not ids:
             return campaign.status()
 
         directory = campaign.directory
-        tasks_dir = directory / "tasks"
-        substrates_dir = directory / "substrates"
         outputs_dir = directory / "outputs"
-        outputs_dir.mkdir(exist_ok=True)
-        shared_candidate = directory / SHARED_FILENAME
-        shared_path = str(shared_candidate) if shared_candidate.is_file() else None
-
-        n_workers = min(len(ids), self.workers or len(ids), cpu_budget())
-        pbar = (
-            LocalProgressBar(total=len(ids), desc=f"Campaign ({campaign.kind})")
-            if self.progress
-            else None
+        paths = {tid: directory / "tasks" / task_filename(tid) for tid in ids}
+        run = partial(
+            run_task,
+            substrates_dir=directory / "substrates",
+            outputs_dir=outputs_dir,
+            shared_path=directory / SHARED_FILENAME,
         )
-        try:
-            if self.mode == "sequential" or n_workers <= 1:
-                for tid in ids:
-                    run_task(
-                        tasks_dir / task_filename(tid),
-                        substrates_dir=substrates_dir,
-                        outputs_dir=outputs_dir,
-                        shared_path=shared_path,
-                    )
-                    if pbar is not None:
-                        pbar.update(1)
-            elif self.mode == "thread":
-                with ThreadPoolExecutor(max_workers=n_workers) as pool:
-                    futures = [
-                        pool.submit(
-                            run_task,
-                            tasks_dir / task_filename(tid),
-                            substrates_dir,
-                            outputs_dir,
-                            shared_path=shared_path,
-                        )
-                        for tid in ids
-                    ]
-                    for future in as_completed(futures):
-                        future.result()
-                        if pbar is not None:
-                            pbar.update(1)
+        label = f"Campaign ({campaign.kind})"
+        show = fallback(self.progress, config.infrastructure.progress_bars)
+        with tqdm(total=len(ids), desc=label, disable=not show) as progress_bar:
+            if self.mode == "sequential":
+                for path in paths.values():
+                    run(path)
+                    progress_bar.update()
             else:
-                from joblib.externals.loky import get_reusable_executor
-
-                worker_env = {**BLAS_ENV, "PYPHI_WELCOME_OFF": "1"}
-                extra_path = tuple(sys.path)
-                executor = get_reusable_executor(max_workers=n_workers, env=worker_env)
-                futures = [
-                    executor.submit(
-                        _run_local_task,
-                        str(tasks_dir / task_filename(tid)),
-                        str(substrates_dir),
-                        str(outputs_dir),
-                        shared_path,
-                        extra_path,
-                    )
-                    for tid in ids
-                ]
-                for future in as_completed(futures):
-                    future.result()
-                    if pbar is not None:
-                        pbar.update(1)
-        finally:
-            if pbar is not None:
-                pbar.close()
-
+                limit = _worker_limit(self.mode)
+                workers = min(len(ids), self.workers or len(ids), limit)
+                if self.mode == "process":
+                    run = partial(_run_with_share, share_memory(workers), run)
+                for tid, killed in _run_in_workers(run, paths, self.mode, workers):
+                    if killed is not None:
+                        output = CampaignTaskOutput.from_error(tid, killed)
+                        write_output(output, outputs_dir)
+                    progress_bar.update()
         return campaign.sync()

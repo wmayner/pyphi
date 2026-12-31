@@ -1,8 +1,6 @@
-"""Execution-runtime benchmarks: cost estimation, caching, and thread dispatch."""
+"""Execution-runtime benchmarks: cost estimation, thread dispatch and disk-cache keys."""
 
 from __future__ import annotations
-
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -10,16 +8,11 @@ import pyphi
 from pyphi import config
 from pyphi import examples
 from pyphi import parallel
-from pyphi.cache.content import ContentCache
 from pyphi.conf import presets
 from pyphi.cost import estimate_analysis
 from pyphi.macro.estimate import estimate_search
 from pyphi.macro.search import SearchBounds
 from pyphi.scope import CESScope
-
-
-class _Carrier:
-    """Minimal hashable carrier for ContentCache microbenchmarks."""
 
 
 def _square(x: int) -> int:
@@ -64,42 +57,10 @@ class MacroEstimation:
 
     def setup(self) -> None:
         self.substrate = _ring_substrate(6)
-        self.bounds = SearchBounds(max_depth=1, max_constituents=2)
+        self.bounds = SearchBounds(max_depth=1, max_micro_units=2)
 
     def time_estimate_search(self) -> None:
         estimate_search(self.substrate, bounds=self.bounds, formalism="IIT_4_0_2026")
-
-
-class CacheThroughput:
-    """Lock-free ContentCache read throughput under 1 and 4 concurrent threads."""
-
-    params = (1, 4)
-    param_names = ("threads",)
-
-    def setup(self, _threads: int) -> None:
-        self.cache = ContentCache("bench.content")
-        self.carrier = _Carrier()
-        self.fp = b"bench-fingerprint"
-        self.cache.observe(self.carrier, self.fp)
-        self.keys = [f"k{i}" for i in range(64)]
-        for k in self.keys:
-            self.cache.get_or_compute(self.fp, k, lambda v=k: v)
-
-    def time_content_cache_hits(self, threads: int) -> None:
-        per_thread = 10_000 // threads
-        cache = self.cache
-        fp = self.fp
-        keys = self.keys
-
-        def worker() -> None:
-            for i in range(per_thread):
-                cache.get_or_compute(fp, keys[i & 63], lambda: None)
-
-        if threads == 1:
-            worker()
-        else:
-            with ThreadPoolExecutor(max_workers=threads) as pool:
-                list(pool.map(lambda _: worker(), range(threads)))
 
 
 class ParallelDispatch:

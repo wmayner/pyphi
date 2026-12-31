@@ -1,14 +1,20 @@
-"""Pickle, copy, and process-pool round-trips for custom PyPhi exceptions."""
+"""Where PyPhi's exceptions are, and copying them or sending them between processes."""
 
 import copy
+import inspect
 import pickle
+import re
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
 from multiprocessing import get_context
+from pathlib import Path
 
 import pytest
 
+import pyphi.exceptions
+import pyphi.warnings
 from pyphi.cost import _LimitReached
+from pyphi.exceptions import BoundViolationError
 from pyphi.exceptions import StateUnreachableBackwardsError
 from pyphi.exceptions import StateUnreachableError
 from pyphi.exceptions import StateUnreachableForwardsError
@@ -16,12 +22,8 @@ from pyphi.exceptions import TransitionUnreachableError
 from pyphi.exceptions import UnresolvedCompositionError
 from pyphi.exceptions import WorkLimitExceeded
 from pyphi.formalism.actual_causation._probability import _Underflow
-from pyphi.formalism.iit4._mask_mip import CertifiedZero
-from pyphi.formalism.iit4._product_bounds import ZeroTieCertificate
-from pyphi.formalism.iit4.bounds import BoundViolationError
 from pyphi.formalism.iit4.bounds import UpperBound
 from pyphi.models.distinctions import ResolvedDistinctions
-from pyphi.resolve_ties import NotAComplex
 
 _STATE = (1, 0)
 _BEFORE = (0, 1)
@@ -46,16 +48,26 @@ _CASES: tuple[tuple[type[BaseException], tuple[object, ...]], ...] = (
     (TransitionUnreachableError, (_BEFORE, _AFTER)),
     (TransitionUnreachableError, (_BEFORE, _AFTER, _CUSTOM)),
     (TransitionUnreachableError, (_BEFORE, _AFTER, "")),
-    (NotAComplex, ([("a",), ("b",)], "Existence")),
-    (NotAComplex, ([("a",), ("b",)], "Integration", "budget exhausted")),
     (BoundViolationError, ("system", 1.5, _BOUND)),
-    (CertifiedZero, (ZeroTieCertificate((((0,), (1,)),), True),)),
     (_Underflow, (Decimal("1e-400"),)),
     (_LimitReached, ()),
     (_LimitReached, (42,)),
     (WorkLimitExceeded, ("concrete relations", 120, 100)),
     (UnresolvedCompositionError, (ResolvedDistinctions(resolution_method="greedy"),)),
 )
+
+
+def test_the_errors_page_has_every_exception_of_the_modules_it_names():
+    page = (Path(__file__).parents[1] / "docs/reference/errors.md").read_text("utf-8")
+    classes = {
+        name
+        for module in (pyphi.exceptions, pyphi.warnings)
+        for name, cls in inspect.getmembers(module, inspect.isclass)
+        if issubclass(cls, Exception)
+    }
+    assert classes - set(re.findall(r"`(\w+)`", page)) == set()
+    # Each term of the page is a class or the text of a message.
+    assert set(re.findall(r"^`(\w+)`$", page, re.MULTILINE)) - classes == set()
 
 
 def _raise_exception(cls: type[BaseException], args: tuple[object, ...]) -> None:

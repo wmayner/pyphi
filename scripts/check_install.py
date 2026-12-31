@@ -1,6 +1,7 @@
 """Exercise the published README and distribution contents with Python -I."""
 
 import math
+import os
 import platform
 import re
 import subprocess
@@ -57,6 +58,13 @@ def main():
         result.save(path)
         saved = pyphi.Analysis.load(path)
         assert (saved.phi, saved.big_phi) == (result.phi, result.big_phi)
+
+    # Worker processes need more of the installed packages than the example does.
+    with pyphi.config.override(parallel_workers=2, progress_bars=False):
+        processes = pyphi.parallel.map_reduce(
+            lambda _: os.getpid(), range(2), parallel=True, chunksize=1
+        )
+    assert os.getpid() not in processes
 
     assert pyphi.convert.state2le_index((0, 1, 1)) == 6
     mixed = pyphi.examples.gomez_p53_mdm2_substrate()

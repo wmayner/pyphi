@@ -1,883 +1,466 @@
 # dynamics.py
-"""Functions for simulating system state trajectories."""
+"""Simulate how the state of a substrate changes over time.
+
+:func:`simulate` draws one trajectory at random from the transition
+probabilities. :func:`mean_dynamics` averages many trajectories that start from
+every possible state. :func:`settle` follows the most probable transitions to a
+fixed point. To compute φ along a trajectory, pass its states to
+:func:`pyphi.analyze_trajectory`. See :doc:`/howto/dynamics` for a guide.
+
+A trajectory is a list of states in order of time. The first is the initial
+state, at time 0, and each of the others is one update later than the one
+before it. A state is a tuple with one entry per unit, in the order of the
+substrate's units. The entry is the index of the unit's state: 0 for OFF and 1
+for ON if the unit is binary.
+"""
 
 from __future__ import annotations
 
 import functools
-import math
-import os
-import sys
 from bisect import bisect_right
+from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from itertools import repeat
 from typing import Any
+from typing import cast
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from . import utils
-from ._progress import tqdm
+from . import validate
 from ._units import as_integer
-from ._workflow import materialize_state
 from ._workflow import run_batch
-from .conf import config
-from .conf import fallback
 from .conf._helpers import check_parallel_flag
-from .conf._helpers import check_progress_flag
+from .core.tpm._dataframe import is_dataframe
+from .core.tpm.factored import FactoredTPM
 from .exceptions import NonConvergenceError
+from .substrate import Substrate
+
+type _State = tuple[int, ...]
 
 
-def _is_dataframe(obj: object) -> bool:
-    """Check for ``pandas.DataFrame`` without importing pandas eagerly."""
-    pd = sys.modules.get("pandas")
-    return pd is not None and isinstance(obj, pd.DataFrame)
-
-
-def _unwrap_factored(tpm: Any) -> tuple[Any | None, Any | None]:
-    """Return ``(substrate_or_None, factored_tpm_or_None)`` for a
-    :class:`~pyphi.substrate.Substrate` or ``FactoredTPM``."""
-    from .core.tpm.factored import FactoredTPM
-    from .substrate import Substrate
-
-    if isinstance(tpm, Substrate):
-        return tpm, tpm.factored_tpm
-    if isinstance(tpm, FactoredTPM):
-        return None, tpm
-    return None, None
-
-
-def _coerce_clamp_for_substrate(substrate: Any, clamp: Mapping) -> dict[int, int]:
-    """Translate unit-label keys and state-label values for a ``Substrate`` clamp."""
-    if not clamp:
-        return {}
-    return substrate._fixed_indices(clamp)
-
-
-def _state_sequence(state):
-    """Materialize iterable inputs while preserving explicitly indexed tuples."""
-    return materialize_state(state)
-
-
-def _state_type(substrate):
-    """Preserve positional meaning when returning a state to the same substrate."""
-    if substrate is not None:
-        for labels in substrate.state_space:
-            # Standard integer alphabets and text labels already accept
-            # positional tuples. Preserve their ordinary tuple outputs.
-            if all(isinstance(label, str) for label in labels):
-                continue
-            if any(i != label for i, label in enumerate(labels)):
-                from .substrate import _StateIndices
-
-                return _StateIndices
-    return tuple
-
-
-def _sample_row(
-    dists: np.ndarray, alphabet_sizes: tuple[int, ...], rng
-) -> tuple[int, ...]:
-    """Sample one next state per unit from ``(n_units, max_alphabet)`` rows.
-
-    Consumes one ``rng.random()`` draw per unit in unit order without
-    allocating per-unit cumulative arrays. Rounding past the cumulative total
-    always falls back to the last state with positive probability so zero-mass
-    states are never entered.
-    """
-    nxt: list[int] = []
-    for i, a in enumerate(alphabet_sizes):
-        if a == 2:
-            p0 = float(dists[i, 0])
-            p1 = float(dists[i, 1])
-            u = rng.random() * (p0 + p1)
-            if u < p0:
-                nxt.append(0)
-            elif p1 > 0.0:
-                nxt.append(1)
-            else:
-                nxt.append(0)
-            continue
-        row = dists[i]
-        total = 0.0
-        last_pos = 0
-        for k in range(a):
-            w = float(row[k])
-            total += w
-            if w > 0.0:
-                last_pos = k
-        target = rng.random() * total
-        acc = 0.0
-        chosen = last_pos
-        for k in range(last_pos):
-            acc += float(row[k])
-            if target < acc:
-                chosen = k
-                break
-        nxt.append(chosen)
-    return tuple(nxt)
-
-
-def _factored_stepper(factored_tpm: Any, rng):
-    """Build a one-step O(N + E) sampler directly over a ``FactoredTPM``.
-
-    Precomputes per-unit flat buffer offsets and parent strides once so each
-    step reads directly from Python floats without per-step NumPy allocation
-    or bounds-check overhead, while consuming the exact same ``rng.random()``
-    draws in unit order as :func:`_explicit_alphabet_stepper`.
-    """
-    _, parent_index, strides, offsets, _, _ = factored_tpm._row_lookup()
-    flat: list[float] = factored_tpm._flat.tolist()
-    alphabets = factored_tpm.alphabet_sizes
-    units_spec: list[tuple[int, int, tuple[tuple[int, int], ...]]] = []
-    for i, a in enumerate(alphabets):
-        p_strides = tuple(
-            (int(parent_index[i, d]), int(strides[i, d]))
-            for d in range(len(factored_tpm._parents[i]))
+def _as_substrate(tpm: Any) -> Substrate:
+    """Return the dynamics as a substrate, which checks probabilities and states."""
+    if is_dataframe(tpm):
+        raise TypeError(
+            "a state-by-state DataFrame can only be given to simulate(); pass a "
+            "Substrate, a FactoredTPM or an array of transition probabilities"
         )
-        units_spec.append((a, int(offsets[i]), p_strides))
-    rand = rng.random
-
-    if all(a == 2 for a in alphabets):
-        binary_spec = [(off, ps) for _, off, ps in units_spec]
-
-        def step_binary(state):
-            nxt: list[int] = []
-            append = nxt.append
-            for off, p_strides in binary_spec:
-                idx = off
-                for p, s in p_strides:
-                    idx += state[p] * s
-                p0 = flat[idx]
-                p1 = flat[idx + 1]
-                u = rand() * (p0 + p1)
-                if u < p0:
-                    append(0)
-                elif p1 > 0.0:
-                    append(1)
-                else:
-                    append(0)
-            return tuple(nxt)
-
-        return step_binary
-
-    def step_general(state):
-        nxt: list[int] = []
-        append = nxt.append
-        for a, off, p_strides in units_spec:
-            idx = off
-            for p, s in p_strides:
-                idx += state[p] * s
-            if a == 2:
-                p0 = flat[idx]
-                p1 = flat[idx + 1]
-                u = rand() * (p0 + p1)
-                if u < p0:
-                    append(0)
-                elif p1 > 0.0:
-                    append(1)
-                else:
-                    append(0)
-                continue
-            total = 0.0
-            last_pos = 0
-            for k in range(a):
-                w = flat[idx + k]
-                total += w
-                if w > 0.0:
-                    last_pos = k
-            target = rand() * total
-            acc = 0.0
-            chosen = last_pos
-            for k in range(last_pos):
-                acc += flat[idx + k]
-                if target < acc:
-                    chosen = k
-                    break
-            append(chosen)
-        return tuple(nxt)
-
-    return step_general
+    return tpm if isinstance(tpm, Substrate) else Substrate(tpm)
 
 
-def _as_array_tpm(tpm: Any) -> np.ndarray:
-    """Return an ndarray TPM, reshaping a 2-D state-by-unit TPM.
+def _sampler(tpm: FactoredTPM, rng: np.random.Generator) -> Callable[[_State], _State]:
+    """Return a function that draws the next state at random, given the current one.
 
-    A binary state-by-unit TPM may be given in its 2-D form of shape
-    ``(2**n_units, n_units)``, as accepted by :class:`~pyphi.substrate.Substrate`.
-    The steppers index multidimensional state-by-unit TPMs by state tuple, so
-    the 2-D form is reshaped to ``(2,) * n_units + (n_units,)``.
+    There is one draw for each unit, in unit order. The unit's next state is the first
+    whose cumulative probability exceeds the draw, so it never has probability 0.
     """
-    arr = np.asarray(tpm, dtype=float)
-    if arr.ndim == 2:
-        from . import convert
+    # The units with the same inputs, which need the same rows of their tables
+    groups: dict[tuple[tuple[int, int], ...], list[tuple[int, list[list[float]]]]] = {}
+    for unit in range(tpm.n_units):
+        table = tpm.compact_factor(unit)
+        cumulative = table.reshape(-1, table.shape[-1]).cumsum(axis=1)
+        # The last one is 1, which no draw reaches.
+        limits = (cumulative[:, :-1] / cumulative[:, -1:]).tolist()
+        inputs = tuple(zip(tpm.parents(unit), table.shape[:-1], strict=True))
+        groups.setdefault(inputs, []).append((unit, limits))
+    members = list(groups.items())
 
-        rows, n_units = arr.shape
-        if n_units == 0 or rows.bit_count() != 1 or rows.bit_length() != n_units + 1:
-            raise ValueError(
-                "a 2-D state-by-unit TPM must have shape (2**n_units, n_units); "
-                f"got shape {arr.shape}"
-            )
-        arr = convert.to_multidimensional(arr)
-    return arr
+    def step(state: _State) -> _State:
+        draws = rng.random(len(state)).tolist()
+        following = list(state)
+        for inputs, units in members:
+            row = 0
+            for parent, size in inputs:
+                row = row * size + state[parent]
+            for unit, limits in units:
+                following[unit] = bisect_right(limits[row], draws[unit])
+        return tuple(following)
 
-
-def _deterministic_stepper(tpm: Any):
-    """Build a reusable deterministic most-probable-next-state stepper."""
-    _, factored = _unwrap_factored(tpm)
-    if factored is not None:
-        alphabets = factored.alphabet_sizes
-
-        def step_factored(state):
-            dists = factored.row(state)
-            return tuple(int(np.argmax(dists[i, :a])) for i, a in enumerate(alphabets))
-
-        return step_factored
-
-    arr = _as_array_tpm(tpm)
-    layout = _explicit_alphabet_layout(arr)
-    if layout is not None:
-        _, alphabets = layout
-
-        def step_explicit(state):
-            dists = arr[tuple(state)]
-            return tuple(int(np.argmax(dists[i, :a])) for i, a in enumerate(alphabets))
-
-        return step_explicit
-
-    def step_sbn(state):
-        elementwise_probabilities = arr[tuple(state)]
-        return tuple((elementwise_probabilities > 0.5).astype(int).tolist())
-
-    return step_sbn
+    return step
 
 
-def _build_array_or_factored_stepper(tpm: Any, rng: np.random.Generator):
-    """Build a reusable one-step sampler for a FactoredTPM or ndarray TPM."""
-    _, factored = _unwrap_factored(tpm)
-    if factored is not None:
-        return _factored_stepper(factored, rng)
-    arr = _as_array_tpm(tpm)
-    layout = _explicit_alphabet_layout(arr)
-    if layout is None:
-        return _state_by_unit_stepper(arr, rng)
-    _, alphabets = layout
-    return _explicit_alphabet_stepper(arr, alphabets, rng)
-
-
-def _accumulate_repetition(
-    step,
-    initial_states: Sequence[tuple[int, ...]],
-    timesteps: int,
-    clamp: Mapping[int, int],
-    n_units: int,
-) -> np.ndarray:
-    """Run one repetition over all ``initial_states`` and return summed states."""
-    acc = np.zeros((timesteps, n_units), dtype=np.float64)
-    for initial_state in initial_states:
-        state = apply_clamp(clamp, initial_state)
-        acc[0] += state
-        for t in range(1, timesteps):
-            state = apply_clamp(clamp, step(state))
-            acc[t] += state
-    return acc
-
-
-def _mean_dynamics_worker(
-    rep_seed: np.random.SeedSequence,
+def _summed_states(
+    seed: np.random.SeedSequence | np.random.Generator,
     *,
-    tpm: Any,
-    initial_states: tuple[tuple[int, ...], ...],
+    tpm: FactoredTPM,
+    initial_states: list[_State],
     timesteps: int,
     clamp: dict[int, int],
-    n_units: int,
 ) -> np.ndarray:
-    """Module-level picklable worker for one repetition of :func:`mean_dynamics`."""
-    rng = np.random.default_rng(rep_seed)
-    step = _build_array_or_factored_stepper(tpm, rng)
-    return _accumulate_repetition(step, initial_states, timesteps, clamp, n_units)
+    """Simulate a trajectory from each initial state and add up their states."""
+    step = _sampler(tpm, np.random.default_rng(seed))
+    total = np.zeros((timesteps, tpm.n_units))
+    for initial_state in initial_states:
+        state = initial_state
+        for t in range(timesteps):
+            state = apply_clamp(clamp, step(state)) if t else state
+            total[t] += state
+    return total
 
 
 def mean_dynamics(
     tpm: ArrayLike | Any,
     repetitions: int = 100,
     *,
+    timesteps: int = 100,
+    clamp: Mapping | None = None,
     seed: int | None = None,
     rng: np.random.Generator | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
-    **kwargs,
-):
-    """Return a sample of the dynamics averaged over all initial states.
+) -> np.ndarray:
+    """Return the average state of each unit over time, from every initial state.
 
-    Every state of the unclamped units is used as an initial state, with the
-    clamped units inserted at their clamped values, and each is simulated
-    ``repetitions`` times.
+    Every state of the units that are not clamped is the initial state of
+    ``repetitions`` simulated trajectories. The number of initial states doubles
+    with each binary unit, so this suits small substrates.
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM, or numpy.ndarray
-        A :class:`~pyphi.substrate.Substrate`, a
-        :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-unit
-        binary TPM of shape ``(2**n, n)`` or ``(2, ..., 2, n)``, or an
-        explicit-alphabet TPM of shape
-        ``(*alphabet_sizes, n_units, max_alphabet)``. The state-by-state
-        DataFrame form that :func:`simulate` accepts is not supported here.
+    tpm : Substrate, FactoredTPM or array_like
+        The dynamics to simulate, in any form that :func:`simulate` accepts except
+        a DataFrame.
     repetitions : int, optional
-        Number of trajectories simulated from each initial state; at least 1.
+        The number of trajectories from each initial state. 100 by default.
+    timesteps : int, optional
+        The number of time steps, including time 0. 100 by default.
+    clamp : mapping, optional
+        Units to hold in a fixed state at every time, given as in :func:`simulate`.
     seed : int, optional
-        Seed for spawning independent per-repetition generators so sequential
-        and parallel runs produce identical results.
+        The seed for the simulation. The result for a given seed is the same
+        whether or not it runs in parallel.
     rng : numpy.random.Generator, optional
-        Generator to draw from sequentially across all repetitions. Give at
-        most one of ``seed`` and ``rng``; with neither, the sample is not
-        reproducible. Cannot be combined with ``parallel=True``.
-    parallel : bool or None, optional
-        Evaluate repetitions in parallel through :func:`pyphi.parallel.map_reduce`;
-        ``None`` (default) follows ``config.infrastructure.parallel`` (when
-        ``rng`` is not given).
-    progress : bool or None, optional
-        Show a progress bar over repetitions; ``None`` (default) follows
-        ``config.infrastructure.progress_bars``.
-    **kwargs
-        Passed to :func:`simulate` (specifically ``timesteps`` and ``clamp``).
-        ``clamp``, if given, is one mapping applied at every step (or None);
-        a per-step schedule is not supported, because the clamp also
-        determines the set of initial states.
+        A generator to draw from instead of using a seed. The trajectories are then
+        simulated one after the other. Without ``rng`` or ``seed``, each call gives
+        a different sample.
+    parallel : bool, optional
+        Whether to use parallel processes. By default,
+        ``config.infrastructure.parallel`` decides.
+    progress : bool, optional
+        Whether to show a progress bar. By default,
+        ``config.infrastructure.progress_bars`` decides.
 
     Returns
     -------
     numpy.ndarray
-        The mean state of each unit at each time, of shape
-        ``(timesteps, n_units)``. Row 0 is the mean over the initial states.
+        The averages, with shape ``(timesteps, n_units)``. Entry ``[t, i]`` is the
+        mean index of unit ``i``'s state at time ``t``. For a binary unit this is
+        the fraction of trajectories in which it is ON. Row 0 averages the initial
+        states.
 
     Raises
     ------
     TypeError
-        If ``tpm`` is a DataFrame, if ``clamp`` is not a mapping or None, if
-        both ``rng`` and ``seed`` are given, if ``initial_state`` is passed,
-        or if ``repetitions``, ``timesteps``, ``parallel``, or ``progress``
-        has an invalid type.
+        If ``tpm`` is a DataFrame, ``clamp`` is not a single mapping, or both ``rng``
+        and ``seed`` are given.
     ValueError
-        If ``repetitions < 1``, ``timesteps < 0``, ``parallel=True`` is
-        combined with an explicit ``rng``, or the TPM contains invalid
-        probabilities.
+        If the transition probabilities are not valid, ``clamp`` has a unit or a
+        state that does not exist, ``repetitions`` is less than 1, ``timesteps`` is
+        negative, or ``rng`` is given with ``parallel=True``.
     """
-    if _is_dataframe(tpm):
-        raise TypeError(
-            "mean_dynamics does not support the state-by-state DataFrame form; "
-            "pass a Substrate, FactoredTPM, or state-by-unit / explicit-alphabet array"
-        )
-    if rng is not None and seed is not None:
-        raise TypeError("give at most one of rng and seed")
+    substrate = _as_substrate(tpm)
     repetitions = as_integer("repetitions", repetitions, minimum=1)
-    parallel_flag = check_parallel_flag(parallel)
-    progress_flag = check_progress_flag(progress)
-    if "initial_state" in kwargs:
+    timesteps = as_integer("timesteps", timesteps, minimum=0)
+    if clamp is not None and not isinstance(clamp, Mapping):
         raise TypeError(
-            "mean_dynamics enumerates all unclamped initial states; do not pass "
-            "initial_state"
+            "mean_dynamics takes a single clamp mapping, which applies at every "
+            "step, not a per-step schedule of clamps"
         )
-    unknown = set(kwargs) - {"timesteps", "clamp"}
-    if unknown:
-        name = sorted(unknown)[0]
-        raise TypeError(f"mean_dynamics() got an unexpected keyword argument {name!r}")
-    if parallel_flag is True and rng is not None:
+    fixed = substrate._fixed_indices(clamp or {})
+
+    if rng is None:
+        sources: list[Any] = np.random.SeedSequence(seed).spawn(repetitions)
+    elif seed is not None:
+        raise TypeError("give at most one of rng and seed")
+    elif check_parallel_flag(parallel):
         raise ValueError(
             "mean_dynamics(..., parallel=True) requires seed= (or neither), "
             "not a shared rng Generator"
         )
-
-    timesteps_raw = kwargs.get("timesteps", 100)
-    if timesteps_raw is None:
-        raise ValueError("timesteps must be a non-negative integer, not None")
-    timesteps = as_integer("timesteps", timesteps_raw, minimum=0)
-
-    clamp = kwargs.get("clamp")
-    if clamp is None:
-        clamp = {}
-    if not isinstance(clamp, Mapping):
-        raise TypeError(
-            "mean_dynamics supports a single clamp mapping applied at every "
-            "step, not a per-step schedule of clamps"
-        )
-
-    substrate, factored = _unwrap_factored(tpm)
-    if substrate is not None:
-        clamp_dict = _coerce_clamp_for_substrate(substrate, clamp)
-        # Iterate over positional state indices using the underlying FactoredTPM
-        # so custom integer state_space labels are not re-coerced.
-        tpm_model: Any = factored
-    elif factored is not None:
-        clamp_dict = dict(clamp)
-        tpm_model = factored
     else:
-        clamp_dict = dict(clamp)
-        tpm_model = _as_array_tpm(tpm)
+        sources = [rng] * repetitions
+        parallel = False
 
-    alphabets = (
-        factored.alphabet_sizes if factored is not None else _alphabet_sizes(tpm_model)
-    )
-    n_units = len(alphabets)
-    if timesteps == 0:
-        # Still validate TPM entries eagerly even when returning an empty array.
-        _build_array_or_factored_stepper(tpm_model, np.random.default_rng(0))
-        return np.empty((0, n_units), dtype=np.float64)
-
-    free = tuple(a for i, a in enumerate(alphabets) if i not in clamp_dict)
-    initial_states = tuple(
-        insert_clamp(clamp_dict, state) for state in utils.all_states(free)
-    )
-    n_trajectories = repetitions * len(initial_states)
-
-    if rng is not None:
-        show_progress = fallback(progress_flag, config.infrastructure.progress_bars)
-        step = _build_array_or_factored_stepper(tpm_model, rng)
-        total = np.zeros((timesteps, n_units), dtype=np.float64)
-        rep_iter: Iterable[int] = (
-            tqdm(range(repetitions), desc="Simulating mean dynamics")
-            if show_progress
-            else range(repetitions)
-        )
-        for _ in rep_iter:
-            total += _accumulate_repetition(
-                step, initial_states, timesteps, clamp_dict, n_units
-            )
-        return total / n_trajectories
-
-    # Validate TPM once before dispatching to workers.
-    _build_array_or_factored_stepper(tpm_model, np.random.default_rng(0))
-    rep_seeds = np.random.SeedSequence(seed).spawn(repetitions)
-    worker = functools.partial(
-        _mean_dynamics_worker,
-        tpm=tpm_model,
-        initial_states=initial_states,
-        timesteps=timesteps,
-        clamp=clamp_dict,
-        n_units=n_units,
-    )
-    n_workers = max(1, os.cpu_count() or 1)
-    chunksize = max(1, math.ceil(repetitions / (n_workers * 4)))
+    sizes = substrate.tpm.alphabet_sizes
+    free = tuple(k for unit, k in enumerate(sizes) if unit not in fixed)
+    initial_states = [insert_clamp(fixed, state) for state in utils.all_states(free)]
     totals = run_batch(
-        worker,
-        rep_seeds,
-        parallel=parallel_flag,
-        progress=progress_flag,
+        functools.partial(
+            _summed_states,
+            tpm=substrate.tpm,
+            initial_states=initial_states,
+            timesteps=timesteps,
+            clamp=fixed,
+        ),
+        sources,
+        parallel=parallel,
+        progress=progress,
         desc="Simulating mean dynamics",
-        chunksize=chunksize,
+        chunksize=None,
     )
-    total = np.zeros((timesteps, n_units), dtype=np.float64)
-    for part in totals:
-        total += part
-    return total / n_trajectories
-
-
-def _generator(rng: np.random.Generator | None, seed: int | None) -> np.random.Generator:
-    """The generator to draw from: ``rng``, or a new one seeded with ``seed``."""
-    if rng is not None and seed is not None:
-        raise TypeError("give at most one of rng and seed")
-    return rng if rng is not None else np.random.default_rng(seed)
+    return np.sum(totals, axis=0) / (repetitions * len(initial_states))
 
 
 def simulate(
     tpm: ArrayLike | Any,
-    initial_state: Iterable[Any] | None = None,
+    initial_state: Sequence[Any] | None = None,
     timesteps: int | None = 100,
     clamp: Iterable[Mapping] | Mapping | None = None,
     *,
     rng: np.random.Generator | None = None,
     seed: int | None = None,
 ):
-    """Return a simulated timeseries of system states.
+    """Simulate a trajectory and return the state at each time step.
+
+    At each step, the next state of every unit is drawn at random given the current
+    state of all the units, independently of the other units' next states.
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM, pandas.DataFrame or numpy.ndarray
-        A substrate, its factored TPM, a state-by-state DataFrame (rows
-        indexed by state tuples), a binary state-by-unit TPM of shape
-        ``(2**n, n)`` or ``(2, ..., 2, n)``, or an explicit-alphabet TPM of shape
-        ``(*alphabet_sizes, n_units, max_alphabet)`` (as
-        produced by :meth:`~pyphi.substrate.Substrate.joint_tpm`).
-    initial_state : Iterable[int], optional
-        The starting state: a tuple, a list, or a one-dimensional array. If
-        None, each unit is drawn uniformly from its own alphabet.
+    tpm : Substrate, FactoredTPM, array_like or pandas.DataFrame
+        The dynamics to simulate. This is a :class:`~pyphi.substrate.Substrate`, or
+        transition probabilities in one of the forms that it accepts, such as:
+
+        - a :class:`~pyphi.core.tpm.factored.FactoredTPM`;
+        - for binary units, an array of the probability that each unit is ON next.
+          Its shape is ``(2, ..., 2, n)``, indexed by the current state and the
+          unit, or ``(2**n, n)``, with one row per current state and the first unit
+          changing fastest from row to row;
+        - for units with any number of states, an array of the probability of each
+          next state of each unit. Its shape is
+          ``(*alphabet_sizes, n, max(alphabet_sizes))``, indexed by the current
+          state, the unit and its next state, as in
+          :meth:`Substrate.joint_tpm <pyphi.substrate.Substrate.joint_tpm>`.
+
+        It can also be a DataFrame of the probability of each next state (columns)
+        given each current state (rows), both labeled by state tuples. The units'
+        next states are then drawn together, so they can be correlated.
+    initial_state : sequence, optional
+        The state at time 0, with one entry per unit, as in
+        :class:`~pyphi.system.System`. By default, each unit's state is drawn
+        uniformly at random; for a DataFrame, one of its rows is.
     timesteps : int, optional
-        Number of states to return when ``clamp`` is a single mapping or
-        None. The initial state is the first of them, so ``timesteps - 1``
-        transitions are sampled, and ``timesteps=0`` returns an empty list.
-        Not used when ``clamp`` is a per-step schedule.
-    clamp : Mapping or Iterable[Mapping], optional
-        Units held fixed to a given value: either one mapping applied at
-        every step, or any iterable (a list, a generator, an iterator) with
-        one mapping per returned state. The first clamp is applied to the
-        initial state, and each later one to the state sampled from the
-        state before it. A per-step schedule determines the length of the
-        trajectory: one state is returned per clamp, an empty schedule
-        returns an empty list, and an unbounded iterator does not terminate.
+        The number of states to return, counting the initial state. 100 by default.
+        Not used if ``clamp`` changes over time.
+    clamp : mapping or iterable of mappings, optional
+        Units to hold in a fixed state, such as ``{0: 1}`` for unit 0 in state 1.
+        With a substrate, labels can be used for the unit and its state. One
+        mapping applies at every time, including time 0. To change the clamp over
+        time, give one mapping for each state to return (``{}`` for no clamp). The
+        number of mappings then sets the length of the trajectory and must be
+        finite.
     rng : numpy.random.Generator, optional
-        Generator to draw from.
+        The random number generator to draw from.
     seed : int, optional
-        Seed for a new generator. Give at most one of ``rng`` and ``seed``;
-        if both are None, the trajectory is not reproducible.
+        The seed for a new generator. Without ``rng`` or ``seed``, each call gives
+        a different trajectory.
 
     Returns
     -------
-    list[tuple[int, ...]]
-        The trajectory of states, starting with the (clamped) initial state.
-        With a substrate, the positional tuples can be passed directly to
-        ``analyze_trajectory``, including when state labels are integers.
+    list of tuple of int
+        The trajectory. Element ``t`` is the state at time ``t``, as a tuple of
+        state indices in unit order. Element 0 is the initial state, with any clamp
+        applied.
 
     Raises
     ------
     TypeError
-        If both ``rng`` and ``seed`` are given.
+        If both ``rng`` and ``seed`` are given, or ``timesteps`` is not an integer.
     ValueError
-        If ``initial_state`` does not have one entry per unit, if
-        ``timesteps`` is negative, if ``timesteps`` is None while ``clamp``
-        is a single mapping or None, or if a row of the TPM is not a
-        non-negative, finite distribution with a positive total.
+        If the transition probabilities are not valid, ``initial_state`` does not have
+        one entry per unit, it or ``clamp`` has a unit or a state that does not exist,
+        or ``timesteps`` is negative.
 
     Notes
     -----
-    A next-state distribution whose total differs from 1 is sampled in
-    proportion to its entries, so a state with probability 0 is never
-    entered.
+    Anything but a substrate or a DataFrame is converted to a substrate at each call.
+    To simulate a large network many times, create the substrate first.
+
+    The rows of a DataFrame do not have to add up to 1. They are used as relative
+    weights.
+
+    Examples
+    --------
+    In this substrate, A is the OR of B and C, B copies C, and C is the XOR of A
+    and B:
+
+    >>> from pyphi import dynamics, examples
+    >>> substrate = examples.basic_substrate()
+    >>> dynamics.simulate(substrate, (1, 0, 0), timesteps=4)
+    [(1, 0, 0), (0, 0, 1), (1, 1, 0), (1, 0, 0)]
+    >>> dynamics.simulate(substrate, (1, 0, 0), timesteps=4, clamp={"A": 1})
+    [(1, 0, 0), (1, 0, 1), (1, 1, 1), (1, 1, 0)]
     """
-    rng = _generator(rng, seed)
+    if rng is None:
+        rng = np.random.default_rng(seed)
+    elif seed is not None:
+        raise TypeError("give at most one of rng and seed")
 
-    substrate, factored = _unwrap_factored(tpm)
-    if factored is not None:
-        N = factored.n_units
-        alphabets = factored.alphabet_sizes
-        step = _factored_stepper(factored, rng)
-        if initial_state is None:
-            initial_state = tuple(int(rng.integers(a)) for a in alphabets)
-        elif substrate is not None:
-            from .substrate import _coerce_state_to_indices
-
-            state_seq = _state_sequence(initial_state)
-            if len(state_seq) != N:
-                raise ValueError(
-                    "initial_state must have length equal to the number of units"
-                )
-            initial_state = _coerce_state_to_indices(state_seq, substrate.state_space)
-        else:
-            state_seq = _as_state(_state_sequence(initial_state))
-            if len(state_seq) != N:
-                raise ValueError(
-                    "initial_state must have length equal to the number of units"
-                )
-            for idx, (val, size) in enumerate(zip(state_seq, alphabets, strict=True)):
-                if not 0 <= val < size:
-                    raise ValueError(
-                        f"state {state_seq} has an entry outside its unit's "
-                        f"alphabet at unit {idx}; the alphabet sizes are {alphabets}"
-                    )
-            initial_state = state_seq
-    elif _is_dataframe(tpm):
-        df: Any = tpm
-        N = len(df.index[0])
-        step = _state_by_state_stepper(df, rng)
-        if initial_state is None:
-            # Sample from the TPM's own state labels so every unit is drawn
-            # over its full alphabet, not just {0, 1}.
-            labels = df.index
-            initial_state = tuple(labels[int(rng.integers(len(labels)))])
+    if is_dataframe(tpm):
+        start, step, fixed_states = _state_by_state_model(tpm, initial_state, rng)
     else:
-        arr = _as_array_tpm(tpm)
-        layout = _explicit_alphabet_layout(arr)
-        if layout is None:
-            # Binary state-by-unit multidimensional TPM.
-            step = _state_by_unit_stepper(arr, rng)
-            N = number_of_units(arr)
-            if initial_state is None:
-                initial_state = tuple(rng.integers(low=0, high=2, size=N))
+        substrate = _as_substrate(tpm)
+        step = _sampler(substrate.tpm, rng)
+        fixed_states = substrate._fixed_indices
+        if initial_state is None:
+            start = tuple(int(rng.integers(k)) for k in substrate.tpm.alphabet_sizes)
         else:
-            N, alphabets = layout
-            step = _explicit_alphabet_stepper(arr, alphabets, rng)
-            if initial_state is None:
-                # Draw each unit from its own alphabet.
-                initial_state = tuple(int(rng.integers(a)) for a in alphabets)
+            start = validate._coerce_state(initial_state, substrate.state_space)
 
-    # A list or array would be read by NumPy as an advanced index selecting
-    # whole rows, so states are always tuples of integers.
-    initial_state = _as_state(initial_state)
-
-    if len(initial_state) != N:
-        raise ValueError("initial_state must have length equal to the number of units")
-
-    if clamp is None:
-        clamp = {}
-
-    if isinstance(clamp, Mapping):
-        if timesteps is None:
-            raise ValueError(
-                "timesteps=None requires an explicit iterable of per-step "
-                "clamps; with a single clamp mapping, pass an integer "
-                "number of timesteps"
-            )
-        timesteps = as_integer("timesteps", timesteps, minimum=0)
-        resolved_clamp = (
-            _coerce_clamp_for_substrate(substrate, clamp)
-            if substrate is not None
-            else clamp
-        )
-        clamps: Iterable[Mapping] = repeat(resolved_clamp, timesteps)
-    elif substrate is not None:
-        clamps = (_coerce_clamp_for_substrate(substrate, c) for c in clamp)
+    clamps: Iterable[Mapping[int, int]]
+    if clamp is None or isinstance(clamp, Mapping):
+        fixed = fixed_states(cast("Mapping[Any, Any]", clamp or {}))
+        clamps = repeat(fixed, as_integer("timesteps", timesteps, minimum=0))
     else:
-        clamps = iter(clamp)
+        clamps = map(fixed_states, clamp)
 
-    state_type = _state_type(substrate)
-    states: list[tuple[int, ...]] = []
-    for current_clamp in clamps:
-        state = step(states[-1]) if states else initial_state
-        states.append(state_type(apply_clamp(current_clamp, state)))
+    states: list[_State] = []
+    for fixed in clamps:
+        state = step(states[-1]) if states else start
+        states.append(apply_clamp(fixed, state))
     return states
 
 
-def _as_state(state) -> tuple[int, ...]:
-    """Return ``state`` as a tuple of Python integers."""
-    return tuple(int(x) for x in state)
+def _state_by_state_model(
+    tpm: Any, initial_state: Sequence[Any] | None, rng: np.random.Generator
+) -> tuple[_State, Callable[[_State], _State], Callable[[Any], Mapping[int, int]]]:
+    """Return what a simulation needs, given a state-by-state DataFrame.
 
-
-def _sampling_weights(probabilities: np.ndarray, description: str) -> np.ndarray:
-    """Validate the last axis and rescale only rows at risk of overflow or underflow."""
-    peak = probabilities.max(axis=-1, keepdims=True, initial=0.0)
-    if np.any(probabilities < 0) or not np.all(np.isfinite(peak)) or np.any(peak <= 0):
+    This is the initial state, a function that draws the next state and one that
+    checks a clamp. The next state of all the units is drawn at once, which keeps the
+    correlations between them.
+    """
+    weights = np.asarray(tpm.to_numpy(), dtype=float)
+    largest = weights.max(axis=1, keepdims=True, initial=0.0)
+    if np.any(weights < 0) or not np.all(np.isfinite(largest) & (largest > 0)):
         raise ValueError(
-            f"every {description} must be a finite, non-negative vector "
+            "every row of a state-by-state TPM must be a finite, non-negative vector "
             "with a positive total"
         )
+    # Relative to the largest entry, no sum overflows.
+    cumulative = (weights / largest).cumsum(axis=1)
+    rows = dict(zip(tpm.index, cumulative / cumulative[:, -1:], strict=True))
+    unit_states = [set(states) for states in zip(*rows, strict=True)]
+    next_states = list(tpm.columns)
 
-    # Leave room to sum the row and multiply by a 53-bit uniform draw.
-    # Normal inputs keep the exact same cumulative sums and draw sequence.
-    limits = np.finfo(float)
-    extreme = (peak < limits.tiny * 2**53) | (
-        peak > limits.max / (2 * probabilities.shape[-1])
-    )
-    if not np.any(extreme):
-        return probabilities
-    with np.errstate(under="ignore"):
-        return probabilities / np.where(extreme, peak, 1.0)
+    def step(state: _State) -> _State:
+        if state not in rows:
+            raise ValueError(f"the TPM has no row for state {state}")
+        return next_states[bisect_right(rows[state], rng.random())]
 
+    def fixed_states(clamp: Mapping) -> Mapping:
+        for unit, state in clamp.items():
+            if unit not in range(len(unit_states)) or state not in unit_states[unit]:
+                raise ValueError(
+                    f"the TPM has no row with unit {unit!r} in state {state!r}"
+                )
+        return clamp
 
-def _state_by_state_stepper(tpm, rng):
-    """Build a one-step sampler for a state-by-state DataFrame.
-
-    Precompute cumulative probabilities for each row. A binary search
-    samples the full joint next state in ``O(log K)`` per step, preserving
-    correlations between units at ``t+1``.
-
-    The uniform draw is scaled by the row's total, so a row is sampled in
-    proportion to its entries whatever its total (a row normalized in single
-    precision, for example, has a total slightly different from 1). A draw
-    that rounding places past the end of the cumulative row falls on the
-    last column with positive probability, so a state with probability 0 is
-    never returned.
-
-    Raises
-    ------
-    ValueError
-        If a row has a negative or non-finite entry, or a total of zero.
-    """
-    probabilities = _sampling_weights(
-        np.asarray(tpm.to_numpy(), dtype=float), "row of a state-by-state TPM"
-    )
-    cumulative = probabilities.cumsum(axis=1)
-    labels = list(tpm.columns)
-    last_positive = (
-        probabilities.shape[1] - 1 - np.argmax(probabilities[:, ::-1] > 0, axis=1)
-    )
-    rows = {
-        label: (row, float(row[-1]), int(last))
-        for label, row, last in zip(tpm.index, cumulative, last_positive, strict=True)
-    }
-
-    def step(state):
-        row, total, last = rows[state]
-        # The right insertion point skips zero-mass intervals. Exclude
-        # the final positive column so it is the fallback on rounding.
-        return labels[bisect_right(row, rng.random() * total, 0, last)]
-
-    return step
-
-
-def _explicit_alphabet_layout(tpm):
-    """Detect the explicit-alphabet TPM layout.
-
-    Returns ``(n_units, alphabet_sizes)`` if ``tpm`` has the explicit-alphabet
-    shape ``(*alphabet_sizes, n_units, max_alphabet)`` (as produced by
-    :meth:`~pyphi.substrate.Substrate.joint_tpm`), and ``None`` otherwise.
-    """
-    shape = tpm.shape
-    if tpm.ndim >= 3:
-        n = int(shape[-2])
-        if (
-            tpm.ndim == n + 2
-            and all(s >= 2 for s in shape[:n])
-            and shape[-1] == max(shape[:n])
-        ):
-            return n, tuple(int(s) for s in shape[:n])
-    return None
-
-
-def _alphabet_sizes(tpm):
-    """Per-unit alphabet sizes for either accepted ndarray TPM form."""
-    layout = _explicit_alphabet_layout(tpm)
-    if layout is not None:
-        return layout[1]
-    return (2,) * number_of_units(tpm)
-
-
-def _explicit_alphabet_stepper(tpm, alphabet_sizes, rng):
-    """Build a one-step sampler for an explicit-alphabet TPM.
-
-    Samples each unit independently from its own next-state distribution
-    (slots ``[:alphabet_sizes[i]]`` of the trailing axis, ignoring padding).
-    Each distribution is sampled in proportion to its entries.
-
-    Raises
-    ------
-    ValueError
-        If a unit's next-state distribution has a negative or non-finite
-        entry, or a total of zero.
-    """
-    weights = tpm
-    for i, a in enumerate(alphabet_sizes):
-        rows = tpm[..., i, :a]
-        checked = _sampling_weights(
-            rows, "next-state distribution of an explicit-alphabet TPM"
-        )
-        if checked is not rows:
-            if weights is tpm:
-                weights = tpm.copy()
-            weights[..., i, :a] = checked
-
-    def step(state):
-        return _sample_row(weights[tuple(state)], alphabet_sizes, rng)
-
-    return step
-
-
-def _state_by_unit_stepper(tpm, rng):
-    """Build a one-step sampler for a multidimensional state-by-unit TPM.
-
-    Samples each unit independently from its own ``P(on | state)`` — exact for
-    the conditionally-independent TPMs IIT uses, and ``O(N)`` vectorized numpy
-    per step.
-
-    Raises
-    ------
-    ValueError
-        If any entry is non-finite or outside ``[0, 1]``.
-    """
-    if not np.all(np.isfinite(tpm)) or np.any((tpm < 0.0) | (tpm > 1.0)):
-        raise ValueError(
-            "every entry of a state-by-unit TPM must be a finite probability in [0, 1]"
-        )
-
-    def step(state):
-        probabilities = tpm[tuple(state)]
-        on = probabilities > rng.random(len(probabilities))
-        return tuple(on.astype(int).tolist())
-
-    return step
+    if initial_state is None:
+        start = tpm.index[int(rng.integers(len(tpm.index)))]
+    else:
+        validate.state_length(initial_state, len(unit_states))
+        start = tuple(initial_state)
+        if start not in rows:
+            raise ValueError(f"the TPM has no row for state {start}")
+    return tuple(int(state) for state in start), step, fixed_states
 
 
 def most_probable_next_state(tpm, state):
-    """Return the deterministic most-probable next state.
+    """Return the state in which every unit takes its most probable next value.
 
-    Deterministic counterpart of the sampled step: each unit takes its
-    most-probable next value (for binary state-by-unit TPMs, ON iff
-    P(ON) > 0.5; for explicit-alphabet / factored TPMs or a :class:`Substrate`,
-    the argmax over the unit's own alphabet). ``state`` may be a tuple, a list,
-    or a one-dimensional array (and accepts state labels for a ``Substrate``).
-    """
-    if _is_dataframe(tpm):
-        raise TypeError(
-            "most_probable_next_state does not support the state-by-state DataFrame "
-            "form; pass a Substrate, FactoredTPM, or state-by-unit / explicit-alphabet "
-            "array"
-        )
-    substrate, _ = _unwrap_factored(tpm)
-    n_units = number_of_units(tpm)
-    state_seq = _state_sequence(state)
-    if len(state_seq) != n_units:
-        raise ValueError("state must have length equal to the number of units")
-    if substrate is not None:
-        from .substrate import _coerce_state_to_indices
-
-        state_seq = _coerce_state_to_indices(state_seq, substrate.state_space)
-    next_state = _deterministic_stepper(tpm)(state_seq)
-    return _state_type(substrate)(next_state)
-
-
-def settle(tpm, initial_state, *, clamp=None, max_steps=None):
-    """Iterate the most-probable-transition map to a fixed point.
-
-    Deterministic complement to :func:`simulate`: each step takes the
-    most-probable next state (each unit ON iff its ON-probability exceeds 0.5)
-    instead of sampling.
+    The units are independent given the current state, so this is also the most
+    probable next state of the whole substrate. If several values of a unit are
+    equally probable, the one with the lowest index is taken: a binary unit that is
+    ON with probability 1/2 is taken to be OFF.
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM, or np.ndarray
-        A :class:`~pyphi.substrate.Substrate`, a
-        :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-unit
-        binary TPM of shape ``(2**n, n)`` or ``(2, ..., 2, n)``, or an
-        explicit-alphabet TPM of shape
-        ``(*alphabet_sizes, n_units, max_alphabet)``.
-    initial_state : tuple[int, ...]
-        The starting state (accepts state labels when ``tpm`` is a ``Substrate``).
-    clamp : Mapping or None, optional
-        Units held fixed to a given value every step. Accepts unit labels and
-        state labels when ``tpm`` is a ``Substrate``.
-    max_steps : int or None, optional
-        Optional non-negative cap on the number of steps; raises if exceeded.
+    tpm : Substrate, FactoredTPM or array_like
+        The dynamics, in any form that :func:`simulate` accepts except a DataFrame.
+    state : sequence
+        The current state, given as in :func:`simulate`.
 
     Returns
     -------
-    list[tuple[int, ...]]
-        The trajectory of states ending at the fixed point. The fixed point is
-        the last element and the settling time is ``len(result) - 1``.
+    tuple of int
+        The next state, as the index of each unit's state.
 
     Raises
     ------
     TypeError
-        If ``tpm`` is a DataFrame or ``max_steps`` is not an integer or None.
+        If ``tpm`` is a DataFrame.
     ValueError
-        If ``initial_state`` has the wrong length or ``max_steps`` is negative.
-    ~pyphi.exceptions.NonConvergenceError
-        If the map enters a limit cycle, or does not settle within
-        ``max_steps``.
+        If ``state`` does not have one entry per unit, or has a state that does not
+        exist.
+
+    Notes
+    -----
+    Anything but a substrate is converted to one at each call. For many states of a
+    network, create the substrate first.
     """
-    if _is_dataframe(tpm):
-        raise TypeError(
-            "settle does not support the state-by-state DataFrame form; "
-            "pass a Substrate, FactoredTPM, or state-by-unit / explicit-alphabet array"
-        )
+    substrate = _as_substrate(tpm)
+    state = validate._coerce_state(state, substrate.state_space)
+    probabilities = substrate.tpm.row(state)
+    return tuple(probabilities.argmax(axis=1).tolist())
+
+
+def settle(tpm, initial_state, *, clamp=None, max_steps=None):
+    """Follow the most probable transitions from a state to a fixed point.
+
+    Each step goes to :func:`most_probable_next_state`, so nothing is drawn at
+    random.
+
+    Parameters
+    ----------
+    tpm : Substrate, FactoredTPM or array_like
+        The dynamics, in any form that :func:`simulate` accepts except a DataFrame.
+    initial_state : sequence
+        The state to start from, given as in :func:`simulate`.
+    clamp : mapping, optional
+        Units to hold in a fixed state throughout, given as in :func:`simulate`.
+    max_steps : int, optional
+        The number of steps within which the fixed point must be reached. By
+        default there is no limit.
+
+    Returns
+    -------
+    list of tuple of int
+        The states visited, from the initial state (with any clamp applied) to the
+        fixed point. The number of steps taken is one less than the length.
+
+    Raises
+    ------
+    NonConvergenceError
+        If the states enter a cycle, or no fixed point is reached within
+        ``max_steps``.
+    TypeError
+        If ``tpm`` is a DataFrame, or ``max_steps`` is not an integer.
+    ValueError
+        If ``initial_state`` does not have one entry per unit, it or ``clamp`` has a
+        unit or a state that does not exist, or ``max_steps`` is negative.
+
+    Examples
+    --------
+    >>> from pyphi import dynamics, examples
+    >>> substrate = examples.basic_substrate()
+    >>> dynamics.settle(substrate, (0, 1, 0), clamp={"C": 0})
+    [(0, 1, 0), (1, 0, 0), (0, 0, 0)]
+    """
+    substrate = _as_substrate(tpm)
     if max_steps is not None:
         max_steps = as_integer("max_steps", max_steps, minimum=0)
-    if clamp is None:
-        clamp = {}
-    substrate, _ = _unwrap_factored(tpm)
-    n_units = number_of_units(tpm)
-    start = _state_sequence(initial_state)
-    if len(start) != n_units:
-        raise ValueError("initial_state must have length equal to the number of units")
-    if substrate is not None:
-        from .substrate import _coerce_state_to_indices
-
-        start = _coerce_state_to_indices(start, substrate.state_space)
-        clamp = _coerce_clamp_for_substrate(substrate, clamp)
-    step = _deterministic_stepper(tpm)
-    state_type = _state_type(substrate)
-    state = state_type(apply_clamp(clamp, start))
+    fixed = substrate._fixed_indices(clamp or {})
+    state = validate._coerce_state(initial_state, substrate.state_space)
+    state = apply_clamp(fixed, state)
     trajectory = [state]
     seen = {state}
     while True:
-        nxt = state_type(apply_clamp(clamp, step(state)))
+        nxt = apply_clamp(fixed, most_probable_next_state(substrate, state))
         if nxt == state:
             return trajectory
         if nxt in seen:
@@ -895,19 +478,21 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
             raise NonConvergenceError(f"did not settle within max_steps={max_steps}")
 
 
-def number_of_units(tpm: ArrayLike | Any):
-    """Number of units of a Substrate, FactoredTPM, or ndarray TPM."""
-    _, factored = _unwrap_factored(tpm)
-    if factored is not None:
-        return factored.n_units
-    arr = np.asarray(tpm)
-    layout = _explicit_alphabet_layout(arr)
-    if layout is not None:
-        return layout[0]
-    return arr.shape[-1]
-
-
 def apply_clamp(clamp, state):
+    """Return a state with the clamped units set to their fixed values.
+
+    Parameters
+    ----------
+    clamp : mapping of int to int
+        The state index in which each clamped unit is held, by unit index.
+    state : tuple of int
+        A state of all the units.
+
+    Returns
+    -------
+    tuple of int
+        The state of all the units, with the clamped ones replaced.
+    """
     if not clamp:
         return state
     state = list(state)
@@ -917,6 +502,25 @@ def apply_clamp(clamp, state):
 
 
 def insert_clamp(clamp, state):
+    """Return the state of all the units, given the state of those that are free.
+
+    Parameters
+    ----------
+    clamp : mapping of int to int
+        The state index in which each clamped unit is held, by unit index.
+    state : tuple of int
+        The states of the other units, in unit order.
+
+    Returns
+    -------
+    tuple of int
+        The state of all the units.
+
+    Examples
+    --------
+    >>> insert_clamp({1: 1}, (0, 0))
+    (0, 1, 0)
+    """
     if not clamp:
         return state
     state = list(state)

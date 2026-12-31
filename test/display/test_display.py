@@ -1,23 +1,31 @@
 """Tests for the unified object-display model (pyphi.display)."""
 
-import dataclasses
+import re
+import time
 
 import numpy as np
 import pytest
 
 import pyphi
 from pyphi.display import Displayable
-from pyphi.display import render as render_pkg
 from pyphi.display.description import Description
 from pyphi.display.description import Inline
-from pyphi.display.description import Nested
 from pyphi.display.description import Row
 from pyphi.display.description import Section
 from pyphi.display.description import Table
 from pyphi.display.numbers import format_column
+from pyphi.display.numbers import format_count
+from pyphi.display.numbers import format_duration
 from pyphi.display.numbers import format_value
-from pyphi.display.render import ascii as ascii_backend
-from pyphi.display.render import html as html_backend
+from pyphi.display.render.ascii import render as render_text
+from pyphi.display.render.html import _DARK
+from pyphi.display.render.html import _LIGHT
+from pyphi.display.render.html import render as render_html
+from pyphi.formalism.iit4.bounds import number_of_possible_relations
+from pyphi.models import NullSystemIrreducibilityAnalysis
+from pyphi.models.explanation import NullResultReason
+from pyphi.relations import AnalyticalFoldRelations
+from pyphi.relations import AnalyticalRelations
 from test.conftest import IIT_4_CONFIG
 
 
@@ -47,6 +55,53 @@ def test_format_value_whole_floats_keep_decimal():
     assert format_value(0.41503749927884376) == "0.415037"
 
 
+def test_zero_has_no_sign():
+    assert format_value(-0.0) == "0.0"
+    assert format_value(np.float64(-0.0)) == "0.0"
+
+
+@pytest.mark.parametrize(
+    ("count", "text"),
+    [
+        (0, "0"),
+        (1061, "1,061"),
+        (np.int64(10**6), "1,000,000"),
+        (10**12 - 1, "999,999,999,999"),
+        (10**12, "~1.00e+12"),
+        (9_999_999_999_999, "~1.00e+13"),
+        # Larger than any float.
+        (2**2000, "~1.15e+602"),
+    ],
+)
+def test_counts_have_all_digits_up_to_a_limit(count, text):
+    assert format_count(count) == text
+
+
+def test_a_count_with_very_many_digits_is_written_quickly():
+    """For example, the number of possible relations in a system of 20 units."""
+    count = number_of_possible_relations(20)
+    start = time.process_time()
+    assert format_count(count) == "~3.37e+315652"
+    assert time.process_time() - start < 1
+
+
+@pytest.mark.parametrize(
+    "seconds,text",
+    [
+        (0, "0 seconds"),
+        (0.0042159, "0.0042 seconds"),
+        (1.04, "1 second"),
+        (119, "120 seconds"),
+        (300, "5 minutes"),
+        (9_000, "2.5 hours"),
+        (4e11, "13,000 years"),
+        (1e300, "3.2e+292 years"),
+    ],
+)
+def test_durations_are_rounded_and_given_in_a_suitable_unit(seconds, text):
+    assert format_duration(seconds) == text
+
+
 def test_format_value_passes_through_non_numbers():
     assert format_value((1, 0, 0)) == "(1, 0, 0)"
     assert format_value(None) == "None"
@@ -69,173 +124,99 @@ def test_format_column_leaves_mixed_columns_unpadded():
     assert format_column([1, "·", True]) == ["1", "·", "True"]
 
 
-def test_tables_align_numeric_columns_in_both_backends():
-    table = Table(headers=("state", "A"), rows=((("0",), 0.5), (("1",), 0.0054863)))
-    _, *body = ascii_backend._format_table(table)
-    assert len({line.index("0.") for line in body}) == 1
-    assert ">0.5      </td>" in html_backend._table_html(table)
+def test_the_frame_is_straight_with_wide_and_combining_characters():
+    def card(label, value):
+        table = Table(headers=("unit", label), rows=((value, 1), ("longer", 2)))
+        rows = (Row(label, 0.5), Row("Units", value))
+        section = Section(label=value, rows=rows, body=(table,))
+        return render_text(Description(title=label, compact="", sections=(section,)))
 
-
-def test_description_is_frozen_and_composes():
-    d = Description(
-        title="Demo",
-        subtitle="x 1",
-        sections=(
-            Section(label=None, rows=(Row("System", "A,B,C"),)),
-            Section(label="Cause", rows=(Row("purview", "(1,1,0)", (("II_c", 3.0),)),)),
-            Section(label="List", body=(Table(headers=("a", "b"), rows=(("1", "2"),)),)),
-        ),
-        compact="Demo(x=1)",
-    )
-    assert d.title == "Demo"
-    assert d.sections[1].rows[0].extra == (("II_c", 3.0),)
-    assert d.sections[2].body[0].headers == ("a", "b")
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        d.title = "no"  # type: ignore[misc]
-
-
-def test_nested_and_inline_are_components():
-    inner = Description(title="Inner", compact="Inner()")
-    s = Section(label=None, body=(Nested(inner), Inline(text="x ─── y")))
-    assert isinstance(s.body[0], Nested)
-    assert s.body[1].text == "x ─── y"
-
-
-def test_ascii_visual_len_counts_codepoints():
-    assert ascii_backend._vis_len("φ_s") == 3
-    assert ascii_backend._vis_len("A,B,C") == 5
-
-
-def test_ascii_pad_right():
-    assert ascii_backend._pad("ab", 5) == "ab   "
-    assert ascii_backend._pad("abcde", 3) == "abcde"
-
-
-def test_ascii_framed_line_has_borders_and_width():
-    line = ascii_backend._framed("hi", 6)
-    assert line.startswith("│ ") and line.endswith(" │")
-    assert ascii_backend._vis_len(line) == 6 + 4  # content width + "│ " + " │"
-
-
-def test_ascii_format_rows_aligns_labels():
-    rows = (Row("System", "A,B,C"), Row("φ_s", 0.41503749927884376))
-    lines = ascii_backend._format_rows(rows)
-    assert lines[0] == "System   A,B,C"
-    assert lines[1] == "φ_s      0.415037"
-
-
-def test_ascii_row_extra_fields_appended():
-    rows = (Row("purview", "(1,1,0)", (("II_c", 3.0), ("int.diff", 0.0))),)
-    lines = ascii_backend._format_rows(rows)
-    assert lines[0] == "purview   (1,1,0)   II_c 3.0   int.diff 0.0"
-
-
-def test_ascii_format_table_aligns_columns():
-    t = Table(
-        headers=("dir", "purview", "α"),
-        rows=(("CAUSE", "OR", 0.415037), ("EFFECT", "AND", 0.415037)),
-    )
-    lines = ascii_backend._format_table(t)
-    assert lines[0] == "dir      purview   α"
-    assert lines[1] == "CAUSE    OR        0.415037"
-    assert lines[2] == "EFFECT   AND       0.415037"
-
-
-def test_ascii_render_full_card():
-    d = Description(
-        title="Demo",
-        subtitle="φ_s 0.415037",
-        sections=(
-            Section(label=None, rows=(Row("System", "A,B,C"),)),
-            Section(label="Cause", rows=(Row("purview", "(1,1,0)", (("II_c", 3.0),)),)),
-            Section(label="Links", body=(Table(("a", "b"), (("1", "2"),)),)),
-            Section(label="MIP", body=(Inline("{A,BC}"),)),
-        ),
-    )
-    out = ascii_backend.render(d, verbosity=2)
-    lines = out.splitlines()
-    assert lines[0].startswith("╭─ Demo ") and lines[0].endswith("╮")
-    assert lines[-1].startswith("╰") and lines[-1].endswith("╯")
-    widths = {ascii_backend._vis_len(line) for line in lines}
-    assert len(widths) == 1  # all lines equal width
-    assert "├─ Cause " in out
-    assert "II_c 3" in out
+    # A Japanese character is as wide as two letters. An accent that is a character
+    # of its own takes no space.
+    wide, accented = "視", "e\u0301"
+    shown = card(wide, accented)
+    assert shown.replace(wide, "ab").replace(accented, "e") == card("ab", "e")
 
 
 def test_html_render_has_scoped_panel_and_escapes():
     d = Description(
         title="Demo<>",
+        compact="",
         subtitle="φ_s 0.415037",
         sections=(Section(label="Cause", rows=(Row("purview", "(1,1,0) & <x>"),)),),
     )
-    out = html_backend.render(d, verbosity=2)
+    out = render_html(d)
     assert 'class="pyphi-card"' in out
     assert "pyphi-section" in out
     assert "Demo&lt;&gt;" in out  # title escaped
     assert "&lt;x&gt;" in out  # value escaped
-    assert "<style" in out  # style block present
-
-
-def test_html_style_injected_once_per_render():
-    out = html_backend.render(Description(title="A"), verbosity=2)
-    assert out.count("<style") == 1
-
-
-def test_render_dispatches_by_backend_name():
-    d = Description(
-        title="Demo",
-        sections=(Section(label=None, rows=(Row("x", 1),)),),
-    )
-    assert render_pkg.render(d, backend="ascii", verbosity=2).startswith("╭")
-    assert 'class="pyphi-card"' in render_pkg.render(d, backend="html", verbosity=2)
-
-
-def test_leaf_ascii_render_is_compact_no_box():
-    d = Description(title="X", compact="2 parts {A,BC}")
-    out = ascii_backend.render(d, verbosity=2)
-    assert out == "2 parts {A,BC}"
-    assert "╭" not in out
-
-
-def test_leaf_html_render_has_leaf_not_card():
-    d = Description(title="X", compact="2 parts {A,BC}")
-    out = html_backend.render(d, verbosity=2)
-    assert 'class="pyphi-leaf"' in out
-    assert 'class="pyphi-card"' not in out
-
-
-def test_render_unknown_backend_raises():
-    with pytest.raises(KeyError):
-        render_pkg.render(Description(title="x"), backend="rich", verbosity=2)
+    assert out.count("<style>") == 1
 
 
 class _Demo(Displayable):
     def _describe(self, verbosity):  # noqa: ARG002
+        links = Table(
+            headers=("Direction", "α"),
+            rows=(("CAUSE", 0.415037), ("EFFECT", 12.0)),
+            overflow=1200,
+        )
         return Description(
             title="Demo",
-            subtitle="x 1",
-            sections=(Section(label=None, rows=(Row("x", 1),)),),
             compact="Demo(x=1)",
+            subtitle="2 units · AB",
+            sections=(
+                Section(rows=(Row("System", "AB"), Row("φ_s", 0.41503749927884376))),
+                Section(label="Cause", rows=(Row("Specified state", (1, 0)),)),
+                Section(label="Links", body=(links,)),
+                Section(label="MIP", body=(Inline("A | B\nB | A"),)),
+            ),
         )
 
 
-def test_displayable_repr_and_str_match_ascii_card():
-    obj = _Demo()
-    assert repr(obj) == str(obj)
-    assert repr(obj).startswith("╭─ Demo")
+_DEMO_CARD = """\
+╭─ Demo ─────────────────────╮
+│ 2 units · AB               │
+├────────────────────────────┤
+│ System            AB       │
+│ φ_s               0.415037 │
+├─ Cause ────────────────────┤
+│ Specified state   (1, 0)   │
+├─ Links ────────────────────┤
+│ Direction   α              │
+│ CAUSE        0.415037      │
+│ EFFECT      12.0           │
+│ … 1,200 more               │
+├─ MIP ──────────────────────┤
+│ A | B                      │
+│ B | A                      │
+╰────────────────────────────╯"""
 
 
-def test_displayable_low_verbosity_uses_compact():
-    obj = _Demo()
+def test_a_card_as_text():
+    """All values are in one column, and all lines are equally long."""
+    assert repr(_Demo()) == str(_Demo()) == _DEMO_CARD
+
+
+def test_the_lowest_level_of_detail_is_one_line():
     with pyphi.config.override(repr_verbosity=0):
-        assert repr(obj) == "Demo(x=1)"
+        assert repr(_Demo()) == "Demo(x=1)"
+        html = _Demo()._repr_html_()
+    assert '<span class="pyphi-leaf">Demo(x=1)</span>' in html
+    assert 'class="pyphi-card"' not in html
 
 
-def test_displayable_html_and_mimebundle():
+def test_a_description_without_sections_is_one_line():
+    description = Description(title="Demo", compact="2 parts: A | BC")
+    assert render_text(description) == "2 parts: A | BC"
+    assert '<span class="pyphi-leaf">2 parts: A | BC</span>' in render_html(description)
+
+
+def test_a_notebook_gets_the_card_as_text_and_as_html():
+    formatters = pytest.importorskip("IPython.core.formatters")
     obj = _Demo()
-    assert 'class="pyphi-card"' in obj._repr_html_()
-    bundle = obj._repr_mimebundle_()
-    assert set(bundle) == {"text/plain", "text/html"}
+    shown, _ = formatters.DisplayFormatter().format(obj)
+    assert shown == {"text/plain": str(obj), "text/html": obj._repr_html_()}
+    assert 'class="pyphi-card"' in shown["text/html"]
 
 
 def test_iit4_sia_describe_structure():
@@ -337,7 +318,7 @@ def test_ces_distinctions_table_has_headers():
 
 
 # ---------------------------------------------------------------------------
-# Partition display (Steps 2 leaf path)
+# Partitions
 # ---------------------------------------------------------------------------
 
 
@@ -349,7 +330,7 @@ def test_partition_nullcut_card_and_concise():
     out = repr(cut)
     assert out.startswith("╭─ NullCut")  # rich card now
     assert "Connections cut" in out
-    assert concise_partition(cut) == "NullCut((2, 3))"  # concise embedding form
+    assert concise_partition(cut) == "none"  # in the card of a result
     assert 'class="pyphi-card"' in cut._repr_html_()
 
 
@@ -364,7 +345,7 @@ def test_partition_directed_bipartition_card_and_grid():
     assert "Severed connections" in out
     assert "✕" in out  # cut grid mark
     c = concise_partition(p)
-    assert "[0]" in c and "[1,2]" in c
+    assert c == "DirectedBipartition (effect) 0 ━━/ /━━▶ 1,2"
     assert "pyphi-effect" in p._repr_html_()  # directed partition is toned
 
 
@@ -378,8 +359,7 @@ def test_partition_joint_bipartition_card_and_concise():
     jb = JointBipartition(Part((0,), (0, 4)), Part((), (1,)), unit_labels=nl)
     out = repr(jb)
     assert out.startswith("╭─ JointBipartition")
-    c = concise_partition(jb)
-    assert "A/A,E" in c and "∅/B" in c
+    assert concise_partition(jb) == "A/AE × ∅/B"
     assert 'class="pyphi-card"' in jb._repr_html_()
 
 
@@ -397,6 +377,39 @@ def test_cut_grid_marks_match_removed_edges():
     assert row1 == ("1", "·", "·", "·")
 
 
+def test_cut_grid_of_a_mechanism_partition_has_a_row_for_each_mechanism_unit():
+    from pyphi.labels import UnitLabels
+    from pyphi.models.partitions import JointPartition
+    from pyphi.models.partitions import Part
+    from pyphi.models.partitions import _cut_grid
+
+    parts = (Part((0, 2), (1,)), Part((1,), (0, 2, 3)))
+    grid = _cut_grid(JointPartition(*parts, unit_labels=UnitLabels("ABCD", range(4))))
+    assert grid.headers == ("mechanism \\ purview", "A", "B", "C", "D")
+    assert grid.rows == (
+        ("A", "✕", "·", "✕", "✕"),
+        ("B", "·", "✕", "·", "·"),
+        ("C", "✕", "·", "✕", "✕"),
+    )
+
+
+def test_cards_of_a_cause_and_an_effect_name_the_axes_of_the_cut_grid():
+    # B copies A, and nothing else is connected.
+    substrate = pyphi.Substrate(
+        [[0.5, 0.1], [0.5, 0.9], [0.5, 0.1], [0.5, 0.9]],
+        cm=[[0, 1], [0, 0]],
+        unit_labels=("A", "B"),
+    )
+    system = pyphi.System(substrate, (1, 1))
+    with pyphi.config.override(repr_verbosity=3):
+        for card in (repr(system.mic(("B",))), repr(system.mic(("B",)).partition)):
+            assert "│ mechanism \\ purview   A" in card
+            assert "│ B                     ✕" in card
+        for card in (repr(system.mie(("A",))), repr(system.mie(("A",)).partition)):
+            assert "│ mechanism \\ purview   B" in card
+            assert "│ A                     ✕" in card
+
+
 def test_sia_embeds_concise_partition_one_line():
     pyphi.config.progress_bars = False
     sia = pyphi.examples.basic_system().sia()
@@ -408,13 +421,13 @@ def test_sia_embeds_concise_partition_one_line():
 def test_sia_html_has_cause_effect_colors():
     pyphi.config.progress_bars = False
     h = pyphi.examples.basic_system().sia()._repr_html_()
-    assert "#D55C00" in h and "#009E73" in h
+    assert ">Cause<" in h and ">Effect<" in h
     assert "pyphi-label pyphi-cause" in h
     assert "pyphi-label pyphi-effect" in h
 
 
 # ---------------------------------------------------------------------------
-# RIA display (Step 3)
+# Analyses of a mechanism
 # ---------------------------------------------------------------------------
 
 
@@ -425,7 +438,9 @@ def _basic_mic():
 
 
 def _basic_ria():
-    return _basic_mic().ria
+    mic = _basic_mic()
+    system = pyphi.examples.basic_system()
+    return system.find_mip(mic.direction, mic.mechanism, mic.purview)
 
 
 def test_ria_describe_structure():
@@ -456,11 +471,13 @@ def test_ria_low_verbosity_compact():
     ria = _basic_ria()
     with pyphi.config.override(repr_verbosity=0):
         out = repr(ria)
-    assert out.startswith("RepertoireIrreducibilityAnalysis(φ=")
+    assert out == (
+        "RepertoireIrreducibilityAnalysis(mechanism=b, cause purview=c, φ=1.0)"
+    )
 
 
 # ---------------------------------------------------------------------------
-# MICE display (Step 3)
+# Causes and effects
 # ---------------------------------------------------------------------------
 
 
@@ -470,7 +487,130 @@ def test_mice_describe_structure():
     assert d.title.startswith("MaximallyIrreducible")
     labels = [r.label for sec in d.sections for r in sec.rows]
     assert "φ" in labels
-    assert "Purview ties" in labels
+
+
+def _card(result):
+    """Return the rows of a card at full detail, by section."""
+    sections = result._describe(3).sections
+    return {s.label: {row.label: row.value for row in s.rows} for s in sections}
+
+
+def _two_copies():
+    """Two units that each copy themselves, so they are not strongly connected."""
+    tpm = [[0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]]
+    return pyphi.Substrate(tpm, unit_labels=("A", "B"))
+
+
+def test_a_card_says_why_nothing_was_compared():
+    system = pyphi.System(_two_copies(), (1, 0))
+    no_search = (
+        "connectivity alone makes every purview reducible, so no purview was evaluated"
+    )
+    card = _card(system.mic((0, 1)))
+    assert card[None]["Why φ = 0"] == no_search
+    assert card["MIP"] == {"Partition": "none"}
+    assert "Ties" not in card
+    distinction = _card(system.distinction((0, 1)))
+    assert distinction["Effect"]["Why φ = 0"] == no_search
+    assert distinction["Cause"]["Why φ = 0"] == (
+        "the other direction is reducible, so this one was not evaluated"
+    )
+    for preset, symbol in ((pyphi.iit4_2026, "φ_s"), (pyphi.iit3, "Φ")):
+        with pyphi.config.override(**preset):
+            card = _card(pyphi.System(_two_copies(), (1, 0)).sia())
+        assert card[None][f"Why {symbol} = 0"] == "not strongly connected"
+        assert card["MIP"] == {"Partition": "none"}
+
+
+def test_the_title_of_an_analysis_without_a_partition_is_that_of_any_other():
+    sia = pyphi.System(_two_copies(), (1, 0)).sia()
+    assert isinstance(sia, NullSystemIrreducibilityAnalysis)
+    assert str(sia).startswith("╭─ SystemIrreducibilityAnalysis ─")
+    with pyphi.config.override(repr_verbosity=0):
+        assert str(sia) == "SystemIrreducibilityAnalysis(φ_s=0.0)"
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        ("unique", None),
+        (None, None),
+        ("tied", "one of several equivalent structures with the same Φ"),
+        ("indeterminate", "one of several different structures with the same Φ"),
+        ("unknown", "other structures may have the same Φ"),
+        ("uncertified", "another choice among ties may give a higher Φ"),
+    ],
+)
+def test_the_card_of_a_structure_says_if_ties_allow_others(monkeypatch, status, text):
+    ces = pyphi.examples.basic_system().ces()
+    monkeypatch.setattr(type(ces), "reading_status", status)
+    assert _card(ces)[None].get("Tied causes or effects") == text
+
+
+def test_a_card_says_why_phi_is_unknown():
+    reason = NullResultReason.NOT_COMPUTED
+    sia = NullSystemIrreducibilityAnalysis((0, 1), phi=float("nan"), reasons=[reason])
+    assert _card(sia)[None]["Why φ_s was not computed"] == reason.description
+
+
+def test_cards_of_actual_causation_say_why_nothing_was_compared():
+    transition = pyphi.Transition(_two_copies(), (1, 0), (1, 0), (0, 1), (0, 1))
+    assert _card(pyphi.actual.sia(transition))[None]["Partition"] == "none"
+    assert _card(pyphi.actual.sia(transition))[None]["Why 𝒜 = 0"] == "not connected"
+    link = transition.find_causal_link(pyphi.Direction.CAUSE, (0, 1))
+    assert _card(link)[None]["Why α = 0"] == "no candidate purview is available"
+    assert _card(link.ria)[None] == {
+        "α": 0.0,
+        "Why α = 0": "no candidate purview is available",
+        "Direction": "CAUSE",
+        "Mechanism": "AB",
+        "Purview": "∅",
+        "State": "(1, 0)",
+        "Partition": "none",
+    }
+    substrate = pyphi.examples.actual_causation_substrate()
+    transition = pyphi.Transition(substrate, (1, 0), (1, 0), (0, 1), (0, 1))
+    card = _card(pyphi.actual.sia(transition))[None]
+    assert card["Direction"] == "CAUSE and EFFECT"
+    assert card["Partition"] == "cut OR→AND | AND→OR (cause)"
+    transition = pyphi.Transition(substrate, (1, 0), (1, 0), (1,), (0,))
+    link = transition.find_actual_cause((0,))
+    reason = "no candidate cause or effect has α > 0"
+    assert _card(link)[None]["Why α = 0"] == reason
+
+
+def test_the_cards_of_a_network_without_causes_and_effects():
+    noise = pyphi.Substrate([[0.5, 0.5]] * 4)
+    # A search without a result returns a complex without units. Neither its card nor
+    # its explanation calls it the maximal complex.
+    no_complex = noise.maximal_complex((1, 0))
+    assert _card(no_complex)[None] == {
+        "φ_s": 0.0,
+        "Units": "∅",
+        "Excluded candidates": 0,
+    }
+    assert "is_maximal" not in {f.kind for f in no_complex.explain().findings}
+    transition = pyphi.Transition(noise, (1, 0), (1, 0), (0, 1), (0, 1))
+    account = pyphi.actual.account(transition)
+    assert _card(account) == {None: {"Causal links": 0, "Σα": 0.0}}
+
+
+def test_a_card_counts_ties_only_if_there_are_any():
+    """A 0 could be wrong. If φ is 0, for example, other purviews with φ = 0 are not
+    recorded."""
+    basic = pyphi.examples.basic_substrate()
+    reducible = pyphi.System(basic, (0, 0, 1)).mie((1, 2))
+    assert not reducible
+    assert _card(reducible)["Ties"] == {"Purview margin": 0.0, "Effectively tied": True}
+    tied = pyphi.System(basic, (1, 0, 0)).mie((2,))
+    assert _card(tied)["Ties"] == {
+        "Purview ties": 1,
+        "Purview margin": 0.0,
+        "Effectively tied": True,
+    }
+    unique = pyphi.System(basic, (0, 0, 1)).mie((1,))
+    assert _card(unique)["Ties"] == {"Purview margin": 0.25, "Effectively tied": False}
+    assert "Ties" not in str(unique)
 
 
 def test_mice_repr_is_card():
@@ -487,11 +627,11 @@ def test_mice_low_verbosity_compact():
     mic = _basic_mic()
     with pyphi.config.override(repr_verbosity=0):
         out = repr(mic)
-    assert out.startswith("MaximallyIrreducibleCause(φ=")
+    assert out == "MaximallyIrreducibleCause(mechanism=b, cause purview=c, φ=1.0)"
 
 
 # ---------------------------------------------------------------------------
-# Task 14: System, Substrate, Node, and state-spec display
+# Systems, substrates, units and specified states
 # ---------------------------------------------------------------------------
 
 
@@ -504,21 +644,21 @@ def test_system_is_card():
     s = _basic_system()
     out = repr(s)
     assert out.startswith("╭─ System")
-    assert "State" in out and "A=1" in out  # the system state is now surfaced
+    assert "│ State       (1, 0, 0)" in out
     assert 'class="pyphi-card"' in s._repr_html_()
     with pyphi.config.override(repr_verbosity=0):
-        assert repr(s) == "System(A, B, C)"  # compact form retained
+        assert repr(s) == "System(ABC)"  # compact form retained
 
 
 def test_system_str_equals_repr():
     s = _basic_system()
     assert str(s) == repr(s)
     with pyphi.config.override(repr_verbosity=0):
-        assert str(s) == repr(s) == "System(A, B, C)"
+        assert str(s) == repr(s) == "System(ABC)"
 
 
 def test_system_compact_matches_expected_label_subset():
-    """The compact form must produce e.g. 'System(B, C)' for a node subset."""
+    """The one-line form names the units of the system, not of the substrate."""
     from pyphi.substrate import Substrate
     from pyphi.system import System
 
@@ -526,7 +666,7 @@ def test_system_compact_matches_expected_label_subset():
     sub2 = Substrate(sub.joint_tpm(), unit_labels=("A", "B", "C"))
     sys = System(sub2, (0, 0, 0), subset=("B", "C"))
     with pyphi.config.override(repr_verbosity=0):
-        assert str(sys) == "System(B, C)"
+        assert str(sys) == "System(BC)"
 
 
 def test_substrate_is_card():
@@ -587,8 +727,26 @@ def test_system_state_specification_is_card():
     assert 'class="pyphi-card"' in sys_state._repr_html_()
 
 
+def test_specified_states_low_verbosity_compact():
+    from pyphi.models.state_specification import SystemStateSpecification
+
+    system_state = _basic_system().sia().system_state
+    cause = system_state.cause
+    with pyphi.config.override(repr_verbosity=0):
+        assert repr(cause) == (
+            "StateSpecification(CAUSE, "
+            f"{cause.purview_label}, i_spec={cause.intrinsic_specification})"
+        )
+        assert repr(system_state) == (
+            f"SystemStateSpecification(cause={cause.purview_label}, "
+            f"effect={system_state.effect.purview_label})"
+        )
+        one_side = SystemStateSpecification(cause=cause, effect=None)
+        assert repr(one_side).endswith("effect=None)")
+
+
 # ---------------------------------------------------------------------------
-# Task 15: Actual-causation and relations display
+# Actual causation
 # ---------------------------------------------------------------------------
 
 
@@ -661,7 +819,8 @@ def test_acsia_is_card():
     _, acsia = _ac_account_and_sia()
     out = repr(acsia)
     assert out.startswith("╭")
-    assert "α" in out
+    assert "│ 𝒜 " in out
+    assert "│ α " not in out
     assert "Direction" in out
     assert "System" in out
 
@@ -675,11 +834,11 @@ def test_acsia_low_verbosity_compact():
     _, acsia = _ac_account_and_sia()
     with pyphi.config.override(repr_verbosity=0):
         out = repr(acsia)
-    assert out.startswith("AcSystemIrreducibilityAnalysis(")
+    assert out.startswith("AcSystemIrreducibilityAnalysis(𝒜=")
 
 
 # ---------------------------------------------------------------------------
-# Relations display
+# Relations
 # ---------------------------------------------------------------------------
 
 
@@ -699,6 +858,20 @@ def test_concrete_relations_is_card():
     assert "Σφ_r" in out
 
 
+def test_a_number_of_relations_with_thousands_of_digits_is_rounded(monkeypatch):
+    # Python refuses to write out an integer with more than 4,300 digits.
+    monkeypatch.setattr(AnalyticalRelations, "num_relations", lambda _: 10**5000)
+    monkeypatch.setattr(AnalyticalFoldRelations, "num_relations", lambda _: 10**5000)
+    with pyphi.config.override(relation_computation="ANALYTICAL"):
+        ces = pyphi.examples.xor_system().ces()
+    assert "│ Relations   ~1.00e+5000" in repr(ces.relations)
+    with pyphi.config.override(repr_verbosity=0):
+        assert "(~1.00e+5000 relations" in repr(ces.relations)
+    assert re.search(r"│ Relations +~1\.00e\+5000 ", repr(ces))
+    fold = ces.fold([ces.distinctions[0]])
+    assert re.search(r"│ Incident relations +~1\.00e\+5000 ", repr(fold))
+
+
 def test_concrete_relations_html_is_card():
     rels = _xor_relations()
     assert 'class="pyphi-card"' in rels._repr_html_()
@@ -711,20 +884,47 @@ def test_concrete_relations_html_has_table():
     assert "φ<sub>r</sub>" in html  # φ_r header rendered as a subscript
 
 
-def test_concrete_relations_table_has_header_row():
-    rels = _xor_relations()
-    out = repr(rels)
-    assert "Relata (mechanisms)" in out
-    assert "Degree" in out
+def test_the_strongest_relations_are_listed_first():
+    ces = pyphi.examples.iit4_2023_fig1a_system().ces()
+    fold = ces.fold([(1,)])
+    with pyphi.config.override(repr_max_table_rows=9):
+        cards = [ces.relations, ces, fold.relations, fold]
+        listed = [card._describe(2).sections[-1] for card in cards]
+    for section, relations in zip(
+        listed, [ces.relations] * 2 + [fold.relations] * 2, strict=True
+    ):
+        assert section.label.endswith("elations, strongest first")
+        (table,) = section.body
+        _, phis, degrees = zip(*table.rows, strict=True)
+        assert list(phis) == sorted((r.phi for r in relations), reverse=True)[:9]
+        assert table.overflow == len(relations) - 9
+        # Relations with the same φ_r are in the order of their degree.
+        assert sorted(zip([-phi for phi in phis], degrees, strict=True)) == [
+            (-phi, degree) for phi, degree in zip(phis, degrees, strict=True)
+        ]
 
 
-def test_relation_is_card():
-    rels = _xor_relations()
-    r = next(iter(rels))
-    out = repr(r)
-    assert out.startswith("╭")
-    assert "φ_r" in out
-    assert "Degree" in out
+def test_the_card_of_a_relation_names_its_distinctions():
+    related = {(0, 1), (0, 2), (1, 2)}
+    (relation,) = [r for r in _xor_relations() if r.mechanisms == related]
+    card = repr(relation)
+    assert "│ Relata    ab | ac | bc │\n" in card
+    assert "│ φ_r       0.5          │\n" in card
+
+
+def test_the_card_of_a_face_names_its_causes_and_effects():
+    (relation,) = [r for r in _xor_relations() if r.mechanisms == {(0, 1), (0, 1, 2)}]
+    assert len(relation.faces) == 9
+    for face in relation.faces:
+        rows = {row.label: row.value for row in face._describe(2).sections[0].rows}
+        shown = {
+            (mechanism, side)
+            for side in ("CAUSE", "EFFECT")
+            for mechanism in rows.get(f"{side.title()}s of", "").split(" | ")
+            if mechanism
+        }
+        assert shown == {(r.mechanism_label, r.direction.name) for r in face}
+        assert rows["Degree"] == len(face)
 
 
 def test_relation_html_is_card():
@@ -742,7 +942,7 @@ def test_relation_low_verbosity_compact():
 
 
 # ---------------------------------------------------------------------------
-# Distinction, Distinctions, Complex display
+# Distinctions and complexes
 # ---------------------------------------------------------------------------
 
 
@@ -916,27 +1116,28 @@ def test_every_displayable_type_overrides_describe():
 
 
 _GOLDEN_IIT4_SIA = """\
-╭─ SystemIrreducibilityAnalysis ────────────────────────────╮
-│ φ_s                         0.415037                      │
-│ Normalized φ_s              0.207519                      │
-│ System                      A,B,C                         │
-│ Current state               (1, 0, 0)                     │
-├─ Cause ───────────────────────────────────────────────────┤
-│ Specified state             (1, 1, 0)                     │
-│ Intrinsic specification     3.0                           │
-│ Intrinsic differentiation   0.0                           │
-├─ Effect ──────────────────────────────────────────────────┤
-│ Specified state             (0, 0, 1)                     │
-│ Intrinsic specification     3.0                           │
-│ Intrinsic differentiation   0.0                           │
-├─ MIP ─────────────────────────────────────────────────────┤
-│ Partition                   2 parts: {A,BC}; cut B→A, C→A │
-│ Tied MIPs                   0                             │
-│     A   B   C                                             │
-│ A   ·   ·   ·                                             │
-│ B   ✕   ·   ·                                             │
-│ C   ✕   ·   ·                                             │
-╰───────────────────────────────────────────────────────────╯"""
+╭─ SystemIrreducibilityAnalysis ────────────────────────╮
+│ φ_s                         0.415037                  │
+│ Normalized φ_s              0.207519                  │
+│ System                      ABC                       │
+│ Current state               (1, 0, 0)                 │
+├─ Cause ───────────────────────────────────────────────┤
+│ φ_c                         0.415037                  │
+│ Specified state             (1, 1, 0)                 │
+│ Intrinsic specification     3.0                       │
+│ Intrinsic differentiation   0.0                       │
+├─ Effect ──────────────────────────────────────────────┤
+│ φ_e                         2.0                       │
+│ Specified state             (0, 0, 1)                 │
+│ Intrinsic specification     3.0                       │
+│ Intrinsic differentiation   0.0                       │
+├─ MIP ─────────────────────────────────────────────────┤
+│ Partition                   2 parts: A | BC; cut BC→A │
+│     A   B   C                                         │
+│ A   ·   ·   ·                                         │
+│ B   ✕   ·   ·                                         │
+│ C   ✕   ·   ·                                         │
+╰───────────────────────────────────────────────────────╯"""
 
 
 def test_iit4_sia_ascii_golden():
@@ -959,7 +1160,7 @@ def test_iit4_sia_full_verbosity_shows_margins():
 
 
 def test_capped_table_respects_config_and_records_overflow():
-    from pyphi.display.tables import capped_table
+    from pyphi.display import capped_table
 
     items = list(range(100))
     with pyphi.config.override(repr_max_table_rows=10):
@@ -968,17 +1169,12 @@ def test_capped_table_respects_config_and_records_overflow():
     assert t.overflow == 90
 
 
-def test_ascii_table_shows_overflow_line():
-    t = Table(headers=("n",), rows=(("1",), ("2",)), overflow=98)
-    lines = ascii_backend._format_table(t)
-    assert lines[-1] == "… 98 more"
-
-
-def test_html_table_is_scrollable_and_shows_overflow():
-    t = Table(headers=("n",), rows=(("1",),), overflow=5)
-    out = html_backend._table_html(t)
-    assert "pyphi-scroll" in out
-    assert "… 5 more" in out
+def test_html_table_is_scrollable_aligned_and_shows_overflow():
+    out = _Demo()._repr_html_()
+    assert '<div class="pyphi-scroll"><table class="pyphi-table">' in out
+    assert "<td> 0.415037</td>" in out
+    assert "<td>12.0     </td>" in out
+    assert "… 1,200 more" in out
 
 
 def test_ces_distinctions_table_truncates_under_config_cap():
@@ -989,13 +1185,40 @@ def test_ces_distinctions_table_truncates_under_config_cap():
     assert "… 1 more" in out  # 2 distinctions, cap 1 -> 1 hidden
 
 
+def test_a_card_has_no_table_without_distinctions(empty_structure):
+    for result in (empty_structure, empty_structure.distinctions):
+        rows, *others = result._describe(2).sections
+        assert ("Distinctions", 0) in {(row.label, row.value) for row in rows.rows}
+        assert others == []
+
+
+@pytest.mark.parametrize("palette", [_LIGHT, _DARK], ids=["light", "dark"])
+def test_all_text_on_cards_stands_out_from_what_is_behind_it(palette):
+    """The contrast is at least 4.5, the minimum of the WCAG for small text."""
+    colors = dict(re.findall(r"--pc-([a-z-]+):(#[0-9a-f]{6})", palette))
+
+    def luminance(color):
+        channels = [int(colors[color][i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        red, green, blue = (
+            c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels
+        )
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    pairs = [("badge-fg", "badge-bg")]
+    for text in ("fg", "muted", "cause", "effect"):
+        pairs += [(text, "bg"), (text, "head")]
+    for text, background in pairs:
+        low, high = sorted((luminance(text), luminance(background)))
+        assert (high + 0.05) / (low + 0.05) >= 4.5, (text, background)
+
+
 def test_distinctions_table_colors_cause_effect_purview_headers():
     pyphi.config.progress_bars = False
     h = pyphi.examples.basic_system().ces()._repr_html_()
     # Inline color (not just a class) so the tone beats the more-specific
     # ``table.pyphi-table th`` rule and notebook front-ends' own table CSS.
-    assert 'style="color:#D55C00">Cause purview' in h
-    assert 'style="color:#009E73">Effect purview' in h
+    assert 'style="color:var(--pc-cause)">Cause purview' in h
+    assert 'style="color:var(--pc-effect)">Effect purview' in h
 
 
 def test_unresolved_distinctions_colors_purview_headers():
@@ -1005,8 +1228,8 @@ def test_unresolved_distinctions_colors_purview_headers():
     distinctions = pyphi.examples.basic_system().ces().distinctions
     unresolved = UnresolvedDistinctions(tuple(distinctions))
     h = unresolved._repr_html_()
-    assert 'style="color:#D55C00">Cause purview' in h
-    assert 'style="color:#009E73">Effect purview' in h
+    assert 'style="color:var(--pc-cause)">Cause purview' in h
+    assert 'style="color:var(--pc-effect)">Effect purview' in h
 
 
 def test_account_links_table_colors_direction_cells():
@@ -1016,8 +1239,8 @@ def test_account_links_table_colors_direction_cells():
     account = actual.account(pyphi.examples.prevention_transition())
     h = account._repr_html_()
     # Per-cell direction coloring: CAUSE cells orange, EFFECT cells green.
-    assert 'style="color:#D55C00">' in h  # a CAUSE link cell
-    assert 'style="color:#009E73">' in h  # an EFFECT link cell
+    assert 'style="color:var(--pc-cause)">' in h  # a CAUSE link cell
+    assert 'style="color:var(--pc-effect)">' in h  # an EFFECT link cell
 
 
 def test_cut_grid_html_uses_inline_alignment():
@@ -1034,7 +1257,7 @@ def test_cut_grid_html_uses_inline_alignment():
 
 
 # ---------------------------------------------------------------------------
-# TPM display
+# Transition probabilities
 # ---------------------------------------------------------------------------
 
 
@@ -1049,21 +1272,9 @@ def test_factored_tpm_is_displayable_card():
     assert r.startswith("╭")  # boxed card, not a one-line repr
     assert "FactoredTPM" in r
     assert "P(next unit on | current state)" in r
-    assert "(0,0,0)" in r  # a state-by-unit row label
+    assert "(0, 0, 0)" in r  # a state-by-unit row label
     h = tpm._repr_html_()
     assert "pyphi-grid" in h
-
-
-def test_joint_tpm_is_displayable_card():
-    import numpy as np
-
-    tpm = _binary_factored_tpm()
-    joint = pyphi.JointTPM(np.asarray(tpm.to_joint()))  # explicit-alphabet joint
-    r = repr(joint)
-    assert r.startswith("╭")
-    assert "JointTPM" in r
-    assert "P(next unit on | current state)" in r
-    assert "pyphi-grid" in joint._repr_html_()
 
 
 def test_factored_tpm_low_verbosity_compact():
@@ -1131,26 +1342,31 @@ def test_factored_tpm_node_labels_survive_pickle():
     assert restored.unit_labels == ("A", "B", "F")
 
 
-def test_factored_tpm_to_xarray():
+def test_tpm_to_xarray_names_units_by_label():
     pytest.importorskip("xarray")
-    import numpy as np
+    substrate = pyphi.examples.prevention_transition().substrate
+    table = substrate.tpm.to_pandas()
+    tpm = substrate.tpm.to_xarray()
 
-    tpm = _binary_factored_tpm()
-    ds = tpm.to_xarray()
-    assert list(ds.data_vars) == ["unit_0", "unit_1", "unit_2"]
-    # unit i's "on" slot matches the factor's P(on).
-    assert np.allclose(np.asarray(ds["unit_2"].isel(u2_next=1)), tpm.factor(2)[..., 1])
+    now = ("A_now", "B_now", "F_now")
+    assert list(tpm.data_vars) == ["A", "B", "F"]
+    assert tpm["F"].dims == (*now, "F_next")
+    for state in table.index:
+        current = dict(zip(now, state, strict=True))
+        for unit in table.columns:
+            on = table.loc[state, unit]
+            assert float(tpm[unit].sel(current).sel({f"{unit}_next": 1})) == on
 
 
-def test_joint_tpm_to_xarray():
+@pytest.mark.parametrize("name", ["A_now", "A_next"])
+def test_tpm_to_xarray_refuses_a_unit_named_like_an_axis(name):
+    # The axis would take the place of the unit's probabilities.
     pytest.importorskip("xarray")
-    import numpy as np
-
-    tpm = _binary_factored_tpm()
-    joint = np.asarray(tpm.to_joint())
-    da = pyphi.JointTPM(joint).to_xarray()
-    assert da.dims == ("u0", "u1", "u2", "unit", "out")
-    assert np.allclose(np.asarray(da), joint)
+    substrate = pyphi.Substrate(
+        pyphi.examples.xor_substrate().tpm, unit_labels=("A", name, "C")
+    )
+    with pytest.raises(ValueError, match=name):
+        substrate.tpm.to_xarray()
 
 
 def test_tpm_to_xarray_without_xarray_raises(monkeypatch):
@@ -1216,15 +1432,36 @@ def test_system_card_embeds_conditioned_tpms():
         sub, (1, 0, 0), subset=(1, 2)
     )  # subset {B,C}; A is background, fixed at 1
     out = repr(sys)
-    assert "Background" in out and "A=1" in out  # conditioning surfaced
+    assert "│ Units              BC" in out
+    assert "│ State              (0, 0)" in out
+    assert "│ Background units   A" in out
+    assert "│ Background state   (1,)" in out
     assert "Connectivity" in out
     assert "Cause TPM" in out and "Effect TPM" in out
     h = sys._repr_html_()
     assert "pyphi-cause" in h and "pyphi-effect" in h  # cause/effect toned
 
 
+@pytest.mark.parametrize(
+    ("preset", "cause_treatment"),
+    [
+        (pyphi.iit3, "held fixed"),
+        (pyphi.iit4_2026, "averaged over past states, given the current state"),
+    ],
+)
+def test_system_card_says_how_the_background_is_treated(preset, cause_treatment):
+    substrate = pyphi.examples.basic_substrate()
+    with pyphi.config.override(**preset):
+        card = repr(pyphi.System(substrate, (1, 0, 0), subset=(1, 2)))
+        without_background = repr(pyphi.System(substrate, (1, 0, 0)))
+    cause, effect = card.split("├─ Cause TPM")[1].split("├─ Effect TPM")
+    assert f"│ Background units   {cause_treatment} " in cause
+    assert "│ Background units   held fixed " in effect
+    assert "Background units" not in without_background
+
+
 # ---------------------------------------------------------------------------
-# Verbosity gating
+# Levels of detail
 # ---------------------------------------------------------------------------
 
 
@@ -1269,7 +1506,6 @@ def test_ria_card_groups_sections():
     ria = _basic_ria()
     out = repr(ria)
     assert "├─ MIP" in out
-    assert "├─ Ties" in out
     assert "├─ Repertoire" in out
 
 
@@ -1281,12 +1517,6 @@ def test_ria_cut_grid_only_at_full_verbosity():
         assert "✕" in repr(ria)  # cut-matrix grid shown
 
 
-def test_mice_purview_ties_in_ties_section():
-    out = repr(_basic_mic())
-    ties_at = out.index("Ties")
-    assert "Purview ties" in out[ties_at:]  # grouped with the other tie counts
-
-
 def test_repertoire_table_distribution_rows():
     import numpy as np
 
@@ -1295,11 +1525,11 @@ def test_repertoire_table_distribution_rows():
     rep = np.array([0.1, 0.9])
     t = _repertoire_table(rep, None, mark_states=[])
     assert t.headers == ("state", "Pr")
-    assert ("(0)", 0.1) in t.rows and ("(1)", 0.9) in t.rows
+    assert t.rows == (("(0,)", 0.1), ("(1,)", 0.9))
     # paired with a partitioned repertoire of matching shape -> third column
     t2 = _repertoire_table(rep, np.array([0.5, 0.5]), mark_states=[(1,)])
     assert t2.headers == ("state", "Pr", "Pr (cut)")
-    assert ("(1) *", 0.9, 0.5) in t2.rows  # tied state marked
+    assert ("(1,) *", 0.9, 0.5) in t2.rows  # tied state marked
 
 
 def test_repr_verbosity_3_is_valid_and_maximal():
@@ -1336,36 +1566,16 @@ def test_specification_row_label_is_the_same_under_every_version():
         assert "Intrinsic information" not in card
 
 
-def test_ascii_card_shares_one_label_column_across_sections():
-    """Values line up down the whole card, not per section."""
-    d = Description(
-        title="Demo",
-        sections=(
-            Section(label=None, rows=(Row("Φ", 1.5), Row("φ_s", 0.4))),
-            Section(label="System", rows=(Row("Requirement binds", "x"),)),
-        ),
-    )
-    out = ascii_backend.render(d, verbosity=2)
-    lines = out.splitlines()
-    value_cols = [line.index("1.5") for line in lines if "1.5" in line]
-    value_cols += [
-        line.index("x", line.index("binds"))
-        for line in lines
-        if "Requirement binds" in line
-    ]
-    assert len(value_cols) == 2
-    assert len(set(value_cols)) == 1
-
-
 def test_html_card_emits_label_column_width():
     d = Description(
         title="Demo",
+        compact="",
         sections=(
             Section(label=None, rows=(Row("Φ", 1.5),)),
             Section(label="System", rows=(Row("Requirement binds", "x"),)),
         ),
     )
-    out = html_backend.render(d, verbosity=2)
+    out = render_html(d)
     assert 'class="pyphi-card" style="--pc-kcol:17ch"' in out
     assert out.count('<th scope="row" class="pyphi-k" style="width:var(--pc-kcol)"') == 2
 
@@ -1374,9 +1584,10 @@ def test_html_card_key_values_are_table_rows():
     """Key/value rows survive HTML-to-text conversion, which drops CSS grids."""
     d = Description(
         title="Demo",
+        compact="",
         sections=(Section(label=None, rows=(Row("φ_s", 1.5),)),),
     )
-    out = html_backend.render(d, verbosity=2)
+    out = render_html(d)
     assert '<table class="pyphi-kv"><tr><th scope="row"' in out
     assert 'title="φ_s"' in out  # plain-text hint for the subscripted symbol
     assert "φ<sub>s</sub></th>" in out
@@ -1432,7 +1643,7 @@ def test_analysis_card_states_the_system_and_its_specified_states():
         "Specified effect state",
         "MIP",
     ]
-    assert "│ Units                    A,B,C" in repr(analysis)
+    assert "│ Units                    ABC" in repr(analysis)
     assert "│ Current state            (1, 1, 0)" in repr(analysis)
 
 
@@ -1465,9 +1676,42 @@ def test_large_sparse_substrate_and_system_cards_are_capped():
     sys_obj = pyphi.System(sub, (0,) * n, subset=(0, 1, 2))
     sys_text = repr(sys_obj)
     assert sys_text.startswith("╭─ System")
-    assert "unavailable for substrates with > 63 units" in sys_text
+    # The background input of u0 was ON with a probability of 0.188 (Eq. 4).
+    assert "├─ Cause TPM" in sys_text
+    assert "(0, 0, 0)   0.175061   0.1   0.175061" in sys_text
     assert "├─ Effect TPM" in sys_text
     assert max(len(line) for line in sys_text.splitlines()) < 120
+
+
+@pytest.mark.parametrize(
+    ("state", "limit", "reason"),
+    [
+        ((0, 1, 0), 2**27, "undefined, since no state leads to the current one"),
+        ((1, 0, 0), 1, "too large to compute"),
+    ],
+)
+def test_system_card_without_a_cause_tpm(monkeypatch, state, limit, reason):
+    """A system is displayed even if its cause probabilities cannot be computed."""
+    from pyphi.core.tpm import marginalization
+
+    monkeypatch.setattr(marginalization, "_SMALL_PRODUCT", 1)
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", limit)
+    # No state leads to (0, 1, 0), and the second unit reads all three.
+    tpm = [
+        [0, 0, 0],
+        [0, 0, 1],
+        [1, 0, 1],
+        [1, 0, 0],
+        [1, 1, 0],
+        [1, 1, 1],
+        [1, 1, 1],
+        [1, 1, 0],
+    ]
+    substrate = pyphi.Substrate(np.array(tpm))
+    with pyphi.config.override(validate_system_states=False):
+        text = repr(pyphi.System(substrate, state, subset=(0, 1)))
+    assert f"│ {reason}" in text
+    assert "├─ Effect TPM" in text
 
     # Large non-binary TPM columns are capped as well.
     k_table = np.full((3, 3), 1 / 3)

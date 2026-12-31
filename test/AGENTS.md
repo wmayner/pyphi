@@ -1,5 +1,12 @@
 # test/
 
+## Where a test belongs
+
+Put a test next to the others of the module or object that it tests. The folders
+are those of `pyphi/`. Besides these, `test/integration/` compares whole analyses
+with papers, stored results and an independent implementation, and `test/tools/`
+tests the scripts, the release process and the instructions for contributors.
+
 ## Nightly property tests
 
 Keep PR runs small with ``max_examples=example_budget(n)`` from
@@ -45,12 +52,17 @@ uncertified answer for every input.
   `Fraction.from_float` for a reference independent of the optimized path.
   At large sizes check invariants such as row sums. Block an unintended
   dense allocation *before* calling the code, as in `test/macro/test_macro_tpm.py`.
+- **Rules of IIT 4.0.** `test/reference/iit4.py` follows the papers equation
+  by equation, in exact arithmetic, with all ties. If a rule or a search
+  changes, add a network on which it matters to
+  `test/integration/test_iit4_reference.py`. Don't import anything from PyPhi
+  into the reference, and don't change it to agree with PyPhi unless a paper
+  says so.
 - **Valid inputs.** Compare equivalent calls using indices, labels and
-  objects where supported. For iterable arguments, try a tuple, a fresh
-  generator and one iterator shared across arguments. Use asymmetric data
+  objects where supported, with the units in any order. Use asymmetric data
   and check the individual answers in both directions. Exercise real
   worker dispatch with `forced_dispatch` when execution crosses a process
-  boundary. See `test/test_system_phi_max.py`.
+  boundary. See `test/test_unit_order.py`.
 - **Bounds and certificates.** Check the flag and the promised inequality
   against the same quantity on the same system, state and formalism. A
   certified upper bound must be `>=` the reference, a certified lower
@@ -58,10 +70,10 @@ uncertified answer for every input.
   show that the adjacent float toward the interior would fail, as in
   `test/integration/test_bounds.py`. Include a counterexample where the
   certificate must be withheld, as in `test/test_scoped_analysis.py`.
-- **Coverage with optional dependencies.** Run `uv run pytest -rs` with
-  and without the relevant extra. Check the collected test names and
-  skip reasons. Keep optional imports local to the tests or fixtures
-  that need them so independent checks still run.
+- **Coverage with optional dependencies.** Install all extras to run the
+  tests. Without an extra, the tests that need it fail with an error that
+  names the extra or the missing package. Keep optional imports local to the
+  tests or fixtures that need them so independent checks still run.
 - **Cost estimates.** Count work in the executing code independently of
   the estimator. For example, `test/test_cost.py` counts states scored,
   even when one vectorized call scores many states. Test the limit and
@@ -70,39 +82,30 @@ uncertified answer for every input.
 
 ## Performance regressions the φ goldens cannot see
 
-`uv run pytest -m perf` runs the wall-time checks in
-`test/integration/test_perf_budget.py`. Run these checks without
-coverage. Keep numerical assertions alongside the timings. Include cases
-that vary system size independently of mechanism size.
+Tests don't measure how fast something is. The nightly benchmarks in `benchmarks/`
+do, and compare each night with the one before. A few tests have a limit, many times
+the time that they need, where a mistake would make the work grow exponentially or
+never end. For a large case, test the result against a formula
+or a symmetry, as in `test_majority_ring_matches_its_closed_form`, and vary the size
+of the system independently of the size of a mechanism.
 
-Measure the timed callable on fresh systems, warm up once, then record the
-median of seven runs in milliseconds. Keep the output checks independent
-of calibration. Investigate a regression before changing a reference.
-The budget is six times the reference with a 100 ms minimum. Only a
-missed budget triggers retries, and three misses fail the test.
+`test/integration/test_perf_counters.py` counts the calls into `pyphi/` that some
+analyses make, and fails when one makes 5% more than the number stored there. This
+shows repeated work, and caches that no longer find their entries. It can't show that
+the same calls have become slower. When a change is meant to alter the numbers,
+`just call-counts` prints new ones.
 
-`test/integration/test_perf_counters.py` pins deterministic cProfile call
-counts for the frames in `test/golden/perf.py::FRAMES`, which cover two
-regression classes. *Redundant work* — the same operation performed more often
-than necessary — is counted at PyPhi frames. *Cost per operation* — the same
-operations, each more expensive — is counted at the frames dictionary collision
-handling passes through (`Mapping.__eq__`, `FrozenMap.__getitem__`), because a
-cache-key type whose hash stops separating distinct keys leaves every PyPhi
-count identical while making each cache operation a linear scan. A new
-cache-key type must also be declared in
-`test/data_structures/test_hash_quality.py`, whose companion test instruments
-registered caches at admission during real analyses and checks arguments on
-misses of module-level `functools` caches. A coarse performance gate also
-counts all calls into `pyphi/`, allowing 5% above each baseline, including
-macro search, complexes, and `analyze()`.
+Declare a new cache-key type in `test/cache/test_key_hashes.py`. If its hash stops
+separating different keys, every lookup becomes a linear scan. Tests in that file look at
+the keys that the caches receive during real analyses.
 
-The suite shares pure combinatorial caches and content-keyed repertoire
-entries. Use fresh systems and explicit cache scopes for tests that
-measure misses or eviction.
+The tests in a process share the tables of partitions and other combinatorial
+objects. Repertoires belong to one `System`, so a test that counts how often they
+are computed needs a new one.
 
-Check memory separately. Cache *occupancy* is asserted directly in
-`test/cache/test_transient_repertoires.py`: a full-state sweep must admit a
-number of entries that scales with the unit count, not the state count.
+Check memory separately. `test_averages_over_all_states_keep_few_repertoires` in
+`test/cache/test_cache.py` checks that an average over all states of a system doesn't
+keep a repertoire for each state.
 
 Fixture size is its own axis. The golden zoo tops out at four units, so costs
 driven by the size of the whole system rather than of a mechanism are invisible
@@ -113,20 +116,12 @@ goldens, absent from `ALL_FIXTURES`).
 When adding a guard here, verify it fails against the reverted defect. A pin
 that cannot move is not a gate.
 
-The temporal midpoint tests in `test/macro/test_macro_histories.py`
-check both directions of forward reachability. Keep the guard against
-expanding a multi-frame truth table in place even in an integer retry.
-A six-bit one-frame child has only 64 entries, but at five frames
-the parent's expanded table would contain over a billion.
-
-`test/macro/test_binary_replay.py` checks the common binary convention
-at the public identity unit and both Eq. 4 layouts. The smaller entry
-is the input to exact subtraction. Keep both the ordinary and the
-underflow paths covered. A normal result can still land on the wrong
-side of the last bit. Check normalized rows for agreement and preserve
-direct micro readings on repeated rows accepted only within tolerance.
-The posterior budget regression lowers the limits on a real elimination
-and checks recovery when one more cell is available.
+The TPMs of macro units have to be the exact result, rounded once.
+`test_macro_tpms_match_their_definition` in `test/macro/test_macro_tpm.py` compares
+them with a sum over all sequences of micro states, in fractions. The networks in
+`test/macro/test_macro_histories.py`, `test_macro_background.py` and
+`test_binary_replay.py` are those where floats would give another last digit, or a
+probability of 0 instead of a tiny one. Others have too many sequences to list.
 
 ## Cross-cutting scale and contract invariants
 
@@ -139,13 +134,14 @@ cross-cutting regression gates that small-N unit tests routinely miss:
 - **Boundary sizes (`N ∈ {33, 63, 64, 100}`)**: exercises sparse rings across
   the `uint32` mask cliff (`32 → 33`) and NumPy's 64-axis cliff (`63 → 64`),
   checking compact parity and early guard errors.
-- **Adversarial-but-valid inputs**: non-positional integer alphabets (`(1, 0)`,
-  `(-1, 1)`), one-shot iterators (including shared iterators), NumPy scalars,
-  and duplicate explicit scopes across `analyze`, `sweep`, `simulate`,
-  `macro_tpms`, `Campaign`, and `save`/`load`.
+- **Adversarial-but-valid inputs**: named states, NumPy scalars, and duplicate
+  explicit scopes across `analyze`, `sweep`, `simulate`, `macro_tpms`,
+  `Campaign`, and `save`/`load`.
 - **Zero-tolerance bound and certificate soundness**: `exact <= upper_bound`
   and certified `scoped <= exact` with zero slack, plus persistence of
-  `specified_state_certified` and `partition_score`.
+  `specified_state_certified` and `partition_score`. PyPhi searches systems of up
+  to 12 units exactly even with `mip_search="UPPER_BOUND"`, so a test of the other
+  search on a small system has to lower `_upper_bound_mip.MAX_EXACT_UNITS`.
 - **Estimator parity and base-install gates**: ensures `estimate_analysis`
   accounts for congruent specified-state search, scopes, and `UPPER_BOUND`,
   while `.github/workflows/test.yml` (`test-no-xarray`) enforces zero skips

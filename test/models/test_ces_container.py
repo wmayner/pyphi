@@ -13,7 +13,6 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi.conf import presets
-from pyphi.formalism.iit4 import NullCauseEffectStructure
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
@@ -127,7 +126,7 @@ def test_key_error_names_the_mechanism_by_label(ces):
     with pytest.raises(KeyError) as info:
         ces["B", "C"]
     assert "(1, 2)" in str(info.value)
-    assert "(B, C)" in str(info.value)
+    assert "(BC)" in str(info.value)
 
 
 @pytest.mark.parametrize("key", [1.5, True, None, object()])
@@ -175,14 +174,14 @@ def test_len_and_iteration(ces, smaller):
     assert all(isinstance(d, Distinction) for d in ces)
 
 
-def test_lookup_without_node_labels_takes_indices_only(ces, monkeypatch):
-    monkeypatch.setattr(CauseEffectStructure, "_unit_labels", lambda _self: None)
+def test_lookup_without_unit_labels_takes_indices_only(ces, monkeypatch):
+    monkeypatch.setattr(CauseEffectStructure, "unit_labels", None)
     assert ces[(0, 1)].mechanism == (0, 1)
     assert ces[(1, 0)].mechanism == (0, 1)
     assert (0, 1) in ces
     assert "B" not in ces
     assert ces.get("B") is None
-    with pytest.raises(KeyError, match="no node labels"):
+    with pytest.raises(KeyError, match="no unit labels"):
         ces["B"]
     with pytest.raises(KeyError, match=r"\(1, 2\) not in this cause-effect structure"):
         ces[(1, 2)]
@@ -261,7 +260,6 @@ def test_structure_truthiness_is_whether_it_has_distinctions(ces):
     )
     assert len(empty) == 0
     assert bool(empty) is False
-    assert bool(NullCauseEffectStructure()) is False
     # A view with members is truthy.
     assert bool(ces.fold(["B"])) is True
 
@@ -294,8 +292,8 @@ def test_components_with_concrete_relations(concrete):
     assert len(components) == len(concrete) + len(concrete.relations)
 
 
-def test_components_of_a_null_structure_is_empty():
-    assert list(NullCauseEffectStructure().components) == []
+def test_an_empty_structure_has_no_components(empty_structure):
+    assert list(empty_structure.components) == []
 
 
 # fold and induce with unit labels

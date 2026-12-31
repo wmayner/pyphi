@@ -16,7 +16,6 @@ from pyphi import Direction
 from pyphi import System
 from pyphi import config
 from pyphi import serialize
-from pyphi.core import repertoire_algebra
 from test.hypothesis_utils import POSITIVE_LEVELS
 from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
@@ -38,26 +37,24 @@ class RepertoireQueries(RuleBasedStateMachine):
         self.system = System(substrate, state, subset=(0, 2))
         self.expected = {}
         for convention in CONVENTIONS:
-            with config.override(
-                background_conditioning=convention, cache_repertoires=False
-            ):
+            with config.override(background_conditioning=convention):
                 fresh = System(substrate, state, subset=(0, 2))
                 for direction in (Direction.CAUSE, Direction.EFFECT):
                     self.expected[convention, direction] = fresh.repertoire(
                         direction, (0,), (0, 2)
                     ).copy()
 
-    @rule(convention=st.sampled_from(CONVENTIONS), enabled=st.booleans())
-    def enter(self, convention, enabled):
+    @rule(convention=st.sampled_from(CONVENTIONS), limit=st.sampled_from([0, 100]))
+    def enter(self, convention, limit):
         previous = config.snapshot()
         scope = ExitStack()
         scope.enter_context(
             config.override(
-                background_conditioning=convention, cache_repertoires=enabled
+                background_conditioning=convention, memory_ceiling_percentage=limit
             )
         )
         self.scopes.append((scope, previous))
-        assert config.infrastructure.cache_repertoires == enabled
+        assert config.infrastructure.memory_ceiling_percentage == limit
         assert config.formalism.iit.background_conditioning == convention
 
     @precondition(lambda self: bool(self.scopes))
@@ -72,9 +69,7 @@ class RepertoireQueries(RuleBasedStateMachine):
         previous = config.snapshot()
         with (
             pytest.raises(RuntimeError, match="interrupted"),
-            config.override(
-                cache_repertoires=not config.infrastructure.cache_repertoires
-            ),
+            config.override(memory_ceiling_percentage=0),
         ):
             self.compare()
             raise RuntimeError("interrupted")
@@ -82,7 +77,7 @@ class RepertoireQueries(RuleBasedStateMachine):
 
     @rule()
     def evict(self):
-        repertoire_algebra.clear_caches(self.system)
+        self.system.clear_caches()
 
     @rule(fmt=st.sampled_from(["json", "msgpack"]))
     def reload(self, fmt):

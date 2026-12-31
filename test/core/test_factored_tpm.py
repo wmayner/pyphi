@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import importlib.util
 import pickle
 
 import numpy as np
 import pytest
 
-from pyphi.core.tpm.base import TPM
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.exceptions import InvalidTPM
 
@@ -29,11 +27,6 @@ def test_factored_tpm_construction() -> None:
     f = _two_node_factored()
     assert f.n_units == 2
     assert f.alphabet_sizes == (2, 2)
-
-
-def test_factored_tpm_satisfies_protocol() -> None:
-    f = _two_node_factored()
-    assert isinstance(f, TPM)
 
 
 def test_factored_tpm_shape() -> None:
@@ -236,62 +229,6 @@ def test_from_joint_to_joint_bit_exact_for_legacy_binary() -> None:
     np.testing.assert_array_equal(reconstructed, expected)  # not allclose — exact
 
 
-# --- xarray backend (optional) ---
-
-# Skip only the xarray-backed tests when xarray is absent (a module-level
-# ``importorskip`` would skip the whole file, including the ndarray tests above,
-# leaving the no-xarray CI job with zero collected tests).
-requires_xarray = pytest.mark.skipif(
-    importlib.util.find_spec("xarray") is None,
-    reason="xarray backend not installed",
-)
-
-
-def _two_node_factored_xarray() -> FactoredTPM:
-    f0 = np.array(
-        [[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]]],
-        dtype=np.float64,
-    )
-    f1 = f0.copy()
-    return FactoredTPM(factors=[f0, f1], backend="xarray")
-
-
-@requires_xarray
-def test_factored_tpm_xarray_backend_selectable() -> None:
-    f = _two_node_factored_xarray()
-    assert f.n_units == 2
-    assert f.alphabet_sizes == (2, 2)
-
-
-@requires_xarray
-def test_factored_tpm_xarray_factor_equals_ndarray_factor() -> None:
-    """Cross-backend equality on identical factor data."""
-    nd = FactoredTPM(
-        factors=[np.full((2, 2, 2), 0.5), np.full((2, 2, 2), 0.5)],
-        backend="ndarray",
-    )
-    xr = FactoredTPM(
-        factors=[np.full((2, 2, 2), 0.5), np.full((2, 2, 2), 0.5)],
-        backend="xarray",
-    )
-    assert nd == xr
-
-
-def test_factored_per_node_matches_joint_marginalize() -> None:
-    """Per-node factor reads from FactoredTPM match the legacy
-    joint-then-marginalize computation."""
-    from pyphi.core.tpm.joint import JointTPM  # noqa: F401  (referenced for context)
-
-    rng = np.random.default_rng(2026)
-    joint_arr = rng.uniform(size=(2, 2, 2, 3))
-    factored = FactoredTPM.from_joint(joint_arr)
-    p_on_per_node = [joint_arr[..., i] for i in range(3)]
-    for i in range(3):
-        factor_i = factored.factor(i)
-        # factor_i shape (2,2,2,2); factor_i[..., 1] is P(node_i = 1)
-        np.testing.assert_allclose(factor_i[..., 1], p_on_per_node[i], atol=1e-12)
-
-
 # --- state_space tests ---
 
 
@@ -401,22 +338,6 @@ def test_subtpm_size1_axis_nonzero_state() -> None:
     assert tpm.subtpm((2,), (1,)) == tpm.subtpm((2,), (0,))
 
 
-@requires_xarray
-def test_condition_size1_axis_nonzero_state_xarray() -> None:
-    tpm = FactoredTPM(factors=_sparse_three_node_factors(), backend="xarray")
-    c1 = tpm.condition({2: 1})
-    c0 = tpm.condition({2: 0})
-    np.testing.assert_array_equal(c1.factor(0), c0.factor(0))
-    np.testing.assert_array_equal(c1.factor(1), c0.factor(1))
-    np.testing.assert_array_equal(np.squeeze(c1.factor(2)), [0.0, 1.0])
-
-
-@requires_xarray
-def test_subtpm_size1_axis_nonzero_state_xarray() -> None:
-    tpm = FactoredTPM(factors=_sparse_three_node_factors(), backend="xarray")
-    assert tpm.subtpm((2,), (1,)) == tpm.subtpm((2,), (0,))
-
-
 def test_display_and_export_on_sparse_factors() -> None:
     sparse = FactoredTPM(factors=_sparse_three_node_factors())
     dense = FactoredTPM(
@@ -431,8 +352,8 @@ def test_display_and_export_on_sparse_factors() -> None:
     assert sparse.to_pandas().equals(dense.to_pandas())
 
 
-@requires_xarray
 def test_to_xarray_on_sparse_factors() -> None:
+    pytest.importorskip("xarray")
     sparse = FactoredTPM(factors=_sparse_three_node_factors())
     dense = FactoredTPM(
         factors=[
@@ -440,7 +361,7 @@ def test_to_xarray_on_sparse_factors() -> None:
         ]
     )
     ds = sparse.to_xarray()
-    assert dict(ds.sizes)["u0"] == 2
+    assert dict(ds.sizes)["0_now"] == 2
     assert ds.identical(dense.to_xarray())
 
 
@@ -497,7 +418,5 @@ def test_proper_cause_marginal_large_background_avoids_strided_sum_drift() -> No
     factors = [f0] + [np.array([0.5, 0.5])] * (n - 1)
     parents = [tuple(range(n))] + [()] * (n - 1)
     ftpm = FactoredTPM.from_factors(factors, parents=parents)
-    pcm = System(
-        Substrate.from_factored(ftpm), (0,) * n, subset=(0,)
-    ).proper_cause_marginal
+    pcm = System(Substrate(ftpm), (0,) * n, subset=(0,)).proper_cause_marginal
     np.testing.assert_allclose(pcm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14)

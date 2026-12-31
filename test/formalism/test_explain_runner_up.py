@@ -5,10 +5,12 @@ requirement applies (Mayner et al. 2026, Eqs. 21-23), so the runner-up and
 its gap are reported on those same values.
 """
 
+import numpy as np
 import pytest
 
 import pyphi
 from pyphi import examples
+from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import concise_partition
 from pyphi.partition import system_partitions
 
@@ -33,7 +35,7 @@ def fig1a_ab_sia():
 def test_runner_up_gap_is_not_negative_when_the_requirement_binds(fig1a_ab_sia):
     sia = fig1a_ab_sia
     f = _findings(sia)
-    assert f["requirement_binding"] == "differentiation"
+    assert f["requirement_binding"] == "differentiation (EFFECT)"
     assert f["gap"] >= 0
     assert f["runner_up"] != f["winning_partition"]
     # The MIP is unique here, so the gap to the runner-up equals the selection
@@ -82,17 +84,45 @@ def test_directed_set_partition_names_severed_connections():
         )
     }
     assert printed == {
-        "2 parts: {A,B}; cut A→B",
-        "2 parts: {A,B}; cut B→A",
-        "2 parts: {A,B}; cut A→B, B→A",
+        "2 parts: A | B; cut A→B",
+        "2 parts: A | B; cut B→A",
+        "2 parts: A | B; cut A→B | B→A",
     }
+
+
+@pytest.mark.parametrize("labels", ["ABCD", ("Ret", "V1", "V2", "MT")])
+def test_the_text_of_a_partition_gives_every_cut_connection(labels):
+    unit_labels = pyphi.labels.UnitLabels(tuple(labels), range(4))
+    single = isinstance(labels, str)
+
+    def indices(units):
+        return [labels.index(u) for u in (units if single else units.split(","))]
+
+    for partition in system_partitions(
+        range(4), unit_labels=unit_labels, partition_scheme="DIRECTED_SET_PARTITION"
+    ):
+        _, cut = concise_partition(partition).split("; cut ")
+        connections = [
+            (source, target)
+            for group in cut.split(" | ")
+            for sources, targets in [group.split("→")]
+            for source in indices(sources)
+            for target in indices(targets)
+        ]
+        assert sorted(connections) == sorted(partition.removed_edges())
+
+
+def test_only_the_number_of_cut_connections_is_given_if_the_list_is_long():
+    units = tuple(range(12))
+    partition = DirectedSetPartition(
+        units, 1 - np.eye(12, dtype=int), [(unit,) for unit in units]
+    )
+    assert concise_partition(partition).endswith("; cut 132 connections")
 
 
 def test_explain_names_the_mip_when_phi_s_is_zero():
     """When the intrinsic-information requirement sets φₛ to 0, explain()
     still names the MIP the runner-up gap is measured from."""
-    import numpy as np
-
     states = pyphi.utils.all_states(3)
     tpm = np.array([[b, c ^ a, a & b] for a, b, c in states], dtype=float)
     substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))

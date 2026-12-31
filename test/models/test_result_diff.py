@@ -1,7 +1,20 @@
 """Tests for pyphi.models.diff (result.diff())."""
 
+import dataclasses
+import re
+
+import numpy as np
+import pytest
+
 import pyphi
+from pyphi import Direction
+from pyphi import examples
 from pyphi.conf import presets
+from pyphi.models import Distinction
+from pyphi.partition import mechanism_partitions
+from pyphi.relations import AnalyticalRelations
+from test.relations.oracle import enumerate_relations
+from test.relations.oracle import make_distinctions
 
 
 def test_resultdiff_describe_and_pandas():
@@ -20,7 +33,7 @@ def test_resultdiff_describe_and_pandas():
         config_diff={"numerics.precision": (13, 6)},
     )
     assert "ΔΦ_s = +0.10" in repr(rd)
-    assert "distinction_gained" in repr(rd)
+    assert "distinction gained" in repr(rd)
     assert "<" in rd._repr_html_()  # HTML backend rendered markup
 
     df = rd.to_pandas()
@@ -41,6 +54,76 @@ def test_mip_reshuffle_not_flagged_but_real_change_is(s):
     assert common["mip_changed"] is False  # identical / tie-equivalent MIP
     assert float(common["delta_phi"]) == 0.0
     assert common["config_diff"] == {}
+
+
+def test_two_reducible_results_have_no_changed_mip():
+    # The first unit copies itself and the second is noise, so only a partition
+    # that cuts the first from itself makes a difference.
+    tpm = [[0.25, 0.5], [0.75, 0.5], [0.25, 0.5], [0.75, 0.5]]
+    pair = (Direction.EFFECT, (0, 1), (0, 1))
+    with pyphi.config.override(**presets.iit4_2023):
+        system = pyphi.System(pyphi.Substrate(tpm), (0, 0))
+        results = [
+            system.find_mip(*pair, partitions=[partition])
+            for partition in mechanism_partitions(*pair[1:])
+        ]
+        a, b, *_ = [ria for ria in results if ria.phi == 0]
+        c = next(ria for ria in results if ria.phi > 0)
+        assert a.partition != b.partition
+        assert not a.diff(b).mip_changed
+        assert a.diff(c).mip_changed
+        assert c.diff(a).mip_changed
+
+
+def _changes(a, b):
+    return {(c.kind, c.key, c.a_value, c.b_value) for c in a.diff(b).changes}
+
+
+@pytest.mark.parametrize("preset", ["iit3", "iit4_2023", "iit4_2026"])
+def test_opposite_specified_states_are_changes(preset):
+    # Each unit copies the other, with noise. In states (0, 0) and (1, 1) every φ and
+    # every purview is the same, but all that is specified is the other way around.
+    tpm = [[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]
+    with pyphi.config.override(**getattr(presets, preset)):
+        a, b = (
+            pyphi.System(pyphi.Substrate(tpm), state).ces() for state in [(0, 0), (1, 1)]
+        )
+        one, other = a.distinctions[0], b.distinctions[0]
+        phi = one.phi
+        assert phi == pytest.approx(other.phi)
+        assert (one.cause.purview, one.effect.purview) == ((1,), (1,))
+
+        changed = {("distinction_changed", (unit,), phi, phi) for unit in (0, 1)}
+        if preset == "iit3":
+            kind, states, system = "repertoire_changed", (None, None), set()
+        else:
+            kind, states = "specified_state_changed", ((0,), (1,))
+            system = {(kind, side, (0, 0), (1, 1)) for side in ("CAUSE", "EFFECT")}
+
+        assert _changes(one.cause, other.cause) == {(kind, "CAUSE", *states)}
+        assert _changes(one.effect, other.effect) == {(kind, "EFFECT", *states)}
+        assert _changes(one, other) == {
+            (kind, "CAUSE", *states),
+            (kind, "EFFECT", *states),
+        }
+        assert _changes(a.sia, b.sia) == (changed if preset == "iit3" else system)
+        assert _changes(a, b) == changed | system
+
+        for result in (one.cause, one.effect, one, a.sia, a):
+            assert result.diff(result).changes == ()
+
+
+def test_distinction_diff_names_the_changed_purview():
+    # Both units have the same probabilities, so φ is the same over either.
+    tpm = [[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]]
+    with pyphi.config.override(**presets.iit4_2023):
+        system = pyphi.System(pyphi.Substrate(tpm), (0, 0))
+        a, b = (
+            Distinction((0,), system.mic((0,)), system.mie((0,), purviews=[purview]))
+            for purview in [(0,), (1,)]
+        )
+    assert a.phi == b.phi
+    assert _changes(a, b) == {("purview_changed", "EFFECT", (0,), (1,))}
 
 
 def test_config_diff_surfaces_precision_change(s):
@@ -68,8 +151,6 @@ def test_iit4_sia_diff(s):
 
 
 def test_diff_type_mismatch_raises(s):
-    import pytest
-
     from pyphi.formalism import FORMALISM_REGISTRY
 
     a = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
@@ -150,9 +231,10 @@ def test_diff_is_total(s):
         pairs.append((iit3.sia(s), iit3.sia(s)))
         pairs.append((iit3.ces(s), iit3.ces(s)))
         da, db = iit3.concept(s, (1,)), iit3.concept(s, (1,))
+        ria = s.find_mip(Direction.CAUSE, (1,), (0,))
     pairs.append((da, db))  # Distinction
     pairs.append((da.cause, db.cause))  # MICE
-    pairs.append((da.cause.ria, db.cause.ria))  # RIA
+    pairs.append((ria, ria))  # RIA
     t = examples.prevention_transition()
     pairs.append(
         (
@@ -174,6 +256,73 @@ def test_diff_is_total(s):
         assert rd.level in {"system", "mechanism"}, name
         assert repr(rd)
         rd.to_pandas()
+
+
+def _copies(noise, labels=("Ret", "V1")):
+    """Two units that copy each other, with errors."""
+    tpm = [[a, b] for b in (noise, 1 - noise) for a in (noise, 1 - noise)]
+    tpm = [[b, a] for a, b in tpm]
+    return pyphi.Substrate(tpm, unit_labels=labels)
+
+
+def _rows(card, first):
+    """The rows of a card that start with ``first``, each as a list of its cells."""
+    rows = (line.strip("│ ") for line in str(card).splitlines())
+    return [re.split(r" {2,}", row) for row in rows if row.startswith(first)]
+
+
+def test_the_card_names_what_changed_in_words_and_labels():
+    with pyphi.config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
+        a = pyphi.analyze(_copies(0.1), (0, 0))
+        b = pyphi.analyze(_copies(0.2), (1, 1))
+        renamed = pyphi.analyze(_copies(0.2, ("Ret", "MT")), (1, 1))
+    phi = [[f"{d.phi:.6g}" for d in x.distinctions] for x in (a, b)]
+    card = a.diff(b)
+    assert _rows(card, "distinction") == [
+        ["distinction changed", "Ret", phi[0][0], phi[1][0]],
+        ["distinction changed", "V1", phi[0][1], phi[1][1]],
+    ]
+    assert _rows(card, "specified") == [
+        ["specified state changed", "cause", "(0, 0)", "(1, 1)"],
+        ["specified state changed", "effect", "(0, 0)", "(1, 1)"],
+    ]
+    # Both structures have the same relations, with other values.
+    assert [row[:2] for row in _rows(card, "relation ")] == [
+        ["relation changed", "Ret"],
+        ["relation changed", "V1"],
+    ]
+    # A unit with two names is shown by its index.
+    assert [row[1] for row in _rows(a.diff(renamed), "distinction")] == ["0", "1"]
+
+
+def test_values_that_are_equal_up_to_rounding_are_not_changes():
+    with pyphi.config.override(**presets.iit4_2023):
+        a = pyphi.analyze(_copies(0.1), (0, 0))
+        b = pyphi.analyze(_copies(0.1 + 1e-15), (0, 0))
+    assert a.phi != b.phi
+    assert a.big_phi != b.big_phi
+    diff = a.diff(b)
+    assert (diff.delta_phi, diff.delta_big_phi, diff.changes) == (0, 0, ())
+
+
+def test_an_account_diff_lists_the_links_in_their_order():
+    from pyphi import actual
+
+    substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    a, b = (
+        actual.account(actual.Transition(substrate, *states, (0, 1, 2), (0, 1, 2)))
+        for states in [((1, 0, 0), (0, 1, 1)), ((0, 1, 1), (1, 1, 1))]
+    )
+    mine, theirs = (
+        [(str(link.direction), link.mechanism, link._purview_key) for link in account]
+        for account in (a, b)
+    )
+    changes = a.diff(b).changes
+    lost = [c.key for c in changes if c.kind == "link_lost"]
+    gained = [c.key for c in changes if c.kind == "link_gained"]
+    assert lost == [key for key in mine if key not in theirs]
+    assert gained == [key for key in theirs if key not in mine]
+    assert len(lost) > 3
 
 
 def test_ces_diff_with_differing_relation_sets():
@@ -218,18 +367,68 @@ def test_ces_diff_relation_statistic_deltas_on_analytical():
     assert isinstance(a.relations, AnalyticalRelations)  # precondition
     rd = a.diff(b)
     kinds = {c.kind for c in rd.changes}
-    # At least one statistic delta is present, and no per-relation rows (the
-    # analytical backend is not enumerable).
-    assert kinds & {"relation_sum_phi", "relation_count", "relation_degree"}
+    # All three statistics differ, and no single relation is listed.
+    assert {"relation_sum_phi", "relation_count", "relation_degree"} <= kinds
     assert not (kinds & {"relation_gained", "relation_lost"})
+
+
+@pytest.fixture(scope="module")
+def structure_of():
+    """Return a structure of the given distinctions, with its relations listed or not."""
+    with pyphi.config.override(**presets.iit4_2023):
+        analyzed = examples.basic_substrate().ces(examples.basic_state())
+
+    def build(members, listed):
+        distinctions = make_distinctions(members)
+        relate = enumerate_relations if listed else AnalyticalRelations
+        return dataclasses.replace(
+            analyzed, distinctions=distinctions, relations=relate(distinctions)
+        )
+
+    return build
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_changes_of_the_relations_of_each_degree(structure_of, listed):
+    members = [((0,), 0.5, {0: 1}, {0: 1}), ((1,), 0.25, {0: 1}, {0: 1})]
+    before = structure_of(members, listed)
+    # The third distinction has no self-relation, because its purviews don't overlap.
+    after = structure_of([*members, ((2,), 0.5, {0: 1}, {1: 1})], listed)
+    changes = {
+        (change.kind, change.key): (change.a_value, change.b_value)
+        for change in before.diff(after).changes
+        if change.kind in ("relation_count", "relation_sum_phi", "relation_degree")
+    }
+    assert changes == {
+        ("relation_count", None): (3, 6),
+        ("relation_sum_phi", None): (1.0, 1.75),
+        ("relation_degree", 2): ((1, 0.25), (3, 0.75)),
+        ("relation_degree", 3): (None, (1, 0.25)),
+    }
+
+
+def test_a_relation_over_another_purview_is_a_change(structure_of):
+    """The relations of both structures are as many and as strong."""
+    before, after = (
+        structure_of([((i,), 0.5, {unit: 1}, {unit: 1}) for i in range(2)], listed=True)
+        for unit in (0, 1)
+    )
+    changes = [
+        (change.kind, change.key)
+        for change in before.diff(after).changes
+        if change.kind.startswith("relation")
+    ]
+    assert changes == [
+        ("relation_changed", mechanisms)
+        for mechanisms in (((0,),), ((1,),), ((0,), (1,)))
+    ]
 
 
 def test_mip_reshuffle_and_genuine_change_branches():
     """Exercise both _mip_changed branches with genuinely different partitions.
 
     A tie-reshuffle (b picks a co-optimal member of a's tie set) is not a
-    change; a partition outside a's tie set is. The no-ties fallback flags a
-    change only when the partition AND phi both differ.
+    change; a partition outside a's tie set is.
     """
     from types import SimpleNamespace
 
@@ -253,17 +452,6 @@ def test_mip_reshuffle_and_genuine_change_branches():
     # Genuine change: p3 is outside a's tie set.
     assert (
         _mip_changed(a, SimpleNamespace(partition=p3, ties=[tie(p3)], phi=0.5)) is True
-    )
-
-    # Fallback path (no tie set on a): flag only partition + phi both changed.
-    a_no_ties = SimpleNamespace(partition=p1, ties=None, phi=1.0)
-    assert (
-        _mip_changed(a_no_ties, SimpleNamespace(partition=p3, ties=None, phi=0.5))
-        is True
-    )
-    assert (
-        _mip_changed(a_no_ties, SimpleNamespace(partition=p3, ties=None, phi=1.0))
-        is False
     )
 
 
@@ -356,7 +544,34 @@ def test_iit3_sia_diff_is_labelled_big_phi():
     assert "Δφ_s" not in labels
 
 
-def test_actual_causation_diffs_are_labelled_alpha():
+def _effect_of_two_inputs(p_only_a, p_only_b):
+    """The actual effect of A and B, both ON, on a unit C that turned ON.
+
+    C turns ON for sure if both are ON, and with the given probabilities if only one is.
+    """
+    from pyphi import actual
+
+    tpm = np.full((8, 3), 0.5)
+    tpm[:, 2] = np.tile([0, p_only_a, p_only_b, 1], 2)
+    substrate = pyphi.Substrate(tpm, unit_labels="ABC")
+    transition = actual.Transition(substrate, (1, 1, 0), (0, 0, 1), (0, 1), (2,))
+    return transition.find_actual_effect((0, 1))
+
+
+def test_causal_link_diff_considers_tied_partitions():
+    """The minimum partition cuts C from A or from B, whichever matters less."""
+    both, only_a, only_b = (
+        _effect_of_two_inputs(p, q) for p, q in ((0.5, 0.5), (0.4, 0.6), (0.6, 0.4))
+    )
+    assert len(both.ria.partition_ties) == 2
+    assert not both.diff(only_a).mip_changed
+    assert not both.diff(only_b).mip_changed
+    # The two inputs change roles, so α is the same but the partition is not.
+    assert only_a.alpha == pytest.approx(only_b.alpha)
+    assert only_a.diff(only_b).mip_changed
+
+
+def test_actual_causation_diffs_name_the_compared_quantity():
     from pyphi import actual
 
     substrate = pyphi.examples.basic_substrate()
@@ -365,10 +580,23 @@ def test_actual_causation_diffs_are_labelled_alpha():
     with pyphi.config.override(progress_bars=False):
         sia_diff = actual.sia(first).diff(actual.sia(second))
         account_diff = actual.account(first).diff(actual.account(second))
-    assert sia_diff.delta_phi_symbol == "Δα"
-    assert "Δα" in _summary_row_labels(sia_diff)
+    assert sia_diff.delta_phi_symbol == "Δ𝒜"
+    assert sia_diff.subject.startswith("Δ𝒜 = ")
+    assert "Δ𝒜" in _summary_row_labels(sia_diff)
     assert account_diff.delta_phi_symbol == "ΔΣα"
     assert "ΔΣα" in _summary_row_labels(account_diff)
     for diff in (sia_diff, account_diff):
         assert "Δφ_s" not in _summary_row_labels(diff)
         assert "Δφ" not in _summary_row_labels(diff)
+
+
+def test_a_different_subset_is_not_a_different_substrate():
+    substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    with pyphi.config.override(**presets.iit4_2026):
+        ab, bc = (
+            pyphi.analyze(substrate, (0, 1, 1), subset=subset)
+            for subset in (("A", "B"), ("B", "C"))
+        )
+    for delta in (ab.diff(bc), ab.sia.diff(bc.sia), ab.ces.diff(bc.ces)):
+        assert delta.substrate_note == "Different units: AB and BC."
+    assert ab.diff(ab).substrate_note is None

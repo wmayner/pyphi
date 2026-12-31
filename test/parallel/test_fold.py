@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import threading
 from typing import Any
 
 import pytest
@@ -15,6 +16,12 @@ from pyphi.parallel import FilterFold
 from pyphi.parallel import Fold
 from pyphi.parallel import map_fold
 from test.hypothesis_utils import example_budget
+
+
+@pytest.fixture(autouse=True)
+def two_workers():
+    with config.override(parallel_workers=2):
+        yield
 
 
 @pytest.fixture(params=["sequential", "thread", "local", "dask"])
@@ -51,15 +58,34 @@ class _SumAcc:
 
 
 class _SumFold(Fold[int, tuple[int, list[int]], dict[str, Any]]):
-    def __init__(self, *, combine: bool = True) -> None:
-        self.combine_in_worker = combine
-
     def create(self) -> _SumAcc:
         return _SumAcc()
 
 
 def _double(x: int) -> int:
     return x * 2
+
+
+def test_items_of_unknown_number_are_shared_among_the_workers() -> None:
+    """A large ``chunksize`` must not send every item to one worker."""
+    threshold = 2
+    two_at_once = threading.Barrier(2, timeout=5)
+
+    def evaluate(i: int) -> int:
+        if i >= threshold:
+            two_at_once.wait()
+        return i + 1
+
+    kept = map_fold(
+        evaluate,
+        iter(range(10)),
+        folder=FilterFold(),
+        sequential_threshold=threshold,
+        chunksize=1000,
+        progress=False,
+        backend="thread",
+    )
+    assert kept == list(range(1, 11))
 
 
 def _add_pair(x: int, y: int) -> int:
@@ -84,8 +110,7 @@ def _item_weight(x: int) -> int:
     return (x % 5) + 1
 
 
-@pytest.mark.parametrize("combine", [True, False])
-def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None:
+def test_map_fold_backends_and_completeness(backend: str) -> None:
     """``map_fold`` matches across backends, tracking ``complete`` even on last item."""
     is_par = backend != "sequential"
     kwargs: dict[str, Any] = {
@@ -93,13 +118,12 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
         "sequential_threshold": 1,
         "chunksize": 2,
         "progress": False,
-        "ordered": True,
     }
     if is_par:
         kwargs["backend"] = backend
 
     # No short-circuit: all 8 items evaluated, complete=True.
-    res = map_fold(_double, range(8), folder=_SumFold(combine=combine), **kwargs)
+    res = map_fold(_double, range(8), folder=_SumFold(), **kwargs)
     assert res == {
         "total": sum(2 * i for i in range(8)),
         "indices": list(range(8)),
@@ -111,7 +135,7 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
     res_mid = map_fold(
         _double,
         iter(range(12)),
-        folder=_SumFold(combine=combine),
+        folder=_SumFold(),
         shortcircuit_func=_is_stop_10,
         **kwargs,
     )
@@ -127,7 +151,7 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
         res_last = map_fold(
             _double,
             items_factory(),
-            folder=_SumFold(combine=combine),
+            folder=_SumFold(),
             shortcircuit_func=_is_stop_10,
             **kwargs,
         )
@@ -144,18 +168,16 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
     values=st.lists(st.integers(-5, 5), min_size=2, max_size=40),
     chunksize=st.integers(1, 9),
     workers=st.integers(1, 4),
-    combine=st.booleans(),
 )
-def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers, combine):
+def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers):
     """Worker completion order cannot move the first stop or reorder inputs."""
     stop = values.index(5) + 1 if 5 in values else len(values)
     with config.override(parallel_workers=workers):
         result = map_fold(
             _double,
             iter(values),
-            folder=_SumFold(combine=combine),
+            folder=_SumFold(),
             backend="thread",
-            ordered=True,
             chunksize=chunksize,
             shortcircuit_func=_is_stop_10,
             progress=False,
@@ -166,6 +188,33 @@ def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers, combin
         "evaluated": stop,
         "complete": stop == len(values),
     }
+
+
+def test_an_infinite_generator_is_read_only_up_to_a_limit() -> None:
+    """While one item takes long, the workers go on with others, but not without end."""
+    read_many = threading.Event()
+
+    def items():
+        for i in itertools.count():
+            if i == 200:  # more than 64 chunks of one item for each of two workers
+                read_many.set()
+            yield i
+
+    def evaluate(i: int) -> int:
+        if i == 1:  # the first item for a worker, because item 0 is evaluated here
+            read_many.wait(timeout=0.5)
+        return i
+
+    map_fold(
+        evaluate,
+        items(),
+        folder=FilterFold(),
+        shortcircuit_func=lambda i: i == 1,
+        backend="thread",
+        chunksize=1,
+        progress=False,
+    )
+    assert not read_many.is_set()
 
 
 def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:
@@ -184,7 +233,6 @@ def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:
         "sequential_threshold": 2,
         "chunksize": 4,
         "progress": False,
-        "ordered": True,
     }
     if is_par:
         kwargs["backend"] = backend
@@ -192,14 +240,15 @@ def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:
     res = map_fold(
         _double,
         counting_stream(),
-        folder=_SumFold(combine=True),
+        folder=_SumFold(),
         shortcircuit_func=_is_stop_10,
         **kwargs,
     )
     assert res["evaluated"] == 6
     assert res["complete"] is False
-    # At most a tiny bounded sliding window of chunks was pulled from the infinite stream.
-    assert pulled < 64
+    # Two items are evaluated here and a third is read. While the first chunk is not
+    # finished, each of the two workers can go on with up to 64 chunks of 4 items.
+    assert pulled <= 3 + 2 * 64 * 4
 
 
 def test_map_fold_multi_iterable_and_size_func(backend: str) -> None:
@@ -220,7 +269,7 @@ def test_map_fold_multi_iterable_and_size_func(backend: str) -> None:
         _add_pair,
         xs,
         ys,
-        folder=_SumFold(combine=True),
+        folder=_SumFold(),
         size_func=_item_weight,
         **kwargs,
     )
@@ -236,7 +285,6 @@ def test_filter_fold_discards_falsy_and_preserves_order(backend: str) -> None:
         "parallel": is_par,
         "sequential_threshold": 1,
         "chunksize": 3,
-        "ordered": True,
         "progress": False,
     }
     if is_par:
@@ -257,7 +305,7 @@ def test_map_fold_propagates_worker_exception(backend: str) -> None:
         map_fold(
             _boom_on_five,
             range(20),
-            folder=_SumFold(combine=True),
+            folder=_SumFold(),
             parallel=True,
             backend=backend,
             sequential_threshold=1,

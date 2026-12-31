@@ -1,0 +1,1 @@
+Counting the relations of a large structure takes less time. For 127 distinctions with random values of φ, `relations.phi_histogram()`, the number of relations for each φ, takes less than 0.1 seconds instead of 20, and `relations.degree_spectrum()`, their number and sum by degree, 0.06 seconds instead of 0.4.

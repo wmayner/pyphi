@@ -1,133 +1,128 @@
 # pyright: strict
-"""Access to the bundled IIT reference documents.
+"""The reference documents on IIT and PyPhi that the server gives to assistants.
 
-The Markdown files under ``pyphi/mcp/content/`` are the single source of the
-server's teaching material. They are surfaced three ways — as the server's
-always-loaded primer, as ``pyphi://theory/*`` resources, and through the
-``get_iit_reference`` tool — so an agent understands the theory before working
-with it regardless of which Model Context Protocol features its client
-supports.
+They are the Markdown files in ``pyphi/mcp/content``. An assistant receives the topic
+``"primer"`` when it connects, and can read every topic as a resource or with the
+``get_iit_reference`` tool. The functions here read the documents without the server.
 """
 
 from __future__ import annotations
 
-import dataclasses
-import inspect
-from dataclasses import MISSING
 from importlib import resources
+
+from pyphi.conf.formalism import FormalismConfig
+from pyphi.conf.infrastructure import InfrastructureConfig
+from pyphi.conf.numerics import NumericsConfig
+from pyphi.conf.snapshot import ConfigSnapshot
 
 #: Reference topics mapped to their Markdown file and a one-line description.
 TOPICS: dict[str, tuple[str, str]] = {
     "primer": (
         "primer.md",
-        "Orientation: core IIT vocabulary and how to drive the server's tools.",
+        "The most common mistakes in one line each, and how to work with the server's "
+        "tools.",
     ),
     "theory": (
         "theory.md",
-        "The postulates, the φₛ-versus-Φ distinction, and distinctions and relations.",
+        "What the quantities mean: the postulates, φₛ and Φ, distinctions and "
+        "relations, and actual causation.",
     ),
     "equations": (
         "equations.md",
-        "The key IIT equations with citations verified against the papers.",
+        "The equations of IIT, with the number of each in its paper.",
     ),
     "gotchas": (
         "gotchas.md",
-        "Subtleties that trip up newcomers: state ordering, φ=0, φₛ versus Φ, "
-        "k-ary units, and more.",
+        "Mistakes that lead to wrong results or wrong explanations: the order of "
+        "states, φₛ and Φ, φₛ = 0, ties, and others.",
     ),
     "interpreting-results": (
         "interpreting-iit-results.md",
-        "How to read and narrate an analysis result in plain language.",
+        "How to explain a result in plain language.",
     ),
     "building-systems": (
         "building-iit-systems.md",
-        "How to turn a description of some units into a valid transition "
-        "probability matrix.",
+        "How to turn a description of some units into a network for PyPhi.",
     ),
     "migration": (
         "migration.md",
-        "Migrating pre-2.0 PyPhi code to 2.0: the renames, config, and "
-        "default-formalism changes, with before/after snippets.",
+        "How to change code for PyPhi 1.x so that it works with 2.0, which results "
+        "change without an error, and where to find all new names.",
     ),
     "configuration": (
         "configuration.md",
-        "The layered config object, override, earlier versions of IIT, "
-        "pyphi_config.yml, and the options worth knowing.",
+        "How to change settings and how to use an earlier version of IIT, with a list "
+        "of all settings.",
     ),
     "performance": (
         "performance.md",
-        "Running expensive analyses: the cost ceiling, the in-memory and "
-        "opt-in disk caches, and checkpointing so a long run survives a crash.",
+        "Which sizes are practical, how to estimate the time, and what to do about "
+        "analyses that take long.",
     ),
     "parallelization": (
         "parallelization.md",
-        "Running computations on multiple cores: the conditions under which "
-        "work actually parallelizes, the per-level options, which levels pay "
-        "for which workloads, and the server's parallel controls.",
+        "How to use several cores, and which computations they make faster.",
     ),
     "campaigns": (
         "campaigns.md",
-        "Distributing sweeps across an HTCondor cluster: prepare, submit, "
-        "monitor, and collect batch campaigns.",
+        "How to divide a long computation into jobs, for one computer or for a cluster.",
     ),
     "visualization": (
         "visualization.md",
-        "Plotting the Φ-structure with plot_ces: the five views, the "
-        "analytical max_relations rule, hand-built structures, and export.",
+        "How to plot results and save the figures.",
     ),
     "workflows": (
         "workflows.md",
-        "Script-level PyPhi 2.0 ecosystems: sparse/generated substrates, "
-        "explain/diff, symmetries, macro grains, matching, and research "
-        "workflow drivers (estimate, sweep, landscape, optimize, dynamics).",
+        "Which function to use for the tasks that the tools don't cover, such as the "
+        "search for complexes and grains, sweeps, actual causation, and estimation "
+        "from data.",
     ),
     "reproducible-work": (
         "reproducible-work.md",
-        "Writing a PyPhi script whose results can be rerun and cited: "
-        "seeding, the provenance writers, filename and no-clobber "
-        "conventions, and saving raw values alongside summaries.",
+        "How to write a script whose results can be repeated and cited.",
     ),
     "documentation": (
         "documentation.md",
-        "Reading the full documentation site programmatically: llms.txt, "
-        "per-page markdown sources, the API inventory, and what each section "
-        "of the site covers.",
+        "Where to find what in PyPhi's documentation, and how to read it with a "
+        "program.",
     ),
 }
 
 
 def topics() -> dict[str, str]:
-    """Return the available reference topics and their descriptions.
+    """Return the topics of the reference documents, with a description of each.
 
     Returns
     -------
     dict[str, str]
-        A mapping from topic name to a one-line description.
+        The description of each topic, by the name that :func:`load` takes.
     """
     return {name: description for name, (_, description) in TOPICS.items()}
 
 
 def load(topic: str) -> str:
-    """Return the Markdown text of a reference topic.
-
-    The ``configuration`` topic has the complete option reference appended,
-    generated live from the config dataclasses by :func:`config_reference`, so
-    it never drifts from the code.
+    """Return a reference document as Markdown text.
 
     Parameters
     ----------
     topic : str
-        One of the keys of :data:`TOPICS`.
+        The name of a topic, from :func:`topics`.
 
     Returns
     -------
     str
-        The document's Markdown text.
+        The document. ``"configuration"`` ends with the settings of the installed
+        version of PyPhi and their defaults.
 
     Raises
     ------
     KeyError
-        If ``topic`` is not a known topic.
+        If there is no such topic.
+
+    Examples
+    --------
+    >>> load("gotchas").splitlines()[0]
+    '# IIT and PyPhi gotchas'
     """
     try:
         filename, _ = TOPICS[topic]
@@ -140,52 +135,8 @@ def load(topic: str) -> str:
         encoding="utf-8"
     )
     if topic == "configuration":
-        text += "\n" + config_reference()
+        defaults = ConfigSnapshot(
+            FormalismConfig(), InfrastructureConfig(), NumericsConfig()
+        )
+        text += f"\n## All settings with their defaults\n\n```yaml\n{defaults}\n```\n"
     return text
-
-
-def config_reference() -> str:
-    """Return a Markdown reference of every ``pyphi.config`` option.
-
-    Generated from the config dataclasses, so the option names, defaults, and
-    layer structure always match the installed code. Each namespace's class
-    docstring supplies the prose descriptions; the per-option list gives every
-    field with its default value.
-
-    Returns
-    -------
-    str
-        Markdown listing all options under ``numerics``, ``infrastructure``,
-        ``formalism.iit``, and ``formalism.actual_causation``.
-    """
-    # Imported here to avoid a circular import at module load and to keep the
-    # config the single source of truth for the option set.
-    from pyphi.conf.formalism import ActualCausationConfig
-    from pyphi.conf.formalism import IITConfig
-    from pyphi.conf.infrastructure import InfrastructureConfig
-    from pyphi.conf.numerics import NumericsConfig
-
-    namespaces = [
-        ("numerics", NumericsConfig),
-        ("infrastructure", InfrastructureConfig),
-        ("formalism.iit", IITConfig),
-        ("formalism.actual_causation", ActualCausationConfig),
-    ]
-    lines = ["## Complete option reference", ""]
-    for path, cls in namespaces:
-        lines.append(f"### `pyphi.config.{path}`")
-        lines.append("")
-        doc = inspect.getdoc(cls)
-        if doc:
-            lines.append(doc)
-            lines.append("")
-        for field in dataclasses.fields(cls):
-            if field.default is not MISSING:
-                default = field.default
-            elif field.default_factory is not MISSING:
-                default = field.default_factory()
-            else:
-                default = None
-            lines.append(f"- `{field.name}` (default `{default!r}`)")
-        lines.append("")
-    return "\n".join(lines)

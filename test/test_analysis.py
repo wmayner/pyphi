@@ -1,8 +1,5 @@
 """Result inspection and one analysis per distinct trajectory state."""
 
-import sys
-from dataclasses import replace
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
@@ -13,16 +10,17 @@ from pyphi import analyze
 from pyphi import analyze_trajectory
 from pyphi import config
 from pyphi import examples
+from pyphi.analysis import AnalysisRequest
 from pyphi.exceptions import StateUnreachableError
-from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.example_substrates import noisy_copy_ring
 
 
 def test_analysis_inspection_keeps_system_and_structure_phi_distinct():
     sub = examples.iit4_2023_fig1a_substrate()
     with IIT_4_CONFIG:
         a = analyze(sub, (1, 0, 0), parallel=False)
-        b = analyze(sub, (0, 1, 1), parallel=False)
+        b = analyze(sub, (0, 0, 0), parallel=False)
     assert a.distinctions is a.ces.distinctions
     assert a.relations is a.ces.relations
     findings = {f.kind: f.value for f in a.explain().findings}
@@ -38,30 +36,18 @@ def test_analysis_inspection_keeps_system_and_structure_phi_distinct():
         a.diff(b.sia)
 
 
-def test_plot_uses_recorded_science_and_current_display_settings(monkeypatch):
-    def capture(system, sia):
-        assert sia is analysis.sia or sia is legacy_sia
-        return config.snapshot()
-
-    plots = SimpleNamespace(plot_repertoires=capture)
-    monkeypatch.setitem(sys.modules, "pyphi.visualize", plots)
-    with IIT_4_CONFIG, config.override(precision=10, print_fractions=False):
-        analysis = analyze(examples.basic_substrate(), examples.basic_state())
-    legacy_sia = replace(analysis.sia, config=None)
-    legacy = replace(analysis, sia=legacy_sia, ces=replace(analysis.ces, sia=legacy_sia))
-    with IIT_3_CONFIG, config.override(print_fractions=True):
-        before = config.snapshot()
-        for source in (analysis.sia, analysis, legacy):
-            plotted = analysis.system.plot(sia=source)
-            assert plotted.formalism == analysis.config.formalism
-            assert plotted.numerics == analysis.config.numerics
-            assert plotted.infrastructure == before.infrastructure
-            assert config.snapshot() == before
-        pinned = replace(
-            analysis.system, background_conditioning="CONDITION_CURRENT_STATE"
-        )
-        with pytest.raises(ValueError, match="background_conditioning"):
-            pinned.plot(sia=analysis.sia)
+def test_a_request_is_estimated_and_run_with_its_own_settings():
+    request = AnalysisRequest(
+        *noisy_copy_ring(13),
+        formalism="IIT_4_0_2023",
+        compute="sia",
+        mip_search="UPPER_BOUND",
+    )
+    before = config.snapshot()
+    assert request.estimate().system_solver == "upper_bound"
+    settings = request.run().config.formalism.iit
+    assert (settings.version, settings.mip_search) == ("IIT_4_0_2023", "UPPER_BOUND")
+    assert config.snapshot() == before
 
 
 def test_plot_conveniences_forward_objects_and_options(monkeypatch):
@@ -77,20 +63,19 @@ def test_plot_conveniences_forward_objects_and_options(monkeypatch):
     plots.plot_repertoires.assert_called_once_with(a.system, a.sia, width=3)
     sub = Substrate(
         marginals=[np.eye(3)[:, None, :], np.eye(2)[None, :, :]],
-        state_space=(("lo", "mid", "hi"), (-1, 1)),
+        state_space=(("lo", "mid", "hi"), ("off", "on")),
     )
     assert sub.plot(cmap="gray") is plots.plot_tpm.return_value
-    args, kwargs = plots.plot_tpm.call_args
-    np.testing.assert_array_equal(args[0], np.eye(6))
-    assert kwargs["cmap"] == "gray"
-    assert kwargs["states"][1] == str(("mid", -1))
+    plots.plot_tpm.assert_called_once_with(sub, cmap="gray")
 
 
-def test_trajectory_evaluates_each_unique_indexed_state_once():
+def test_trajectory_evaluates_each_unique_state_once():
     sub = Substrate(
-        np.full((4, 2), 0.5), state_space=((1, 0), (-1, 1)), unit_labels="AB"
+        np.full((4, 2), 0.5),
+        state_space=(("low", "high"), ("off", "on")),
+        unit_labels="AB",
     )
-    visited = [(1, -1), (0, 1), (1, -1), (1, -1)] * 2500
+    visited = [("low", "off"), ("high", "on"), (0, 0), ("low", 0)] * 2500
     calls = []
 
     def observe(system):
@@ -140,6 +125,7 @@ def test_unreachable_steps_keep_their_time_positions():
             result.summary().loc["mean", "phi"] == analyze(sub, good, compute="sia").phi
         )
     assert result.skipped == (bad,)
+    assert "precision" in frame and "precision" not in result.summary()  # a setting
     assert list(frame.reachable) == [False, True, False]
     assert list(frame.phi.isna()) == [True, False, True]
     assert list(result.unique_results) == [good]
@@ -170,11 +156,10 @@ def test_grain_analysis_converts_each_observed_state():
     from pyphi.macro import SearchBounds
 
     tpm = np.array([[0.2], [0.7]])
-    labeled, indexed = Substrate(tpm, state_space=(1, 0)), Substrate(tpm)
+    labeled, indexed = Substrate(tpm, state_space=("off", "on")), Substrate(tpm)
     cases = [
-        ((1,), (0,), SearchBounds(max_depth=0)),
-        (labeled.state_from_indices((1,)), (1,), SearchBounds(max_depth=0)),
-        (((1,), (0,)), ((0,), (1,)), SearchBounds(max_update_grain=2)),
+        (("on",), (1,), SearchBounds(max_depth=0)),
+        ((("off",), ("on",)), ((0,), (1,)), SearchBounds(max_update_grain=2)),
     ]
     with IIT_4_CONFIG:
         for history, indices, bounds in cases:
@@ -185,11 +170,11 @@ def test_grain_analysis_converts_each_observed_state():
             assert observed.maximal_complex.phi == reference.maximal_complex.phi
 
 
-def test_parallel_trajectory_preserves_reordered_integer_states():
+def test_parallel_trajectory_matches_sequential():
     import pandas as pd
 
-    sub = Substrate(np.array([[0.2], [0.7]]), state_space=(1, 0))
-    path = [(1,), (0,), (1,)]
+    sub = Substrate(np.array([[0.2], [0.7]]))
+    path = [(0,), (1,), (0,)]
     with IIT_4_CONFIG:
         sequential = analyze_trajectory(sub, path, parallel=False)
         parallel = analyze_trajectory(sub, path, parallel=True)

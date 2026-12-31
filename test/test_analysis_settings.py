@@ -1,7 +1,7 @@
 """The settings used, reported, and replayed by an analysis must agree."""
 
-import json
 from copy import copy
+from dataclasses import fields
 from dataclasses import replace
 from functools import wraps
 
@@ -15,9 +15,9 @@ from pyphi import config
 from pyphi import examples
 from pyphi import iit4_2026
 from pyphi import serialize
-from pyphi.conf import ConfigurationError
+from pyphi.conf.formalism import IITConfig
+from pyphi.exceptions import ConfigurationError
 from pyphi.formalism import FORMALISM_REGISTRY
-from pyphi.formalism import all_distinctions
 from pyphi.formalism import iit3
 from pyphi.formalism import iit4
 from pyphi.measures.distribution import resolve_mechanism_measure
@@ -100,11 +100,8 @@ def test_raw_and_registered_calls_record_effective_settings(system):
         assert result.config.formalism.iit.version == "IIT_4_0_2023"
         assert result.config.formalism.iit.specification_measure == II
     for call in (formalism.build_ces, iit4.ces):
-        ces = call(
-            system, **measures, sia_kwargs={"partition_scheme": "DIRECTED_BIPARTITION"}
-        )
+        ces = call(system, **measures)
         assert ces.config == ces.sia.config
-        assert ces.config.formalism.iit.system_partition_scheme == "DIRECTED_BIPARTITION"
         assert ces.config.formalism.iit.version == "IIT_4_0_2023"
         with config.override(ces.config):
             assert system.ces() == ces
@@ -149,14 +146,12 @@ def test_pinned_background_is_recorded_and_replayable(system):
 def test_direct_distinction_queries_apply_pins_and_measure_to_all_stages(system):
     pinned = replace(system, background_conditioning="CONDITION_CURRENT_STATE")
     before = config.snapshot()
-    raw = all_distinctions(pinned)
-    assert raw.config == pinned.distinctions().config
     resolved = iit4.congruent_distinctions(
         pinned, specification_measure=resolve_mechanism_measure(II)
     )
     assert config.snapshot() == before
     with config.override(specification_measure=II):
-        expected = pinned.distinctions(congruent=True)
+        expected = pinned.distinctions()
     assert resolved.config == expected.config
     assert resolved == expected
 
@@ -217,21 +212,57 @@ def test_replay_of_one_direction_does_not_escalate_to_composition(
         assert replay == fresh
 
 
-@pytest.mark.parametrize(
-    "setting,value",
-    [
-        ("precision", 8),
-        ("specification_measure", II),
-        ("background_conditioning", "CONDITION_CURRENT_STATE"),
-    ],
-)
-def test_incompatible_scientific_settings_fail_before_reuse(system, setting, value):
-    with config.override(**{setting: value}):
-        sia = system.sia()
-        distinctions = system.distinctions()
-    for parts in ({"sia": sia}, {"distinctions": distinctions}):
-        with pytest.raises(ValueError, match=setting):
-            system.ces(**parts)
+# Another value of each setting that a result must share with the analysis that uses it.
+OTHER_VALUES = {
+    "precision": 8,
+    "mechanism_phi_measure": II,
+    "system_phi_measure": GID,
+    "specification_measure": II,
+    "ces_measure": "EMD",
+    "iit.mechanism_partition_scheme": "JOINT_BIPARTITION",
+    "system_partition_scheme": "DIRECTED_BIPARTITION",
+    "system_partition_include_total": True,
+    "distinction_phi_normalization": "NONE",
+    "background_conditioning": "CONDITION_CURRENT_STATE",
+    "assume_partitions_cannot_create_new_concepts": True,
+    "shortcircuit_sia": False,
+    "single_micro_units_with_selfloops_have_phi": False,
+    "state_tie_resolution": "NORMALIZED_PHI",
+    "mip_tie_resolution": ("NORMALIZED_PHI", "PHI"),
+    "purview_tie_resolution": ("PHI", "PURVIEW_SIZE"),
+    "sia_tie_resolution": ("NORMALIZED_PHI", "PHI"),
+}
+# These don't change the distinctions, so only an analysis of the system has to share them.
+ONLY_FOR_THE_SYSTEM = {
+    "system_phi_measure",
+    "ces_measure",
+    "system_partition_scheme",
+    "system_partition_include_total",
+    "assume_partitions_cannot_create_new_concepts",
+    "single_micro_units_with_selfloops_have_phi",
+    "sia_tie_resolution",
+}
+
+
+@pytest.mark.parametrize("setting", OTHER_VALUES)
+def test_results_with_other_settings_are_not_reused(system, setting):
+    sia, distinctions = system.sia(), system.distinctions()
+    name = setting.removeprefix("iit.")
+    with config.override({setting: OTHER_VALUES[setting]}, validate_config=False):
+        with pytest.raises(ValueError, match=name):
+            system.ces(sia=sia)
+        if name not in ONLY_FOR_THE_SYSTEM:
+            with pytest.raises(ValueError, match=name):
+                system.ces(distinctions=distinctions)
+
+
+def test_every_option_is_compared_or_may_differ():
+    """If an option is new, decide which of the two it is."""
+    compared = {setting.removeprefix("iit.") for setting in OTHER_VALUES} - {"precision"}
+    # For the version, see test_reuse_compares_against_requested_version.
+    may_differ = {"mip_search", "relation_computation", "shortcircuit_distinctions"}
+    options = {field.name for field in fields(IITConfig)}
+    assert options == compared | may_differ | {"version"}
 
 
 def test_can_change_execution_options_and_search_when_reusing(system):
@@ -259,13 +290,11 @@ def test_family_mismatch_is_a_user_error_even_without_snapshots(system):
                 system.ces(distinctions=source.distinctions)
 
 
-def test_distinctions_honor_formalism_and_check_congruent(system):
+@pytest.mark.parametrize("method", ["distinctions", "all_distinctions"])
+def test_distinctions_honor_formalism(system, method):
     with IIT_4_CONFIG:
-        expected = system.distinctions()
-    assert system.distinctions(formalism="iit4_2023") == expected
-    assert system.all_distinctions(formalism="iit4_2023") == expected
-    with pytest.raises(TypeError, match="congruent"):
-        system.distinctions(congruent="False")
+        expected = getattr(system, method)()
+    assert getattr(system, method)(formalism="iit4_2023") == expected
 
 
 def test_saved_result_interpretation_uses_recorded_precision(system):
@@ -306,8 +335,8 @@ def test_comparison_of_saved_structures_uses_recorded_precision(system, precisio
 
 def test_direct_congruence_uses_the_precision_of_the_saved_mechanisms():
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
-        system = System(Substrate([[0, 0], [0, 0], [0, 0], [1, 0]]), (0, 0))
-        raw = system.distinctions()
+        system = System(Substrate([[0, 0], [1, 0], [1, 1], [0, 0]]), (0, 0))
+        raw = system.all_distinctions()
         states = [tie.system_state for tie in system.sia().ties]
         expected = [raw.resolve_congruence(state) for state in states]
         assert any(d.effect_purview == (0, 1) for bag in expected for d in bag)
@@ -337,7 +366,7 @@ def test_resolved_distinctions_cannot_recover_dropped_mechanisms(fmt):
     )
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
         system = System(substrate, (0, 0, 0))
-        raw = system.distinctions()
+        raw = system.all_distinctions()
         first, *peers = (system.ces(sia=tie) for tie in system.sia().ties)
         other = next(
             c
@@ -357,13 +386,13 @@ def test_resolved_distinctions_cannot_recover_dropped_mechanisms(fmt):
             assert saved.config == bag.config
             with pytest.raises(ValueError, match="different specified system state"):
                 system.ces(sia=other.sia, distinctions=saved)
-            with pytest.raises(ValueError, match="unfiltered"):
+            with pytest.raises(ValueError, match="all_distinctions"):
                 saved.resolve_congruence(other.sia.system_state)
 
 
 def test_compatible_mechanisms_can_be_reused_between_iit4_versions(system):
     with IIT_4_CONFIG:
-        raw = system.distinctions()
+        raw = system.all_distinctions()
     expected = system.ces()
     result = system.ces(distinctions=raw)
     assert result == expected
@@ -372,29 +401,6 @@ def test_compatible_mechanisms_can_be_reused_between_iit4_versions(system):
     assert loaded.distinctions.config == raw.config
     assert loaded.config == expected.config
     assert system.ces(distinctions=loaded.distinctions) == expected
-
-
-@pytest.mark.parametrize("method", ["ANALYTICAL", "CONCRETE"])
-def test_precomputed_relations_must_use_the_resolved_distinctions(system, method):
-    build = FORMALISM_REGISTRY["IIT_4_0_2026"].build_ces
-    with config.override(relation_computation=method):
-        original = system.ces()
-        restored = serialize.loads(serialize.dumps(original))
-        reused = build(system, sia=original.sia, relations=restored.relations)
-        assert reused.relations is restored.relations
-        assert reused == original
-        other = System(system.substrate, system.state).ces()
-        with pytest.raises(ValueError, match=r"relations.*distinctions"):
-            build(system, sia=original.sia, relations=other.relations)
-        if method == "CONCRETE":
-            subset = restored.relations.filter(lambda relation: len(relation) == 1)
-            limited = build(system, sia=original.sia, relations=subset)
-            assert limited.relations is subset
-            assert serialize.loads(serialize.dumps(limited)) == limited
-        else:
-            fold = restored.fold([restored.distinctions[0]])
-            with pytest.raises(ValueError, match=r"relations.*distinctions"):
-                build(system, sia=original.sia, relations=fold.relations)
 
 
 def test_iit4_versions_can_select_different_tied_states():
@@ -412,7 +418,7 @@ def test_iit4_versions_can_select_different_tied_states():
     )
     with config.override(**iit4_2026, parallel=False, progress_bars=False):
         system = System(substrate, (0, 0, 0))
-        raw = system.distinctions()
+        raw = system.all_distinctions()
         current = system.ces()
     with IIT_4_CONFIG:
         earlier = system.ces()
@@ -437,26 +443,13 @@ def test_relabel_keeps_the_source_settings_and_remaps_both_states(system):
     assert flipped.relations.distinctions is flipped.distinctions
 
 
-def test_legacy_distinctions_do_not_acquire_live_settings(system):
-    original = system.ces()
-    data = json.loads(serialize.dumps(original.distinctions))
-    for name in ("resolution_state", "config", "system_fingerprint"):
-        data["payload"].pop(name)
-    with IIT_3_CONFIG:
-        legacy = serialize.loads(json.dumps(data).encode())
-        assert legacy.config is legacy.resolution_state is None
-        with pytest.raises(ValueError, match="IIT_3_0"):
-            system.ces(distinctions=legacy)
-    with pytest.raises(ValueError, match="unverified"):
-        system.ces(distinctions=legacy)
-    assert system.ces(distinctions=legacy, allow_unverified=True) == original
-
-
 def test_manual_distinctions_have_no_snapshot_and_bad_types_fail_early(system):
-    raw = system.distinctions()
+    raw = system.all_distinctions()
     manual = UnresolvedDistinctions(tuple(raw))
     assert manual.config is None
     with pytest.raises(ValueError, match="unverified"):
+        system.ces(distinctions=manual)
+    with IIT_3_CONFIG, pytest.raises(ValueError, match="IIT_3_0"):
         system.ces(distinctions=manual)
     assert system.ces(distinctions=manual, allow_unverified=True) == system.ces()
     with pytest.raises(TypeError, match="distinctions"):
@@ -468,7 +461,10 @@ def test_manual_distinctions_have_no_snapshot_and_bad_types_fail_early(system):
 def test_ties_and_complex_use_recorded_precision(system):
     sia = system.sia()
     complex_ = Complex(
-        sia, system.substrate, excluded=(ExcludedCandidate((0,), sia.phi / 2),)
+        sia,
+        system.substrate,
+        unit_indices=system.unit_indices,
+        excluded=(ExcludedCandidate((0,), sia.phi / 2),),
     )
     with config.override(precision=0):
         assert sia.tied_selections == ()
@@ -494,7 +490,6 @@ def test_candidate_and_direct_iit3_calls_check_the_pin(system):
             iit3.sia,
             iit3.ces,
             FORMALISM_REGISTRY["IIT_3_0"].build_ces,
-            all_distinctions,
         ):
             with pytest.raises(ConfigurationError, match="background_conditioning"):
                 call(pinned)
@@ -571,14 +566,10 @@ def test_complex_ties_use_the_original_systems_and_their_sias(
             assert sia.config.formalism.iit.background_conditioning == pin
 
 
-def test_direct_ces_rejects_incomplete_direction_search(system):
-    with pytest.raises(ValueError, match=r"both.*cause.*effect"):
-        iit4.ces(
-            system,
-            system_measure=resolve_system_measure(II),
-            specification_measure=resolve_mechanism_measure(GID),
-            sia_kwargs={"directions": [Direction.CAUSE]},
-        )
+def test_a_structure_needs_an_analysis_of_both_directions(system):
+    sia = system.sia(directions=[Direction.CAUSE])
+    with pytest.raises(ValueError, match="both cause and effect"):
+        system.ces(sia=sia)
 
 
 @pytest.mark.parametrize(

@@ -1,3 +1,5 @@
+import functools
+import importlib.util
 import socket
 from concurrent.futures import wait
 from contextlib import contextmanager
@@ -10,6 +12,11 @@ from pyphi import Substrate
 from pyphi import actual
 from pyphi import config
 from pyphi.conf import presets
+from pyphi.models import CauseEffectStructure
+from pyphi.models import NullSystemIrreducibilityAnalysis
+from pyphi.models import ResolvedDistinctions
+from pyphi.models import SystemIrreducibilityAnalysis
+from pyphi.relations import ConcreteRelations
 
 from . import example_substrates
 
@@ -80,33 +87,37 @@ def _forced_dispatch(
     chunksize=1,
 ):
     """Require the chosen backend to submit work at the requested level."""
-    from pyphi.formalism.iit4 import _kernels
+    from pyphi.formalism.iit4 import _tables
+    from pyphi.parallel import _workers
 
-    if backend == "thread":
-        from concurrent.futures import ThreadPoolExecutor as pool
-    elif backend == "dask":
-        from distributed import Client as pool
-    else:
-        from joblib.externals.loky import ProcessPoolExecutor as pool
-
+    workers = {
+        "local": _workers.ProcessWorkers,
+        "thread": _workers.ThreadWorkers,
+        "dask": _workers.DaskWorkers,
+    }[backend]
     # A tied SIA can also submit concept work. Do not count those tasks
     # as evidence that partition evaluation reached the workers.
     operation = {
         "parallel_partition_evaluation": "evaluate_partition",
-        "parallel_distinction_evaluation": "compute_concept",
+        "parallel_distinction_evaluation": "find_distinction",
     }[level]
-    tasks = 0
+    functions = []
     process_futures = []
-    submit = pool.submit
+    start = workers.start
+    submit = workers.submit
 
-    def counted_submit(executor, *args, **kwargs):
-        nonlocal tasks
-        result = submit(executor, *args, **kwargs)
+    def recorded_start(self, job):
+        fn = job.task.fn
+        while isinstance(fn, functools.partial):
+            fn = fn.func
+        functions.append(getattr(fn, "__name__", "").lstrip("_"))
+        start(self, job)
+
+    def recorded_submit(self, chunk):
+        future = submit(self, chunk)
         if backend == "local":
-            process_futures.append(result)
-        if any(getattr(arg, "__name__", None) == operation for arg in args):
-            tasks += 1
-        return result
+            process_futures.append(future)
+        return future
 
     options = {
         **getattr(config.infrastructure, level),
@@ -114,11 +125,11 @@ def _forced_dispatch(
         "chunksize": chunksize,
         "sequential_threshold": 1,
     }
-    # Table kernels evaluate all partitions in one process. Exercise the
-    # general partition search that actually has a worker dispatch path.
+    # The search with tables runs in one process. Only the general search
+    # sends partitions to workers.
     with (
         pytest.MonkeyPatch.context() as patch,
-        _kernels.disabled(),
+        _tables.disabled(),
         config.override(
             parallel=not via_argument,
             parallel_backend=backend,
@@ -126,14 +137,15 @@ def _forced_dispatch(
             **{level: options},
         ),
     ):
-        patch.setattr(pool, "submit", counted_submit)
+        patch.setattr(workers, "start", recorded_start)
+        patch.setattr(workers, "submit", recorded_submit)
         try:
             yield
         finally:
-            # A short circuit can leave prefetched chunks running. Drain them
-            # before the next test resizes loky's shared two-worker pool.
+            # A short circuit can leave chunks running. Wait for them, so that
+            # they do not take time from the next test.
             wait(process_futures)
-    assert tasks > 0, f"{backend} submitted no {operation} work"
+    assert operation in functions, f"{backend} submitted no {operation} work"
 
 
 @pytest.fixture
@@ -159,72 +171,42 @@ def pytest_addoption(parser):
     )
 
 
-def pytest_configure(config):
-    """Register the golden and performance markers."""
-    config.addinivalue_line(
-        "markers",
-        "golden: Golden reference test comparing full structure against JSON fixture",
-    )
-    config.addinivalue_line(
-        "markers",
-        "perf: Check wall time and outputs without coverage instrumentation",
-    )
-
-
 def pytest_assertrepr_compare(op, left, right):
-    """Custom assertion messages for SIA comparisons.
-
-    Provides detailed diff output when SystemIrreducibilityAnalysis
-    objects are compared, showing exactly which attributes differ.
-    """
-    # Import here to avoid circular imports
-    try:
-        from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
-    except ImportError:
-        return None
-
-    # Check if we're comparing two SIA objects
-    if (
-        isinstance(left, SystemIrreducibilityAnalysis)
-        and isinstance(right, SystemIrreducibilityAnalysis)
-        and op == "=="
+    """Show the attributes in which two system analyses differ."""
+    if op != "==" or not all(
+        isinstance(x, SystemIrreducibilityAnalysis) for x in (left, right)
     ):
-        try:
-            from .test_helpers import diff_sia_results
-
-            diff_output = diff_sia_results(left, right)
-            return [
-                "Comparing SystemIrreducibilityAnalysis objects:",
-                *diff_output.split("\n"),
-            ]
-        except (ImportError, AttributeError):
-            # If test_helpers not available, fall back to default
-            return None
-
-    return None
+        return None
+    lines = ["Two system analyses differ:"]
+    for name in (
+        "phi",
+        "normalized_phi",
+        "signed_phi",
+        "signed_normalized_phi",
+        "partition",
+        "cause",
+        "effect",
+        "system_state",
+        "current_state",
+        "unit_indices",
+        "intrinsic_differentiation",
+    ):
+        a, b = getattr(left, name), getattr(right, name)
+        if a != b:
+            lines += f"{name}: {a} != {b}".splitlines()
+    return lines
 
 
 # Check if the EMD backend (POT) is available
 # =============================================================================
 
-try:
-    import ot  # noqa: F401
-
-    EMD_BACKEND_AVAILABLE = True
-except ImportError:
-    EMD_BACKEND_AVAILABLE = False
+EMD_BACKEND_AVAILABLE = importlib.util.find_spec("ot") is not None
 
 # Skip decorator for EMD tests
 skip_if_no_emd_backend = pytest.mark.skipif(
     not EMD_BACKEND_AVAILABLE,
     reason="EMD backend (POT) not installed (install with: pip install pyphi[emd])",
 )
-
-
-@pytest.fixture(scope="module")
-def parquet():
-    """Require the optional Parquet engine for tests that persist tables."""
-    pytest.importorskip("pyarrow")
 
 
 # Test fixtures from example substrates
@@ -263,6 +245,16 @@ def subsys_n0n2():
 @pytest.fixture()
 def subsys_n1n2():
     return example_substrates.subsys_n1n2()
+
+
+@pytest.fixture
+def empty_structure():
+    """A cause-effect structure without distinctions."""
+    return CauseEffectStructure(
+        sia=NullSystemIrreducibilityAnalysis(),
+        distinctions=ResolvedDistinctions([]),
+        relations=ConcreteRelations([]),
+    )
 
 
 @pytest.fixture
@@ -312,18 +304,8 @@ def rule152():
     return example_substrates.rule152()
 
 
-@pytest.fixture()
-def rule152_s():
-    return example_substrates.rule152_s()
-
-
 # Systems with complete graphs
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-@pytest.fixture()
-def s_complete():
-    return example_substrates.s_complete()
 
 
 @pytest.fixture()

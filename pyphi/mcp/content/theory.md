@@ -1,109 +1,95 @@
 # IIT theory: what the numbers mean
 
-This is a working understanding of Integrated Information Theory sufficient to
-use PyPhi correctly and explain its results. For the equations, see
-`get_iit_reference("equations")`; for the subtleties, `get_iit_reference("gotchas")`.
-The authoritative sources are Albantakis et al. (2023), *Integrated
-information theory (IIT) 4.0*, PLoS Computational Biology 19(10): e1011465, and
-Mayner, Marshall & Tononi (2026), *Intrinsic cause–effect power: the tradeoff
-between differentiation and specification*, Entropy 28(4): 410.
+What you need to know to use PyPhi correctly and to explain its results. The equations are
+in `get_iit_reference("equations")`. The sources are Albantakis et al. (2023),
+*Integrated information theory (IIT) 4.0*, PLoS Computational Biology 19(10): e1011465, and
+Mayner, Marshall & Tononi (2026), *Intrinsic cause–effect power: the tradeoff between
+differentiation and specification*, Entropy 28(4): 410.
 
-## The starting point: cause–effect power
+## Cause-effect power
 
-IIT takes physical existence to mean having **cause–effect power** — the ability
-to take and make a difference. A **substrate** is a set of interacting units
-whose cause–effect power is captured entirely by its **transition probability
-matrix** (TPM): the probability of each next state given each current state. The
-theory assumes 'atomism': **micro-level units** are assumed to be the minimal
-elements that admit independent perturbation and observation. This entails that
-units are **conditionally independent** given the previous state, which is what
-lets the substrate be described by per-unit transition probabilities rather than
-joint ones. PyPhi therefore assumes conditional independence among micro-level
-units.
+IIT takes physical existence to mean **cause-effect power**: the ability to take and make
+a difference. A **substrate** is a set of units that influence one another. Its cause-effect power is
+described completely by its **transition probability matrix** (TPM), the probability of each
+next state given each current state. The matrix is found by intervention: setting the units
+to every state and observing what follows.
 
-## The postulates
+IIT assumes that the units are **conditionally independent** (Albantakis et al. 2023, Eq. 2):
+given the current state, the next state of one unit doesn't depend on the next state of
+another. One probability per unit is then enough to describe the next state. PyPhi rejects a
+matrix for which this doesn't hold.
 
-IIT derives its formalism from postulates, each the physical counterpart of a
-property of experience:
+## The postulates, and what PyPhi computes for each
 
-- **Existence** — the units must have cause–effect power.
-- **Intrinsicality** — that power must be assessed from the system's own
-  perspective. Units outside the system are background conditions, *causally
-  marginalized* conditional on the current state so they do not contribute: held
-  at their current state for effects, and weighted by their probability given
-  the current state for causes.
-- **Information** — the system in its state must select a specific cause–effect
-  state, the one with maximal **intrinsic specification** (i_spec; Mayner et
-  al. 2026, Eq. 12).
-- **Integration** — the system must specify that state *irreducibly*, as one
-  whole. Irreducibility is measured over the **minimum partition**
-  (MIP) — the partition that minimizes the normalized φ (Eq. 23).
-- **Exclusion** — among overlapping sets of units, exactly one counts. Accept
-  the candidate with the highest φₛ as a **complex**, exclude every candidate
-  that overlaps it, and repeat on the rest.
-- **Composition** — subsets of the units (**mechanisms**) specify their own
-  cause–effect states over subsets of units (**purviews**); these are the
-  **distinctions**, and their congruent overlaps are the **relations**.
+- **Existence.** The units must have cause-effect power: the TPM of the substrate.
+- **Intrinsicality.** The power must be the system's own, over itself. Units outside the
+  system are its background. For effects they keep their current state. For causes, their
+  past states are averaged, weighted by how probable they are given the current state.
+- **Information.** The system must specify one cause state and one effect state: those with
+  the largest **intrinsic specification**.
+- **Integration.** The system must specify them as one whole. This is measured by comparing
+  it with itself after a partition, and what counts is the **minimum partition**, the one
+  that makes the least difference relative to the number of connections that it cuts.
+- **Exclusion.** No unit can belong to two wholes. The set of units with the highest φₛ is a
+  **complex**. The sets that overlap it are excluded, and the best of the remaining sets is
+  the next complex. The same holds for grains, which are ways of grouping units and time
+  steps into larger units.
+- **Composition.** Subsets of the units, called **mechanisms**, specify causes and effects of
+  their own over other subsets, called **purviews**. These are the **distinctions**, and
+  their overlaps are the **relations**.
 
-## φₛ versus Φ — two different quantities
+## φₛ and Φ
 
-This distinction is important to keep straight.
+**φₛ, system integrated information,** says how much a set of units exists as one whole. It is
+the smallest of three terms, φₛ = min(φ_c, φ_e, ii(s)):
 
-**φₛ (system integrated information)** answers *does this system exist as one
-integrated whole?* It is the minimum of three terms:
-φₛ = min(φ_c, φ_e, ii(s)). φ_c and φ_e are the integration of the system on
-the cause side and the effect side, evaluated over the *normalized* minimum
-partition; a system is only as integrated as its weaker direction. ii(s) is
-the system's **intrinsic information**, which is positive only if the system
-both specifies a cause–effect state and provides itself a repertoire of
-alternatives to it (Mayner, Marshall & Tononi 2026). A fully deterministic
-system provides no alternatives, so its φₛ is 0. φₛ is **not**
-compositional. Complexes are found by recursive exclusion over the candidate
-sets of units: accept the candidate with the highest φₛ, exclude everything
-that overlaps it, and repeat on the rest.
-φₛ = 0 means the system does not exist as one whole: either some partition
-makes no difference (the system is reducible), or the system provides itself
-no repertoire of alternatives (ii(s) = 0). The `requirement_binding` key of the
-`analyze` summary says when ii(s) set the value.
+- φ_c and φ_e are what the minimum partition takes away from the specified cause and
+  effect. A system is only as integrated as its weaker side.
+- ii(s) is the **intrinsic information** of the system. It is positive only if the system
+  specifies a state and also has alternatives to it. A deterministic system has no
+  alternatives for its effect, so its φₛ is 0. This term was added in 2026.
 
-**Φ (structure integrated information)** answers *how much structure does the
-complex specify?* Once the complex is fixed, its Φ-structure is unfolded, and Φ
-is the plain **sum** of the integrated information of every distinction and
-every relation. There is no partition and no normalization in Φ; it is a sum
-over content.
+φₛ > 0 makes a set of units a *candidate*. Whether it is a complex depends on the sets that
+overlap it, which `analyze` doesn't look at. φₛ = 0 means that the set doesn't exist as one
+whole, for one of several reasons (see the gotchas).
 
-So: φₛ decides existence-as-one; Φ measures quantity-of-content. A system can
-have modest φₛ but large Φ, or vice versa. In PyPhi, `analyze(...).phi` and
-`.sia.phi` are φₛ; `analyze(...).big_phi` and `.ces.big_phi` are Φ. Result cards
-print them as separate rows, `φ_s` and `Φ`.
+**Φ, structure integrated information,** says how much structure the system specifies. It is
+the sum of φ over all distinctions and relations. No partition and no normalization are involved. A
+system with a small φₛ can have a large Φ, and the reverse.
+
+In PyPhi, `analysis.phi` and `analysis.sia.phi` are φₛ, and `analysis.big_phi` and
+`analysis.ces.big_phi` are Φ. Both are in **ibits** (intrinsic bits), a unit of IIT 4.0. Don't
+call them bits.
 
 ## Distinctions and relations
 
-A **distinction** is a mechanism together with the specific cause state and
-effect state it specifies, over its maximally irreducible cause and effect
-purviews, carrying an integrated information value φ_d. Only distinctions whose
-states are *congruent* with the complex's own cause–effect state belong to it.
+A **distinction** is a mechanism with its cause and its effect: for each side, the purview and
+the state over which the mechanism is most irreducible. Its φ_d is the smaller of the two. Only
+distinctions that are **congruent** belong to the structure: they specify the same states for
+their purview units as the system does.
 
-A **relation** is a congruent overlap among the purviews of two or more
-distinctions — the same units in the same states — with its own integrated
-information φ_r. Relations are how the distinctions are bound together. The
-number of *possible* relations grows doubly-exponentially in the number of
-units, which is why a full Φ-structure is expensive and large; PyPhi can
-compute relation totals analytically without enumerating them.
+A **relation** binds distinctions whose causes or effects overlap: they specify the same
+units in the same state. Its integrated information is φ_r. A single distinction whose cause and
+effect overlap has a relation with itself. The number of possible relations grows doubly
+exponentially, but PyPhi calculates how many there are, and the sum of their φ_r, without listing
+them.
 
-## The pipeline in PyPhi
+The distinctions and relations of a complex are its **Φ-structure**. For a set of units that
+isn't a complex, call it a cause-effect structure. According to IIT, the Φ-structure accounts
+for the quality of an experience, so a structure of a set that isn't a complex is not
+anyone's experience.
 
+## In PyPhi
+
+```python
+substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))   # the network
+analysis = pyphi.analyze(substrate, state)         # φₛ and Φ of all of its units
+analysis = pyphi.analyze(substrate, state, subset=("A", "B"))   # or of some of them
+complexes = substrate.complexes(state)             # the sets that exist as wholes
 ```
-Substrate  →  System (a candidate subset in a state)  →  Φ-structure
-```
-
-`pyphi.analyze(substrate, state)` analyzes the given units — the whole
-substrate by default, or a `subset` — computing φₛ and unfolding the
-Φ-structure. It does **not** search for the complex; use
-`substrate.complexes(state)` or `substrate.maximal_complex(state)` for that. The MCP
-`analyze` tool wraps `pyphi.analyze`.
 
 ## Actual causation
 
-**Actual causation** answers a different question from the rest of IIT: what
-caused what in a single realized transition. See the gotchas reference.
+IIT asks what a system *can* do, over all possible states. **Actual causation** asks what
+caused what in one transition that happened. It is a separate analysis with its own
+measure, α (see the gotchas).

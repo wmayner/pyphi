@@ -1,7 +1,11 @@
+import re
+
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import System
+from pyphi import _substrate_search
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
@@ -9,7 +13,10 @@ from pyphi.formalism import iit3
 from pyphi.formalism.iit4 import ces
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models.complex import Complexes
+from pyphi.substrate import Substrate
 from pyphi.substrate import possible_complexes
+from pyphi.utils import all_states
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
@@ -248,12 +255,6 @@ class TestSubstrateMethodsIIT40:
         with IIT_4_CONFIG:
             yield
 
-    @staticmethod
-    def _indices(sia):
-        from pyphi.substrate import _sia_unit_indices
-
-        return _sia_unit_indices(sia)
-
     def test_substrate_complexes_invariants(self, s):
         """``substrate.complexes(state)`` returns non-overlapping local maxima.
 
@@ -270,9 +271,7 @@ class TestSubstrateMethodsIIT40:
         # Pairwise-disjoint node indices.
         seen: set[int] = set()
         for c in cx:
-            indices = self._indices(c)
-            assert indices is not None
-            nodes = set(indices)
+            nodes = set(c.unit_indices)
             assert nodes.isdisjoint(seen)
             seen.update(nodes)
 
@@ -281,7 +280,7 @@ class TestSubstrateMethodsIIT40:
         cx = s.substrate.complexes(s.state)
         maximal = s.substrate.maximal_complex(s.state)
         if cx:
-            assert self._indices(maximal) == self._indices(cx[0])
+            assert maximal.unit_indices == cx[0].unit_indices
             assert float(maximal.phi) == pytest.approx(float(cx[0].phi), rel=1e-9)
 
     def test_dual_and_xor_substrate_exclusion_cascade(self):
@@ -317,13 +316,8 @@ class TestSubstrateMethodsIIT40:
         all_ = s.substrate.all_sias(s.state)
         irr = s.substrate.irreducible_sias(s.state)
 
-        def _key(c):
-            indices = self._indices(c)
-            assert indices is not None
-            return tuple(indices)
-
-        all_nodes = {_key(c) for c in all_}
-        irr_nodes = {_key(c) for c in irr}
+        all_nodes = {c.unit_indices for c in all_}
+        irr_nodes = {c.unit_indices for c in irr}
         assert irr_nodes.issubset(all_nodes)
         # Irreducible ones have phi > 0.
         for c in irr:
@@ -370,6 +364,20 @@ def test_iit3_sia_carries_unpartitioned_distinctions(s):
     assert sia.partitioned_distinctions is not None
 
 
+def test_iit3_partitions_with_the_same_phi_have_complete_analyses():
+    with config.override(**presets.iit3):
+        sia = iit3.sia(examples.rule110_system())
+    assert [float(tie.phi) for tie in sia.ties] == pytest.approx([1.357083] * 3)
+    assert len({tie.partition for tie in sia.ties}) == 3
+    assert sum(tie is sia for tie in sia.ties) == 1
+    assert sia.distinctions and sia.runner_up and sia.system_fingerprint
+    for tie in sia.ties:
+        assert tie.ties is sia.ties
+        assert tie.distinctions is sia.distinctions
+        assert tie.runner_up == sia.runner_up
+        assert tie.system_fingerprint == sia.system_fingerprint
+
+
 def test_iit3_ces_reuses_sia_distinctions(s):
     """``ces`` reuses the SIA's unpartitioned distinctions rather than recomputing."""
     from unittest.mock import patch
@@ -401,10 +409,21 @@ class TestComplexWrapperIIT40:
         assert isinstance(cx, tuple)
         assert all(isinstance(c, Complex) for c in cx)
 
-    def test_exactly_one_is_maximal(self, s):
-        cx = s.substrate.complexes(s.state)
-        assert sum(1 for c in cx if c.is_maximal) == 1
-        assert cx[0].is_maximal is True
+    def test_every_complex_with_the_highest_phi_is_maximal(self):
+        """A copies B and B copies A, and C and D do the same. E copies itself."""
+        p_on = [
+            [0.1 + 0.8 * x for x in (b, a, d, c)] + [0.4 + 0.2 * e]
+            for a, b, c, d, e in all_states(5)
+        ]
+        cx = Substrate(np.array(p_on)).complexes((0,) * 5)
+        assert [(c.unit_indices, c.is_maximal) for c in cx] == [
+            ((2, 3), True),
+            ((0, 1), True),
+            ((4,), False),
+        ]
+        assert cx[0].phi == pytest.approx(cx[1].phi)
+        assert re.search(r"Complexes with the highest φ_s +2 ", str(cx))
+        assert "with the highest" not in str(Complexes(cx[1:]))
 
     def test_dual_and_xor_excluded_records(self):
         from test.example_substrates import dual_and_xor_substrate
@@ -446,50 +465,6 @@ class TestMaximalComplexWrapperIIT40:
         assert float(mc.phi) == 0.0
         assert mc.is_maximal is True
         assert mc.excluded == ()
-
-
-def test_all_sias_forces_ordered_map_reduce(s, monkeypatch):
-    """Candidate order must be preserved: downstream tie resolution is
-    input-order-dependent, so worker-completion order would make the
-    reported major complex nondeterministic under ties."""
-    from pyphi import parallel as pyphi_parallel
-
-    captured_reduce = {}
-    captured_fold = {}
-    real_map_reduce = pyphi_parallel.map_reduce
-    real_map_fold = pyphi_parallel.map_fold
-
-    def capturing_map_reduce(*args, **kwargs):
-        captured_reduce.update(kwargs)
-        return real_map_reduce(*args, **kwargs)
-
-    def capturing_map_fold(*args, **kwargs):
-        captured_fold.update(kwargs)
-        return real_map_fold(*args, **kwargs)
-
-    monkeypatch.setattr(pyphi_parallel, "map_reduce", capturing_map_reduce)
-    monkeypatch.setattr(pyphi_parallel, "map_fold", capturing_map_fold)
-    with IIT_4_CONFIG:
-        s.substrate.all_sias(s.state)
-        s.substrate.complexes(s.state)
-    assert captured_reduce.get("ordered") is True
-    assert captured_fold.get("ordered") is True
-
-
-def test_complex_equal_objects_hash_equal(s):
-    """a == b must imply hash(a) == hash(b), including when explicit
-    unit_indices (the macro-complex micro footprint) differ from the SIA's."""
-    from pyphi.models.complex import Complex
-
-    with IIT_4_CONFIG:
-        sia = s.sia()
-    a = Complex(sia, s.substrate, is_maximal=True, unit_indices=(0, 1))
-    same = Complex(sia, s.substrate, is_maximal=True, unit_indices=(0, 1))
-    other_units = Complex(sia, s.substrate, is_maximal=True, unit_indices=(1, 2))
-    assert a == same
-    assert hash(a) == hash(same)
-    # Same SIA over different micro constituents is a different complex.
-    assert a != other_units
 
 
 def test_congruence_resolution_maximizes_structure_phi():
@@ -597,3 +572,83 @@ class TestS1TerminalTieBranch:
         assert excluded[(0, 1)] == pytest.approx(float(ab.phi))
         assert excluded[(1, 2)] == pytest.approx(float(bc.phi))
         assert excluded[(0, 1)] > float(whole.phi)
+        # The dropped tie clique is surfaced directly on complexes.ties.
+        assert len(complexes.ties) == 1
+        assert [c.unit_indices for c in complexes.ties[0]] == [(0, 1), (1, 2)]
+        assert all(c.phi == pytest.approx(float(ab.phi)) for c in complexes.ties[0])
+
+    def test_empty_complexes_still_surfaces_failed_cliques_and_round_trips(self):
+        """When the only irreducible candidates tie at φₛ and Φ and fail
+        exclusion, ``substrate.complexes()`` is empty (tuple-compatible) yet
+        records the dropped clique on ``.ties``, displays it, and preserves
+        it across serialization and pickling."""
+        import pickle
+
+        from pyphi import serialize
+        from pyphi.models.complex import Complexes
+
+        # Three units: each is ON if at least one other unit is ON (noise 0.1).
+        states = list(pyphi.utils.all_states(3))
+        tpm = np.array(
+            [
+                [
+                    0.9 if (b or c) else 0.1,
+                    0.9 if (a or c) else 0.1,
+                    0.9 if (a or b) else 0.1,
+                ]
+                for a, b, c in states
+            ]
+        )
+        substrate = pyphi.Substrate(tpm)
+        with config.override(**presets.iit4_2026, progress_bars=False):
+            empty = substrate.complexes((1, 0, 0), parallel=False)
+            lower = substrate.complexes((0, 0, 0), parallel=False)
+
+        assert isinstance(empty, Complexes)
+        assert isinstance(empty, tuple)
+        assert empty == ()
+        assert not empty
+        assert len(empty.ties) == 1
+        assert [c.unit_indices for c in empty.ties[0]] == [(0, 1), (0, 2)]
+        assert all(c.phi == pytest.approx(0.270621, abs=1e-5) for c in empty.ties[0])
+        assert "Unresolved ties" in str(empty)
+        assert "0,1 | 0,2" in str(empty)
+        assert empty.to_pandas().empty
+
+        # Lower-tier survivor alongside a higher-φₛ failed clique.
+        assert [c.unit_indices for c in lower] == [(0, 1, 2)]
+        assert len(lower.ties) == 1
+        assert [c.unit_indices for c in lower.ties[0]] == [(0, 1), (0, 2), (1, 2)]
+        assert lower.ties[0][0].phi > float(lower[0].phi)
+        assert len(lower.to_pandas()) == 1
+
+        # Serialization and pickle preserve .ties while keeping tuple compatibility.
+        for fmt in ("json", "msgpack"):
+            for obj in (empty, lower):
+                restored = serialize.loads(serialize.dumps(obj, format=fmt), format=fmt)
+                assert isinstance(restored, Complexes)
+                assert isinstance(restored, tuple)
+                assert restored == obj
+                assert restored.ties == obj.ties
+        assert pickle.loads(pickle.dumps(empty)) == empty
+        assert pickle.loads(pickle.dumps(empty)).ties == empty.ties
+        assert empty != Complexes((), ties=())
+
+
+def test_evaluate_candidates_total_uses_causally_significant_units(monkeypatch):
+    # Unit 2 is disconnected; only units {0, 1} are causally significant -> total = 3.
+    f0 = np.array([[0.8, 0.2], [0.3, 0.7]])
+    f1 = np.array([[0.7, 0.3], [0.2, 0.8]])
+    f2 = np.array([0.5, 0.5])
+    sub = Substrate.from_factors([f0, f1, f2], [(1,), (0,), ()])
+    seen_total = []
+    real_mr = _substrate_search.map_reduce
+
+    def spy_mr(*args, **kwargs):
+        seen_total.append(kwargs.get("total"))
+        return real_mr(*args, **kwargs)
+
+    monkeypatch.setattr(_substrate_search, "map_reduce", spy_mr)
+    with IIT_4_CONFIG, config.override(progress_bars=False):
+        sub.all_sias((0, 0, 0))
+    assert seen_total == [3]
