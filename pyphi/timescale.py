@@ -38,12 +38,52 @@ def sparse(matrix, threshold=0.1):
 
 
 def sparse_time(tpm, time_scale):
+    """Raise a sparse state-by-state TPM to ``time_scale``.
+
+    Parameters
+    ----------
+    tpm : array-like
+        A state-by-state TPM.
+    time_scale : int
+        The number of steps. Must be a nonnegative integer.
+
+    Returns
+    -------
+    np.ndarray
+        The TPM advanced by ``time_scale`` steps.
+
+    Raises
+    ------
+    ValueError
+        If ``time_scale`` is not a nonnegative integer.
+    """
+    steps = _validate_time_scale(time_scale)
     sparse_tpm = csc_matrix(tpm)
-    return (sparse_tpm**time_scale).toarray()
+    return csc_matrix(sparse_tpm**steps).toarray()
 
 
 def dense_time(tpm, time_scale):
-    return np.linalg.matrix_power(tpm, time_scale)
+    """Raise a dense state-by-state TPM to ``time_scale``.
+
+    Parameters
+    ----------
+    tpm : array-like
+        A state-by-state TPM.
+    time_scale : int
+        The number of steps. Must be a nonnegative integer.
+
+    Returns
+    -------
+    np.ndarray
+        The TPM advanced by ``time_scale`` steps.
+
+    Raises
+    ------
+    ValueError
+        If ``time_scale`` is not a nonnegative integer.
+    """
+    steps = _validate_time_scale(time_scale)
+    return np.linalg.matrix_power(tpm, steps)
 
 
 def run_tpm(tpm, time_scale):

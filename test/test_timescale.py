@@ -181,3 +181,11 @@ def test_run_tpm_ci_check_follows_config_precision():
 
 def test_sparse_handles_empty_matrix():
     assert sparse(np.zeros((0, 0))) is True
+
+
+@pytest.mark.parametrize("func", [dense_time, sparse_time])
+@pytest.mark.parametrize("steps", [-1, 1.5, 2.0, True])
+def test_state_by_state_time_rejects_invalid_steps(func, steps):
+    tpm = np.array([[0.1, 0.9], [0.8, 0.2]])
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        func(tpm, steps)
