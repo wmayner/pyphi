@@ -159,8 +159,8 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
     ------
     ValueError
         If a label is not a string or is empty, if a label or an index occurs twice, if
-        two labels differ only in case, which shows the state of a unit, or if there are
-        more labels than units or fewer.
+        two labels differ only in case, which shows the state of a unit, if there are
+        more labels than units or fewer, or if an index is not a nonnegative integer.
     """
     not_text = [
         label for label in unit_labels if not isinstance(label, str) or not label
@@ -181,6 +181,17 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
         raise ValueError(
             "unit labels must differ in more than their case, because PyPhi writes the "
             f"label of a unit in lower case when it is OFF; got {tuple(unit_labels)}"
+        )
+    bad_indices = [
+        idx
+        for idx in unit_indices
+        if isinstance(idx, bool)
+        or not isinstance(idx, (int, np.integer))
+        or int(idx) < 0
+    ]
+    if bad_indices:
+        raise ValueError(
+            f"unit indices must be non-negative integers; got {bad_indices!r}"
         )
     if len(unit_indices) != len(set(unit_indices)):
         raise ValueError(f"unit indices must be unique; got {tuple(unit_indices)}")
