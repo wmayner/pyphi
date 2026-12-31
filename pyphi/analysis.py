@@ -369,7 +369,7 @@ class AnalysisRequest:
     :func:`analyze`, :func:`pyphi.estimate_analysis`, :func:`pyphi.sweep` and
     :func:`analyze_trajectory` make requests, so all of them accept the same options
     and check them in the same way. Make one yourself to estimate an analysis and then
-    run it. Its arguments are those of :func:`analyze`, and ``mip_search``.
+    run it. Its arguments are those of :func:`analyze`.
 
     Attributes
     ----------
@@ -586,6 +586,7 @@ def analyze(
     compute: Compute = None,
     scope: Any = None,
     grains: Any = None,
+    mip_search: str | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> Analysis | Any:
@@ -628,6 +629,11 @@ def analyze(
         one system. ``True`` uses the default limits, and a
         :class:`~pyphi.macro.SearchBounds` sets them. It cannot be combined with
         ``subset``, ``compute`` or ``scope``. See :doc:`/howto/grain-search`.
+    mip_search : {"EXACT", "UPPER_BOUND"}, optional
+        How to search for the minimum partition of the system under IIT 4.0. Applied
+        after ``formalism``, so ``mip_search="UPPER_BOUND"`` can be combined with a
+        version preset. By default, the active configuration decides. See
+        :doc:`/howto/large-systems`.
     parallel : bool, optional
         Whether to use several processes. By default, the configuration decides. See
         :doc:`/howto/parallel`.
@@ -674,6 +680,7 @@ def analyze(
         compute=compute,
         scope=scope,
         grains=grains,
+        mip_search=mip_search,
     ).run(parallel=parallel, progress=progress)
 
 

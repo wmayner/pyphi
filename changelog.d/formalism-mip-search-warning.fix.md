@@ -1,1 +1,1 @@
-Warn when `formalism=` applies an IIT 4.0 preset that resets an active `mip_search` override, and name the `config.override` form that keeps the requested search.
+Accept `mip_search=` in `pyphi.analyze` and `pyphi.estimate_analysis`, and emit a `PyPhiWarning` when `formalism=` applies an IIT 4.0 preset that resets an active `mip_search` override.

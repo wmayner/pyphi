@@ -21,9 +21,13 @@ To compute with one option of a version changed, write the option after the pres
 
 from __future__ import annotations
 
+import contextlib
+import os
+import warnings
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from contextlib import nullcontext
+from pathlib import Path
 from typing import Any
 
 from pyphi.conf._former_names import advice
@@ -31,6 +35,26 @@ from pyphi.conf._io import as_yaml
 from pyphi.conf.settings import OPTIONS
 from pyphi.conf.settings import Settings
 from pyphi.data_structures import FrozenMap
+from pyphi.warnings import PyPhiWarning
+
+_PACKAGE_PREFIX = f"{Path(__file__).parents[1]}{os.sep}"
+# CPython's C _warnings implementation treats skip_file_prefixes as strict prefixes,
+# so stripping ".py" lets contextlib's @contextmanager frames be skipped cleanly.
+_CONTEXTLIB_PREFIX = (
+    contextlib.__file__.removesuffix(".py") if contextlib.__file__ else None
+)
+_SKIP_PREFIXES = tuple(
+    dict.fromkeys(
+        prefix
+        for prefix in (
+            _PACKAGE_PREFIX,
+            os.path.realpath(_PACKAGE_PREFIX) + os.sep,
+            _CONTEXTLIB_PREFIX,
+            contextlib.contextmanager.__code__.co_filename.removesuffix(".py"),
+        )
+        if prefix
+    )
+)
 
 
 class _Preset(FrozenMap[str, Any]):
@@ -149,6 +173,43 @@ _VERSIONS = {
 }
 """The version of IIT that each preset selects, by the name of the preset."""
 
+_PRESET_ATTR_BY_VERSION = {version: attr for attr, version in _VERSIONS.items()}
+_IIT4_VERSIONS = frozenset({"IIT_4_0_2023", "IIT_4_0_2026"})
+
+
+def _warn_if_mip_search_reset(
+    name: str | None, *, mip_search: str | None = None
+) -> None:
+    """Warn if applying an IIT 4.0 preset resets an active ``mip_search`` override.
+
+    Parameters
+    ----------
+    name : str or None
+        The canonical version name from :func:`canonical`.
+    mip_search : str or None, optional
+        An explicit ``mip_search`` passed alongside ``formalism``. When given,
+        the call overrides the preset and no warning is emitted.
+    """
+    if name is None or mip_search is not None or name not in _IIT4_VERSIONS:
+        return
+    from pyphi.conf import config
+
+    preset_value = by_name[name]["mip_search"]
+    if config.mip_search == preset_value:
+        return
+    preset_attr = _PRESET_ATTR_BY_VERSION[name]
+    warnings.warn(
+        f"formalism={name!r} applies the complete {name} preset, which "
+        f"resets mip_search from {config.mip_search!r} to {preset_value!r}. "
+        f"To combine a version preset with mip_search={config.mip_search!r}, "
+        f"pass mip_search={config.mip_search!r} to pyphi.analyze(), or apply "
+        f"the option after the preset "
+        f"(pyphi.config.override(pyphi.{preset_attr}, "
+        f"mip_search={config.mip_search!r})) and leave formalism unset.",
+        PyPhiWarning,
+        skip_file_prefixes=_SKIP_PREFIXES,
+    )
+
 
 def canonical(formalism: Any) -> str | None:
     """Return the name of the version of IIT that a ``formalism`` argument selects.
@@ -218,6 +279,7 @@ def use(formalism: Any) -> AbstractContextManager[Any]:
     name = canonical(formalism)
     if name is None:
         return nullcontext()
+    _warn_if_mip_search_reset(name)
     from pyphi.conf import config
 
     return config.override(by_name[name])

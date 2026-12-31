@@ -93,9 +93,12 @@ def run_batch[T, R](
         The largest number of items that are sent to a process at a time (default 1).
         With None, :func:`pyphi.parallel.map_reduce` chooses it.
     """
+    canonical = presets.canonical(formalism)
+    extra = extra_overrides or {}
+    presets._warn_if_mip_search_reset(canonical, mip_search=extra.get("mip_search"))
     overrides: dict[str, Any] = {
-        **formalism_preset(presets.canonical(formalism)),
-        **(extra_overrides or {}),
+        **formalism_preset(canonical),
+        **extra,
         "parallel": False,
         "progress_bars": False,
     }
