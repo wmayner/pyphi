@@ -621,3 +621,22 @@ def test_a_state_by_unit_entry_that_is_not_a_probability_is_named(value):
     message = rf"input state \(0, 1\): P\(unit 1 = 1\) = {value}, which is not a prob"
     with pytest.raises(InvalidTPM, match=message):
         convert.state_by_unit2state_by_state(tpm)
+
+
+@pytest.mark.parametrize(
+    ("i", "n_units"),
+    [
+        (-1, 3),
+        (8, 3),
+        (0, -1),
+        (1, -1),
+        (0, -2),
+        (True, 2),
+        (0, True),
+        (1.5, 2),
+        (0, 1.5),
+    ],
+)
+def test_le_index2state_rejects_invalid_inputs(i, n_units):
+    with pytest.raises(ValueError):
+        convert.le_index2state(i, n_units)
