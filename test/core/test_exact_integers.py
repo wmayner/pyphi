@@ -48,3 +48,22 @@ def test_tables_are_not_converted_for_a_sum_that_is_too_large(monkeypatch):
     table, divisor = marginals.exact_factor(0)
     assert table is marginals.compact_factor(0)
     assert divisor == 1
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_integers_rejects_nonfinite_values(bad):
+    """Non-finite floats must not silently cast to int64 min (-1024)."""
+    with pytest.raises(ValueError, match="finite"):
+        _dyadic.integers(np.array([bad, 1.0]))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_ising_rejects_nonfinite_weights(bad):
+    """Direct calls to ising.energy and ising.probability reject NaN and Inf weights."""
+    from pyphi.substrate_generator import ising
+
+    weights = np.array([[bad, 1.0], [1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        ising.energy(0, weights, (-1, 1))
+    with pytest.raises(ValueError, match="finite"):
+        ising.probability(0, weights, (0, 1))
