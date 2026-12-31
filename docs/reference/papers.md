@@ -13,7 +13,7 @@ Computational Biology* 19(10): e1011465.
 [doi:10.1371/journal.pcbi.1011465](https://doi.org/10.1371/journal.pcbi.1011465)
 
 Defines the theory that PyPhi computes: systems, distinctions, relations,
-complexes and $\Phi$-structures. The published values of $\varphi_s$ need
+complexes, and $\Phi$-structures. The published values of $\varphi_s$ require
 `formalism="IIT_4_0_2023"`; see {doc}`../howto/earlier-versions`.
 
 | Figure | Example | Worked through in |
@@ -27,8 +27,8 @@ complexes and $\Phi$-structures. The published values of $\varphi_s$ need
 between differentiation and specification. *Entropy* 28(4): 410.
 [doi:10.3390/e28040410](https://doi.org/10.3390/e28040410)
 
-Adds the requirement that a system has intrinsic information. PyPhi computes this
-version by default. Explained in {doc}`../theory/intrinsic-information`.
+Adds the intrinsic-information requirement for systems. PyPhi computes this
+version by default; see {doc}`../theory/intrinsic-information`.
 
 | Figure | Example |
 | --- | --- |
@@ -38,7 +38,7 @@ version by default. Explained in {doc}`../theory/intrinsic-information`.
 [doi:10.3390/e25020334](https://doi.org/10.3390/e25020334)
 
 Defines $\varphi_s$ and the partitions of a system in detail. The published values
-need the 2023 version and the paper's treatment of the units outside the system:
+require the 2023 formalism and the paper's treatment of background units:
 `pyphi.config.override(pyphi.iit4_2023, background_conditioning="CONDITION_CURRENT_STATE")`.
 
 | Figure | Example |
@@ -65,7 +65,7 @@ system's causal grain. *Neuroscience of Consciousness* 2026(1): niag013.
 
 Macro units: which groups of units, over how many time steps, are the units of a
 system. Implemented in {mod}`pyphi.macro`; see {doc}`../theory/macro-units` and
-{doc}`../tutorials/macro`. The published values need `formalism="IIT_4_0_2023"`.
+{doc}`../tutorials/macro`. The published values require `formalism="IIT_4_0_2023"`.
 
 | Figure | Example | Worked through in |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ environment. Implemented in {mod}`pyphi.matching`; see {doc}`../howto/matching`.
 Computational Biology* 20(8): e1012323.
 [doi:10.1371/journal.pcbi.1012323](https://doi.org/10.1371/journal.pcbi.1012323)
 
-How large $\varphi$ and $\Phi$ can be for a given number of units. Implemented in
+Upper bounds on $\varphi$ and $\Phi$ for a given number of units. Implemented in
 {mod}`pyphi.formalism.iit4.bounds`; see {ref}`upper-bounds`.
 
 ## Actual causation
@@ -130,7 +130,7 @@ Use `formalism="IIT_3_0"`.
 Computational Biology* 14(7): e1006343.
 [doi:10.1371/journal.pcbi.1006343](https://doi.org/10.1371/journal.pcbi.1006343)
 
-Describes PyPhi 1.x. The code in the paper has to be
+Describes PyPhi 1.x. The code in the paper must be
 {doc}`ported <../migration/migration-2.0>` to run on PyPhi 2.0.
 
 **Gomez et al. (2021).** Computing integrated information (Φ) in discrete dynamical
@@ -144,21 +144,21 @@ Units with more than two states. Example: `gomez_p53_mdm2`.
 
 PyPhi's test suite recomputes published values and compares them with the papers:
 
-- IIT 4.0 (2023), Figs. 1, 2, 4, 6, 7 and 8
+- IIT 4.0 (2023), Figs. 1, 2, 4, 6, 7, and 8
 - Mayner et al. (2026), Fig. 2
 - Marshall et al. (2023), Figs. 1–3
 - Marshall et al. (2026), Figs. 4–6
 - Barbosa et al. (2020), Figs. 2–4
-- Albantakis et al. (2019), Figs. 6–13, 15 and 16
-- Oizumi et al. (2014), Figs. 12, 14 and 16
+- Albantakis et al. (2019), Figs. 6–13, 15, and 16
+- Oizumi et al. (2014), Figs. 12, 14, and 16
 - Gomez et al. (2021), Fig. 3A
 
-They agree at the precision printed (some papers cut off the last digit rather than
+They agree at the precision printed (some papers truncate the last digit rather than
 rounding it), with these exceptions:
 
 | Published | PyPhi | Reason |
 | --- | --- | --- |
-| IIT 4.0 (2023), Fig. 6B: $\varphi_d$ = 0.7551 for the units d and f | 0.6369 | Misprint: the sum in the figure, 1.5513, needs 0.6369 |
+| IIT 4.0 (2023), Fig. 6B: $\varphi_d$ = 0.7551 for the units d and f | 0.6369 | Misprint: the sum in the figure, 1.5513, requires 0.6369 |
 | IIT 4.0 (2023), Fig. 6D: $\Phi$ = 11,452 | 12,395 | Tied distinctions, see below |
 | IIT 4.0 (2023), Fig. 7B: 13,111 relations, $\Phi$ = 18.55 | 13,498 relations, $\Phi$ = 19.32 | Tied distinctions, see below |
 | IIT 4.0 (2023), Fig. 8C: $\Phi$ = 21.01 for the first network and 3.64 for the second | 24.40 and 3.75 | Tied distinctions, see below |
@@ -177,13 +177,14 @@ state that they had one step earlier. PyPhi holds them in their current state, a
 does.
 
 **Tied purviews.** In IIT 3.0, several purviews of a mechanism can have the same $\varphi$,
-and $\Phi$ depends on which of them is used. PyPhi uses the largest, as the 2014 paper says
-(Fig. S1), and among purviews of the same size the first in the order of the units. The paper
-has no rule for those. $\Phi$ can therefore change if you list the units in another order.
+and $\Phi$ depends on which of them is used. PyPhi uses the largest, as the 2014 paper
+specifies (Fig. S1), and among purviews of the same size, the first in the order of the
+units. The paper has no rule for those. $\Phi$ can therefore change if you list the units
+in another order.
 
-Fig. 7 of IIT 4.0 (2023) shows two weights that don't give the values printed in it: 0.05 for
-the connection from D to A, and 0.2 for the one from each unit to itself. With 0.4 and 0.05, the
-weights of `iit4_2023_fig7`, PyPhi gives every $\varphi_d$ in the figure.
+Fig. 7 of IIT 4.0 (2023) shows two weights that do not give the values printed in it: 0.05
+for the connection from D to A, and 0.2 for the one from each unit to itself. With 0.4 and
+0.05, the weights of `iit4_2023_fig7`, PyPhi reproduces every $\varphi_d$ in the figure.
 
 Eq. 21 of Mayner et al. (2026) is printed with argmax where the text and PyPhi use
 argmin.
@@ -191,5 +192,5 @@ argmin.
 ## Other examples
 
 `basic`, `xor`, `grid3`, `rule110`, `rule154`, `residue`, `propagation_delay`,
-`macro` and `blackbox` are small networks used in tests and demonstrations.
+`macro`, and `blackbox` are small networks used in tests and demonstrations.
 {doc}`examples` shows every one of them.

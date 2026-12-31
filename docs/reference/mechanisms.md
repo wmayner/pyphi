@@ -11,18 +11,19 @@ kernelspec:
 
 # Built-in unit rules
 
-{mod}`pyphi.substrate_generator` builds networks from a rule for each unit: the
-probability that the unit is ON at the next step, given the current states of its inputs.
-This page lists the rules that come with PyPhi. In the code they are called *mechanisms*.
-(In IIT, a mechanism is something else: a set of units in their current state.)
+{mod}`pyphi.substrate_generator` constructs networks from an update rule for each unit:
+the probability that the unit is ON at the next step, given the current states of its
+inputs. This page lists the built-in rules included with PyPhi. In the code they are
+called *mechanisms* (distinct from the IIT meaning of a mechanism as a set of units in
+their current state).
 
 There are two ways to use them:
 
 - {func}`~pyphi.substrate_generator.build_substrate` takes the name of a rule and a matrix of
   weights. Use it when all units follow the same rule, or a few different ones.
 - {func}`~pyphi.substrate_generator.create_substrate` takes a description of each unit: its
-  rule, its inputs and its parameters. Use it for logic gates, and for units that differ
-  from each other.
+  rule, its inputs, and its parameters. Use it for logic gates and for units with
+  heterogeneous rules or parameters.
 
 ```{code-cell} python
 import numpy as np
@@ -44,7 +45,8 @@ gates = create_substrate(
 )
 ```
 
-{doc}`../howto/build-substrate` explains both, and how to write a rule of your own.
+{doc}`../howto/build-substrate` explains both functions, as well as how to define a custom
+rule.
 
 ## Symbols
 
@@ -54,9 +56,9 @@ $s_i$
 
 $w_i$
 : The weight of input $i$. With `build_substrate`, the inputs of a unit are the units with
-  a nonzero weight to it, unless you list others with `inputs`. With `create_substrate`,
-  every input has weight 1 unless you give `input_weights` in the unit's `params`, one
-  weight for each input: `"params": {"input_weights": (0.2, 0.8)}`.
+  a nonzero weight to it, unless you specify others with `inputs`. With `create_substrate`,
+  every input has weight 1 unless `input_weights` is provided in the unit's `params`, with
+  one weight per input: `"params": {"input_weights": (0.2, 0.8)}`.
 
 $n$
 : The number of inputs.
@@ -84,15 +86,16 @@ $f$ and $c$
 | `"logical_and"` | 1 if $\sum_i w_i s_i \ge$ the number of positive weights, otherwise 0 | |
 
 `"sigmoid"` with `determinism` $= 1/T$ and `threshold` $= h$ is the same as `"ising"`. The
-larger `determinism` is, the closer the unit is to a deterministic threshold. Both of its
-states stay possible, unless one has a probability below about 10⁻³⁰⁸, which becomes 0. If
-all weights are 1, `"logical_or"` and `"logical_and"` are the gates `"or"` and `"and"` below.
-Only `"sigmoid"` and `"weighted_mean"` are available in `create_substrate`.
+larger `determinism` is, the closer the unit is to a deterministic threshold. Both states
+remain possible unless one has a probability below approximately 10⁻³⁰⁸, which underflows
+to 0. If all weights are 1, `"logical_or"` and `"logical_and"` are equivalent to the
+`"or"` and `"and"` gates below. Only `"sigmoid"` and `"weighted_mean"` are available in
+`create_substrate`.
 
 ## Logic gates
 
-A gate depends only on which of its inputs are ON. The size of the weights makes no
-difference. The probability of being ON is $c$ if the condition holds, and $f$ if it doesn't.
+A gate depends only on which of its inputs are ON; the magnitudes of the weights have no
+effect. The probability of being ON is $c$ if the condition holds, and $f$ if it does not.
 
 | Name | Inputs | Condition |
 | --- | --- | --- |
@@ -119,17 +122,17 @@ A pattern is a tuple with the state of each input, 0 or 1, in the order of the i
 | `"gabor"` | $c$ if the inputs match a pattern in `preferred_states`, $f$ if they match the opposite of one, otherwise ½ | `preferred_states`, `floor`, `ceiling` |
 | `"boolean"` | 1 if the inputs match a pattern in `on_inputs`, otherwise 0. Only for `build_substrate`, with weights of 0 or 1 | `on_inputs` |
 
-For `"boolean"`, the order of the inputs starts at the unit itself and continues from the
-first unit after the last one.
+For `"boolean"`, the input order starts at the unit itself, continues through the
+remaining units, and wraps around from unit 0.
 
 ## Rules that depend on the unit's own state
 
-These read the unit's current state as well as its inputs. `create_substrate` adds the
-connection from the unit to itself. With `build_substrate`, give the unit a nonzero weight
-to itself.
+These rules read the unit's own current state in addition to its inputs.
+`create_substrate` adds the self-connection automatically; with `build_substrate`, assign
+the unit a nonzero self-weight.
 
 `"resonator"`
-: Each input pushes the unit towards the state that it is already in. The probability is
+: Each input pushes the unit toward the state that it is already in. The probability is
   $f + (c - f)\,\sigma\big(k\,(z \sum_i g_i w_i - \theta)\big)$. The factor $g_i$ depends on
   the states of the unit and the input: 1.5 if both are ON, 1 if both are OFF, 0.75 if only
   the input is ON, and 0.5 if only the unit is ON. $k$ (`determinism`) and $\theta$
@@ -143,7 +146,7 @@ to itself.
 `"mismatch_pattern_detector"`
 : Responds strongly when the inputs disagree with the unit's state. If the inputs match a
   pattern in `pattern_selection`, the probability is $c$ when the unit is OFF and
-  $\tfrac12 + (c - \tfrac12)/\kappa$ when it is ON. If they don't, it is $f$ when the unit
+  $\tfrac12 + (c - \tfrac12)/\kappa$ when it is ON. If they do not, it is $f$ when the unit
   is ON and $\tfrac12 - (\tfrac12 - f)/\kappa$ when it is OFF. $\kappa$ is `selectivity`
   (1), or its reciprocal if that is larger.
 
@@ -152,15 +155,15 @@ to itself.
   adding to its sum. See {func}`~pyphi.substrate_generator.mechanisms.modulated_sigmoid`
   and {func}`~pyphi.substrate_generator.mechanisms.stabilized_sigmoid`.
 
-`"biased_sigmoid"` doesn't read its own state, but works in a similar way: the unit is pulled
-towards the state of its last input. See
+`"biased_sigmoid"` does not read its own state, but works in a similar way: the unit is
+pulled toward the state of its last input. See
 {func}`~pyphi.substrate_generator.mechanisms.biased_sigmoid`.
 
 ## Several rules in one unit
 
 In `create_substrate`, a unit can have several rules, each with its own inputs. List them
-under `"composite"`, and say how to combine their probabilities $p_1, p_2, \ldots$ with
-`"mechanism_combination"`:
+under `"composite"`, and specify how to combine their probabilities $p_1, p_2, \ldots$
+with `"mechanism_combination"`:
 
 ```{code-cell} python
 composite = create_substrate(
@@ -184,9 +187,9 @@ composite = create_substrate(
 
 | Name | Combined probability |
 | --- | --- |
-| `"selective"` (default) | The $p_i$ farthest from ½. The first of them if several are equally far. |
+| `"selective"` (default) | The $p_i$ farthest from ½, or the first such value in case of a tie. |
 | `"average"` | The mean of the $p_i$ |
 | `"maximal"` | The largest $p_i$ |
-| `"integrator"` | The sum of the $p_i$, at most 1 |
+| `"integrator"` | The sum of the $p_i$, capped at 1 |
 | `"serial"` | $1 - \prod_i (1 - p_i)$ |
 | `"first_necessary"` | $p_1$ if it is at most ½. Otherwise, the other rules add to it: $p_1 + (1 - p_1)\,\sigma\big(5\,(a - \tfrac12)\big)$, with $a = 1 - \prod_{i>1} (1 - p_i)$. |

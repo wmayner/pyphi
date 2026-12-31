@@ -11,11 +11,12 @@ kernelspec:
 
 # Search across grains
 
-A system can have a higher $\varphi_s$ if its units are taken in groups, or over longer time
-steps, than if each one is taken separately. With `grains=True`, {func}`pyphi.analyze`
-also considers such larger units, and finds the complexes among all the systems that they
-can form. {doc}`../theory/macro-units` explains the idea, and the
-{doc}`tutorial <../tutorials/macro>` shows step by step how PyPhi decides between the systems.
+A system can have a higher $\varphi_s$ when its units are grouped together or evaluated over
+longer time steps than when each unit is considered individually. With `grains=True`,
+{func}`pyphi.analyze` also considers these macro units and finds the complexes among all
+systems they can form. {doc}`../theory/macro-units` explains the idea, and the
+{doc}`tutorial <../tutorials/macro>` shows step by step how PyPhi selects among candidate
+systems.
 
 ## Run a search
 
@@ -66,8 +67,8 @@ for complex_ in substrate.complexes(state):
 
 ## Read the result
 
-The result is a sequence of complexes, from the highest $\varphi_s$ to the lowest.
-`macro_units` tells you what a complex is made of:
+The result is a sequence of complexes, ordered from the highest $\varphi_s$ to the lowest.
+`macro_units` gives the macro units that compose a complex:
 
 ```{code-cell} python
 best = result.maximal_complex
@@ -77,18 +78,19 @@ for unit in best.macro_units:
 ```
 
 `constituents`
-: The units that the macro unit is made of, by their position in the network. 0 and 1 are A
-  and B.
+: The micro units that make up the macro unit, indexed by their position in the network (0 and
+  1 are A and B).
 
 `update_grain`
-: How many time steps make up one step of the macro unit.
+: The number of micro time steps that make up one step of the macro unit.
 
 `mapping`
 : The state of the macro unit for each state of its constituents, in the order 00, 10, 01,
   11. `(0, 1, 0, 1)` is ON whenever the first constituent is ON.
 
-To see how clear the outcome is, compare the complex with the systems that it excluded.
-`exclusion_margin` is the difference in $\varphi_s$ to the best of them:
+To assess how decisive the outcome is, compare the complex with the systems it excluded.
+`exclusion_margin` is the difference in $\varphi_s$ between the complex and the best excluded
+system:
 
 ```{code-cell} python
 print("Margin:", round(best.exclusion_margin, 4))
@@ -106,13 +108,13 @@ the 25 best, with the mapping of each group in parentheses:
 result.plot()
 ```
 
-The card of the result also counts the **unresolved ties**. These are groups of overlapping
-systems that have the same $\varphi_s$ and also the same $\Phi$. None of them is a complex,
-even if their $\varphi_s$ is the highest. They are listed in `result.ties`.
+The result card also counts **unresolved ties**: groups of overlapping systems that tie in
+both $\varphi_s$ and $\Phi$. None of them is a complex, even if their $\varphi_s$ is the
+highest. They are listed in `result.ties`.
 
 ## Get the structure of a complex
 
-The search only computes $\varphi_s$. For everything else, build the system from its macro
+The search computes only $\varphi_s$. For all other quantities, build the system from its macro
 units. You can use it like any other {class}`pyphi.System`:
 
 ```{code-cell} python
@@ -129,9 +131,9 @@ By default, a search considers groups of up to four units over a single time ste
 
 | To consider | Set | Default |
 | --- | --- | --- |
-| Larger groups, or only small ones | `max_micro_units`, the most units in one group | 4 |
-| Units over several time steps | `max_update_grain`, the most steps | 1 |
-| Macro units that are made of macro units | `max_depth=2` | 1 |
+| Larger groups, or only small ones | `max_micro_units`, the maximum number of units in one group | 4 |
+| Units over several time steps | `max_update_grain`, the maximum number of steps | 1 |
+| Macro units composed of macro units | `max_depth=2` | 1 |
 | Every possible mapping | `mappings="EXHAUSTIVE"`, for groups of up to three units | Only {func}`coarse-grainings <pyphi.macro.coarse_grain>` and {func}`black boxes <pyphi.macro.blackbox>` |
 
 ```{code-cell} python
@@ -140,14 +142,14 @@ exhaustive = pyphi.analyze(substrate, state, grains=bounds).maximal_complex
 exhaustive.macro_units == best.macro_units
 ```
 
-A complex is the best system *within these limits*. Wider limits can lead to another one,
-so report them together with your result.
+A complex is the best system *within these limits*. Wider limits can yield a different complex,
+so report the search bounds alongside your result.
 
 (cost-of-a-grain-search)=
 ### Estimate the cost first
 
-The number of possible systems grows extremely fast with the size of the network. Count
-them before you start:
+The number of possible systems grows rapidly with network size. Estimate the bound before
+starting:
 
 ```{code-cell} python
 pyphi.macro.SearchBounds().estimate(substrate).distinct_systems_upper_bound
@@ -157,19 +159,19 @@ pyphi.macro.SearchBounds().estimate(substrate).distinct_systems_upper_bound
 | --- | --- | --- | --- | --- | --- |
 | Systems, at most | 50 | 343 | 2,641 | 23,123 | 222,167 |
 
-These are upper limits. A group only counts as a unit if it holds together, so most
-searches compare far fewer systems, 80 in the example above. We tried ten random networks of
-six units and ten of seven. On one core, a search took 0.4 to 1.3 seconds with six units and 1
-to 5 seconds with seven. {doc}`Four cores <parallel>` save more time in longer searches: one
-that compared 6,560 systems, in a network of eight units, took 10 seconds instead of 28. A
-smaller `max_micro_units` saved time in only four of the 20 networks, because in the others no
-group of more than two units held together.
+These are upper bounds. A group qualifies as a macro unit only if it forms an intrinsic unit,
+so most searches compare far fewer systems (80 in the example above). We tested ten random
+networks of six units and ten of seven. On one core, a search took 0.4 to 1.3 seconds with six
+units and 1 to 5 seconds with seven. {doc}`Four cores <parallel>` save more time in longer
+searches: one that compared 6,560 systems in a network of eight units took 10 seconds instead
+of 28. A smaller `max_micro_units` saved time in only four of the 20 networks, because in the
+others no group of more than two units formed an intrinsic unit.
 
 ### Include longer time steps
 
 The state of a unit with an update grain of 2 depends on the last two states of its
-constituents, so the search needs both of them. Give the earliest one first and the current
-one last:
+constituents, so the search requires both of them. Provide the earliest state first and the
+current state last:
 
 ```{code-cell} python
 history = [(0, 0, 0, 0), (0, 0, 0, 0)]
@@ -180,13 +182,14 @@ print(len(longer.records), "systems compared")
 print([unit.update_grain for unit in longer.maximal_complex.macro_units])
 ```
 
-Here the best units still take a single step. The units of one system can also take different
-numbers of steps. `bounds.max_micro_grain` is the number of states that a search needs.
+Here the best units still take a single step. Different units within the same system can also
+have different update grains. `bounds.max_micro_grain` gives the number of states that a search
+requires.
 
 ## Test a grouping of your own
 
-Perhaps you already have an idea of what the units are, for example that the neurons of a
-minicolumn act as one. Describe the group as a macro unit and check it:
+If you already have a candidate grouping in mind (for example, neurons in a minicolumn acting
+as a single unit), describe the group as a macro unit and validate it:
 
 ```{code-cell} python
 from pyphi.macro import MacroUnit, coarse_grain, is_intrinsic_unit
@@ -199,38 +202,40 @@ pair = MacroUnit(
 is_intrinsic_unit(substrate, pair, state).valid
 ```
 
-A and B can be one unit: as a system, they are integrated, and more so than anything else
-that can be built from them. Whether they are one is up to the search, which compares all
-systems. A and C can't be, and `reason` says why:
+A and B can form a single macro unit: as a system, they are integrated, and more so than any
+alternative grouping of the same constituents. Whether they belong to the complex depends on
+the full search, which compares all candidate systems. A and C cannot form a macro unit, and
+`reason` indicates why:
 
 ```{code-cell} python
 mixed = MacroUnit((0, 2), update_grain=1, mapping=pair.mapping)
 is_intrinsic_unit(substrate, mixed, state).reason.name
 ```
 
-`MacroSystem.from_micro` also accepts groups that don't count as a unit, so check yours
-before you interpret the system that they form.
+`MacroSystem.from_micro` also accepts groups that do not qualify as intrinsic units, so
+validate your macro units before interpreting the system they form.
 
 ## If something goes wrong
 
 `WorkLimitExceeded`
-: The units of this network can form more than a million systems, which would need more than
-  15 GB of memory. This happens when almost any group of units holds together, for example if
-  all units follow the average of the others. Set a lower `max_micro_units`. If you have the
-  memory and the time, set a higher `max_systems` instead.
+: The units of this network can form more than a million systems, which would require more than
+  15 GB of memory. This happens when almost any group of units qualifies as a macro unit, for
+  example when all units follow the average of the others. Set a lower `max_micro_units`. If
+  you have the memory and time, set a higher `max_systems` instead.
 
-A warning says that systems "were dropped from the search"
+A warning states that systems "were dropped from the search"
 : No earlier state could have led to the current state of these systems, so they have no
-  $\varphi_s$. If all of them have longer update grains, the search only compared the
-  shorter ones.
+  $\varphi_s$. If all of them have longer update grains, the search compared only the shorter
+  ones.
 
 There are no complexes
 : In a network {ref}`without any noise <deterministic-systems>`, $\varphi_s$ is zero for
-  every group of units, so no group counts as a unit and there is no complex at any grain.
+  every group of units, so no group qualifies as an intrinsic unit and there is no complex at
+  any grain.
 
-A `ValueError` says that the search isn't defined
-: It needs units with two states and IIT 4.0, with the default treatment of the units
-  outside a system (`background_conditioning="CAUSAL_MARGINALIZATION"`).
+A `ValueError` indicates that the search is not defined
+: Grain search requires binary units and IIT 4.0, with the default background conditioning
+  (`background_conditioning="CAUSAL_MARGINALIZATION"`).
 
 ## References
 

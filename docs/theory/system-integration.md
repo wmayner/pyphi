@@ -15,7 +15,7 @@ Does a set of units exist as *one* system? Its **system integrated information**
 $\varphi_s$, measures how strong a candidate it is.
 
 A system specifies a cause state and an effect state ({doc}`intrinsic-information`). The
-integration postulate requires it to do so as one whole, and not as separate parts. The
+integration postulate requires it to do so as one whole, rather than as separate parts. The
 exclusion postulate then compares overlapping systems, and only the one with the highest
 $\varphi_s$ remains.
 
@@ -60,10 +60,10 @@ For the cause, the logarithm compares how likely the *current* state is after th
 state. If a cut makes a state more likely, nothing is lost, and the value is zero (2023,
 Eqs. 19 and 20).
 
-**Find the weakest link.** The **minimum partition** (MIP) is the one that loses least,
-relative to the number of connections that it cuts. The loss of a partition is the smaller
-of $\varphi_c(\theta)$ and $\varphi_e(\theta)$. It is the minimum that counts because of
-IIT's principle of minimal existence: nothing exists more than the least it exists.
+**Find the weakest link.** The **minimum partition** (MIP) is the one that incurs the
+smallest loss, relative to the number of connections that it cuts. The loss of a partition
+is the smaller of $\varphi_c(\theta)$ and $\varphi_e(\theta)$. It is the minimum that counts
+because of IIT's principle of minimal existence: nothing exists more than the least it exists.
 
 ```{code-cell} python
 sia.partition
@@ -73,7 +73,7 @@ The minimum partition of the pair cuts one connection, from A to B. Without this
 connection, the probability of the effect state falls from 0.972 to 0.860. So
 $\varphi_e = 0.972 \times \log_2(0.972 / 0.860) = 0.172$.
 
-$\varphi_s$ also can't be higher than the intrinsic information of the system. It is the
+$\varphi_s$ also cannot be higher than the intrinsic information of the system. It is the
 smallest of the three values (Eq. 23), with $\varphi_c$ and $\varphi_e$ taken at the minimum
 partition:
 
@@ -95,15 +95,15 @@ $\varphi_s$ is the smaller of the two. Here the intrinsic information is smaller
 its intrinsic information, $\mathit{ii}(s)$ (Eq. 14).
 
 {doc}`../howto/read-result` lists the possible reasons for a $\varphi_s$ of zero, and how to
-tell them apart.
+distinguish them.
 
 (partition-capacity)=
 ### How partitions are compared
 
-A partition that cuts many connections usually loses more than one that cuts few. So the
-loss of each partition is divided by the most that any system could lose with it (Eq. 21).
-For units with two states, this is the number of connections that the partition cuts,
-$K(\theta)$:
+A partition that cuts many connections usually loses more than one that cuts few. Therefore,
+the loss of each partition is divided by the maximum loss that any system could incur under
+it (Eq. 21). For units with two states, this is the number of connections that the partition
+cuts, $K(\theta)$:
 
 $$
 \text{score}(\theta) =
@@ -115,13 +115,13 @@ extends this to units with more states: a connection from a unit with $k$ states
 $\log_2 k$.
 
 The partition with the lowest score is the minimum partition. The score is used only to
-select it, so $\varphi_s$ itself isn't divided by $K$. The intrinsic information is applied
+select it, so $\varphi_s$ itself is not divided by $K$. The intrinsic information is applied
 after the partition has been chosen.
 
 ## Exclusion: which systems are complexes
 
 Many overlapping sets of units can have positive $\varphi_s$. The exclusion postulate
-says that a system is *definite*, so of the sets that overlap, only one exists as a
+states that a system is *definite*, so of the sets that overlap, only one exists as a
 system in its own right. By the principle of maximal existence, it is the one that exists
 the most. IIT finds these systems one at a time (2023, Eqs. 24–26):
 
@@ -145,9 +145,9 @@ sorted(candidates.items(), key=lambda item: -item[1])
 
 C is first, so it is a complex. That excludes the whole network, which contains C. Among
 the sets that remain, the pair {A, B} is highest, so it is a complex too, even though a
-set that contains it has a higher $\varphi_s$. (In the 2023 paper, the pair is above the
-whole network, with 0.17 against 0.13, because its definition of $\varphi_s$ leaves out
-the intrinsic information.)
+set that contains it has a higher $\varphi_s$. (In the 2023 paper, the pair ranks above the
+whole network, with 0.17 versus 0.13, because its definition of $\varphi_s$ omits intrinsic
+information.)
 
 {meth}`~pyphi.substrate.Substrate.complexes` does this for a whole network:
 
@@ -161,6 +161,6 @@ groups of units are considered as units themselves. The
 {doc}`recursive exclusion tutorial <../tutorials/recursive-exclusion>` works through a
 longer example.
 
-The specified states, the minimum partition and the complexes are all chosen by comparing
-numbers. {doc}`ties` explains what IIT says if two of them are equal, and
-{doc}`../howto/tie-breaking` how to find out whether they are close.
+The specified states, the minimum partition, and the complexes are all chosen by comparing
+numbers. {doc}`ties` explains how IIT resolves ties when two candidates are equal, and
+{doc}`../howto/tie-breaking` explains how to determine whether they are close.

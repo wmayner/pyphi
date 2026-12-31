@@ -1,18 +1,18 @@
 # Key IIT equations, with citations
 
-Equation numbers below are cited to specific papers. Where a paper numbers only
+Equation numbers below correspond to specific papers. Where a paper numbers only
 some of its equations, that is noted — cite unnumbered formulas by name, not by
 a number. When in doubt, verify against the paper itself. Never cite a number
 from memory.
 
-Symbols: `s`, `s̄` are system states (current, and a candidate cause/effect
-state); `m` a mechanism state; `z` a purview state; `𝒯_e`, `𝒯_c` the effect and
-cause transition probability matrices; φ integrated information; ii intrinsic
-information.
+Symbols: `s` and `s̄` are system states (current and candidate cause/effect
+states); `m` is a mechanism state; `z` is a purview state; `𝒯_e` and `𝒯_c` are
+the effect and cause transition probability matrices; φ is integrated
+information; ii is intrinsic information.
 
 ## IIT
 
-IIT 4.0 is stated in two papers, cited together:
+IIT 4.0 is presented in two papers, cited together:
 
 - Albantakis et al. (2023), *Integrated information theory (IIT) 4.0*, PLoS
   Comput Biol 19(10): e1011465. The published version numbers its equations
@@ -39,10 +39,10 @@ IIT 4.0 is stated in two papers, cited together:
 **Intrinsic specification (informativeness × selectivity)**
 
 The 2023 paper calls this per-direction quantity intrinsic information (ii).
-Mayner et al. (2026) rename it intrinsic specification and keep intrinsic
-information for ii(s), its minimum with the intrinsic differentiation. PyPhi
-uses the 2026 names under every version: `intrinsic_specification` on a
-specified state, `sia.intrinsic_information` for ii(s).
+Mayner et al. (2026) rename it intrinsic specification and reserve intrinsic
+information for ii(s), its minimum with intrinsic differentiation. PyPhi uses
+the 2026 names under every version: `intrinsic_specification` on a specified
+state and `sia.intrinsic_information` for ii(s).
 
 - Eq. 5 — intrinsic effect information: `ii_e(s, s̄) = p_e(s̄ | s) · log(p_e(s̄ | s) / p_e(s̄))`.
 - Eq. 6 — the unconstrained (chance) effect probability `p_e(s̄)`.
@@ -69,8 +69,8 @@ specified state, `sia.intrinsic_information` for ii(s).
   2026, Eq. 23; below).
 - Eq. 23 — the **MIP**: the partition minimizing φₛ *normalized* by the maximum
   possible value for that partition. Each severed possible directed link
-  contributes log₂ of the source unit's alphabet size, one bit for a binary
-  source. The source is the earlier unit, on the purview side for a cause
+  contributes log₂ of the source unit's alphabet size (one bit for a binary
+  source). The source is the earlier unit: on the purview side for a cause
   and on the mechanism side for an effect.
 
 **Exclusion: complexes**
@@ -112,8 +112,8 @@ specified state, `sia.intrinsic_information` for ii(s).
 Intrinsic information has two components, differentiation and specification.
 
 - Eq. 3 — the intrinsic difference `ID(p, q) = maxₛ p(s) · log(p(s) / q(s))`.
-- Eqs. 4–6 — **intrinsic differentiation** `i_diff = −log p(s′ | s)`: does the
-  system provide itself a repertoire of alternatives?
+- Eqs. 4–6 — **intrinsic differentiation** `i_diff = −log p(s′ | s)`: whether
+  the system provides itself with a repertoire of alternatives.
 - Eqs. 7–11 — **intrinsic specification** `i_spec` (called intrinsic
   information in Albantakis et al. 2023).
 - Eq. 13 — the system intrinsic information `ii(s) = min{ii_c(s), ii_e(s)}`.
@@ -121,7 +121,7 @@ Intrinsic information has two components, differentiation and specification.
   Eq. 13 and is not numbered.
 - Eq. 23 — `φₛ = min(φ_c, φ_e, ii(s))`, the intrinsic-information
   requirement. A deterministic system has i_diff = 0, so its φₛ is 0. The 2023
-  paper doesn't have this term.
+  paper does not include this term.
 
 ## The intrinsic difference measure
 
@@ -129,8 +129,8 @@ Barbosa et al. (2020), *A measure for intrinsic information*, Sci Rep 10: 18803.
 **Only Eq. 1 is numbered** (the causality/specificity/intrinsicality properties
 are unnumbered — cite them by name).
 
-- Eq. 1 — `ID(P, Q) = maxₐ pₐ · log(pₐ / qₐ)`. A **max** over states, not a sum;
-  this is the difference from KL divergence.
+- Eq. 1 — `ID(P, Q) = maxₐ pₐ · log(pₐ / qₐ)`. A **max** over states rather
+  than a sum, distinguishing it from KL divergence.
 
 Barbosa et al. (2021), *Mechanism Integrated Information*, Entropy 23: 362.
 Eqs. 1–9 plus Theorem 1.
@@ -173,7 +173,7 @@ Eqs. 3–20 differently, so do not cite preprint numbers.
   apportionments.
 - Eqs. 26–40 — the four-step macro-TPM construction: discount extrinsic
   connections (Eqs. 26–30), extend to update sequences (Eq. 31), causally
-  marginalize the background (Eqs. 32–34), compress into macro states
+  marginalize the background (Eqs. 32–34), and compress into macro states
   (Eqs. 35–40). Eqs. 41–42 — the macro cause and effect TPMs.
 
 ## Actual causation
@@ -181,7 +181,7 @@ Eqs. 3–20 differently, so do not cite preprint numbers.
 Albantakis et al. (2019), *What Caused What?*, Entropy 21: 459. Eqs. 1–17,
 Definitions 1–4.
 - Eqs. 11–12 — cause and effect information as **pointwise mutual information**
-  (`log₂(p/q)`), the `actual_causation_measure="PMI"`.
+  (`log₂(p/q)`), corresponding to `actual_causation_measure="PMI"`.
 - Eqs. 15–16 — integrated cause/effect information α over the MIP.
 - Definitions 1–2 — the actual cause and actual effect (the occurrence
   maximizing α, with a minimality condition).

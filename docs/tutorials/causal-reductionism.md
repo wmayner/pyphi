@@ -18,13 +18,13 @@ kernelspec:
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/tutorials/causal-reductionism.ipynb)
 
 Suppose you know what caused each neuron in a brain to fire. Is anything left to explain?
-*Causal reductionism* says no. On this view, whatever a group of neurons does is already
+*Causal reductionism* answers no. On this view, whatever a group of neurons does is already
 accounted for by what its members do.
 
 Grasso et al. (2021) argue that this view is wrong, with three simulated frogs that escape
 from the same predator but have different brains. In one of them, two neurons *together*
-detect the predator, although neither does so alone. This page repeats their analysis. If you
-haven't used {mod}`pyphi.actual` before, start with {doc}`actual-causation`.
+detect the predator, although neither does so alone. This page reproduces their analysis. If
+you haven't used {mod}`pyphi.actual` before, start with {doc}`actual-causation`.
 
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
@@ -51,19 +51,19 @@ when it appears on the right. Their predator is the *super-bug*, which looks lik
 right bug joined together. To escape it, the left and the right motor neuron, ML and MR, have
 to fire together, which makes the frog jump over it.
 
-A frog sees with a row of sensors: SL on the left, SC in the center and SR on the right. A bug
+A frog sees with a row of sensors: SL on the left, SC in the center, and SR on the right. A bug
 on the left turns SL ON, and one on the right SR. A super-bug turns both of them ON, and SC
 stays OFF. The frogs are named after the number of their central neurons:
 
 - **F3** has three. CL fires for a bug on the left, CR for a bug on the right, and CC for a
   super-bug.
 - **F2** has only CL and CR, and each of them drives both motor neurons.
-- **F1** is only half a frog, with two sensors, one central and one motor neuron. Here, two of
-  them happen to be side by side, with no connection between them.
+- **F1** is only half a frog, with two sensors, one central neuron, and one motor neuron. Here,
+  two of them happen to be side by side, with no connection between them.
 
 A neuron adds up the weights of its inputs that are ON. It fires with certainty if the sum is
 exactly 1. The further the sum is from 1, on either side, the less likely the neuron is to
-fire. CL, for example, gets 1 from SL and 0.5 from SC. A bug on the left turns only SL ON, so
+fire. CL, for example, receives 1 from SL and 0.5 from SC. A bug on the left turns only SL ON, so
 CL fires. If SC is ON as well, the sum is 1.5, and CL fires with a probability of only 0.25. In
 front of a super-bug, both motor neurons fire with certainty in all three cases.
 
@@ -182,9 +182,9 @@ neuron CC. In F2 it is the *pair* CL and CR. The half-frogs have nothing like it
 jumped toward what looked like a small bug on its own side, and they escaped by luck. (The arrows
 show which units are connected, not how strong a cause or an effect is.)
 
-## What single neurons tell you
+## What single neurons show
 
-Suppose you ask only about single neurons. These are the cause and the effect of each, with
+Suppose you consider only single neurons. These are the cause and the effect of each, with
 their strength α:
 
 ```{code-cell} python
@@ -224,7 +224,7 @@ table, CC is the only neuron with an effect on both.
 
 ## What the pair adds
 
-Now ask about the pair CL and CR too, and compare it with CC:
+Now consider the pair CL and CR too, and compare it with CC:
 
 ```{code-cell} python
 links(accounts, ["CC", "CL,CR"])
@@ -265,7 +265,7 @@ pd.DataFrame(table).round(3)
 ```
 
 - **Cause:** in F2, both neurons read the sensor in the center, SC, and dividing the pair disconnects
-  one of them from it. Divided, they say less about what the sensors saw. In the half-frogs,
+  one of them from it. Divided, they specify less about what the sensors detected. In the half-frogs,
   each neuron reads two sensors of its own, and nothing is lost.
 - **Effect:** in F2, each motor neuron is driven by both central neurons. Dividing the pair cuts
   two of these four connections, and the jump becomes less likely. In the half-frogs there is
@@ -286,7 +286,7 @@ links(default, ["CL", "CC", "CR", "ML", "MR", "CL,CR"])
 ```
 
 What the single neurons show does depend on it. Each central neuron of F2 now has an effect on
-both motor neurons, and that sets F2 apart from the half-frogs. What the pair shows doesn't. It
+both motor neurons, and that sets F2 apart from the half-frogs. What the pair shows does not. It
 has a cause and an effect of its own in F2 and neither in the half-frogs, and the pair, but no
 single neuron of F2, has the state of all the sensors as its cause.
 
@@ -294,18 +294,20 @@ single neuron of F2, has the state of all the sensors as its cause.
 
 If you know how each neuron reacts to its inputs, you can predict what the whole network will
 do. That is why causal reductionism seems right: once you have accounted for the firing of CL
-and of CR, you have accounted for both. The paper's answer is that to predict isn't yet to say
-what caused what. In front of a super-bug, F2 and the half-frogs are equally predictable: CL, CR
-and both motor neurons fire in all of them. But divide the pair, and the jump becomes less likely
-in F2, with a probability of 0.81 instead of 1, while in the half-frogs nothing changes. The
-prediction doesn't show this difference between them. A test for causes does.
+and of CR, you have accounted for both. The paper's answer is that predicting what happens does
+not yet establish what caused what. In front of a super-bug, F2 and the half-frogs are equally
+predictable: CL, CR, and both motor neurons fire in all of them. But divide the pair, and the
+jump becomes less likely in F2, with a probability of 0.81 instead of 1, while in the half-frogs
+nothing changes. The prediction does not reveal this difference between them. A causal analysis
+does.
 
-The frogs are invented, so they don't tell you how common such pairs are in real brains. What
-they show is that you can test for them in any circuit whose transition probabilities you know.
+The frogs are synthetic examples, so they do not indicate how common such pairs are in real
+brains. What they show is that you can test for them in any circuit whose transition
+probabilities you know.
 
 ## With your own network
 
-Say what happened, which units can be causes and which can be effects. This is what
+Specify what happened, which units can be causes, and which can be effects. This is what
 `frog_transition` does for F2:
 
 ```{code-cell} python
@@ -327,7 +329,8 @@ account[account["mechanism"].map(len) > 1].round(3)
 The pair CL and CR is there twice, once with a cause and once with an effect. No other group in
 this frog could be, because nothing in the network acts on the sensors, and the motor neurons act
 on nothing. A strength close to zero, like that of the cause of ML and MR, means that the group
-adds next to nothing to its members. (If several causes tie, `extended_purview` lists them all.)
+adds almost nothing beyond its individual members. (If several causes tie, `extended_purview`
+lists them all.)
 
 A group can have both a cause and an effect only if its units are among the possible effects and
 among the possible causes, like CL and CR here. {doc}`actual-causation` explains how to choose the
@@ -336,7 +339,7 @@ your values with those of the paper.
 
 ## Next steps
 
-- IIT asks the same question about the units within a system. There, each set of units with a
+- IIT addresses the same question for the units within a system. There, each set of units with a
   cause and an effect of its own specifies a *distinction* (see
   {doc}`../theory/distinctions-and-relations`).
 - Box 3 of the paper compares causes between small units and the larger ones they form. For

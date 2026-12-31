@@ -18,14 +18,14 @@ kernelspec:
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/tutorials/actual-causation.ipynb)
 
 A network was in one state, and a moment later in the next. Which part of the first state
-caused which part of the second? The two states alone can't tell you, because the same
-change can have different causes in different networks.
+caused which part of the second? The two states alone cannot determine this, because the same
+transition can have different causes in different networks.
 
 *Actual causation* answers the question from the network's transition probabilities, and
 measures how strong each cause and each effect was. The method was developed by Albantakis
 et al. (2019) from the principles of IIT, but you don't need the rest of the theory, or the
 other tutorials, to use it. It works for any network whose transition probabilities you know.
-For example, it can tell you which units of a simulated agent caused its last movement. This
+For example, it can identify which units of a simulated agent caused its last movement. This
 page applies it to the paper's four logic gates, and then to a network with feedback.
 
 ```{code-cell} python
@@ -76,7 +76,7 @@ p_on = np.array([probability_on(state) for state in pyphi.utils.all_states(6)])
 substrate = pyphi.Substrate(p_on, unit_labels=("A", "B", *gates))
 ```
 
-A {class}`~pyphi.actual.Transition` says what happened and what you want to know about it.
+A {class}`~pyphi.actual.Transition` specifies what happened and which units to analyze.
 It takes the state of the network before and after, the units to consider as causes, and
 the units to consider as effects. {func}`~pyphi.actual.account` then finds the causes and
 the effects:
@@ -151,8 +151,8 @@ The cause of each gate being ON is shown in orange, above its strength. ({ref}`A
 - **OR:** either input would have been enough, so the cause is A *or* B. Which of the two it
   was is undetermined, because nothing in the network favors one of them.
 - **AND** needs both inputs. Its cause is the pair.
-- **XNOR** is ON when its inputs agree. Knowing one input says nothing about whether they do,
-  so again only the pair is a cause.
+- **XNOR** is ON when its inputs agree. Knowing one input reveals nothing about whether they
+  agree, so again only the pair is a cause.
 - **IMPLY** is OFF only if A is ON and B is OFF. Here B is the cause. That A was ON made it
   *less* likely that the gate would be ON, and only what makes a state more likely counts as
   its cause. The paper retells a well-known story about this
@@ -173,14 +173,14 @@ Each row is a **causal link** between two sets of units in the states they were 
 - A `CAUSE` row looks back in time. The mechanism is what happened, and the purview is what
   caused it. The AND gate was ON because A and B were both ON.
 - An `EFFECT` row looks forward. The mechanism is what happened first, and the purview is its
-  effect. A, B and the pair each had an effect on the gate.
+  effect. A, B, and the pair each had an effect on the gate.
 - α is the strength of the link, in bits. Σα, above the table, is the sum over all links.
 
-The two directions don't mirror each other. A had an effect on the gate, but it isn't the
+The two directions do not mirror each other. A had an effect on the gate, but it is not the
 gate's cause. The reason is that whatever happened has at most one cause, the candidate with
 the highest α, and at most one effect, chosen in the same way. For the gate, the pair is a
 stronger candidate than A. If a set of units is only as strong as a smaller set inside it,
-the smaller one counts. That is why the cause of the OR gate isn't the pair.
+the smaller one counts. That is why the cause of the OR gate is not the pair.
 
 An account is a sequence of links. You can also look up one link by its direction and its
 mechanism:
@@ -191,7 +191,7 @@ link
 ```
 
 `link.alpha` is the strength. If several candidates tie, `link.extended_purview` lists all of
-them. `link.purview` holds only the first, which doesn't make it more of a cause than the
+them. `link.purview` holds only the first, which does not make it more of a cause than the
 others. `to_pandas()` turns an account into a table.
 
 (strength-of-a-link)=
@@ -236,7 +236,7 @@ transition.find_mip(EFFECT, ("A", "B"), ("AND",))
 Causes are measured in the same way, backward in time. Given that the AND gate is ON, both
 inputs were ON with probability 1, and without knowing about the gate the probability is
 1/4. That makes 2 bits, and all of them count. Only the gate is divided, not the inputs, because
-the question is what the *gate* says about its past, and a single unit can only be cut off
+the question is what the *gate* specifies about its past, and a single unit can only be cut off
 completely.
 
 For the other gates, count the input states that turn them ON:
@@ -249,14 +249,13 @@ For the other gates, count the input states that turn them ON:
 
 "Nothing is known" means that every state of the inputs is equally likely. The probabilities
 describe what would happen if you set the inputs yourself, not how often they are ON in
-practice. The values of 0.5 for A and B in the network above therefore make no difference
-here.
+practice. The values of 0.5 for A and B in the network above therefore have no effect here.
 
 If you know IIT's φ, don't confuse it with α. Both measure what is lost by a division, but φ
 is also weighted by a probability, so its unit is the *ibit* and not the bit. And $\varphi_s$
 requires that a system have alternatives, which makes it {ref}`zero <no-noise>` in any network
-without noise. α has no such requirement, so these four gates can have causes although nothing
-about them is random.
+without noise. α has no such requirement, so these four gates can have causes even though
+nothing about them is random.
 
 ## A network with feedback
 
@@ -275,8 +274,8 @@ account
 ```
 
 These are the five links of the paper's Figure 6. The state of each gate caused its own next
-state, with 0.415 bits. The third cause belongs to the *pair* of gates. It is there because
-the two gates together say more about the state before than they do separately:
+state, with 0.415 bits. The third cause belongs to the *pair* of gates. It arises because
+the two gates together constrain the previous state more strongly than they do separately:
 
 - If OR is ON, it was ON before with probability 2/3. If AND is OFF, it was OFF before with
   probability 2/3. Separately, they give the observed state a probability of 4/9.
@@ -315,7 +314,7 @@ out of the description. In the other three, both inputs matter.
 
 In a larger network, you may not know which units to look at together.
 {func}`~pyphi.actual.nexus` computes $\mathcal{A}$ for every choice of causes and effects. It
-returns those for which $\mathcal{A}$ isn't 0, the highest first:
+returns those for which $\mathcal{A}$ is nonzero, highest first:
 
 ```{code-cell} python
 labels = substrate.unit_labels
@@ -327,13 +326,14 @@ for candidate in actual.nexus(substrate, state, state):
 
 Each gate on its own has an $\mathcal{A}$ of 2 bits, 1 for its cause and 1 for its effect. That is
 more than the two have together. It is also more than the 0.415 bits that each gate's own state
-had in the account above, because this is a different question. A unit that isn't among the
-causes is held in the state that it was in. With AND held OFF, the OR gate simply copies its own
-state. In the account of both gates, AND could also have been ON, so OR's own state says less.
+had in the account above, because this is a different question. A unit that is not among the
+causes is held fixed in its observed state. With AND held OFF, the OR gate simply copies its own
+state. In the account of both gates, AND could also have been ON, so OR's own state constrains
+the transition less.
 
 Neither answer is wrong. For what happened in the whole network, report the account of both gates.
-For one gate, given what the other one did, report its own. Always say which units you
-considered, because the strengths depend on it.
+For one gate, given what the other one did, report its own. Always report which units you
+included, because the strengths depend on this choice.
 
 The transition with the highest $\mathcal{A}$ is called the *causal nexus*. Here two of them tie.
 {func}`~pyphi.actual.causal_nexus` returns one, and lists both in `nexus_ties`.
@@ -347,24 +347,24 @@ The transition with the highest $\mathcal{A}$ is called the *causal nexus*. Here
   that you leave out is held in the state that it was in. So include every unit whose
   alternatives matter, and leave out only what your question takes for granted, such as an
   input that stayed ON during the whole experiment.
-- The change has to be possible. If the network can't go from the first state to the second,
-  creating the transition raises {class}`~pyphi.exceptions.TransitionUnreachableError`.
+- The transition must be possible. If the network cannot transition from the first state to
+  the second, creating the transition raises {class}`~pyphi.exceptions.TransitionUnreachableError`.
 - The time grows quickly with the number of causes and effects. If all units are both, an
   account takes about half a minute for five units and a quarter of an hour for six (see
-  {doc}`../theory/computational-complexity`). To shorten it, say which links you need:
+  {doc}`../theory/computational-complexity`). To shorten it, specify which links you need:
 
 ```{code-cell} python
 actual.account(transition, mechanisms=[("OR", "AND")])
 ```
 
-`mechanisms` says whose causes and effects to look for, and `purviews` says which candidates
-to consider. Both take a list, in which a label stands for one unit and a tuple for a set of
-units.
+`mechanisms` specifies which units' causes and effects to compute, and `purviews` restricts
+which candidate causes and effects to consider. Both take a list, in which a label stands for
+one unit and a tuple for a set of units.
 
 ## Next steps
 
-- {doc}`causal-reductionism` asks whether the causes of single neurons are the whole story, in
-  the brain of a simulated frog.
+- {doc}`causal-reductionism` examines whether the causes of single neurons tell the whole
+  story in the brain of a simulated frog.
 - {doc}`../howto/build-substrate` describes how to turn your own model into a substrate.
 - {mod}`pyphi.examples` has two more networks from the paper: a disjunction of conjunctions
   (`disjunction_conjunction_substrate`) and an election with three candidates
@@ -376,4 +376,4 @@ units.
 Albantakis L, Marshall W, Hoel E, Tononi G (2019). What caused what? A quantitative account
 of actual causation using dynamical causal networks. *Entropy*, 21 (5), 459.
 <https://doi.org/10.3390/e21050459>. The four gates are in Figure 7, and the network with
-feedback is in Figures 1, 5, 6 and A1.
+feedback is in Figures 1, 5, 6, and A1.

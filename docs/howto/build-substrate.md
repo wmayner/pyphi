@@ -11,15 +11,15 @@ kernelspec:
 
 # Build a substrate
 
-A {class}`~pyphi.substrate.Substrate` is the network that PyPhi analyzes: a set of units,
-and the probability of what each unit does next, for every state that the network can be in.
-How to build one depends on what you know about your network:
+A {class}`~pyphi.substrate.Substrate` is the network that PyPhi analyzes: a set of units
+and the probability of each unit's next state for every current state of the network.
+How you build one depends on what you know about your network:
 
 | What you have | How to use it |
 | --- | --- |
-| A rule for each unit | {ref}`Write a function <substrate-from-function>`, or name {ref}`logic gates <substrate-from-gates>` |
+| A rule for each unit | {ref}`Write a function <substrate-from-function>`, or specify {ref}`logic gates <substrate-from-gates>` |
 | Connection weights | {ref}`Use sigmoid units <substrate-from-weights>` |
-| A transition probability matrix | {ref}`Give it to PyPhi <substrate-from-tpm>` |
+| A transition probability matrix | {ref}`Pass it to PyPhi <substrate-from-tpm>` |
 | Recordings of the network | {doc}`Estimate the probabilities <estimate-from-data>` |
 | The name of a network from a paper | {doc}`Load the example </reference/examples>` |
 
@@ -35,7 +35,7 @@ pyphi.config.progress_bars = False
 
 Write a function that takes the current state and returns, for each unit, the probability
 that it will be ON. Then call it for every state of the network.
-`pyphi.utils.all_states` gives the states in the order that PyPhi expects:
+`pyphi.utils.all_states` returns the states in the order that PyPhi expects:
 
 ```{code-cell} python
 def probability_on(state):
@@ -52,16 +52,16 @@ substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))
 substrate
 ```
 
-The probabilities are 0.9 and 0.1 rather than 1 and 0 because a network without any noise
-always has {ref}`φₛ = 0 <zero-system-phi>`. If you leave out `unit_labels`, the units are
-called `u0`, `u1` and so on.
+The probabilities are 0.9 and 0.1 rather than 1 and 0 because a network without noise
+always has {ref}`φₛ = 0 <zero-system-phi>`. If you omit `unit_labels`, the units are
+labeled `u0`, `u1`, and so on.
 
 (substrate-connections)=
-### Say which units are connected
+### Specify which units are connected
 
-You don't have to: PyPhi finds the connections in the probabilities. But if you know them,
-you can use them to check your table. Give them as a matrix, with a 1 in row *i* and column
-*j* if unit *i* is an input to unit *j*:
+This is optional: PyPhi infers the connections from the transition probabilities. If you know
+them, however, you can provide them to validate your table. Pass them as a matrix with a 1 in
+row *i* and column *j* if unit *i* is an input to unit *j*:
 
 ```{code-cell} python
 cm = np.array([
@@ -73,12 +73,12 @@ cm = np.array([
 substrate = pyphi.Substrate(tpm, cm=cm, unit_labels=("A", "B", "C"))
 ```
 
-If the probabilities depend on a connection that the matrix leaves out, PyPhi raises an
-error that says which one.
+If the probabilities depend on a connection omitted from the matrix, PyPhi raises an
+error identifying it.
 
 :::{dropdown} Can the connectivity matrix change a result?
 No, as long as it includes every connection that has an effect. PyPhi computes everything
-from the probabilities, which already show which connections these are.
+from the probabilities, which already determine those connections.
 
 To ignore a connection that does have an effect, set
 `pyphi.config.validate_connectivity = False`. PyPhi then averages over the states of the
@@ -89,8 +89,8 @@ missing input.
 ## Combine logic gates
 
 {func}`~pyphi.substrate_generator.create_substrate` takes a description of each unit: the
-name of its rule, the numbers of its inputs, and parameters. `floor` and `ceiling` are the
-lowest and highest probability, so they add noise to a gate:
+name of its rule, the indices of its inputs, and its parameters. `floor` and `ceiling` set
+the minimum and maximum probabilities, adding noise to a gate:
 
 ```{code-cell} python
 from pyphi.substrate_generator import create_substrate
@@ -114,8 +114,7 @@ This is the same network as above. {doc}`/reference/mechanisms` lists all the ru
 
 {func}`~pyphi.substrate_generator.build_substrate` applies one rule to all units, given a
 matrix of weights. The weight from unit *i* to unit *j* is in row *i* and column *j*, and 0
-means that there is no connection. The units in most networks of the IIT 4.0 papers are
-sigmoid units:
+means that there is no connection. Most networks in the IIT 4.0 papers use sigmoid units:
 
 ```{code-cell} python
 from pyphi.substrate_generator import build_substrate
@@ -137,13 +136,13 @@ The probability that unit $j$ turns ON is
 $$ \frac{1}{1 + e^{-k \sum_i w_{ij} x_i}}, $$
 
 where $w_{ij}$ is the weight from unit $i$ and $x_i$ is 1 if that unit is ON and −1 if it is
-OFF. If your model counts an OFF unit as 0, add `ising=False`. $k$ is `determinism`, which is
-5 unless you give it. The larger it is, the less noise there is. Check both against your
-model, because they can change which units form a complex. {doc}`/reference/mechanisms` has
-the remaining parameters and all the other rules.
+OFF. If your model represents an OFF unit as 0, pass `ising=False`. $k$ is `determinism`,
+which defaults to 5; larger values reduce the noise. Check both settings against your model,
+because they can change which units form a complex. {doc}`/reference/mechanisms` lists the
+remaining parameters and all other rules.
 
-You can also use a function of your own as the rule. It gets the number of the unit, the
-weights and the current state, and returns the probability of being ON:
+You can also supply a custom function as the rule. It receives the unit index, the weight
+matrix, and the current state, and returns the probability of being ON:
 
 ```{code-cell} python
 def fraction_of_inputs(unit, weights, state):
@@ -155,16 +154,16 @@ fractions = build_substrate(fraction_of_inputs, weights)
 ```
 
 (substrate-from-tpm)=
-## Use a matrix that you already have
+## Use an existing matrix
 
 If you have a transition probability matrix with one row for each current state and one
-column for each unit, give it to `pyphi.Substrate` as above. Matrices with one column for
-each *next state* work too.
+column for each unit, pass it to `pyphi.Substrate` as above. Matrices with one column for
+each *next state* work as well.
 
 **Check the order of the rows first.** In PyPhi, the first unit changes fastest: (0, 0, 0),
-(1, 0, 0), (0, 1, 0) and so on. Many other programs use the opposite order, and PyPhi can't
-notice the difference in an array. If the last unit changes fastest in your matrix, sort the
-rows:
+(1, 0, 0), (0, 1, 0), and so on. Many other programs use the opposite order, and PyPhi cannot
+detect the difference in an array. If the last unit changes fastest in your matrix, reorder
+the rows:
 
 ```{code-cell} python
 other_order = list(pyphi.utils.all_states(3, big_endian=True))
@@ -180,12 +179,12 @@ np.allclose(their_matrix[rows], tpm)
 (tables-from-pandas)=
 ### Tables from pandas
 
-PyPhi reads a pandas table by its names, so the order of its rows and columns makes no
-difference. The index has one level for each unit, which contains the states 0 and 1. The
+PyPhi reads a pandas DataFrame by its index and column names, so row and column order does
+not matter. The index has one level per unit, containing the states 0 and 1. Both the index
 levels and the columns are named after the units.
 
-You get such a table if you put a network into random states, write down what it does next,
-and take the average for each state. Here are 10,000 simulated trials:
+You obtain such a table by placing a network into random states, recording its next state,
+and averaging over each current state. Here are 10,000 simulated trials:
 
 ```{code-cell} python
 import pandas as pd
@@ -207,32 +206,33 @@ PyPhi's order:
 pyphi.Substrate(table).tpm.to_pandas()
 ```
 
-If a state is missing from the table, or if its names don't agree with each other or with
-`unit_labels`, PyPhi raises an error. To find out how certain such estimates are, see
+If a state is missing from the table, or if its names do not match one another or
+`unit_labels`, PyPhi raises an error. To quantify the uncertainty of such estimates, see
 {doc}`estimate-from-data`.
 
 ## Check what you built
 
-Pick a state for which you know what should happen, and look it up. When only A is ON, B
-should stay OFF and C should turn ON:
+Choose a state whose outcome you know and inspect its transition probabilities. When only A
+is ON, B should stay OFF and C should turn ON:
 
 ```{code-cell} python
 substrate.tpm.to_pandas().loc[(1, 0, 0)]
 ```
 
-PyPhi itself checks that the numbers are probabilities, that the connections agree with
-them, and that the units don't affect each other within a time step
-({doc}`/theory/conditional-independence`). {doc}`/reference/errors` explains the messages.
+PyPhi automatically verifies that the entries are valid probabilities, that the connectivity
+matrix is consistent with them, and that the units do not influence one another within a
+single time step ({doc}`/theory/conditional-independence`). {doc}`/reference/errors` explains
+the error messages.
 
 ## Large networks
 
-A table over all states of 20 units has a million rows. If each unit has only a few inputs,
-give PyPhi one small table for each unit instead, over the states of its inputs.
+A table over all states of 20 units has over a million rows. If each unit has only a few
+inputs, pass PyPhi one small table per unit instead, indexed by the states of its inputs.
 {doc}`large-systems` shows how.
 
 ## Where to go next
 
 - {doc}`estimate-cost`, before you analyze more than a few units.
-- {doc}`read-result` explains what an analysis gives you.
-- {doc}`dynamics` simulates the network that you built.
+- {doc}`read-result` explains what an analysis returns.
+- {doc}`dynamics` simulates the network you built.
 - {doc}`/theory/substrate-and-system` explains what the matrix means in IIT.

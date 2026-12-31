@@ -11,7 +11,7 @@ kernelspec:
 
 # Visualize results
 
-Most results have a `plot()` method. It needs the `visualize` extra
+Most results have a `plot()` method. It requires the `visualize` extra
 ({doc}`/getting-started/index`).
 
 ```{code-cell} python
@@ -32,9 +32,9 @@ analysis = pyphi.analyze(substrate, state)
 analysis.plot()
 ```
 
-Each marker is a distinction. It is larger the more φ its relations have, and its color shows
-its own φ. Lines connect each mechanism to the smaller ones that it contains. Capital letters
-are units that are ON. Move the mouse over a marker to see its values.
+Each marker represents a distinction: its size reflects the total φ of its relations, and its
+color indicates its own φ. Lines connect each mechanism to the smaller mechanisms it contains.
+Uppercase letters denote units that are ON. Hover over a marker to inspect its values.
 
 ## What `plot()` shows
 
@@ -42,15 +42,15 @@ are units that are ON. Move the mouse over a marker to see its values.
 | --- | --- |
 | {func}`pyphi.analyze` | The structure: its distinctions and relations |
 | `result.diff(other)` ({doc}`compare-results`) | What changed between two results |
-| {func}`pyphi.sweep` ({doc}`sweep`) | A value for each state, system or network |
+| {func}`pyphi.sweep` ({doc}`sweep`) | A value for each state, system, or network |
 | {func}`pyphi.analyze_trajectory` ({doc}`dynamics`) | φₛ over time, with the states |
 | {func}`pyphi.landscape_section` ({doc}`landscape`) | φₛ as a parameter of the network varies |
-| {func}`pyphi.optimize` ({doc}`landscape`) | The networks that were tried, and the best so far |
-| {func}`pyphi.phi_posterior` ({doc}`estimate-from-data`) | How uncertain φₛ is, given the data |
+| {func}`pyphi.optimize` ({doc}`landscape`) | Evaluated networks and the best found so far |
+| {func}`pyphi.phi_posterior` ({doc}`estimate-from-data`) | Uncertainty of φₛ given the data |
 | {func}`pyphi.macro.complexes` ({doc}`grain-search`) | Complexes at every grain, and the candidates they exclude |
 | {mod}`pyphi.matching` ({doc}`matching`) | Perception and matching of stimuli |
-| a {class}`~pyphi.substrate.Substrate` | The probability of each next state |
-| a {class}`~pyphi.system.System` | What the minimum partition changes |
+| A {class}`~pyphi.substrate.Substrate` | The probability of each next state |
+| A {class}`~pyphi.system.System` | What the minimum partition changes |
 
 ## Choose a view of the structure
 
@@ -59,15 +59,15 @@ are units that are ON. Move the mouse over a marker to see its values.
 | `view=` | Shows |
 | --- | --- |
 | `"lattice"` | Which mechanisms specify distinctions, and which contain others (the default) |
-| `"hypergraph"` | Causes, effects and the relations among them, in three dimensions |
+| `"hypergraph"` | Causes, effects, and the relations among them, in three dimensions |
 | `"matrix"` | How strongly each pair of distinctions is related |
-| `"spectrum"` | How much φ belongs to relations between two, three or more distinctions |
+| `"spectrum"` | How much φ belongs to relations between two, three, or more distinctions |
 | `"scatter"` | Which distinctions consist of similar units |
 
-The hypergraph is the view that papers on IIT show. This is the structure of the units A and
-B alone. Drag it to rotate it. Brown labels are causes, green labels are effects, and dark
-labels are the mechanisms. Each diamond is a {term}`relation face`: the causes and effects
-that it is connected to overlap. The more units a label has, the higher up it is:
+The hypergraph is the representation commonly shown in IIT papers. Below is the structure of
+units A and B alone. Drag to rotate the figure. Brown labels denote causes, green labels
+denote effects, and dark labels denote mechanisms. Each diamond is a {term}`relation face`
+connecting overlapping causes and effects. Labels with more units are positioned higher:
 
 ```{code-cell} python
 system = pyphi.System(substrate, state, subset=("A", "B"))
@@ -76,12 +76,12 @@ structure = system.ces()
 structure.plot(view="hypergraph")
 ```
 
-With `layout="embedding"`, causes and effects that consist of similar units are close
-together, whatever their size.
+With `layout="embedding"`, causes and effects that consist of similar units are placed close
+together, regardless of their size.
 
-The hypergraph draws the 1,000 strongest relations, unless you choose another number with
-`max_relations`. The other views always take all of them into account. To color one
-distinction and its relations and leave the rest gray, plot its fold:
+By default, the hypergraph draws the 1,000 strongest relations; pass `max_relations` to change
+this limit. The other views always include all relations. To highlight one distinction and its
+relations while leaving the rest gray, plot its fold:
 `structure.fold(["B"]).plot()` ({doc}`query-relations`).
 
 The matrix is easier to read when there are many distinctions:
@@ -111,7 +111,7 @@ figure, axes = pyphi.visualize.plot_system(system, pos=positions)
 ```
 
 An arrow from one unit to another means that the next state of the second depends on the
-first. Without `pos`, the units are on a circle, in their order.
+first. Without `pos`, the units are arranged in order around a circle.
 
 A plot of the substrate shows how likely each next state is. Each row is a current state and
 each column a next state, with the first unit written first:
@@ -144,15 +144,15 @@ figure, axes = system.plot()
 
 ## Change the appearance
 
-A {class}`~pyphi.visualize.Theme` changes the colors, sizes and fonts:
+A {class}`~pyphi.visualize.Theme` changes the colors, sizes, and fonts:
 
 ```{code-cell} python
 theme = pyphi.visualize.Theme(colorscale="Plasma", text_size=16)
 analysis.plot(theme=theme)
 ```
 
-The figures are ordinary [Plotly](https://plotly.com/python/) or
-[Matplotlib](https://matplotlib.org) figures, so you can change anything else with those
+The figures are standard [Plotly](https://plotly.com/python/) or
+[Matplotlib](https://matplotlib.org) figures, so you can customize them further using those
 libraries.
 
 ## Save a figure
@@ -164,20 +164,20 @@ figure, axes = substrate.plot()
 figure.savefig("tpm.pdf", bbox_inches="tight")
 ```
 
-All others are Plotly figures. As a web page they stay interactive:
+All others are Plotly figures. Saved as HTML, they remain interactive:
 
 ```python
 figure = structure.plot(view="hypergraph")
 figure.write_html("structure.html")
 ```
 
-For an image, for example in a paper, install the package `kaleido` and use
+To export a static image (for example, for a paper), install `kaleido` and call
 `figure.write_image("structure.pdf")`
-([Plotly's guide](https://plotly.com/python/static-image-export/)). If you choose the size of a
-hypergraph, make it at least one and a half times as wide as high, or parts of it can lie
-outside the picture.
+([Plotly's guide](https://plotly.com/python/static-image-export/)). When setting explicit
+dimensions for a hypergraph, make it at least 1.5 times as wide as it is tall so that parts of
+the figure are not clipped.
 
 ## Where to go next
 
 - {ref}`plots` in the API reference lists every plotting function.
-- {doc}`query-relations` gives the numbers behind these figures.
+- {doc}`query-relations` shows how to inspect the numbers behind these figures.

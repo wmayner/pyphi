@@ -29,8 +29,8 @@ change together.
 A substrate is meant to be a complete causal model. It contains everything that
 influences its units, and units influence each other only from one step to the next,
 never within a step. If two units still changed together after their whole past was
-fixed, something else would have to be coordinating them: another variable that the
-model has left out ([Albantakis et al., 2019](https://doi.org/10.3390/e21050459)).
+fixed, something else would have to be coordinating them: another variable omitted
+from the model ([Albantakis et al., 2019](https://doi.org/10.3390/e21050459)).
 
 The calculation relies on it too. A {doc}`partition <system-integration>` cuts individual
 connections, by replacing one unit's inputs with noise. That is possible only if each unit
@@ -38,8 +38,8 @@ has transition probabilities of its own.
 
 ## What PyPhi does
 
-PyPhi checks every state-by-state matrix and rejects one that isn't conditionally
-independent. For example, take two units that stay as they are when they agree, and
+PyPhi checks every state-by-state matrix and rejects one that is not conditionally
+independent. For example, take two units that remain unchanged when they agree, and
 that either both keep or both flip their states, with equal probability, when they
 disagree:
 
@@ -69,7 +69,7 @@ third unit decides whether the first two flip, and the resulting substrate is
 accepted.
 
 **Use a finer time step.** Units that influence each other quickly can look
-simultaneous when the step is long. With a step short enough, each influence takes at
+simultaneous when the step is long. With a sufficiently short step, each influence takes at
 least one step.
 
 **Drop the dependence.** If the correlation is an artifact, for example of estimating
@@ -84,7 +84,7 @@ pyphi.Substrate(state_by_unit).tpm
 ```
 
 Do this deliberately, because it changes the model. When the two units disagree, they now
-flip independently of each other, so they can reach states that they couldn't before. The
+flip independently of each other, so they can reach states that they could not before. The
 second and third row of the state-by-state matrix show it:
 
 ```{code-cell} python
@@ -93,8 +93,8 @@ convert.state_by_unit2state_by_state(state_by_unit)
 
 **Allow for rounding.** A matrix is also rejected if its entries were rounded, for example for
 a table in a paper, because they are then no longer exactly the products of the units' own
-probabilities. The error says how large the differences are. If they are small, lower
-`precision` accordingly:
+probabilities. The error message reports how large the differences are. If they are small,
+lower `precision` accordingly:
 
 ```{code-cell} python
 import numpy as np
@@ -109,9 +109,9 @@ with pyphi.config.override(precision=4):
 ```
 
 PyPhi then disregards influences between units that are smaller than this difference.
-`precision` also decides when two values of $\varphi$ count as equal, so keep it for the
-analysis: $\varphi$ can't be known more exactly than the probabilities. If only three or four
-decimals are left, use the state-by-unit form, as above.
+`precision` also determines when two values of $\varphi$ count as equal, so keep it for the
+analysis: $\varphi$ cannot be known more precisely than the probabilities. If only three or
+four decimals are left, use the state-by-unit form, as above.
 
-Deterministic networks are always conditionally independent, so this never comes up for
+Deterministic networks are always conditionally independent, so this issue does not arise for
 them.

@@ -21,11 +21,11 @@ Always
 : [Mayner et al. (2018)](https://doi.org/10.1371/journal.pcbi.1006343), the PyPhi
   paper.
 
-$\varphi_s$, $\Phi$, distinctions, relations or complexes
+$\varphi_s$, $\Phi$, distinctions, relations, or complexes
 : The two papers that define IIT 4.0:
   [Albantakis et al. (2023)](https://doi.org/10.1371/journal.pcbi.1011465) and
   [Mayner, Marshall & Tononi (2026)](https://doi.org/10.3390/e28040410). If you
-  used `formalism="IIT_4_0_2023"`, the first is enough.
+  used `formalism="IIT_4_0_2023"`, the first is sufficient.
 
 Macro units or a search across grains
 : [Marshall et al. (2026)](https://doi.org/10.1093/nc/niag013).
@@ -50,17 +50,17 @@ The papers on particular parts of the theory are listed in
 $\varphi$ depends on more than the network, so a reader needs the following to
 repeat your calculation:
 
-- the transition probabilities, and how you got them
+- the transition probabilities, and how they were obtained
 - the state, and which units were in the system
 - the version of PyPhi and the version of IIT
 - any setting that you changed from its default
 - any {doc}`tie <theory/ties>` that affected the result
 - any approximation, such as a
-  {doc}`search that doesn't check every partition <howto/large-systems>`.
+  {doc}`search that does not evaluate every partition <howto/large-systems>`.
 
-A result records all of this except where the probabilities came from. Save it
-with {doc}`analysis.save() <howto/save-load>` and share the file, or print the parts
-that go into a methods section:
+A result records all of this except how the transition probabilities were obtained. Save it
+with {doc}`analysis.save() <howto/save-load>` and share the file, or print the details
+needed for a methods section:
 
 ```{code-cell} python
 import pyphi
@@ -77,22 +77,22 @@ print("IIT version:  ", analysis.config.iit_version)
 print("Tied choices: ", analysis.sia.tied_selections)
 ```
 
-To list the settings that a result used and your session doesn't, compare the two.
-In a session where you haven't changed anything, these are the settings that differ
+To list the settings in which a result differs from your current session, compare the two.
+In a session where no settings have been changed, these are the settings that differ
 from the defaults:
 
 ```{code-cell} python
 analysis.config.diff(pyphi.config.snapshot())
 ```
 
-In a methods section this could read:
+In a methods section, this could read:
 
 > $\varphi_s$ and $\Phi$ were computed with PyPhi 2.0.0 (Mayner et al., 2018)
 > according to IIT 4.0 (Albantakis et al., 2023; Mayner, Marshall & Tononi, 2026),
 > with default settings.
 
 A development version has a longer version number that ends with the commit, such as
-`2.0.0rc5.dev338+gbffcf18e`. Give it in full.
+`2.0.0rc5.dev338+gbffcf18e`. Report it in full.
 
 ## BibTeX
 

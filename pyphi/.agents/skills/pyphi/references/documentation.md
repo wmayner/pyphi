@@ -1,35 +1,36 @@
 # Reading the documentation
 
-The files of this skill are short. The full documentation is at
-https://pyphi.readthedocs.io/en/latest/. It has examples that run, explains the theory step by
-step, and describes every public function. Go there when no file here answers the question, and
-give the user a link when they may want to read more.
+This skill provides concise summaries. The full documentation at
+https://pyphi.readthedocs.io/en/latest/ contains runnable examples, step-by-step explanations of
+the theory, and API reference entries for every public function. Consult it when these reference
+files do not answer a question, and share relevant links with the user for further reading.
 
-## Files made for programs
+## Machine-readable files
 
-The site has five kinds of file that are easy to read with a program. The paths are relative to
-the address above.
+The site provides five kinds of file designed for programmatic access (paths are relative to the
+URL above):
 
-- `llms.txt` lists all pages except the API entries: the title, and a link to the Markdown source.
-- `_sources/<page>.md.txt` is the Markdown source of a page, for example
-  `_sources/howto/build-substrate.md.txt`. It has the code but not its output.
-- `llms-full.txt` has the text of all these pages in one file (about 60,000 words).
-- `objects.inv` lists every documented function, class and method with the address of its entry.
-  Read it with `sphinx.ext.intersphinx.inspect_main`.
-- `sitemap.xml` lists the addresses of all pages, including the API entries.
+- `llms.txt` lists all non-API pages with their titles and links to their Markdown sources.
+- `_sources/<page>.md.txt` provides the Markdown source of a page (for example,
+  `_sources/howto/build-substrate.md.txt`), including code without output.
+- `llms-full.txt` concatenates the text of all these pages into a single file (roughly 60,000
+  words).
+- `objects.inv` indexes every documented function, class, and method with its URL; inspect it with
+  `sphinx.ext.intersphinx.inspect_main`.
+- `sitemap.xml` lists the URLs of all pages, including API entries.
 
-If PyPhi is installed, `help(pyphi.analyze)` shows the same text as the API entry.
+When PyPhi is installed, `help(pyphi.analyze)` displays the same docstring as the API reference.
 
 ## Where to look
 
-| Section | What it is for |
+| Section | Contents |
 | --- | --- |
 | `getting-started/index` | Installing PyPhi and running a first analysis |
 | `tutorials/` | Complete examples, most of them from the IIT papers |
-| `howto/` | One practical task per page. `howto/index` lists them. `references/workflows.md` says which page belongs to which function. |
-| `theory/` | What PyPhi computes, from the network to the Φ-structure, with the equations. Also macro units, ties, the cost of an analysis, and the algorithms |
-| `reference/` | The API (`reference/api`), all settings (`reference/configuration`), errors and what to do about them (`reference/errors`), the example networks (`reference/examples`), which paper's figure is reproduced where (`reference/papers`), built-in unit functions (`reference/mechanisms`), IIT's terms and symbols (`reference/glossary`, `reference/symbols`) |
-| `conventions` | The order of states, and the layout of the matrices |
-| `migration/` | Porting code from PyPhi 1.x, from a release candidate of 2.0, or from `substrate_modeler` |
+| `howto/` | One practical task per page, indexed in `howto/index`. `references/workflows.md` maps functions to their corresponding guides. |
+| `theory/` | What PyPhi computes, from substrates to Φ-structures, with equations, plus macro units, tie resolution, computational complexity, and algorithms |
+| `reference/` | API reference (`reference/api`), all settings (`reference/configuration`), errors and remedies (`reference/errors`), example networks (`reference/examples`), paper-figure reproductions (`reference/papers`), built-in unit functions (`reference/mechanisms`), and IIT terminology and notation (`reference/glossary`, `reference/symbols`) |
+| `conventions` | State ordering and matrix layouts |
+| `migration/` | Porting code from PyPhi 1.x, 2.0 release candidates, or `substrate_modeler` |
 | `howto/faq` | Common questions and surprising results |
-| `citing` | What to cite, and what to report along with a result |
+| `citing` | What to cite and what to report alongside results |

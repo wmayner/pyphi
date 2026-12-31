@@ -1,7 +1,7 @@
 # How-to guides
 
 Each guide answers one practical question and can be read on its own. If you
-haven't run an analysis yet, start with {doc}`../getting-started/index`.
+have not run an analysis yet, start with {doc}`../getting-started/index`.
 
 ## Describe a network
 
@@ -15,7 +15,7 @@ haven't run an analysis yet, start with {doc}`../getting-started/index`.
   through to $\varphi$.
 
 {doc}`dynamics`
-: Simulate how a network evolves, and analyze every state along the way.
+: Simulate how a network evolves and analyze every state along the way.
 :::
 
 ## Understand and keep a result
@@ -25,13 +25,13 @@ haven't run an analysis yet, start with {doc}`../getting-started/index`.
 : What every quantity on the result card means, and why $\varphi_s$ can be zero.
 
 {doc}`compare-results`
-: What changed between two states, systems or versions of a network.
+: What changed between two states, systems, or versions of a network.
 
 {doc}`query-relations`
 : The strongest relations and the most important distinctions, even among millions.
 
 {doc}`visualize`
-: Plots of structures, connectivity, repertoires and trajectories.
+: Plots of structures, connectivity, repertoires, and trajectories.
 
 {doc}`save-load`
 : Write any result to a file and read it back.
@@ -47,14 +47,14 @@ haven't run an analysis yet, start with {doc}`../getting-started/index`.
 : Find out whether a run will finish before you start it.
 
 {doc}`sweep`
-: One analysis for many states, systems or networks, in one table.
+: One analysis for many states, systems, or networks, in one table.
 
 {doc}`large-systems`
 : Options past the sizes where an exact analysis is practical, and what each
   one guarantees.
 
 {doc}`parallel`
-: Turn it on, and see which computations it makes faster.
+: Enable parallel execution and see which computations benefit.
 
 {doc}`campaigns`
 : Run a long computation in parts, on your computer or on a cluster.
@@ -92,7 +92,7 @@ haven't run an analysis yet, start with {doc}`../getting-started/index`.
 : Reproduce results from IIT 3.0 or from the 2023 version of IIT 4.0.
 
 {doc}`extend`
-: Add your own unit function, measure, partition scheme or tie rule.
+: Add your own unit function, measure, partition scheme, or tie rule.
 :::
 
 ## Work with an AI assistant

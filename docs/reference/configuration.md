@@ -11,10 +11,10 @@ kernelspec:
 
 # Configuration options
 
-Every option of `pyphi.config`, with its default and what it does. The options in the first
-three sections can change results. Those in the other sections control how PyPhi runs and what
-it prints. To learn how to set options, and which ones people change most often, see
-{doc}`../howto/configure`.
+Every option of `pyphi.config`, with its default value and effect. The options in the first
+three sections can change analysis results; those in the remaining sections control
+execution, caching, printed output, and validation. For instructions on setting options and
+a summary of the most frequently adjusted ones, see {doc}`../howto/configure`.
 
 ```{code-cell} python
 :tags: [remove-cell]
@@ -24,9 +24,10 @@ it prints. To learn how to set options, and which ones people change most often,
 
 ## IIT
 
-These options choose the version of the theory, its measures and partitions, and how ties
-are resolved. Each version needs its own values for several of them, so change the version
-with a preset, which sets them together ({doc}`../howto/earlier-versions`).
+These options select the version of IIT, its measures and partition schemes, and
+tie-resolution rules. Because each version requires coordinated values across several
+options, change the version with a preset rather than individually
+({doc}`../howto/earlier-versions`).
 
 ```{code-cell} python
 ---
@@ -144,8 +145,9 @@ options(
 
 ## Checks
 
-These decide which problems raise an error. With `allow_greedy_composition`, PyPhi accepts an
-approximate result where it would otherwise stop, and the result says so.
+These options control validation checks and error handling. With
+`allow_greedy_composition`, PyPhi accepts an approximate result where heuristic fallback is
+permitted instead of raising an error, and marks the result accordingly.
 
 ```{code-cell} python
 ---

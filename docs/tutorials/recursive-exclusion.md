@@ -19,15 +19,15 @@ kernelspec:
 
 A network contains many sets of units that are integrated to some degree, and most of
 them overlap. According to IIT, no unit can belong to two wholes at once, so only some
-of these sets exist as one whole. They are called **complexes**. Finding them tells you which
-units of a network form one whole, and which ones only influence it from outside.
+of these sets exist as one whole. They are called **complexes**. Finding them identifies
+which units of a network form a single whole and which merely influence it from outside.
 
 PyPhi finds them by *recursive exclusion* (Marshall et al., 2023). The set with the highest
 system integrated information, $\varphi_s$, is a complex, everything that overlaps it is
 excluded, and the same rule is applied again to the rest. (If overlapping sets tie for the
-highest $\varphi_s$, {doc}`more rules <../theory/ties>` decide.) This page follows the procedure
-in a chain of four units. One of the two complexes overlaps a set of units with a much higher
-$\varphi_s$. That can look like a mistake until you see why.
+highest $\varphi_s$, {doc}`additional rules <../theory/ties>` break the tie.) This page
+follows the procedure in a chain of four units. One of the two complexes overlaps a set of
+units with a much higher $\varphi_s$. That can look like a mistake until you see why.
 
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
@@ -99,7 +99,7 @@ phi_s = {
 mystnb:
   image:
     alt: 'Bar chart of φₛ for ten candidate systems, from the highest to the lowest.
-      AB comes first and is a complex. BC, ABC, ABCD and BCD follow and are excluded
+      AB comes first and is a complex. BC, ABC, ABCD, and BCD follow and are excluded
       by AB. CD is next and is the second complex. The single units come last: AB
       excludes A and B, and CD excludes C and D.'
 tags: [hide-input]
@@ -143,15 +143,15 @@ plt.show()
 
 These are the ten candidates with a positive $\varphi_s$, from the highest to the lowest.
 (The other five, such as {A, C}, leave out a unit in the middle of the chain. Nothing
-connects their parts, so $\varphi_s$ is zero.) Go down the list, and a candidate is a
-complex if it shares no unit with a complex above it:
+connects their parts, so $\varphi_s$ is zero.) Proceeding down the list, a candidate is a
+complex if it shares no unit with any complex ranked above it:
 
 1. {A, B} is at the top, so it is a complex.
 2. The next four all contain A or B. They are excluded.
 3. {C, D} contains neither, so it is the second complex.
 4. The four single units already belong to one of the two complexes. They are excluded too.
 
-{meth}`~pyphi.substrate.Substrate.complexes` does all of this:
+{meth}`~pyphi.substrate.Substrate.complexes` performs this entire procedure:
 
 ```{code-cell} python
 complexes = substrate.complexes(state)
@@ -163,17 +163,18 @@ for complex_ in complexes:
 ## A complex can overlap a set with a higher φₛ
 
 {B, C} has almost three times the $\varphi_s$ of {C, D}, and both contain C. Why isn't
-{C, D} excluded? Because {B, C} was excluded first, by {A, B}. It doesn't exist as one whole,
-and what doesn't exist can't exclude anything else.
+{C, D} excluded? Because {B, C} was excluded first, by {A, B}. It does not exist as one whole,
+and what does not exist cannot exclude anything else.
 
-So a candidate's $\varphi_s$ doesn't tell you by itself whether it is a complex. If it is
-higher than that of every candidate that it overlaps, it is one. If not, it can still be one,
-as here, and you need the whole list, which is what `complexes` goes through.
-{func}`pyphi.analyze` with `subset=` analyzes the units that you chose, and doesn't check
-whether they are a complex.
+Thus, a candidate's $\varphi_s$ alone does not determine whether it is a complex. If its
+$\varphi_s$ exceeds that of every overlapping candidate, it is guaranteed to be a complex.
+If not, it can still be one, as here, so you need the full ranking evaluated by `complexes`.
+Passing `subset=` to {func}`pyphi.analyze` analyzes the specified units without checking
+whether they form a complex.
 
-The attribute `excluded` of a complex lists every candidate that shares a unit with it, also
-those that another complex had excluded before. Only candidates with $\varphi_s = 0$ are left out:
+The `excluded` attribute of a complex lists every candidate that shares a unit with it,
+including those already excluded by another complex. Only candidates with $\varphi_s = 0$ are
+omitted:
 
 ```{code-cell} python
 for system in complexes[1].excluded:
@@ -184,8 +185,9 @@ The first four have a higher $\varphi_s$ than {C, D}. It was {A, B} that exclude
 
 ## How clear was the outcome?
 
-`exclusion_margin` is the distance between a complex and the best candidate that it excluded
-itself. That is {B, C} for the first complex, and C alone for the second:
+`exclusion_margin` is the difference in $\varphi_s$ between a complex and the highest-scoring
+candidate that it directly excluded. That is {B, C} for the first complex, and C alone for
+the second:
 
 ```{code-cell} python
 for complex_ in complexes:
@@ -212,10 +214,10 @@ for size in (0.01, 0.02, 0.05):
     print(size, f"{share_unchanged(size):.0%}")
 ```
 
-So the result is safe if the probabilities are right to within 0.01, and doubtful if they can
-be off by 0.05. (Sixty trials give only rough percentages. With a thousand, they are 100%, 95%
-and 65%.) For a network that was estimated from data, {doc}`../howto/estimate-from-data` shows
-how to do this with the uncertainty of the estimate.
+So the result is reliable if the probabilities are accurate to within 0.01, and uncertain if
+they can be off by 0.05. (Sixty trials give only rough percentages. With a thousand, they are
+100%, 95%, and 65%.) For a network that was estimated from data, {doc}`../howto/estimate-from-data`
+shows how to do this with the uncertainty of the estimate.
 If a margin is practically zero, {doc}`../howto/tie-breaking` explains what to do. If two
 overlapping sets tie in both $\varphi_s$ and $\Phi$, neither is a complex, and
 `substrate.complexes(state).ties` lists them.
@@ -237,22 +239,22 @@ for division, states in states_with.items():
 ```
 
 A and B always form a complex. C and D form one together in only five states: whenever both
-are OFF, and in *ABcD*. In the other eleven, one of them has a higher $\varphi_s$ by itself than the
-pair, so each is a complex of its own. The state changes how certain the next one is, and with
-it the $\varphi_s$ of every set of units ({doc}`network-architectures` has an example). A complex
-is therefore always a set of units in a particular state.
+are OFF, and in *ABcD*. In the other eleven, one of them has a higher $\varphi_s$ on its own
+than the pair does, so each forms its own complex. The current state alters how certain the
+next state is, and with it the $\varphi_s$ of every set of units ({doc}`network-architectures`
+provides an example). A complex is therefore always a set of units in a particular state.
 
 ## With your own network
 
-- **Give PyPhi the whole network.** A set of units that you leave out can't exclude another
-  one. `complexes` takes a few minutes for twelve units ({doc}`../howto/estimate-cost`). In a
-  much larger network, you can't compare all the sets, and then you can't tell which of them are
-  complexes. You can only measure how strong a candidate a set is, and rule out those with
-  $\varphi_s = 0$.
-- **Repeat the analysis in several states,** such as those that the network goes through when
-  you simulate it ({doc}`../howto/dynamics`).
+- **Give PyPhi the whole network.** A set of units that you omit cannot exclude another.
+  `complexes` takes a few minutes for twelve units ({doc}`../howto/estimate-cost`). In a
+  much larger network, you can't compare all the sets, and therefore can't determine which of
+  them are complexes. You can only measure how strong a candidate a set is and rule out those
+  with $\varphi_s = 0$.
+- **Repeat the analysis in several states,** such as those that the network visits during
+  simulation ({doc}`../howto/dynamics`).
 - **Report how clear the outcome is:** the margins, and how often the complexes stay the same
-  when the probabilities change by as much as you are unsure of them.
+  when the probabilities are perturbed within their range of uncertainty.
 
 ## Next steps
 

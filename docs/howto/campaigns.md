@@ -1,13 +1,14 @@
 # Divide a computation into jobs
 
 A **campaign** is a folder that contains a computation divided into tasks. Each task writes
-its own result file. You can stop and continue at any time, run the tasks on your computer or
-on a cluster, and put the results together at the end.
+its own result file. You can stop and resume at any time, run the tasks on your computer or
+on a cluster, and combine the results at the end.
 
-Use a campaign if a computation takes longer than you want to keep one program running, or if
-you have a cluster. For shorter ones, `parallel=True` is enough ({doc}`parallel`).
+Use a campaign if a computation takes longer than you want to keep a single process running, or
+if you have access to a cluster. For shorter runs, `parallel=True` is sufficient
+({doc}`parallel`).
 
-## Plan, run and collect
+## Plan, run, and collect
 
 This example analyzes all states of two small networks:
 
@@ -30,10 +31,10 @@ camp = plan.write("my-campaign")
 
 {meth}`Campaign.sweep <pyphi.campaign.Campaign.sweep>` takes the same arguments as
 {func}`pyphi.sweep` ({doc}`sweep`). `print(plan)` shows the number of tasks, how much CPU time
-they need and how much memory they request. Up to here nothing has been computed, so you can
-change the plan until it looks right. `write` then creates the folder.
+they need, and how much memory they request. Nothing has been computed yet, so you can adjust
+the plan until it looks right. `write` then creates the folder.
 
-Now run the tasks and collect the results. You can do this later, or in another program:
+Now run the tasks and collect the results. You can do this later or in a separate process:
 
 ```python
 from pyphi.campaign import Campaign, LocalBackend
@@ -45,24 +46,24 @@ results = camp.collect()
 ```
 
 `collect` returns the same {class}`~pyphi.SweepResult` as `pyphi.sweep`. If the program is
-interrupted, run it again. Tasks that are finished are skipped.
+interrupted, run it again; completed tasks are skipped.
 
 ## Choose the size of the tasks
 
-By default, each system and state is one task. That is too fine if each takes only seconds,
-because starting a job takes time as well. There are two ways to combine them:
+By default, each system and state is one task. That is too fine-grained if each takes only a
+few seconds, because starting a job adds overhead. There are two ways to group them:
 
-- `jobs=100` makes at most 100 tasks that take about equally long.
-- `seconds_per_job=3600` makes tasks of about an hour on one core:
+- `jobs=100` creates at most 100 tasks of roughly equal estimated duration.
+- `seconds_per_job=3600` creates tasks of roughly one hour on a single core:
 
 ```python
 plan = Campaign.sweep(substrate, states="all", compute=None, seconds_per_job=3600)
 ```
 
 The times are estimates ({doc}`estimate-cost`). Once a few tasks have finished,
-`camp.calibrate()` compares them with the time that these tasks took. If its `ratio` is 2, they
-took twice as long as estimated. To get tasks of about an hour on the same machines, divide by
-the ratio when you plan the next campaign:
+`camp.calibrate()` compares the estimates with the actual runtimes. If its `ratio` is 2, the
+tasks took twice as long as estimated. To target one-hour tasks on the same machines, divide by
+the ratio when planning the next campaign:
 
 ```python
 ratio = camp.calibrate().ratio
@@ -70,13 +71,14 @@ plan = Campaign.sweep(substrate, states="all", compute=None, seconds_per_job=360
 ```
 
 Each task requests 4 GB of memory unless you set `request_memory`. The plan warns you about
-analyses that are estimated to take longer than a day. You can change this limit with
-`warn_above`, also in seconds.
+analyses estimated to take longer than a day. You can change this threshold with `warn_above`,
+specified in seconds.
 
 ## Run on a cluster
 
-Write the job files into the campaign's folder, and submit them from there. The jobs need the
-version of PyPhi that planned the campaign. Collect the results with that version too.
+Write the job files into the campaign folder and submit them from there. The jobs require the
+version of PyPhi that planned the campaign, and you should collect the results with that
+version as well.
 
 ### HTCondor
 
@@ -87,8 +89,8 @@ camp.stage(HTCondorBackend(container_image="pyphi.sif", auto_memory_retry=True))
 ```
 
 Then run `condor_submit pyphi.sub` in the folder. The jobs run in a container. {doc}`chtc`
-shows how to build it, with a complete example. `auto_memory_retry` gives a job more memory if
-it ran out.
+shows how to build it, with a complete example. `auto_memory_retry` automatically retries a job
+with more memory if it runs out.
 
 ### Slurm
 
@@ -102,8 +104,8 @@ Then run `sbatch pyphi.sbatch` in the folder. The compute nodes need access to t
 If there are more than 1,000 tasks, `camp.stage` prints the commands to run instead, because
 Slurm limits the size of a job array.
 
-If your cluster only gives out whole nodes, add for example `cpus_per_task=32`. Each task then
-uses that many processes.
+If your cluster allocates only whole nodes, pass a setting such as `cpus_per_task=32`. Each
+task then uses that many worker processes.
 
 ### Dask
 
@@ -116,20 +118,20 @@ from pyphi.campaign import DaskBackend
 camp.run(DaskBackend(client))
 ```
 
-### Check progress and repeat failed tasks
+### Check progress and retry failed tasks
 
 | Call | What it does |
 | --- | --- |
-| `camp.status()` | Counts the tasks that are done, failed and pending. |
+| `camp.status()` | Counts completed, failed, and pending tasks. |
 | `camp.errors()` | Returns the error message of each failure. |
-| `camp.metrics()` | Returns a table with the time and memory of each task. |
-| `camp.collect(partial=True)` | Collects what is finished. In a divided structure, $\varphi_s$ is NaN until the search for it has finished. |
+| `camp.metrics()` | Returns a table with the runtime and memory usage of each task. |
+| `camp.collect(partial=True)` | Collects completed results. In a divided structure, $\varphi_s$ is NaN until its search finishes. |
 
-To run the tasks that failed or are missing, submit again. On HTCondor, call `camp.sync()`
-first, which updates the list of tasks. On Slurm, call `camp.stage(...)` again.
+To retry failed or missing tasks, submit again. On HTCondor, call `camp.sync()` first to
+update the task list. On Slurm, call `camp.stage(...)` again.
 
-The same commands exist for the shell, such as `pyphi-campaign status my-campaign`.
-`pyphi-campaign --help` lists them.
+The same commands are available from the command line, such as `pyphi-campaign status my-campaign`.
+Run `pyphi-campaign --help` to list them.
 
 ## Run your own function
 
@@ -150,23 +152,24 @@ plan = Campaign.map(
 This calls `score_perturbation(item, substrate=substrate)` for each item. `collect` returns
 the values in the order of the items.
 
-PyPhi doesn't know how long your function takes, so each task gets about the same number of
-items. If some items take longer than others, give the seconds for each as `weights`. The tasks
-then take about equally long, and you can use `seconds_per_job` instead of `jobs`.
+PyPhi does not know how long your function takes, so each task receives roughly the same number
+of items. If some items take longer than others, pass the estimated runtime in seconds for each
+item as `weights`. The tasks will then have roughly equal duration, and you can use
+`seconds_per_job` instead of `jobs`.
 
-The function must be in a module that the jobs can import, not in a notebook. If the module is
-your own file, send it along with `HTCondorBackend(code_files=["my_analysis.py"])` or
-`SlurmBackend(code_files=["my_analysis.py"])`. If you change the file later, write a new
-campaign, so that all results come from the same code.
+The function must live in a module that the jobs can import, not in a notebook. If the module
+is a local file, include it with `HTCondorBackend(code_files=["my_analysis.py"])` or
+`SlurmBackend(code_files=["my_analysis.py"])`. If you modify the file later, create a new
+campaign so that all results come from the same code.
 
-Running a campaign calls the function that its folder names, so run only campaigns of people
-you trust. Opening a campaign and collecting its results runs no code from the folder.
+Running a campaign invokes the function named in its folder, so run only campaigns from sources
+you trust. Opening a campaign and collecting its results executes no code from the folder.
 
 ## Divide one large structure
 
-A sweep can't divide the analysis of a single system.
-{meth}`Campaign.ces <pyphi.campaign.Campaign.ces>` can. It distributes the mechanisms of the
-system, and if necessary their purviews and partitions:
+A sweep cannot divide the analysis of a single system, whereas
+{meth}`Campaign.ces <pyphi.campaign.Campaign.ces>` can. It distributes the system's mechanisms
+and, if necessary, their purviews and partitions:
 
 ```python
 plan = Campaign.ces(
@@ -181,22 +184,22 @@ camp.run()
 ces = camp.collect_one()
 ```
 
-The `scope` is optional, and limits the analysis to a part of the structure
-({doc}`large-systems`). `camp.scope_report()` then says how much of the structure was computed
-and which limits on Φ follow from it.
+The `scope` is optional and limits the analysis to part of the structure
+({doc}`large-systems`). `camp.scope_report()` then reports how much of the structure was
+computed and what bounds on Φ follow from it.
 
-If one computer with many cores can finish the structure in time, use `parallel=True` there
-instead, which is simpler.
+If a single machine with many cores can finish the structure in time, using `parallel=True` is
+simpler.
 
 :::{dropdown} What the folder contains
 
 | File or folder | Contents |
 | --- | --- |
-| `manifest.json` | The plan: all tasks, their estimated time, the settings and the version of PyPhi |
-| `substrates/`, `tasks/` | The input of the tasks |
-| `outputs/` | One result file for each finished task |
-| `logs/` | What the cluster's scheduler and the tasks printed |
-| `remaining.txt` | The tasks that the next submission runs, with the memory they request. You can change the memory here. |
+| `manifest.json` | The plan: all tasks, their estimated runtimes, the settings, and the PyPhi version |
+| `substrates/`, `tasks/` | Input files for each task |
+| `outputs/` | One result file per completed task |
+| `logs/` | Output from the cluster scheduler and tasks |
+| `remaining.txt` | Tasks to run in the next submission, along with their requested memory. You can edit the memory values here. |
 | `pyphi.sub`, `pyphi.sbatch` | The job files for HTCondor and Slurm |
 
 An existing folder is never overwritten.

@@ -1,101 +1,100 @@
 # Large and long analyses
 
-PyPhi computes exact values, and the work grows faster than exponentially with the number of
-units. Find out whether an analysis is practical before you start it.
+PyPhi computes exact quantities, and computational cost grows superexponentially with the number
+of units. Assess tractability before launching an analysis.
 
-## What is practical
+## Practical limits
 
-One processor core finishes these within minutes, with the default settings:
+On a single processor core with default settings, the following complete within minutes:
 
 | Analysis | Units |
 | --- | --- |
 | φₛ of one system (`compute="sia"`) | 18 |
-| The complete structure of one system: distinctions, relations and Φ | 8 |
+| The complete structure of one system: distinctions, relations, and Φ | 8 |
 | All complexes of a network (`substrate.complexes(state)`) | 12 |
 | Φ of one system under IIT 3.0 | 5 |
 
-What counts is the size of the *system*. The network around it can be much larger if its units
-have few inputs. Each additional unit in the system makes an analysis two to five times longer,
-and under IIT 3.0 about 20 times.
+Runtime is governed by the size of the *system*; the surrounding network can be much larger when
+its units have few inputs. Each additional unit in the system increases runtime by roughly a
+factor of 2 to 5 under IIT 4.0, and by roughly a factor of 20 under IIT 3.0.
 
-## Estimate first
+## Estimating runtime first
 
-Use `pyphi.estimate_analysis` with the same arguments as the analysis. It takes a few seconds and
-computes no φ. Then tell the user what to expect. Give it
-the state too if some units are alike: of the mechanisms that differ only in which of the equal
-units they have, PyPhi computes only one.
+Call `pyphi.estimate_analysis` with the same arguments planned for the analysis. It takes a few
+seconds without computing any φ; report the estimate to the user before running. Include the state
+when units are symmetric: among mechanisms that differ only by permuting identical units, PyPhi
+evaluates only one representative.
 
-- `estimated_seconds` is the time on one core. It is usually right within a factor of three.
-  The time for φₛ alone varies more. For some networks, the estimate is sixty times too high or
-  twenty times too low.
-- If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
-  can be far too low. Raise `limit` then.
-- Ties are not included. If a symmetric system specifies several states equally well, even
-  φₛ can take hundreds of times longer than estimated. The structure of a system of equal
-  units, whose causes and effects tie, can take ten times longer.
+- `estimated_seconds` estimates single-core runtime and is typically accurate within a factor of
+  three. Runtime for φₛ alone varies more widely: on some networks the estimate can be up to 60
+  times too high or 20 times too low.
+- If `walk_capped` is `True`, enumeration stopped early and the counts are lower bounds that may
+  substantially underestimate the true cost; increase `limit` to obtain a full count.
+- Ties are excluded from the estimate. If a symmetric system has tied specified states, even φₛ
+  alone can take hundreds of times longer than estimated, and the full structure of a system with
+  tied causes and effects can take ten times longer.
 
-`pyphi.analyze` starts any analysis, however long it takes. If the estimate is more than about five
-minutes, ask the user first. If all units are connected, that is a complete analysis of 9 binary
-units or more, or one of 6 under IIT 3.0.
+`pyphi.analyze` launches any analysis regardless of cost. If the estimate exceeds roughly five
+minutes, confirm with the user first. For densely connected binary networks, this threshold
+corresponds to a complete analysis of 9 or more units under IIT 4.0, or 6 or more under IIT 3.0.
 
-## Make it faster
+## Speeding up exact analyses
 
-These keep the result exact:
+The following options reduce runtime while preserving exact results:
 
-- **Compute less.** `compute="sia"` gives φₛ alone, and `compute="distinctions"` the
+- **Compute less.** Pass `compute="sia"` for φₛ alone, or `compute="distinctions"` for
   distinctions alone.
-- **Analyze fewer units** with `subset`.
-- **Use several cores** (`references/parallelization.md`), or a cluster
-  (`references/campaigns.md`). Ten times as many cores allow one or two more units.
-- **Analyze several states or systems at once** with `pyphi.sweep(..., parallel=True)`.
+- **Restrict the system** with `subset`.
+- **Parallelize** across multiple cores (`references/parallelization.md`) or a cluster
+  (`references/campaigns.md`). Ten times as many cores accommodate one or two additional units.
+- **Batch states or systems** with `pyphi.sweep(..., parallel=True)`.
 
-Keep the default settings for partitions and relations. The other ones are slower, and other
-partitions define a different quantity.
+Retain the default partition and relation settings: alternative options are slower, and
+alternative partition schemes define different quantities.
 
 ## Larger systems
 
-For a system beyond these sizes, something has to be given up. Say so when you report the
-result.
+Beyond these sizes, an exact full analysis requires trade-offs; state any approximation or
+restriction explicitly when reporting results.
 
-- **A part of the structure.** `scope` limits the mechanisms and purviews, for example to
-  mechanisms of at most two units: `scope=pyphi.CESScope.up_to_order(2)`. φₛ is unaffected. Φ is
-  then the Φ of the part that was computed. It is a lower bound on the complete Φ only if
-  `ces.big_phi_is_lower_bound` is true.
-- **An approximate φₛ.** With `pyphi.config.override(mip_search="UPPER_BOUND")`, PyPhi looks for a
-  good partition instead of proving that none is better. It works for 100 units and more if each
-  has few inputs. **It can miss the minimum partition, and it doesn't say when.** In our tests on
-  about 1,500 random systems of 8 to 16 units with φₛ > 0, that happened in fewer than 1 of 100.
-  It may happen more often in larger ones. Report such a value as an approximation. `sia.phi` is
-  not a bound in either direction.
-- **A large network.** With `pyphi.Substrate.from_factors`, each unit needs a table over its own
-  inputs only. A small system in a network of 100
-  units with up to three inputs each takes about as long as the same system on its own. With
-  more connections, the average over the other units' previous states takes longer, and
-  the estimate includes it. If the network is too densely connected, the estimate and the
-  analysis fail with the same error. The network then has to be simplified, which changes φ.
+- **Partial structure.** `scope` restricts the evaluated mechanisms and purviews, for example to
+  mechanisms of at most two units (`scope=pyphi.CESScope.up_to_order(2)`). φₛ is unaffected, and Φ
+  reflects only the evaluated subset; it is a guaranteed lower bound on the complete Φ only when
+  `ces.big_phi_is_lower_bound` is `True`.
+- **Approximate φₛ.** With `pyphi.config.override(mip_search="UPPER_BOUND")`, PyPhi searches
+  heuristically for a low-scoring partition without proving optimality. This scales to 100 or more
+  sparsely connected units. **It can miss the true minimum partition without warning.** In
+  benchmarks on roughly 1,500 random 8- to 16-unit systems with φₛ > 0, misses occurred in fewer
+  than 1% of cases, though miss rates may increase in larger systems. Report the resulting value
+  as an approximation; `sia.phi` is not a bound in either direction.
+- **Large sparse networks.** With `pyphi.Substrate.from_factors`, each unit requires a conditional
+  table over its own inputs only. Analyzing a small system embedded in a 100-unit network with at
+  most three inputs per unit takes roughly as long as analyzing the system in isolation. Higher
+  connectivity increases the cost of marginalizing over background states (reflected in the
+  estimate). If the network is too dense, both estimation and analysis raise the same error, and
+  the network must be simplified (which alters φ).
 
 ## Memory
 
-PyPhi's caches stop growing when the process uses half of the available memory. In a container
-or a cluster job, that is the memory of the job. If memory runs out anyway, use fewer worker
-processes, lower `maximum_cache_memory_percentage` or set `maximum_cache_memory_bytes`. If your code
-keeps many `System` objects, call `system.clear_caches()` on each when it is done. `analyze` and
-`sweep` do this themselves. `pyphi.cache.info()` shows what the caches contain, and
-`pyphi.cache.clear_all()` empties them.
+PyPhi's caches stop growing once process memory usage reaches half of available memory (in a
+container or cluster job, this respects the job's memory limit). If memory is still exhausted,
+reduce the number of worker processes, lower `maximum_cache_memory_percentage`, or set
+`maximum_cache_memory_bytes`. When retaining many `System` objects, call `system.clear_caches()`
+once each is no longer needed (`analyze` and `sweep` do this automatically). `pyphi.cache.info()`
+inspects cache contents, and `pyphi.cache.clear_all()` clears them.
 
-## Keep what is finished
+## Preserving completed work
 
-An analysis that is stopped can't be continued. So divide long work into parts, and save each
-one when it is finished.
+An interrupted analysis cannot be resumed; partition long computations into smaller parts and
+persist each completed result.
 
-- **Many analyses:** `pyphi.config.disk_cache_results = True` saves the results of `analyze`,
-  `sweep`, `system.sia()` and `system.ces()` in the folder `__pyphi_cache__`. If the script is
-  started again, the finished ones are loaded from there. A result that depends on the user's own
-  function, such as a measure, is saved only if the function has a `__pyphi_cache_id__`, a text
-  that has to change whenever the function does. The option has no effect on
-  `substrate.complexes` and `compute="distinctions"`. Ask the user first, because it writes
-  files.
-- **Your own loop:** save each result to a file of its own, and skip those that exist:
+- **Multiple analyses:** `pyphi.config.disk_cache_results = True` caches results of `analyze`,
+  `sweep`, `system.sia()`, and `system.ces()` in `__pyphi_cache__`, reloading completed entries on
+  subsequent runs. Results depending on a user-defined function (such as a custom measure) are
+  cached only if the function defines a `__pyphi_cache_id__` string updated whenever the
+  implementation changes. This option does not apply to `substrate.complexes` or
+  `compute="distinctions"`. Ask the user before enabling it because it writes files to disk.
+- **Custom loop:** save each result to its own file and skip files that already exist:
 
   ```python
   import pathlib
@@ -109,5 +108,5 @@ one when it is finished.
           pyphi.save(pyphi.analyze(substrate, state), path)
   ```
 
-- **One large structure, or a cluster:** a campaign divides the work into tasks that each
-  write a file (`references/campaigns.md`).
+- **Single large structure or cluster run:** use a campaign to split the computation into tasks
+  that each write a separate output file (`references/campaigns.md`).

@@ -1,6 +1,6 @@
 # Plotting results
 
-Most results have a `plot()` method. It needs the `visualize` extra.
+Most result objects provide a `plot()` method, which requires the `visualize` extra.
 
 ```python
 analysis = pyphi.analyze(substrate, state)
@@ -10,48 +10,45 @@ figure.write_html("structure.html")         # interactive, opens in any browser
 
 | Object | What `plot()` shows |
 | --- | --- |
-| Result of `analyze`, or `analysis.ces` | The distinctions and relations |
-| `a.diff(b)` | What changed between two results |
-| `ces.fold(["B"])` | The distinctions of these mechanisms with their relations in color, the rest in gray |
-| Result of `sweep`, `analyze_trajectory`, `landscape_section`, `optimize`, `phi_posterior` | A value for each state, moment, parameter or data set |
-| `pyphi.macro.complexes(...)` | One bar for each system that was considered, named by its groups of units and their mappings, with the complexes in color |
-| A substrate | The probability of each next state |
-| A system | What the minimum partition changes |
+| Result of `analyze` or `analysis.ces` | Distinctions and relations |
+| `a.diff(b)` | Changes between two results |
+| `ces.fold(["B"])` | Distinctions of the selected mechanisms and their relations in color, with the rest in gray |
+| Result of `sweep`, `analyze_trajectory`, `landscape_section`, `optimize`, or `phi_posterior` | Values across states, time steps, parameters, or datasets |
+| `pyphi.macro.complexes(...)` | One bar per candidate system, labeled by its unit groupings and mappings, with complexes highlighted in color |
+| A substrate | Next-state transition probabilities |
+| A system | Effect of the minimum partition |
 
-A result with φₛ alone (`compute="sia"`), a single distinction and a list of complexes from
-`substrate.complexes` have no `plot()`. `pyphi.visualize.plot_system(system)` draws the units and
-their connections.
+Results containing φₛ alone (`compute="sia"`), individual distinctions, and lists of complexes
+returned by `substrate.complexes` do not have a `plot()` method.
+`pyphi.visualize.plot_system(system)` draws the system's units and connections.
 
-Substrates, systems and `plot_system` give Matplotlib figures:
-`figure, axes = substrate.plot()`, then `figure.savefig("tpm.pdf")`. All others are Plotly
-figures. For an image of those, install `kaleido` and call
-`figure.write_image("structure.pdf")`. In a notebook, a figure is shown if it is the last line of
-a cell.
+Substrates, systems, and `plot_system` return Matplotlib figures
+(`figure, axes = substrate.plot()`, saved via `figure.savefig("tpm.pdf")`). All other `plot()`
+methods return Plotly figures; to export static images from Plotly, install `kaleido` and call
+`figure.write_image("structure.pdf")`. In a notebook, a figure renders automatically when placed
+on the last line of a cell.
 
 ## Views of a structure
 
-`analysis.plot(view=...)` selects one of five. The function behind it is
-`pyphi.visualize.plot_ces`.
+`analysis.plot(view=...)` selects one of five views (implemented by `pyphi.visualize.plot_ces`).
 
 | View | Shows | Use it for |
 | --- | --- | --- |
-| `"lattice"`, the default | Which mechanisms specify distinctions, and which contain others. A larger marker has relations with more φ. The color is the φ of the distinction. | A first look |
-| `"hypergraph"` | Causes, effects and relations in three dimensions, as in papers on IIT | Small structures |
-| `"matrix"` | How strongly each pair of distinctions is related | Many distinctions |
-| `"spectrum"` | How much φ belongs to relations between two, three or more distinctions | Many relations |
-| `"scatter"` | Which distinctions consist of similar units | Comparing distinctions |
+| `"lattice"` (default) | Which mechanisms specify distinctions and their inclusion hierarchy. Marker size reflects total relation φ; color reflects distinction φ. | Initial overview |
+| `"hypergraph"` | Causes, effects, and relations in three dimensions, as in IIT papers | Small structures |
+| `"matrix"` | Pairwise relation strength between distinctions | Many distinctions |
+| `"spectrum"` | Total φ contributed by relations of order two, three, or higher | Many relations |
+| `"scatter"` | Similarity of unit composition across distinctions | Comparing distinctions |
 
-`max_relations` limits only the relations the `"hypergraph"` view draws. By default these are
-the 1,000 with the most φ, and the title says how many there are. The other views always
-include all relations. This works with the default setting `relation_computation="ANALYTICAL"`,
-in which relations are summed without being listed, so don't change it to `"CONCRETE"` for a
-plot.
+`max_relations` limits only the relations the `"hypergraph"` view draws (by default, the 1,000
+highest-φ relations, with the total count shown in the title). The other views always include all
+relations. All views work with the default setting `relation_computation="ANALYTICAL"`, which sums
+relations without enumerating them; do not switch to `"CONCRETE"` for plotting.
 
-## Explain what you drew
+## Explaining a figure
 
-Say which quantity the size and the color show, and give the numbers from the result along with
-the figure. If you look at the image yourself, check the values in the result before you describe
-them.
+State which quantities are mapped to marker size and color, and report the numerical values from
+the result alongside the figure. If you inspect the rendered image yourself, verify the underlying
+numerical values in the result object before describing them.
 
-The guide with examples of every figure is
-<https://pyphi.readthedocs.io/en/latest/howto/visualize.html>.
+For examples of every view, see <https://pyphi.readthedocs.io/en/latest/howto/visualize.html>.

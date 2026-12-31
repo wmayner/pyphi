@@ -13,17 +13,17 @@ kernelspec:
 
 To use networks and results in other programs, convert them to tables or graphs:
 
-| To export | Call | You get |
+| To export | Call | Result |
 | --- | --- | --- |
 | The distinctions of a structure | `analysis.ces.to_pandas()` | A table with one row per distinction |
 | The relations of a structure | `analysis.relations.materialize().to_pandas()` | A table with one row per relation |
 | The main values of an analysis | `analysis.to_pandas()` | A table with one row |
 | A {doc}`sweep <sweep>` or trajectory | `result.to_pandas()` | A table with one row per system |
-| The transition probabilities | `substrate.tpm.to_pandas()`, `.to_xarray()` | A table, or an array with named axes |
+| The transition probabilities | `substrate.tpm.to_pandas()`, `.to_xarray()` | A table or an array with named axes |
 | The connections | `substrate.to_networkx()`, `.to_graphml(path)`, `.to_adjacency()` | A graph, a file, or a table |
-| The network as a dynamic Bayesian network | `substrate.to_dbn()`, `.to_dbn_dict()` | A graph, or a dictionary |
+| The network as a dynamic Bayesian network | `substrate.to_dbn()`, `.to_dbn_dict()` | A graph or a dictionary |
 
-Graphs need the `visualize` extra, and arrays with named axes need the `xarray` extra
+Graph exports require the `visualize` extra, and named-axis arrays require the `xarray` extra
 ({doc}`/platforms`).
 
 ```{code-cell} python
@@ -46,10 +46,10 @@ table = analysis.ces.to_pandas()
 table
 ```
 
-This is an ordinary pandas table. For a spreadsheet or for R, write it to a file with
-`table.to_csv("distinctions.csv")`. In this file, states and sets of units are text, such as
-`"(0, 1, 1)"`. If you read it with Python again, turn them back into tuples, for example with
-`pandas.read_csv(path, converters={"mechanism": ast.literal_eval})`.
+This is a standard pandas DataFrame. For spreadsheets or R, write it to CSV with
+`table.to_csv("distinctions.csv")`. In the CSV file, states and sets of units are stored as
+text, such as `"(0, 1, 1)"`. If you read it back into Python, parse them into tuples, for
+example with `pandas.read_csv(path, converters={"mechanism": ast.literal_eval})`.
 
 ### Transition probabilities
 
@@ -60,11 +60,11 @@ unit is ON in the next step:
 substrate.tpm.to_pandas()
 ```
 
-If a unit has more than two states, each row gives one probability instead: that of one state
-of one unit.
+If a unit has more than two states, each row instead gives a single probability: that of one
+next state for one unit.
 
-`to_xarray` returns the same probabilities as an array from which you can select by state. This
-gives the probabilities that A is OFF and ON after the state (0, 1, 1):
+`to_xarray` returns the same probabilities as a labeled array from which you can select by
+state. This gives the probabilities that A is OFF and ON after the state (0, 1, 1):
 
 ```{code-cell} python
 array = substrate.tpm.to_xarray()
@@ -80,10 +80,11 @@ graph = substrate.to_networkx()
 list(graph.edges)
 ```
 
-For Gephi, Cytoscape and similar programs, write the graph to a file with
+For Gephi, Cytoscape, and similar tools, write the graph to a file with
 `substrate.to_graphml("network.graphml")`.
 
-The graph has a connection wherever one unit changes the probabilities of another.
+The graph includes an edge wherever one unit influences the transition probabilities of
+another.
 
 ### Dynamic Bayesian network
 
@@ -95,15 +96,15 @@ network = substrate.to_dbn_dict()
 network["cpds"]["A"]
 ```
 
-The last axis of `table` is the unit's own next state, and the others are its inputs.
-`network["edges"]` lists the connections.
+The last axis of `table` corresponds to the unit's next state, and the preceding axes
+correspond to its inputs. `network["edges"]` lists the connections.
 
 `substrate.to_dbn()` returns a NetworkX graph in which every unit appears twice: `("A", 0)` is A
-at time $t$, and `("A", 1)` is A at time $t + 1$. This graph has no cycles, even if the network
-does.
+at time $t$, and `("A", 1)` is A at time $t + 1$. This graph is acyclic, even if the network
+contains cycles.
 
 ## Where to go next
 
 - {doc}`save-load`: save results so that PyPhi can load them again.
 - {doc}`sweep`: one table for many states and systems.
-- {doc}`visualize`: draw a structure or a network.
+- {doc}`visualize`: plot a structure or a network.

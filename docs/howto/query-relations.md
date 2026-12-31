@@ -13,8 +13,8 @@ kernelspec:
 
 A relation binds distinctions that specify the same units in the same state
 ({doc}`/theory/distinctions-and-relations`). A structure can have millions of relations, so
-PyPhi doesn't list them. It computes their number and their φ from the distinctions, and
-gives you single relations when you ask for them.
+PyPhi does not enumerate them explicitly. Instead, it computes their count and total φ directly
+from the distinctions, and materializes individual relations on demand.
 
 The example is the network in Figure 6D of the IIT 4.0 paper. Its six units specify 27
 distinctions and more than 1.5 million relations:
@@ -43,7 +43,7 @@ After the analysis, every call on this page takes less than a second.
 | both, for each degree | `relations.to_pandas()` |
 | the mean and standard deviation of $\varphi_r$ | `relations.phi_mean_std()` |
 | how often each value of $\varphi_r$ occurs | `relations.phi_histogram()` |
-| which relations aren't part of a larger one | `relations.maximal_relations()` |
+| which relations are not part of a larger one | `relations.maximal_relations()` |
 
 The *degree* of a relation is the number of distinctions that it binds. In this structure,
 most relations bind between 7 and 12 of them:
@@ -65,7 +65,7 @@ axes.yaxis.set_major_formatter("{x:,.0f}")
 
 ## Find the strongest relations
 
-`strongest` starts with the highest $\varphi_r$ and doesn't go through the others:
+`strongest` returns relations in descending order of $\varphi_r$ without enumerating the rest:
 
 ```{code-cell} python
 pd.DataFrame(
@@ -78,8 +78,8 @@ pd.DataFrame(
 )
 ```
 
-A lower-case letter means that the unit is OFF. The *purview* contains the units on which the
-distinctions agree. For all relations above some value, use
+A lowercase letter means that the unit is OFF. The *purview* contains the units on which the
+distinctions agree. For all relations above a threshold, use
 `relations.strongest(min_phi=0.05)`.
 
 ## See which units bind the structure
@@ -91,13 +91,13 @@ entry is the sum over the relations whose purview contains both units:
 relations.binding_matrix().round(0)
 ```
 
-The diagonal shows how much each unit contributes. Two thirds of the total belong to unit C:
+The diagonal shows how much each unit contributes. Two-thirds of the total belongs to unit C:
 most of the relations' φ comes from distinctions that agree on C being OFF.
 
 ## Find the distinctions that matter most
 
 A distinction contributes to Φ through its own φ and through its share of each relation that
-it belongs to. The contributions of all distinctions add up to Φ:
+it belongs to. The contributions of all distinctions sum to Φ:
 
 ```{code-cell} python
 importance = analysis.ces.distinction_importance()
@@ -124,11 +124,11 @@ print(f"Φ without this distinction: {analysis.big_phi - fold.big_phi:,.0f}")
 
 ## Filter relations
 
-`materialize` returns a set of relations that you can go through or filter. If there are
-many, limit their degree with `max_degree` or their $\varphi_r$ with `min_phi`. All the
-relations of this structure would take half a minute and more than 1 GB of memory. If there
-are more than 10 million relations, `materialize` raises a `WorkLimitExceeded` error unless
-you set one of these limits:
+`materialize` returns a collection of relations that you can iterate over or filter. If there
+are many, limit their degree with `max_degree` or their $\varphi_r$ with `min_phi`.
+Materializing all relations of this structure would take half a minute and more than 1 GB of
+memory. If there are more than 10 million relations, `materialize` raises a
+`WorkLimitExceeded` error unless you set one of these limits:
 
 ```{code-cell} python
 pairs = relations.materialize(max_degree=2)
@@ -152,11 +152,12 @@ print(f"{estimate:,.0f} ± {standard_error:,.0f}")
 ```
 
 The exact number is 63,385. Self-relations, which bind only the cause and the effect of a single
-distinction, are left out. The same seed gives the same sample. If none of the relations in the
-sample has the property, the estimate is 0 ± 0. This only means that such relations are rare.
+distinction, are excluded. The same seed reproduces the same sample. If none of the relations in
+the sample has the property, the estimate is 0 ± 0. This only means that such relations are
+rare.
 
 ## Where to go next
 
-- {doc}`visualize` to draw a structure with its relations.
+- {doc}`visualize` to plot a structure with its relations.
 - {doc}`export` for tables of distinctions and relations.
 - {doc}`compare-results` to see how relations change with the state or the network.

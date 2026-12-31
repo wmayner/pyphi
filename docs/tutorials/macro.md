@@ -19,7 +19,7 @@ kernelspec:
 
 Are two neurons that work closely together two units, or one? Is a time step one
 millisecond long, or ten? These are questions about a system's **grain**: what its
-units are, and how long their time steps. A unit that is made of smaller ones, or that
+units are, and how long each time step lasts. A unit that is made of smaller ones, or that
 takes several time steps as one, is called a **macro unit** ({doc}`../theory/macro-units`).
 
 The same neurons can form many different systems, depending on how you group them. Which one
@@ -28,14 +28,14 @@ exists is decided by two comparisons of their $\varphi_s$:
 1. **Which groups may count as one unit?** Only groups that hold together by themselves. Take
    the members of a group as a system of separate units. Its $\varphi_s$ has to be higher than
    that of any other system that can be built from the same members, out of single units or
-   smaller groups. The whole group as one unit isn't compared yet.
+   smaller groups. The whole group as one unit is not compared yet.
 2. **Which system exists?** A group that passes can be one unit in several ways. For example,
    it could be ON when all of its members are ON, or when at least one is. Each way makes a
-   different system. All of these systems compete, together with those of single units. The
-   highest $\varphi_s$ wins, and it excludes all other systems that share units with it
+   different system. All of these systems compete, along with systems composed of single units.
+   The highest $\varphi_s$ wins, and it excludes all other systems that share units with it
    ({doc}`recursive-exclusion`). Ties have their own rule ({ref}`an example <ties-between-grains>`).
 
-This page makes both comparisons in small networks, first for groups of units and then for
+This page carries out both comparisons in small networks, first for groups of units and then for
 time steps. The last part is for readers of Marshall et al. (2026), the paper that describes
 the method. The paper uses an earlier definition of $\varphi_s$, which changes some of the answers.
 
@@ -203,19 +203,19 @@ pd.DataFrame({
 ```
 
 With the weak coupling, each unit alone has a higher $\varphi_s$ than both together. The pair
-doesn't hold together, so it can't count as one unit. A and B are two separate complexes.
+does not hold together, so it cannot count as one unit. A and B are two separate complexes.
 
 With the medium and the strong coupling, the pair passes. It *may* now count as one unit, and
 the second comparison decides whether it does.
 
 ### Second comparison: which system exists?
 
-To describe A and B as a single unit, you have to say when that unit is ON. This rule is
+To describe A and B as a single unit, you have to specify when that unit is ON. This rule is
 its **mapping**. It lists the state of the unit for each state of A and B, in the order
 00, 10, 01, 11. Here are three mappings, next to A and B as separate units. The `constituents`
 are the members of the unit, by their position in the network. With `update_grain=1`, one step
 of the unit is one step of the network. `MacroSystem.from_micro` builds a system from the
-network, the units and the current state:
+network, the units, and the current state:
 
 ```{code-cell} python
 both, at_least_one, first = (0, 0, 0, 1), (0, 1, 1, 1), (0, 1, 0, 1)
@@ -244,8 +244,8 @@ pd.DataFrame({
 ```
 
 With the medium coupling, the pair exists as one unit, which is ON if at least one of its members
-is. With the strong coupling, it exists as a system of two units. The mapping isn't yours to
-choose. Each one makes a different system, and the highest $\varphi_s$ decides between them.
+is. With the strong coupling, it exists as a system of two units. The mapping is not yours to
+choose: each one defines a different system, and the highest $\varphi_s$ determines which exists.
 
 ### Why the mapping matters
 
@@ -265,7 +265,7 @@ the other two mappings, it makes less of a difference, and this limits their $\v
 
 The first two mappings count how many of the units are ON, and the paper calls this
 **coarse-graining**. The third one reads only A. It treats the pair as a **black box**, of which
-nothing but the output is visible from outside. This isn't the same as A alone: B is part of the
+nothing but the output is visible from outside. This is not the same as A alone: B is part of the
 unit, so both states of B count. For A alone, B is outside. For the effect of A, it stays ON, and
 for the cause, its previous states are weighted by how likely they were.
 
@@ -274,7 +274,8 @@ for the cause, its previous states are weighted by how likely they were.
 You don't have to make these comparisons yourself. With `grains=True`, PyPhi finds the groups
 that may count as units, tries coarse-grainings and black boxes, and compares the systems. The
 result is a sequence of complexes. The `macro_units` of a complex are all of its units, including
-single units of the network. `describe`, a small function in the hidden cell, writes them out:
+single units of the network. `describe`, a small function in the hidden cell, formats them for
+display:
 
 ```{code-cell} python
 :tags: [hide-input]
@@ -333,10 +334,9 @@ mystnb:
       falls slowly from 0.18 and drops to zero at the end. The curve of two units
       rises from zero to 0.66 at a coupling of 0.49 and then falls to zero. The curve
       of one unit rises from 0.19 to 0.38 at 0.24 and then falls to 0.14, apart from
-      a small rise near 0.6. It is dashed up to a coupling of 0.2. The highest curve
-      that isn't dashed is thick. It is that of A alone up to 0.2, of one unit up
-      to 0.33, of two units up to 0.61, and again of one unit after that. Labels above
-      the curves say so.
+      a small rise near 0.6. It is dashed up to a coupling of 0.2. The highest solid
+      curve is thick (A alone up to 0.2, one unit up to 0.33, two units up to 0.61,
+      and one unit again after that), as labeled above the curves.
 tags: [hide-input]
 ---
 from itertools import pairwise
@@ -388,11 +388,11 @@ The thick line is the $\varphi_s$ of the system that exists. Up to a coupling of
 exists on its own. From there to about 0.33, the pair is one unit, and then one system of two units.
 From about 0.61, it is one unit again.
 
-Why do the curves rise and fall? $\varphi_s$ can't be higher than either of two limits
+Why do the curves rise and fall? $\varphi_s$ cannot exceed either of two limits
 ({doc}`../theory/system-integration`):
 
 - **How much difference the system makes to itself.** If it has several units, what counts is how much of
-  this would be lost by cutting the connections between them. A single unit can't be cut, so all of its
+  this would be lost by cutting the connections between them. A single unit cannot be cut, so all of its
   influence on itself counts. This is its *specification*.
 - **How many alternatives the system has.** This is its *differentiation*. It is low if there is hardly
   any doubt about what the system does next, or about what it did before.
@@ -458,11 +458,11 @@ This unit is OFF now, but it would be OFF, too, if both members were OFF. Its ne
 less certain. With a coupling of 0.65, it stays OFF with a probability of 86%, while both units stay ON
 with 90%.
 
-The borders between these answers depend on all the probabilities of the network, so they are different
-in yours.
+The boundaries between these regimes depend on all the probabilities of the network, so they will
+differ in yours.
 
 The first figure also shows why the first comparison is needed. The curve of one unit is dashed where
-the pair may not count as one. Without this rule, even two units that aren't connected at all would
+the pair may not count as one. Without this rule, even two units that are not connected at all would
 exist as one unit, because its $\varphi_s$ would be higher than that of each unit alone.
 
 The answer depends on the state, too. If only A is ON, the pair with the medium coupling fails the
@@ -482,7 +482,7 @@ for complex_ in pyphi.analyze(pair(0.3), only_a_on, grains=True):
 
 In the next network, two pairs drive each other. The units of one pair are likely to turn ON
 only when *both* units of the other pair are ON. Within a pair, the connections are weak (thin
-arrows). A unit's influence on itself is even weaker, so it isn't drawn. All units are OFF:
+arrows). A unit's influence on itself is even weaker, so it is not drawn. All units are OFF:
 
 ```{code-cell} python
 ---
@@ -521,16 +521,16 @@ phi_s({
 }).to_frame()
 ```
 
-If every unit stands for itself, the network splits into two complexes, one for each pair, although
-the connections between the pairs are the strongest. A single unit makes hardly any difference to
-the rest of the network: while all units are OFF, the other pair wouldn't notice if only one unit
-were ON. So little would be lost if one unit of each pair no longer reached the others. The
-$\varphi_s$ of all four units measures the loss at this weakest point, so it is low.
+If each unit is treated individually, the network splits into two complexes, one for each pair,
+even though the connections between the pairs are the strongest. A single unit makes hardly any
+difference to the rest of the network: while all units are OFF, the other pair would not respond
+if only one unit were ON. So little would be lost if one unit of each pair no longer reached the
+others. The $\varphi_s$ of all four units measures the loss at this weakest point, so it is low.
 
 What if a pair can also be one unit? Each pair passes the first comparison, although a coupling of
-0.1 was too weak for that in the first network. What counts isn't the strength alone, but the
-comparison with A alone and B alone. Here, both have almost no $\varphi_s$, because they hardly
-depend on their own state (0.01, instead of 0.2 in the first network).
+0.1 was too weak for that in the first network. What matters is not the coupling strength alone,
+but the comparison with A alone and B alone. Here, both have almost no $\varphi_s$, because they
+hardly depend on their own state (0.01, instead of 0.2 in the first network).
 
 ```{code-cell} python
 result = pyphi.analyze(two_pairs, all_off, grains=True)
@@ -577,16 +577,16 @@ rival = max(best.excluded, key=lambda system: system.phi)
 print("Next best:", round(float(rival.phi), 4), describe(rival.macro_units, "ABCD"))
 ```
 
-The decision is close, though. The `exclusion_margin` is the difference in $\varphi_s$ to the best
-system that was excluded. So look at both: `result.ties` lists only systems that are equal, and a
-small margin shows that two are nearly equal. In either case, a tiny difference between units could
-change the answer, so report the rivals along with the complex.
+The decision is close, though. The `exclusion_margin` is the difference in $\varphi_s$ between
+the complex and the highest-scoring excluded system. So look at both: `result.ties` lists only
+systems that are equal, and a small margin shows that two are nearly equal. In either case, a
+tiny difference between units could change the answer, so report the rivals along with the complex.
 
 ## One step, or several?
 
 The same question arises for time. Take a single unit that changes its state with a probability
 of only 10% in each step, and that is ON at the moment. What if several of these steps count as
-one? The first comparison isn't needed here, because a single unit has no smaller parts.
+one? The first comparison is not needed here, because a single unit has no smaller parts.
 
 ```{code-cell} python
 def over(steps, change=0.1):
@@ -643,9 +643,9 @@ for change in (0.05, 0.1, 0.2):
     print(f"{change:.0%} per step: best over {best} step(s), φₛ = {phis[best]:.2f}")
 ```
 
-PyPhi finds it too, if the search may take several steps as one. It then needs the last states of
-the network, one for each of these steps, with the oldest first. For your own network, use the
-states that it went through:
+PyPhi finds this grain automatically if the search is allowed to group multiple steps into one.
+It then requires the recent states of the network, one for each step, oldest first. For your own
+network, pass the sequence of states it visited:
 
 ```{code-cell} python
 slow_unit = pyphi.Substrate([[0.1], [0.9]], unit_labels="A")
@@ -662,56 +662,56 @@ several units, each of them can have its own number of steps.
 - Two units may count as one only if they hold together: as a system, they need a higher
   $\varphi_s$ than each of them alone. How strong their coupling has to be for that depends on the
   other probabilities and on the state.
-- A pair that holds together isn't always one unit. In the first network, it was one unit with the
-  medium coupling, and a system of two units with the strong one. Nobody has to choose: the highest
-  $\varphi_s$ decides, unless several systems tie for it.
-- The grain also decides where the borders are. The two pairs are two systems as long as every unit
-  stands for itself, and one system if each pair is a unit.
-- Longer steps can raise $\varphi_s$, but only up to a point. After that, the state of a unit says
-  too little about the next one.
+- A pair that holds together is not always a single unit. In the first network, it was one unit
+  with the medium coupling, and a system of two units with the strong one. Nobody has to choose:
+  the highest $\varphi_s$ decides, unless several systems tie for it.
+- The grain also determines the system's boundaries. The two pairs form two complexes when each
+  unit is treated individually, and one complex when each pair forms a macro unit.
+- Longer steps can raise $\varphi_s$, but only up to a point. After that, the current state of a
+  unit carries too little information about the next state.
 
 ## With your own network
 
 - **Start with the finest grain that you can describe:** the smallest units and the shortest time
-  step. PyPhi can join units and steps, but it can't split them.
+  step. PyPhi can join units and steps, but it cannot split them.
 - **Count the systems before you search** ({ref}`how to <cost-of-a-grain-search>`). Their number grows
   extremely fast with the size of the network. With the default limits, a search takes less than a
   second for four units and more than a minute for some networks of eight.
 - **Let PyPhi make both comparisons** with `grains=True`. By default, the search considers groups of
-  up to four units, and no longer time steps than those of the network.
-  {class}`~pyphi.macro.SearchBounds` allows larger groups, longer steps and more mappings.
+  up to four units, and time steps no longer than a single step of the network.
+  {class}`~pyphi.macro.SearchBounds` allows larger groups, longer steps, and more mappings.
 - **Repeat the search in several states.** A pair can be one unit in one state and two separate
   systems in another.
 - **Repeat it for other probabilities, too,** if yours are estimates. In the network with two pairs, a
   change of 0.01 led to another complex. {doc}`../howto/estimate-from-data` shows how to draw networks
   that are compatible with your data.
-- **Report how clear the answer is, and how far you searched:** the ties, the margin and the limits
-  of the search. With larger groups, longer steps or more mappings, PyPhi can find another system.
+- **Report how clear the answer is, and how far you searched:** the ties, the margin, and the limits
+  of the search. With larger groups, longer steps, or more mappings, PyPhi can find another system.
 
 {doc}`../howto/grain-search` is the guide to these searches. It also shows how to get the Φ-structure
 of the system that you found. {doc}`../theory/macro-units` explains the rules behind them.
 
 ## For readers of the paper
 
-Marshall et al. (2026) work through three networks. The first one is a pair with other probabilities
-than the one above, and the second is the network with two pairs.
+Marshall et al. (2026) work through three networks. The first one is a pair with different
+probabilities from the one above, and the second is the network with two pairs.
 
 ### Two circuits
 
 The third network of the paper has two identical halves of four units, and all units are ON. A
 and B receive the output of the other half. If either of them was ON, C turns ON, and C is the
-output of its own half. D receives C and feeds back to A and B. The weakest connections, of 0.05 and
-less, aren't drawn:
+output of its own half. D receives C and feeds back to A and B. The weakest connections, of 0.05
+or less, are not drawn:
 
 ```{code-cell} python
 ---
 mystnb:
   image:
     alt: The same network twice, with eight dark units in two halves. A and B have
-      arrows to C, C has one to D, and D has thin ones back to A and B. E, F, G and
+      arrows to C, C has one to D, and D has thin ones back to A and B. E, F, G, and
       H are connected in the same way. Thick arrows lead from C to E and F, and from
       G to A and B. On the left, a dashed outline surrounds each half. On the right,
-      dashed outlines surround A with B, E with F, C alone and G alone.
+      dashed outlines surround A with B, E with F, C alone, and G alone.
 tags: [remove-input]
 ---
 draw(
@@ -749,7 +749,7 @@ The paper takes each half as one unit. From outside, only its output matters, so
 black box that reads C or G. A signal needs two steps from one output to the other, so one step
 of the unit is two steps of the network. PyPhi confirms that this system has a higher $\varphi_s$
 than any set of single units. But another system does better, with A and B as one unit, E and F as
-another, and C and G as they are. D and H aren't part of it:
+another, and C and G as single units. D and H are excluded from it:
 
 ```{code-cell} python
 half_as_unit = pyphi.macro.blackbox(4, update_grain=2, output_constituents=(2,))
@@ -787,24 +787,24 @@ print("Best other system:", round(verdict.witness_phi, 4))
 print([unit.constituents for unit in verdict.witness.macro_units])
 ```
 
-As separate units, A, B, C and D have a $\varphi_s$ of 0.03. With A and B as one unit, next to C
+As separate units, A, B, C, and D have a $\varphi_s$ of 0.03. With A and B as one unit, next to C
 and D, it is 0.05, so the half may not count as a unit. The paper compares the four members only
 with smaller sets of *single* units, which all have a lower $\varphi_s$. But its rule (Eq. 17) also
 covers systems with larger units.
 
-A and B do the same job: both receive the output of the other half, and C turns ON if either of
+A and B play the same role: both receive the output of the other half, and C turns ON if either of
 them was ON. That is why they make a good unit, and so do E and F. PyPhi's own search finds this
 system too. With the default limits, it compares 15,171 systems, which takes almost a minute on
-one core, so this page doesn't run it. Some of them have a higher $\varphi_s$, up to 0.34, but they tie with each other, as
-in the network with two pairs.
+one core, so this page does not run it. Some of them have a higher $\varphi_s$, up to 0.34, but
+they tie with each other, as in the network with two pairs.
 
 ### The values in the paper
 
 The paper uses the definition of $\varphi_s$ from 2023 (Albantakis et al.), and this page uses PyPhi's
-default, the one from 2026 (Mayner et al.). They differ in one point: by the older one, $\varphi_s$ is
-always equal to the first of the {ref}`two limits <coupling-strength>`, however few alternatives a
-system has ({doc}`../howto/earlier-versions`). With `formalism="IIT_4_0_2023"`, PyPhi gives the values
-in the paper:
+default, the one from 2026 (Mayner et al.). They differ in one respect: under the 2023 definition,
+$\varphi_s$ is always equal to the first of the {ref}`two limits <coupling-strength>`, regardless of
+how few alternatives a system has ({doc}`../howto/earlier-versions`). With `formalism="IIT_4_0_2023"`,
+PyPhi gives the values in the paper:
 
 ```{code-cell} python
 :tags: [hide-input]
@@ -869,13 +869,14 @@ halves).
 
 In three of the four examples, the best system depends on the definition:
 
-- In the first two networks, "ON if both are ON" is the best mapping by the older definition. By
-  the current one, it is the worst of the three. A unit that is OFF and needs both of its members
-  will almost certainly stay OFF, so it has hardly any alternative.
-- The slow unit isn't from the paper, which says that a single unit always has its highest
-  $\varphi_s$ over one step. That holds for the older definition, but not for the current one.
+- In the first two networks, "ON if both are ON" is the best mapping under the 2023 definition.
+  Under the current one, it is the worst of the three. A unit that is OFF and needs both of its
+  members will almost certainly stay OFF, so it has almost no alternatives.
+- The slow unit is not from the paper, which states that a single unit always achieves its highest
+  $\varphi_s$ over a single step. That holds under the 2023 definition, but not under the current
+  one.
 - In the third network, both definitions give the same answer. A half may not count as a unit, and
-  PyPhi's search finds the units AB, EF, C and G.
+  PyPhi's search finds the units AB, EF, C, and G.
 
 ## References
 

@@ -44,12 +44,12 @@ mathematics are
 : How groups of units and longer time steps can be units in their own right.
 
 {doc}`ties`
-: What the theory says when two candidates score the same, and what it leaves
-  open.
+: How the theory resolves ties when two candidates have the same value, and
+  what it leaves open.
 
 {doc}`conditional-independence`
-: The one requirement that transition probabilities have to meet, and what to do if
-  yours don't.
+: The one requirement that transition probabilities must satisfy, and what to
+  do if yours do not.
 
 {doc}`computational-complexity`
 : Why the cost grows so fast, and which options reduce it.

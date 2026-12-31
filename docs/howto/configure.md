@@ -12,7 +12,7 @@ kernelspec:
 # Configure PyPhi
 
 `pyphi.config` holds all settings. With the defaults, PyPhi computes the current version of
-IIT exactly, on one core. These are the settings that people change most:
+IIT exactly, on one core. These are the most commonly changed settings:
 
 | To… | Change |
 | --- | --- |
@@ -22,7 +22,7 @@ IIT exactly, on one core. These are the settings that people change most:
 | print shorter or longer results | `repr_verbosity`, from 0 to 4; `repr_max_table_rows` |
 | keep results on disk and reuse them | `disk_cache_results = True` ({doc}`cache`) |
 | limit the memory for caches | `maximum_cache_memory_percentage` ({doc}`cache`) |
-| search large systems faster, without a guarantee | `mip_search = "UPPER_BOUND"` ({doc}`large-systems`) |
+| search large systems faster, without an exactness guarantee | `mip_search = "UPPER_BOUND"` ({doc}`large-systems`) |
 
 {doc}`/reference/configuration` describes every setting.
 
@@ -38,8 +38,8 @@ pyphi.config.progress_bars
 pyphi.config.progress_bars = False
 ```
 
-The change applies to everything that follows. If a name is misspelled or a value doesn't fit
-the other settings, you get an error, and nothing changes.
+The change applies to everything that follows. If a setting name is misspelled or a value is
+incompatible with other settings, PyPhi raises an error and leaves the configuration unchanged.
 
 ## Change a setting for one calculation
 
@@ -54,8 +54,8 @@ pyphi.config.repr_verbosity
 
 ## Keep settings for a project
 
-Put a file with the name `pyphi_config.yml` in the folder where you start Python. PyPhi reads
-it when it is imported. List only what you want to change:
+Place a file named `pyphi_config.yml` in the working directory where you start Python. PyPhi
+loads it on import. List only the settings you want to change:
 
 ```yaml
 progress_bars: false
@@ -63,21 +63,23 @@ parallel_workers: 8
 precision: 10
 ```
 
-To read a file from somewhere else, call `pyphi.config.load_yaml(path)`.
+To load a configuration file from another location, call `pyphi.config.load_yaml(path)`.
 
 ## Settings that change results
 
-Some settings decide what is computed: the version of IIT, its measures, its partitions and its
-rules for ties. `precision` is one of them, too. It is the number of decimal places at which two
-values of $\varphi$ count as equal, which matters for {doc}`ties <tie-breaking>`.
+Some settings determine what is computed: the version of IIT, its measures, its partitions, and
+its tie-breaking rules. `precision` also belongs to this group: it sets the number of decimal
+places at which two values of $\varphi$ are treated as equal, which affects
+{doc}`ties <tie-breaking>`.
 
-The others decide how it is computed and shown, for example the cores, the caches and the
-output. {doc}`/reference/configuration` lists the two kinds separately.
+The remaining settings control how the computation is executed and displayed, such as worker
+cores, caches, and output formatting. {doc}`/reference/configuration` lists the two categories
+separately.
 
 (configure-version)=
 ## Choose a version of IIT
 
-Give the name of the version to {func}`pyphi.analyze`:
+Pass the version name to {func}`pyphi.analyze`:
 
 ```{code-cell} python
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
@@ -94,11 +96,10 @@ with pyphi.config.override(pyphi.iit4_2023):
     complexes = substrate.complexes(state)
 ```
 
-The presets are `pyphi.iit4_2026` (the default), `pyphi.iit4_2023` and `pyphi.iit3`.
+The presets are `pyphi.iit4_2026` (the default), `pyphi.iit4_2023`, and `pyphi.iit3`.
 {doc}`earlier-versions` explains what they compute.
 
-To use a version until you choose another one, or until Python ends, apply its preset with
-`update`:
+To apply a version for the remainder of the session (or until you select another), use `update`:
 
 ```python
 pyphi.config.update(pyphi.iit4_2023)
@@ -106,23 +107,24 @@ pyphi.config.update(pyphi.iit4_2023)
 
 ### Change one setting of a version
 
-A preset has every setting that affects results, and replaces what comes before it. So write your
-change after it:
+A preset includes every setting that affects results and overrides any preceding arguments, so
+specify your changes after it:
 
 ```{code-cell} python
 with pyphi.config.override(pyphi.iit4_2023, mechanism_partition_tie_resolution="PHI"):
     changed = pyphi.analyze(substrate, state)
 ```
 
-The presets also set `precision`: to 6 for IIT 3.0, and to 13 for the others.
+The presets also set `precision` to 6 for IIT 3.0 and to 13 for the IIT 4.0 presets.
 
-The `formalism` argument also applies the complete preset, so it would undo the change. The
-result is no longer the version that was published. If you report it, say what you changed.
+The `formalism` argument also applies the complete preset and would overwrite your change.
+Because the resulting calculation no longer matches the published version, document any
+modified settings when reporting it.
 
 ## See which settings a result used
 
 An analysis records its settings in `config`. (For a complex, they are in `sia.config`.) `diff`
-shows how they differ from those of another analysis, or from the current ones:
+shows how they differ from those of another analysis or from the current configuration:
 
 ```{code-cell} python
 earlier.config.diff(pyphi.config.snapshot())
@@ -140,15 +142,15 @@ again.phi == earlier.phi
 :::{dropdown} Settings and threads
 An override applies only to the thread that opened it. If you start threads yourself, open the
 override inside each of them. A plain assignment, such as `pyphi.config.precision = 10`, applies
-to all threads. PyPhi's own worker processes and threads get the settings of the call that
-started them, and so do `asyncio` tasks that you create inside the block.
+to all threads. PyPhi's own worker processes and threads inherit the settings active when they
+were started, as do `asyncio` tasks created inside the block.
 
-In a generator function, end the block before each `yield`. Otherwise the settings also apply to
-the code that uses the generator.
+In a generator function, end the block before each `yield`; otherwise, the overridden settings
+also apply to the code consuming the generator.
 :::
 
 ## Where to go next
 
 - {doc}`/reference/configuration` for all settings, with their defaults.
 - {doc}`earlier-versions` to reproduce published values.
-- {doc}`extend` to add a measure, a partition scheme or a tie rule of your own.
+- {doc}`extend` to add a custom measure, partition scheme, or tie-breaking rule.

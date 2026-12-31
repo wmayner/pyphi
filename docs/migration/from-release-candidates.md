@@ -2,31 +2,31 @@
 # Upgrade from a release candidate
 
 This page is for code and results from the release candidates of PyPhi 2.0, rc1 to rc4.
-Files that they saved can't be loaded ([Files](#files-of-release-candidates)). Some analyses
+Files that they saved cannot be loaded ([Files](#files-of-release-candidates)). Some analyses
 give different values now, some calls raise an error, and many names have changed without an
-alias. If you used rc4, you can skip the parts about rc1 to rc3: rc4 already works in the new
-way there.
+alias. If you used rc4, you can skip the parts about rc1 to rc3: rc4 already uses the new
+behavior in those cases.
 
 (audit-earlier-analyses)=
-## Results to compute again
+## Results to recompute
 
-Compute a result again if one of these applies to it.
+Recompute a result if any of the following applies to it.
 
 ### IIT 4.0
 
 - **Units with different numbers of states.** A cut connection now counts as log₂ *k*
   bits when φ is normalized, where *k* is the number of states of the unit it comes from.
   Every connection used to count the same. The minimum partition can change, and with it
-  $\varphi_s$, the distinctions, the relations and Φ.
-- **φ close to zero.** Values below about 10⁻¹³ used to count as 0. Now φ is 0 only if a
-  partition makes no difference, apart from the tiny error with which a computer stores
-  numbers such as 0.3 ({doc}`/theory/ties`). So a system with a very small $\varphi_s$ can be a
-  complex, and a partition that makes no difference always wins over one with a small effect.
-  The same holds if the cause or effect state of the system is almost certain, which limits
-  $\varphi_s$ in the 2026 version.
+  $\varphi_s$, the distinctions, the relations, and Φ.
+- **φ close to zero.** Values below about 10⁻¹³ were previously treated as 0. Now φ is 0
+  only if a partition makes no difference beyond floating-point representation error for
+  values such as 0.3 ({doc}`/theory/ties`). So a system with a very small $\varphi_s$ can be
+  a complex, and a partition that makes no difference always wins over one with a small
+  effect. The same holds if the cause or effect state of the system is almost certain, which
+  limits $\varphi_s$ in the 2026 version.
 - **$\varphi_s = 0$ because the specified states tie.** If the states that a system could
   specify tie and are mirror images of each other, $\varphi_s$ is the value that they have in
-  common. The release candidates didn't always recognize this. They missed it if the mirror
+  common. The release candidates did not always recognize this. They missed it if the mirror
   image exchanges the states of a unit, such as OFF and ON, and could miss it if causes or
   effects of mechanisms tie as well. They gave $\varphi_s = 0$, with
   `NONUNIQUE_SYSTEM_STATE` in `sia.reasons`, so a search could miss the complex and find
@@ -39,17 +39,17 @@ Compute a result again if one of these applies to it.
   $\varphi_s$ was right in all of them.
 - **Φ of a system with $\varphi_s = 0$ whose specified states tie.** The structure is now that
   of the state with the largest Φ, as it was already if $\varphi_s > 0$. The release candidates
-  took one of the states without comparing them, so Φ could be too small. It could also
-  change if ON and OFF were exchanged for a unit. This concerns many small networks, and
-  deterministic ones in particular.
+  selected one of the states without comparing them, so Φ could be too small. It could also
+  change if ON and OFF were exchanged for a unit. This affects many small networks,
+  particularly deterministic ones.
 - **Purviews that you chose yourself** with `purviews=`. If one of the units of a purview has
   no connection with the mechanism, `find_mice` gave φ = 0. Now such a purview has its own φ.
 - **Partitions that you chose yourself**, as in `system.sia(partitions=...)`, for a network with
-  `cm=`. If the system isn't strongly connected, $\varphi_s$ was 0 without a look at these
+  `cm=`. If the system is not strongly connected, $\varphi_s$ was 0 without evaluating these
   partitions. Now they are evaluated.
-- **Units in another order than ascending**, as in `system.find_mip(direction, (1, 0), (1, 2))`.
+- **Units in non-ascending order**, as in `system.find_mip(direction, (1, 0), (1, 2))`.
   `find_mip` and the methods for forward repertoires and forward probabilities could give a
-  wrong value. `find_mice`, `distinction` and the structure were right.
+  wrong value. `find_mice`, `distinction`, and the cause-effect structure were unaffected.
 - **A mechanism that you gave twice** to `ces.fold(...)` or `ces.induce(...)`, or in actual
   causation as one of the `mechanisms=` of an account. It counted twice.
 - **`external_indices=` or `background_state=` of a `System`.** They changed the effects but
@@ -58,10 +58,10 @@ Compute a result again if one of these applies to it.
 - **The partition scheme `"EDGE_CUT_BIDIRECTIONAL"`**, for a network without `cm=`. $\varphi_s$
   was often too high.
 - **`shortcircuit_sia=False` under the 2023 version.** A system that specifies no cause or no
-  effect could have $\varphi_s > 0$. Now it has $\varphi_s = 0$. `landscape_section`, `perturb`
-  and `optimize` use this setting, too.
-- **Structures with very many ties.** If a warning said that PyPhi was "resolving greedily",
-  Φ can be too small. `ces()` and `analyze` now find the largest Φ for many more of these
+  effect could have $\varphi_s > 0$. Now it has $\varphi_s = 0$. `landscape_section`, `perturb`,
+  and `optimize` also use this setting.
+- **Structures with very many ties.** If a warning reported that PyPhi was "resolving greedily",
+  Φ may be too small. `ces()` and `analyze` now find the largest Φ for many more of these
   structures, and raise an `UnresolvedCompositionError` for the others.
 
 ### IIT 3.0
@@ -69,12 +69,13 @@ Compute a result again if one of these applies to it.
 - **A measure given to a call**, as in `system.find_mip(..., mechanism_measure="L1")`. It was
   ignored, and φ was computed with the configured measure.
 - **`mechanism_phi_measure="PSQ2"` together with `ces_measure="EMD"`.** The distance between
-  two concepts didn't compare their repertoires over all units, so Φ was wrong. For the
+  two concepts did not compare their repertoires over all units, so Φ was wrong. For the
   `basic` example, it is 10.27, where it was 12.14.
 - **`ces_measure="SUM_SMALL_PHI"`, if Φ was negative or you looked for complexes.** The
   difference between the summed φ of the whole and the partitioned system had a sign. A partition
-  can add φ, so Φ could be negative, and then the system couldn't be a complex. Now Φ is the
-  smallest absolute difference (Gomez et al. 2021, Section 5.2), and such a system can be one.
+  can add φ, so Φ could be negative, and then the system could not be a complex. Now Φ is the
+  smallest absolute difference (Gomez et al. 2021, Section 5.2), and such a system can now be a
+  complex.
 - **`pyphi.formalism.iit3.concept` while another version of IIT was selected.** The result
   mixed the two versions. This is an error now.
 
@@ -88,12 +89,12 @@ Compute a result again if one of these applies to it.
 - **`allow_neg=True`.** Most links with a negative α were left out. Now an account keeps them,
   and α is the smallest value over all partitions.
 - **$\mathcal{A}$ for one direction**, as in `pyphi.actual.sia(transition, Direction.CAUSE)`, for a
-  network with `cm=`. It was 0 whenever the units of the transition weren't all connected. This
+  network with `cm=`. It was 0 whenever the units of the transition were not all connected. This
   is right only for causes and effects together. The partitions for one direction separate only
   the units whose causes or effects are sought (Albantakis et al. 2019, Eqs. A1 and A2).
   `nexus` and `causal_nexus` left out such transitions, too. Without `cm=`, they no longer
   consider units without outputs as causes, nor units without inputs as effects. In rc4, the
-  causal nexus for one direction could contain such units, which change nothing.
+  causal nexus for one direction could contain such units, which have no effect.
 - **Labels given to `Transition.state_probability`.** The result was the probability of another
   state.
 
@@ -103,9 +104,10 @@ Compute a result again if one of these applies to it.
   it can be described in several ways. The copies used to tie, so that none of them was a
   complex. This happened with `apportionment="ENUMERATE"`, and if both `max_depth` and
   `max_update_grain` were above 1.
-- **`pyphi.macro.is_intrinsic_unit` for a unit that is made of macro units.** It didn't check
-  these smaller units. Now they have to meet the same requirements, as in a search.
-- **A history of micro states that can't occur**, given to `MacroSystem.from_micro`. PyPhi
+- **`pyphi.macro.is_intrinsic_unit` for a unit that is made of macro units.** It did not check
+  these constituent macro units. They must now satisfy the same requirements, as in a grain
+  search.
+- **A history of micro states that cannot occur**, given to `MacroSystem.from_micro`. PyPhi
   computed φ for it. This is an error now.
 
 ### Perception and matching
@@ -113,13 +115,13 @@ Compute a result again if one of these applies to it.
 - **Structures that stimuli trigger.** If you unfolded them with `Substrate.ces` or `System`,
   PyPhi treated the sensory units like any other units outside the system: for causes, it
   inferred their previous state from the current one. Under IIT 4.0, $\varphi_s$, Φ,
-  perceptual richness, D_p and matching then depend on how the sensory units would change by
+  perceptual richness, D_p, and matching then depend on how the sensory units would change by
   themselves. In the paper, this is "irrelevant as these units are always clamped" (Mayner,
   Juel & Tononi 2024, S1 Text). The new method
   {meth}`~pyphi.matching.PerceptualSystem.perceptions` of `PerceptualSystem` holds them at
   the stimulus for causes, too.
-- **D, D_p and matching.** A distinction that several stimuli trigger with the same mechanism,
-  purviews, states and φ counts once. It used to count again for every stimulus that gave it
+- **D, D_p, and matching.** A distinction that several stimuli trigger with the same mechanism,
+  purviews, states, and φ counts once. It used to count again for every stimulus that gave it
   another repertoire. In such cases, D and D_p were usually too high, and matching too low.
 - **`subsequence_max=True`.** All windows of the same length have the same expected value, so
   PyPhi now averages over them before it takes the maximum. It used to take the window with
@@ -145,7 +147,7 @@ Compute a result again if one of these applies to it.
   system depend on how probable they make the current state of all units, so $\varphi_s$ of the
   other units could be wrong. Now the unit itself is fixed in its state and has no inputs. The
   state that you analyze has to contain this state.
-- **`validate_connectivity=False` with a `cm` that leaves out connections.** PyPhi held such an
+- **`validate_connectivity=False` with a `cm` that omits connections.** PyPhi held such an
   input in its current state if it came from outside the system. Now it averages over the
   input, as {meth}`Substrate.lesion <pyphi.substrate.Substrate.lesion>` does.
 - **Very small probabilities.** A state-by-state TPM lost probabilities below about 10⁻¹⁶ when
@@ -156,13 +158,13 @@ Compute a result again if one of these applies to it.
   This is still so for a state-by-state TPM, where such a difference can be a rounding error.
   Check cause repertoires of rare states, TPMs over several steps, and connections inferred
   from small differences.
-- **Gates in `create_substrate`.** `"and"`, `"or"` and `"xor"` used only the first two inputs of
+- **Gates in `create_substrate`.** `"and"`, `"or"`, and `"xor"` used only the first two inputs of
   a unit, and `"copy"` and `"mismatch_corrector"` only the first. Now `"and"` and `"or"` use
   all of them, and the others raise an error if there are too many. If a unit combined several
   mechanisms, the `input_weights` of the last one applied to all of them. Units that you
   numbered from 1 instead of 0 got the wrong inputs. This is an error now.
-- **Gates in `build_substrate`.** `"and"`, `"or"`, `"nand"`, `"nor"`, `"parity"` and `"nparity"`
-  ignore the size of the weights now. With weights other than 1, they used to be other gates.
+- **Gates in `build_substrate`.** `"and"`, `"or"`, `"nand"`, `"nor"`, `"parity"`, and `"nparity"`
+  now ignore weight magnitudes. With weights other than 1, they used to be other gates.
   For example, `"or"` with two weights of 0.5 was ON only if both inputs were ON. The old
   rules for `"and"` and `"or"` are called `"logical_and"` and `"logical_or"`. The rule `"sor"`
   ignored its `floor`.
@@ -184,30 +186,30 @@ Compute a result again if one of these applies to it.
   `analysis.sia.config` shows which settings a result was computed with.
 - **The tie rule `"NONE"`**, if it was the only rule, for example in `purview_tie_resolution`.
   PyPhi took the first candidate instead of the best. The rule is gone.
-- **A `mip_tie_resolution` or `sia_tie_resolution` that starts with another rule than
-  `NORMALIZED_PHI`, `SIGNED_NORMALIZED_PHI` or `PHI`.** PyPhi chose the minimum partition by
+- **A `mip_tie_resolution` or `sia_tie_resolution` starting with a rule other than
+  `NORMALIZED_PHI`, `SIGNED_NORMALIZED_PHI`, or `PHI`.** PyPhi chose the minimum partition by
   this rule, for example the one with the largest φ for `["NEGATIVE_PHI"]`. So φ,
-  $\varphi_s$ or the Φ of IIT 3.0 was usually too large. Such a setting is an error now.
+  $\varphi_s$, or the Φ of IIT 3.0 was usually too large. Such a setting is an error now.
 - **A `precision` of your own together with a version of IIT 4.0.** `formalism=` and the presets
-  `pyphi.iit4_2023` and `pyphi.iit4_2026` left your setting as it was. Now they set it to 13. The
-  precision decides which values tie, so the result can be different.
+  `pyphi.iit4_2023` and `pyphi.iit4_2026` left your custom value unchanged. Now they set it to
+  13. The precision decides which values tie, so the result can be different.
 - **`mechanism_measure=` in the functions `find_mice` and `distinction` of `pyphi.formalism`.**
   It was ignored, and φ was computed with the configured measure.
 - **Results given to `System.ces(sia=..., distinctions=...)`.** PyPhi compared only the units
   and the state, so it accepted results of another network or with other settings. This is an
   error now.
 - **Signed values of reducible systems**, `signed_phi` and `signed_normalized_phi`, from
-  `landscape_section`, `perturb` and `optimize`. They belonged to an arbitrary partition with
+  `landscape_section`, `perturb`, and `optimize`. They belonged to an arbitrary partition with
   $\varphi_s \le 0$. Now they belong to the partition with the lowest normalized value, and
-  `partition_margin` says how far the second lowest is from it, unless both are negative.
-- **Your own measures, partition schemes and tie rules.** With `disk_cache_results`, a result
+  `partition_margin` reports the gap between it and the second lowest, unless both are negative.
+- **Custom measures, partition schemes, and tie rules.** With `disk_cache_results`, a result
   could come from an earlier version of your function. With `parallel=True`, PyPhi used its own
   function if yours had the same name. A campaign did this, too.
 - **A function of your own that opens a file by a relative path**, with `parallel=True`. The
   workers stayed in the folder in which they had started. After `os.chdir`, they could read a
   file of the same name in that folder.
 - **Your own partition scheme for systems.** If it can yield partitions that leave the system
-  strongly connected, and didn't have the attribute `may_yield_non_disconnecting_cuts`,
+  strongly connected, and did not have the attribute `may_yield_non_disconnecting_cuts`,
   $\varphi_s$ was too small.
 - **Your own version of IIT.** `System.ces()` and `pyphi.analyze` computed $\varphi_s$ with
   PyPhi's own method instead of your `evaluate_system`.
@@ -215,7 +217,7 @@ Compute a result again if one of these applies to it.
 ### Results of rc1 to rc3
 
 - **`subset=` or `formalism=` given to a method.** `Substrate.sia`, `complexes`,
-  `maximal_complex`, `irreducible_sias`, `all_sias` and `System.sia` ignored both. They
+  `maximal_complex`, `irreducible_sias`, `all_sias`, and `System.sia` ignored both. They
   analyzed the whole substrate, with the version of IIT that was configured.
 - **A version of IIT set on its own, in rc3.** Writing
   `pyphi.config["formalism.iit.version"] = "IIT_4_0_2023"` changed the version recorded with
@@ -226,8 +228,8 @@ Compute a result again if one of these applies to it.
   miss the complex. `candidates=("A", "B")` is now one candidate with two units, where rc3
   read it as two candidates.
 - **Searches over grains.** They discarded systems that can be reached only through the past of
-  the background. They compared a candidate unit also with units that update less often than
-  it does (Marshall et al. 2026, Eq. 17), and candidates with $\varphi_s = 0$ took part in
+  the background. They also compared a candidate unit with units that update less frequently
+  than it does (Marshall et al. 2026, Eq. 17), and candidates with $\varphi_s = 0$ took part in
   exclusion. For all these reasons, the search can find other complexes now.
 
 Then check how certain a structure is. `ces.reading_status` is `"indeterminate"` if several
@@ -244,7 +246,7 @@ different structures have the same Φ, and the one you get is only a representat
 - **`substrate.cm` and `system.cm`** contain the connections that are in the probabilities.
   Without `cm=`, every unit appeared to be connected to every other one. Two networks with the
   same probabilities are equal, whatever `cm` they were given.
-- **φ and Φ under IIT 3.0** aren't rounded to six decimal places any more. For the `basic`
+- **φ and Φ under IIT 3.0** are no longer rounded to six decimal places. For the `basic`
   example, Φ is 2.3125, where it was 2.312499.
 - **`normalized_phi`** is smaller by the factor log₂ *k* for units with *k* > 2 states. If all
   units have the same number of states, nothing else changes.
@@ -252,39 +254,39 @@ different structures have the same Φ, and the one you get is only a representat
   because one is enough to show that φ is 0. With `shortcircuit_sia=False`, the ties used to
   include every partition that makes no difference. Ties with φ > 0 are still complete, unless
   more than 65,536 partitions tie.
-- **The partition that a result shows**, if several tie for the minimum, or if φ = 0. It can be
-  another one than before, for a system and for a mechanism. For a system with
-  $\varphi_s > 0$, it no longer depends on the order in which you list the units, unless more
-  than 65,536 partitions tie. The same holds for `sia.runner_up` if several partitions tie for
-  the second place, and these can have different values of $\varphi_s$, so
+- **The partition that a result shows**, if several tie for the minimum, or if φ = 0. A
+  different tied partition may be reported than before, for both systems and mechanisms. For a
+  system with $\varphi_s > 0$, it no longer depends on the order in which you list the units,
+  unless more than 65,536 partitions tie. The same holds for `sia.runner_up` if several
+  partitions tie for second place, and these can have different values of $\varphi_s$, so
   `sia.runner_up.phi` can change.
 - **Reasons for φ = 0.** A mechanism that is reducible over every purview has an empty purview
-  and the reason `CONNECTIVITY_REDUCIBLE` or `TPM_REDUCIBLE`. These say whether the
+  and the reason `CONNECTIVITY_REDUCIBLE` or `TPM_REDUCIBLE`. These indicate whether the
   connections or the transition probabilities rule out every purview. The reason used to be
   `NO_PURVIEWS`, or there was none, and the cause or effect had one of the purviews with φ = 0.
 - **Margins of tied purviews and states.** Each of them has a `purview_margin` and is
   `effectively_tied`, where only the first one was. No state is its own `runner_up_state`.
 - **`if ces:`** is true if the structure has a distinction. It used to be true if $\varphi_s > 0$.
   A cause or an effect is true if its φ is positive, where it was always true.
-- **`==`** of two distinctions compares both the cause and the effect, that of two complexes also
-  their macro units, and that of two causal links all the purviews that tie. Two partitions of
-  a mechanism are equal also if their parts are in another order. The structures of the same
-  system with its units in two orders are equal after `ces.relabel(mapping)`. In the release
-  candidates, they weren't.
-- **Causal links of a transition whose units aren't all connected.** `pyphi.actual.sia` returns
+- **`==`** between two distinctions compares both the cause and the effect; between two
+  complexes it also compares their macro units; and between two causal links it compares all
+  tied purviews. Two partitions of a mechanism are equal even if their parts are in a different
+  order. The structures of the same system with its units in two orders are equal after
+  `ces.relabel(mapping)`. In the release candidates, they were not.
+- **Causal links of a transition whose units are not all connected.** `pyphi.actual.sia` returns
   them, although $\mathcal{A}$ is 0. The account of such a result used to be empty.
 - **`is_maximal`** is true for every complex that has the highest $\varphi_s$. It used to be true
   only for the first of them.
-- **The labels of a system, a transition or a result.** `unit_labels` contains only the labels of
+- **The labels of a system, a transition, or a result.** `unit_labels` contains only the labels of
   its own units, in the order of `unit_indices`. `node_labels` contained those of the whole
   network, so replace `system.node_labels[i]` with `system.unit_labels.index2label(i)`.
-- **Labels.** Units without labels are called `u0`, `u1` and so on, where they were `n0`, `n1`.
+- **Labels.** Units without labels are called `u0`, `u1`, and so on, where they were `n0`, `n1`.
   If a network has a label with several letters, commas separate the labels in a set of
   units, as in `V1,MT`, where it was `V1MT`. Single letters are still joined, as in `AB`. The
   state of a unit whose label has no letters is a subscript, as in `7₀`.
 - **Partitions** have the same short description everywhere, such as
   `2 parts: AB | C; cut C→AB`.
-- **Tables.** Sweeps, landscapes, optimizations and campaigns describe a system with the same
+- **Tables.** Sweeps, landscapes, optimizations, and campaigns describe a system with the same
   columns, some of them new, and missing numbers are `NaN`. The table of a TPM names its
   levels by the labels of the units, and `to_xarray()` its axes, as in `A_now` and `A_next`.
 - **The column `subset`** has the labels of the units in every table, as in `("A", "B")`, where
@@ -298,7 +300,7 @@ different structures have the same Φ, and the one you get is only a representat
 - **`explain()`** of an analysis. The finding `requirement_binding` lists all the terms that
   determine $\varphi_s$, as in `differentiation (CAUSE, EFFECT)`. It had only the first one, as in
   `differentiation`, and its direction separately.
-- **`pyphi.automorphism.are_structures_isomorphic`** is `True` also if only one of two equal
+- **`pyphi.automorphism.are_structures_isomorphic`** is `True` even if only one of two equal
   structures lists its relations (`relation_computation="CONCRETE"`), where it was `False`.
 - **Random numbers.** For an array with the probability that each unit is ON,
   `dynamics.simulate` and `mean_dynamics` give another trajectory for the same seed than
@@ -308,10 +310,10 @@ different structures have the same Φ, and the one you get is only a representat
 - **A list of two arrays given to `estimate_substrate`** means two recordings. If the arrays
   are the states before and after each transition, give a tuple, `(current, next)`.
 - **`pyphi.optimize`** maximizes $\varphi_s$ by default, and no longer the normalized $\varphi_s$.
-  It goes on if the state is unreachable at all points that it has tried so far, where it used
+  It continues if the state is unreachable at all points that it has tried so far, where it used
   to stop and return `NaN`.
 - **`System.to_networkx()`** leaves out the connections that the partition of the system cuts.
-- **The `residue` examples.** The units C, D and E, which have no inputs, are ON with
+- **The `residue` examples.** The units C, D, and E, which have no inputs, are ON with
   probability 0.5, where they kept their state. The repertoires and φ are the same, but the
   network can reach more states.
 
@@ -321,7 +323,7 @@ different structures have the same Φ, and the one you get is only a representat
   object it has one row, where it used to be a `Series`, so read a value with
   `df["phi"].iloc[0]`. The `mechanism` of a distinction and the θ of a landscape are columns
   now, and `set_index("mechanism")` restores the old form.
-- **`SweepResult.df`** always starts with the columns `substrate`, `formalism`, `subset` and
+- **`SweepResult.df`** always starts with the columns `substrate`, `formalism`, `subset`, and
   `state`, where a sweep over several of them used to have a `MultiIndex`. `subsets=("A",
   "B")` is one subset with two units. If you give a subset or a version twice, it runs once,
   but a repeated state gives a row each time. The result of your own `compute` function is in
@@ -344,37 +346,37 @@ different structures have the same Φ, and the one you get is only a representat
   its group, as in `precision: 13`. A file that `pyphi.config.to_yaml` wrote contains all options.
   Keep only those that you changed yourself. The others would replace the new defaults, and PyPhi
   would compute on one core even with `config.parallel = True`.
-- **States that no state leads to.** `Substrate.complexes`, `all_sias`, `irreducible_sias` and
+- **States that no state leads to.** `Substrate.complexes`, `all_sias`, `irreducible_sias`, and
   the search over grains raise a `StateUnreachableForwardsError`, where they found no
   complexes. So does `sweep` with `subsets="all"`, which left out the state.
   {doc}`/reference/errors` explains the error.
-- **Structures that can't be determined** raise an `UnresolvedCompositionError`, unless you
-  accept an approximation with `allow_greedy_composition=True`.
+- **Structures that cannot be determined** raise an `UnresolvedCompositionError`, unless
+  heuristic fallback is permitted and you set `allow_greedy_composition=True`.
 - **Results of another network or with other settings.** `ces(sia=..., distinctions=...)` checks
-  that what you pass was computed for the same network, units and state with the same settings.
-  For distinctions that you put together yourself or computed over chosen purviews, add
+  that what you pass was computed for the same network, units, and state with the same settings.
+  For distinctions that you constructed manually or computed over chosen purviews, add
   `allow_unverified=True`.
 - **An iterator, such as a generator, as a set of units or as a state.** Give a list or a
   tuple.
-- **A Python `set` where the order matters**, as for `unit_labels`, `state_space` or a state.
+- **A Python `set` where the order matters**, as for `unit_labels`, `state_space`, or a state.
   Its order can differ from one run of Python to the next.
-- **An array of a shape that isn't one of the forms of a TPM**, such as (2, 4, 3). PyPhi read it
-  as a TPM of three binary units because it has 24 entries.
-- **A pandas table whose names don't fit**, or in which a state is missing or occurs twice.
+- **An array of a shape that is not one of the valid forms of a TPM**, such as (2, 4, 3). PyPhi
+  read it as a TPM of three binary units because it has 24 entries.
+- **A pandas table whose labels do not match**, or in which a state is missing or occurs twice.
 - **Requests that would fill the memory** raise a `WorkLimitExceeded`: a sweep of more than 10
   million combinations, an estimate for more than 22 binary units, a list of more than 10
   million relations, and a search over grains with more than a million candidate systems. The
-  last limit is `SearchBounds(max_systems=...)`. Φ and the number of relations don't need the
-  list.
-- **A campaign with a measure, a partition scheme or a tie rule that you registered.** Its tasks
-  start Python anew, so they don't have your function.
+  last limit is `SearchBounds(max_systems=...)`. Φ and the number of relations do not require
+  materializing the list.
+- **A campaign with a measure, a partition scheme, or a tie rule that you registered.** Its tasks
+  start Python anew, so they do not have your registered function.
 - **φ of a macro system under IIT 3.0**, as in `macro.sia(formalism="IIT_3_0")`. PyPhi's
   macro units follow Marshall et al. (2026), who define φₛ for them under IIT 4.0. The release
   candidates gave a value. {doc}`migration-2.0` shows how to analyze the macro TPM as an ordinary
   network.
 - **Partitions or states of another mechanism** in `System.find_mip` and `evaluate_partition`. The
-  result could be a value that isn't the φ of the mechanism that you asked for. Under IIT 3.0,
-  which has no specified states, `state=` is an error there and in `cause_info`, `effect_info`
+  result could be a value that is not the φ of the mechanism that you asked for. Under IIT 3.0,
+  which has no specified states, `state=` is an error there and in `cause_info`, `effect_info`,
   and `cause_effect_info`. It was ignored.
 - **`pyphi.actual.sia` of a transition that is already partitioned.** $\mathcal{A}$ compares a
   transition with its partitions, and could be negative here. `transition.apply_partition(None)`
@@ -385,24 +387,24 @@ different structures have the same Φ, and the one you get is only a representat
 - **A mechanism or purview with a unit outside the system.** The release candidates raised a
   `KeyError` for some of these, and gave φ = 0 or a repertoire for others.
 - **Integers as names of states**, such as `state_space=((1, 2), (1, 2))`. An integer in a
-  state is always the position of the unit's state in its list, as it is in results. Names
-  are strings, such as `("OFF", "ON")`.
-- **A state or unit that doesn't exist**, such as −1, or a state given as a dict.
-- **`landscape_section` at a parameter value for which the state can't be reached.** The value was
-  left out. To do the same, add `on_unreachable="skip"`.
+  state is always the position of the unit's state in its list, as in results. Names are
+  strings, such as `("OFF", "ON")`.
+- **A state or unit that does not exist**, such as −1, or a state given as a dict.
+- **`landscape_section` at a parameter value for which the state cannot be reached.** The value
+  was left out. To do the same, add `on_unreachable="skip"`.
 - **Networks from rules.** `create_substrate` and `build_substrate` reject units numbered from 1,
   a pattern without one state for each input, infinite weights, and a gate with too many inputs.
 - **A conversion that would change probabilities.** The functions in `pyphi.convert` reject entries
-  that aren't probabilities and rows that don't add up to 1. A state-by-unit TPM has only the
+  that are not probabilities and rows that do not sum to 1. A state-by-unit TPM has only the
   probability of state 1. A conversion to it fails if a probability of state 0 is so small
-  that it can't be calculated from this one, below about 10⁻¹⁰. 0 itself is no problem.
+  that it cannot be calculated from this one, below about 10⁻¹⁰. 0 itself is no problem.
 - **Relations of all distinctions.** `pyphi.relations.relations` accepts only distinctions that are
   congruent with the state that the system specifies. `relations.sample(0)` is an error, too.
 - **Two overlapping blocks of `config.override`** raise a `RuntimeError` if they end in the wrong
   order. `config.override` raises a `TypeError` as the decorator of a generator or an `async`
   function, on which it had no effect.
-- **Changing a result**, as in `sia.phi = 0`, a relation or a collection of distinctions, and
-  comparing systems, or results of different kinds, with `<` or `>`.
+- **Modifying a result (such as `sia.phi = 0`), a relation, or a collection of distinctions**,
+  as well as comparing systems, or results of different kinds, with `<` or `>`.
 - **Two distinctions of the same mechanism** in one collection. Φ counted both.
 - **An empty string as a label, and labels that differ only in their case**, such as `"a"` and
   `"A"`. PyPhi shows the state of a unit by the case of its label.
@@ -414,25 +416,25 @@ different structures have the same Φ, and the one you get is only a representat
   state is an index into the repertoire, so it needs one entry for each unit of the network,
   with 0 for the units outside the purview.
 - **A misspelled option** of `pyphi.relations.concrete_relations`, such as `max_degre=2`. It was
-  ignored, also by `relations(..., relation_computation="CONCRETE")`.
+  previously ignored, including by `relations(..., relation_computation="CONCRETE")`.
 
 ### Calls that rc1 to rc3 accepted
 
-- **Unknown arguments.** Methods that ignored an argument they didn't know now raise a
+- **Unknown arguments.** Methods that ignored an argument they did not recognize now raise a
   `TypeError`. This includes misspelled options of a unit function in `build_substrate`.
 - **Unknown or impossible settings** raise a `ConfigurationError` when you write them, where
   rc3 raised a `KeyError` or accepted them. Examples are a wrong option name, an unregistered
   measure, and `parallel_workers = 0`.
-- **Changed presets.** `pyphi.iit3`, `pyphi.iit4_2023` and `pyphi.iit4_2026` can't be
+- **Changed presets.** `pyphi.iit3`, `pyphi.iit4_2023`, and `pyphi.iit4_2026` cannot be
   modified. Copy one with `dict(pyphi.iit3)` and pass it to `config.override`. `formalism=`
   accepts only the original presets, where rc3 ignored your changes.
-- **States that can't occur.** `System.sia()` and `System.ces()` raise a
+- **States that cannot occur.** `System.sia()` and `System.ces()` raise a
   `StateUnreachableForwardsError`, where rc3 gave Φ = 0.
 - **A string as a subset.** Write `subset=("A", "B")`, because `subset="AB"` is an error.
-- **IIT 3.0 quantities.** `cause_info`, `effect_info` and `cause_effect_info` raise a
+- **IIT 3.0 quantities.** `cause_info`, `effect_info`, and `cause_effect_info` raise a
   `TypeError` outside IIT 3.0, unless you give a `repertoire_distance=`.
-- **`background_conditioning="CONDITION_CURRENT_STATE"`** can't be used in a search over
-  grains, because the cause probabilities of a macro system aren't defined for it. rc3 ignored
+- **`background_conditioning="CONDITION_CURRENT_STATE"`** cannot be used in a search over
+  grains, because the cause probabilities of a macro system are not defined for it. rc3 ignored
   the option there.
 
 ## Names and arguments
@@ -445,29 +447,29 @@ different structures have the same Φ, and the one you get is only a representat
 | --- | --- |
 | `System.from_substrate(substrate, state, nodes)` | `System(substrate, state, subset=nodes)` (since rc4) |
 | `System(substrate, state, node_indices)`, positional or as `node_indices=`; `Substrate.sia(state, indices)` and `ces`, positional or as `indices=` | `subset=`, keyword-only (since rc4) |
-| `Node`, `system.nodes`, `pyphi.node.generate_nodes`; `system.indices2nodes(indices)` | `system.units`; `system.indices2units(indices)`. Each `UnitState` has an `index`, a `label` and a `state`. The transition probabilities of a unit are `system.cause_marginal.factor(index)` and `system.effect_marginal.factor(index)`, and its inputs are `np.flatnonzero(system.cm[:, index])`. The units of a substrate are in `substrate.units` |
-| `NodeLabels`; the arguments and attributes `node_labels`, `node_indices`, `n_nodes`, `from_nodes`, `to_nodes` | `UnitLabels`; `unit_labels`, `unit_indices`, `n_units`, `from_units`, `to_units`. `unit_labels` of a system, a transition or a result has only the labels of its own units; those of the whole network are in `system.substrate.unit_labels` |
-| `labels2indices`, `label2index`, `indices2labels` and `set_case_by_state` of the labels | `coerce_to_indices` and `coerce_to_labels`, which take indices or labels, and `label_string(units, state)` |
+| `Node`, `system.nodes`, `pyphi.node.generate_nodes`; `system.indices2nodes(indices)` | `system.units`; `system.indices2units(indices)`. Each `UnitState` has an `index`, a `label`, and a `state`. The transition probabilities of a unit are `system.cause_marginal.factor(index)` and `system.effect_marginal.factor(index)`, and its inputs are `np.flatnonzero(system.cm[:, index])`. The units of a substrate are in `substrate.units` |
+| `NodeLabels`; the arguments and attributes `node_labels`, `node_indices`, `n_nodes`, `from_nodes`, `to_nodes` | `UnitLabels`; `unit_labels`, `unit_indices`, `n_units`, `from_units`, `to_units`. `unit_labels` of a system, a transition, or a result has only the labels of its own units; those of the whole network are in `system.substrate.unit_labels` |
+| `labels2indices`, `label2index`, `indices2labels`, and `set_case_by_state` of the labels | `coerce_to_indices` and `coerce_to_labels`, which take indices or labels, and `label_string(units, state)` |
 | `nodes=` in `pyphi.connectivity.is_strong` and `is_weak`, in `pyphi.utils.state_of` and `substate`, and in the methods of the labels; `node_subset=` in `substate` | `units=`; `subset=` |
 | `candidates=` positional on `Substrate.complexes`, `maximal_complex`, `all_sias`, `irreducible_sias` | keyword-only; it also accepts subsets of units (since rc4) |
-| `pyphi.substrate.complexes(substrate, state)`, and `maximal_complex`, `all_sias` and `irreducible_sias` in the same module | the methods of the substrate, such as `substrate.complexes(state)` |
+| `pyphi.substrate.complexes(substrate, state)`, and `maximal_complex`, `all_sias`, and `irreducible_sias` in the same module | the methods of the substrate, such as `substrate.complexes(state)` |
 | `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` (since rc4) |
 | `pyphi.substrate.systems(substrate, state)` | `pyphi.substrate.reachable_systems(substrate, state)` |
 | `System.apply_cut` and `Transition.apply_cut`, the only name rc3 had for the method | `apply_partition` (since rc4) |
 | `system.distinctions(congruent=True)` | `system.distinctions()` |
 | `system.distinctions()`, which returned all distinctions | `system.all_distinctions()` |
 | `system.phi_max(mechanism)` | `system.distinction(mechanism).phi` |
-| `system.cause_mip`, `effect_mip`, `phi_cause_mip`, `phi_effect_mip`, `phi`; `unconstrained_cause_repertoire`, `expand_cause_repertoire`, `forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `find_mip`, `unconstrained_repertoire`, `expand_repertoire`, `forward_repertoire`, `unconstrained_forward_repertoire` and `forward_probability`, with a `Direction` as the first argument |
-| `pyphi.formalism.find_mip(system, ...)`, and in the same way `find_mice`, `mic`, `mie`, `distinction`, `evaluate_partition`, `sia`, `phi_max` and the others in `pyphi.formalism.queries` | the methods of the system, such as `system.find_mip(...)`. The two rows above replace those that no longer have a method. The functions ignored an option that they didn't have; the methods raise a `TypeError`. For `mechanism_measure` in `find_mice` or `distinction`, set the option `mechanism_phi_measure` instead |
-| `sia_kwargs=`, `ces_kwargs=`, `distinctions_kwargs=`, `relations_kwargs=` and `relations=` of `pyphi.formalism.iit4.ces` and `iit3.ces` | removed. Compute a step with your own options, and pass the result to `system.ces(sia=..., distinctions=...)`. For chosen relations, use `pyphi.relations.relations(ces.distinctions, "CONCRETE", max_degree=2)` |
-| `mechanisms=`, `purviews=`, `cause_purviews=`, `effect_purviews=`, `directions=` and `only_positive_phi=` in these options and in `pyphi.formalism.iit3.conceptual_info` | `scope=pyphi.CESScope(...)`, also in `system.ces` and `system.distinctions` |
+| `system.cause_mip`, `effect_mip`, `phi_cause_mip`, `phi_effect_mip`, `phi`; `unconstrained_cause_repertoire`, `expand_cause_repertoire`, `forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `find_mip`, `unconstrained_repertoire`, `expand_repertoire`, `forward_repertoire`, `unconstrained_forward_repertoire`, and `forward_probability`, with a `Direction` as the first argument |
+| `pyphi.formalism.find_mip(system, ...)`, and in the same way `find_mice`, `mic`, `mie`, `distinction`, `evaluate_partition`, `sia`, `phi_max`, and the others in `pyphi.formalism.queries` | the methods of the system, such as `system.find_mip(...)`. The two rows above replace those that no longer have a method. The functions ignored an option that they did not accept; the methods raise a `TypeError`. For `mechanism_measure` in `find_mice` or `distinction`, set the option `mechanism_phi_measure` instead |
+| `sia_kwargs=`, `ces_kwargs=`, `distinctions_kwargs=`, `relations_kwargs=`, and `relations=` of `pyphi.formalism.iit4.ces` and `iit3.ces` | removed. Compute a step with your own options, and pass the result to `system.ces(sia=..., distinctions=...)`. For chosen relations, use `pyphi.relations.relations(ces.distinctions, "CONCRETE", max_degree=2)` |
+| `mechanisms=`, `purviews=`, `cause_purviews=`, `effect_purviews=`, `directions=`, and `only_positive_phi=` in these options and in `pyphi.formalism.iit3.conceptual_info` | `scope=pyphi.CESScope(...)`, as well as in `system.ces` and `system.distinctions` |
 | `pyphi.formalism.iit3.phi(system)` | `system.sia().phi` |
 | `connectivity_matrix` of a substrate or a system, `system.tpm_size` | `cm`, `substrate.size` |
-| `connectivity=` in `to_networkx`, `to_graphml`, `to_adjacency` and the functions of `pyphi.graph` | removed. The graph always has the connections that are in the probabilities. `"declared"` gave the `cm` that you had passed |
-| `pyphi.graph.is_dag(substrate)`, `simple_cycles`, `in_degree` and `out_degree` | with `graph = substrate.to_networkx()`: `networkx.is_directed_acyclic_graph(graph)`, `networkx.simple_cycles(graph)`, `graph.in_degree` and `graph.out_degree`. The nodes of `graph` are the labels of the units, not their indices |
+| `connectivity=` in `to_networkx`, `to_graphml`, `to_adjacency`, and the functions of `pyphi.graph` | removed. The graph always has the connections that are in the probabilities. `"declared"` gave the `cm` that you had passed |
+| `pyphi.graph.is_dag(substrate)`, `simple_cycles`, `in_degree`, and `out_degree` | with `graph = substrate.to_networkx()`: `networkx.is_directed_acyclic_graph(graph)`, `networkx.simple_cycles(graph)`, `graph.in_degree`, and `graph.out_degree`. The nodes of `graph` are the labels of the units, not their indices |
 | `system.partition_indices`, `system.partition_node_labels` | `system.unit_indices`, `system.unit_labels` |
 | `causally_significant_nodes` of a substrate and in `pyphi.connectivity` | `causally_significant_units` |
-| `pyphi.connectivity.block_reducible(cm, mechanism, purview)`, `block_cm(cm)`; `pyphi.substrate.irreducible_purviews(cm, direction, mechanism, purviews)` | `pyphi.connectivity.irreducibility_test(cm, direction, mechanism)`. It returns a function that says for a purview whether φ can be positive. The old functions also said no if only a unit of the purview had no connection |
+| `pyphi.connectivity.block_reducible(cm, mechanism, purview)`, `block_cm(cm)`; `pyphi.substrate.irreducible_purviews(cm, direction, mechanism, purviews)` | `pyphi.connectivity.irreducibility_test(cm, direction, mechanism)`. It returns a predicate indicating whether φ can be positive for a given purview. The old functions also rejected a purview when one of its units had no connection |
 | `pyphi.connectivity.get_inputs_from_cm(i, cm)`, `get_outputs_from_cm(i, cm)` | `np.flatnonzero(cm[:, i])`, `np.flatnonzero(cm[i])` |
 | `pyphi.connectivity.is_full(cm, a, b)` | `block = cm[np.ix_(a, b)]`, then `block.any(axis=0).all() and block.any(axis=1).all()`, if neither `a` nor `b` is empty |
 | `pyphi.condensation.iit3_exclusion_cascade(candidates)`; `gated_exclusion_cascade(pending, evaluate_batch)` with `PendingCandidate` | `exclusion_cascade(candidates)`, which follows the configured version of IIT. Every `Candidate` needs its φₛ |
@@ -479,18 +481,18 @@ different structures have the same Φ, and the one you get is only a representat
 | --- | --- |
 | `create_substrate(node_params=..., labels=...)` | `create_substrate(unit_params=..., unit_labels=...)` |
 | `"and"` and `"or"` in `build_substrate`, if the weights should count | `"logical_and"` and `"logical_or"` |
-| `logical_nand_function`, `logical_nor_function`, `logical_parity_function`, `logical_nparity_function` in `pyphi.substrate_generator.unit_functions` | the rules `"nand"`, `"nor"`, `"parity"` and `"nparity"` |
+| `logical_nand_function`, `logical_nor_function`, `logical_parity_function`, `logical_nparity_function` in `pyphi.substrate_generator.unit_functions` | the rules `"nand"`, `"nor"`, `"parity"`, and `"nparity"` |
 | the option `selectivity` of the rule `"sor"` | leave it out; it had no effect |
-| `pyphi.substrate_generator.utils.weighted_inputs(...)`; `inputs(..., ordering=, layers=)`; `total_input_weight(unit, weights)`; `inverse_sigmoid(p, sum_w, field)`; `to_topological_ordering` | `weights, states = pyphi.substrate_generator.utils.inputs(...)`, then `weights * states`; the inputs are always listed from the unit's own index on, and then from 0; `weights[:, unit].sum()`; `np.log(p / (1 - p)) / (sum_w - field)`; removed |
-| `potentiate_self(W, node_indicator, amount)`, `lateral_indices_from(W)` and `get_cross_laterals(W, node_indicator)` in `pyphi.substrate_generator.weights` | `W + amount * np.diag(unit_indicator)`; `np.nonzero(~np.eye(len(W), dtype=bool))`; `separate_weights(get_laterals(W), unit_indicator)` |
+| `pyphi.substrate_generator.utils.weighted_inputs(...)`; `inputs(..., ordering=, layers=)`; `total_input_weight(unit, weights)`; `inverse_sigmoid(p, sum_w, field)`; `to_topological_ordering` | `weights, states = pyphi.substrate_generator.utils.inputs(...)`, then `weights * states`; the inputs are always listed starting from the unit's own index and wrapping around from 0; `weights[:, unit].sum()`; `np.log(p / (1 - p)) / (sum_w - field)`; removed |
+| `potentiate_self(W, node_indicator, amount)`, `lateral_indices_from(W)`, and `get_cross_laterals(W, node_indicator)` in `pyphi.substrate_generator.weights` | `W + amount * np.diag(unit_indicator)`; `np.nonzero(~np.eye(len(W), dtype=bool))`; `separate_weights(get_laterals(W), unit_indicator)` |
 | the argument `node_indicator` of other functions there | `unit_indicator` |
 
-### Transition probabilities, repertoires and measures
+### Transition probabilities, repertoires, and measures
 
 | Release candidates | 2.0 |
 | --- | --- |
 | `substrate.factored_tpm`; `Substrate.from_factored(tpm)`; `tpm.to_array()` | `substrate.tpm`; `Substrate(tpm)`; `tpm.to_joint()` |
-| `pyphi.JointTPM`; `TPM` in `pyphi.core.tpm` | removed. `substrate.joint_tpm()` returns a NumPy array. `condition`, `grid_section`, `to_pandas` and `to_xarray` are methods of `substrate.tpm` |
+| `pyphi.JointTPM`; `TPM` in `pyphi.core.tpm` | removed. `substrate.joint_tpm()` returns a NumPy array. `condition`, `grid_section`, `to_pandas`, and `to_xarray` are methods of `substrate.tpm` |
 | `pyphi.convert.state_by_node2state_by_state`, `state_by_state2state_by_node` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` |
 | `pyphi.convert.sbs_to_multidimensional(tpm)`, for `n` binary units | `tpm.reshape([2] * 2 * n, order="F")` |
 | `number_of_nodes=` in `pyphi.convert.le_index2state` | `n_units=` |
@@ -510,11 +512,11 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.distribution.uniform_distribution(n)` | `pyphi.distribution.max_entropy_distribution(range(n), range(n))` |
 | `pyphi.distribution.unflatten(repertoire, purview, n)` | `repertoire.reshape(pyphi.distribution.repertoire_shape(range(n), purview), order="F")` |
 | `with pyphi.core.repertoire_algebra.transient_repertoires():` | `with pyphi.config.override(maximum_cache_memory_percentage=0):`, which stores no more repertoires either |
-| `pyphi.core.repertoire_algebra.clear_caches(system)`, `cache_info()` and `indices2nodes(system, indices)` | `system.clear_caches()`, or `pyphi.cache.clear_all()` for all systems; `pyphi.cache.info()["repertoires"]`; `system.indices2units(indices)` |
-| `expand_cause_repertoire`, `expand_effect_repertoire` and `forward_effect_repertoire` in `pyphi.core.repertoire_algebra` | `system.expand_repertoire(direction, repertoire)`, `system.forward_repertoire(Direction.EFFECT, mechanism, purview)` |
+| `pyphi.core.repertoire_algebra.clear_caches(system)`, `cache_info()`, and `indices2nodes(system, indices)` | `system.clear_caches()`, or `pyphi.cache.clear_all()` for all systems; `pyphi.cache.info()["repertoires"]`; `system.indices2units(indices)` |
+| `expand_cause_repertoire`, `expand_effect_repertoire`, and `forward_effect_repertoire` in `pyphi.core.repertoire_algebra` | `system.expand_repertoire(direction, repertoire)`, `system.forward_repertoire(Direction.EFFECT, mechanism, purview)` |
 | `pyphi.measures.distribution.intrinsic_specification` | `generalized_intrinsic_difference` in the same module, which was the same function |
 | the measures `"KLM"` and `"BLD"` | `"AID"`, the same measure |
-| the measures `"IIT_4.0_SMALL_PHI"`, `"IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE"` and `"APMI"`, and the functions `iit_4_small_phi`, `iit_4_small_phi_no_absolute_value`, `absolute_pointwise_mutual_information` and `approximate_specified_state` in `pyphi.measures.distribution` | removed. No version of IIT uses them |
+| the measures `"IIT_4.0_SMALL_PHI"`, `"IIT_4.0_SMALL_PHI_NO_ABSOLUTE_VALUE"`, and `"APMI"`, and the functions `iit_4_small_phi`, `iit_4_small_phi_no_absolute_value`, `absolute_pointwise_mutual_information`, and `approximate_specified_state` in `pyphi.measures.distribution` | removed. No version of IIT uses them |
 | `pyphi.measures.distribution.pointwise_intrinsic_differentiation(p)` | `intrinsic_differentiation(p)`, which gives the value of every state if you leave out `state=` |
 | the measure `"INTRINSIC_DIFFERENTIATION"`, its registry `pyphi.measures.distribution.state_aware_measures`, and `StateAwareMeasure` and `satisfies_state_aware_measure` in `pyphi.measures.protocols` | `pyphi.measures.distribution.intrinsic_differentiation(p, state)`. No version of IIT accepted it as a measure |
 | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction, repertoire_distance=...)` | `repertoire_distance(r1, r2, direction, measure)`. Give both the direction and the measure |
@@ -530,8 +532,8 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.partition.atomic_joint_partition(units)`, `AtomicJointPartition` | `JointPartition(*(Part((unit,), (unit,)) for unit in units))` |
 | `pyphi.partition.num_edge_cuts(n)` | `2 ** (n**2 - n)` |
 | `pyphi.formalism.iit4.normalization_factor(partition)` | `partition.normalization_factor()` |
-| `pyphi.partition.k_partitions(units, k)` | `[p for p in pyphi.combinatorics.set_partitions(units, max_blocks=k) if len(p) == k]`. The order is another one |
-| `bipartition_indices`, `directed_bipartition_indices`, `directed_tripartition_indices`, `bipartition_of_one` and `reverse_elements` in `pyphi.partition` | removed. `bipartition`, `directed_bipartition` and `directed_tripartition` divide the units themselves |
+| `pyphi.partition.k_partitions(units, k)` | `[p for p in pyphi.combinatorics.set_partitions(units, max_blocks=k) if len(p) == k]`. The order differs |
+| `bipartition_indices`, `directed_bipartition_indices`, `directed_tripartition_indices`, `bipartition_of_one`, and `reverse_elements` in `pyphi.partition` | removed. `bipartition`, `directed_bipartition`, and `directed_tripartition` divide the units themselves |
 
 ### Results and tables
 
@@ -542,7 +544,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `ria.purview_state`, `mice.purview_state`, and the `purview_state` column of `to_pandas()` | `current_state` (since rc4) |
 | `distinction.cause.ria`, `distinction.effect.ria` | `distinction.cause`, `distinction.effect`. Each is itself a `RepertoireIrreducibilityAnalysis` |
 | `MaximallyIrreducibleCause(ria)`, `MaximallyIrreducibleEffect(ria)` | `MaximallyIrreducibleCause.from_analysis(ria)`, `MaximallyIrreducibleEffect.from_analysis(ria)` |
-| `cause.flip()`, `cause.parent`; `cause.damaged_by_cut(system)`; `cause.set_purview_ties(...)` | `distinction.effect`, `distinction`; `partition.splits_mechanism(...)` and `partition.cuts_connections(...)` say what a partition cuts; results can't be changed |
+| `cause.flip()`, `cause.parent`; `cause.damaged_by_cut(system)`; `cause.set_purview_ties(...)` | `distinction.effect`, `distinction`; `partition.splits_mechanism(...)` and `partition.cuts_connections(...)` indicate what a partition cuts; results are immutable |
 | `distinction.is_congruent(system_state)`; `distinction.both_purview_unit_sets` | `system.distinctions()` or `distinctions.resolve_congruence(sia.system_state)`; `distinction.cause.purview_units`, `distinction.effect.purview_units` |
 | `distinctions.purview_inclusion()`, `purview_inclusion_of_intersection()`; `mechanism_multiplicities()`, `state_multiplicities()` | `[d for d in distinctions if unit in d.purview_union]` for a unit in a given state; loop over the distinctions |
 | `Distinctions(concepts=...)`, `.concepts` | `Distinctions(distinctions=...)`; the object is a sequence of distinctions, so iterate or index it (since rc4) |
@@ -561,48 +563,48 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.relabel.relabel_mice(mice, mapping)` | `relabel_ria(mice, mapping)` |
 | `pyphi.relabel.relabel_joint_partition(partition, mapping)`; `partition.relabel(node_indices)` of a `DirectedSetPartition`, with the new indices in the order of the current ones | `partition.relabel(mapping)`, with the new index of each unit by its current index. Every partition has this method |
 | `AnalysisEstimate.compute == "full"` | `None`, as the `compute=` argument spells the full analysis (since rc4) |
-| `AnalysisEstimate.capped` | `walk_capped`, which says whether the counting stopped at its limit |
+| `AnalysisEstimate.capped` | `walk_capped`, which indicates whether the walk stopped at its limit |
 | `AnalysisEstimate.distinction_units` | `distinction_seconds`. The times of the other steps are `system_partition_seconds` and `specified_state_seconds` |
-| `pyphi.resolve_ties.resolve`, `states` and `purviews` with `operation=` or `default=` | leave both out. They return a tuple of the objects with the largest value |
-| the other functions of `pyphi.resolve_ties`: `partitions`, `sias`, `cascade`, `resolve_state_tie`, `resolve_complex_tie`, `resolve_iit3_complex_tie`, `resolve_ac_partition_tie`, `resolve_ac_causal_link_tie`, `resolve_ac_sia_tie`, `resolve_ac_nexus_tie`, `congruent_distinction_readings`, and the classes `CascadeLevel`, `CascadeOutcome`, `ResolutionContext` and `NotAComplex` | removed. The searches apply the rules in the settings, such as `system_partition_tie_resolution`, themselves, and results describe their ties |
+| `pyphi.resolve_ties.resolve`, `states`, and `purviews` with `operation=` or `default=` | leave both out. They return a tuple of the objects with the largest value |
+| the other functions of `pyphi.resolve_ties`: `partitions`, `sias`, `cascade`, `resolve_state_tie`, `resolve_complex_tie`, `resolve_iit3_complex_tie`, `resolve_ac_partition_tie`, `resolve_ac_causal_link_tie`, `resolve_ac_sia_tie`, `resolve_ac_nexus_tie`, `congruent_distinction_readings`, and the classes `CascadeLevel`, `CascadeOutcome`, `ResolutionContext`, and `NotAComplex` | removed. The searches apply the rules in the settings, such as `system_partition_tie_resolution`, themselves, and results describe their ties |
 
 ### Plots
 
 | Release candidates | 2.0 |
 | --- | --- |
-| The Matplotlib plots returned a graph, a figure, axes or a tuple | all return `(fig, ax)`; `plot_repertoires` no longer returns the repertoires and `plot_system` no longer returns a graph (since rc4) |
-| `plot_system`, `plot_graph` and `ising.plot_sigmoid` drew into the current axes | they make a new figure; give `ax=` to draw into yours |
+| The Matplotlib plots returned a graph, a figure, axes, or a tuple | all return `(fig, ax)`; `plot_repertoires` no longer returns the repertoires and `plot_system` no longer returns a graph (since rc4) |
+| `plot_system`, `plot_graph`, and `ising.plot_sigmoid` drew into the current axes | they make a new figure; give `ax=` to draw into yours |
 | `plot_tpm(tpm, (5, 5))` and other options given by position | keyword-only, as in `plot_tpm(tpm, figsize=(5, 5))` |
 | `fig=` in `plot_dynamics` and `plot_distribution` | removed; use `ax=` |
 | `plot_distribution(..., label=, labels=)` | `unit_labels=` (the labels of the units, as a sequence) and `series_labels=` |
 | `sep=` in `ising.plot_inputs`; `only_distinctions=` and `show_colorbars=` in `render_hypergraph` | removed |
-| `pyphi.visualize.projection.CESProjection(nodes=..., edges=..., ...)`, put together by hand | `pyphi.visualize.project_ces(ces)` |
-| `plot_ces` raised a `ValueError` for a structure without distinctions | returns a figure that says so; `project_ces` still raises |
+| `pyphi.visualize.projection.CESProjection(nodes=..., edges=..., ...)`, constructed manually | `pyphi.visualize.project_ces(ces)` |
+| `plot_ces` raised a `ValueError` for a structure without distinctions | returns a figure indicating this; `project_ces` still raises |
 | `Theme(face_colorscale=...)` | removed; the bars of the spectrum view have the `accent_color` |
-| `Theme(role_colors=...)` | removed; the scatter view uses `accent_color`, `warning_color`, `highlight_color` and `neutral_color` |
+| `Theme(role_colors=...)` | removed; the scatter view uses `accent_color`, `warning_color`, `highlight_color`, and `neutral_color` |
 | `pyphi.visualize.distribution.all_states_str(n)` | `["".join(map(str, state)) for state in pyphi.utils.all_states(n)]` |
 
 ### Workflows
 
 | Release candidates | 2.0 |
 | --- | --- |
-| the module `pyphi.estimate` (`from pyphi.estimate import estimate_substrate`) | `pyphi.inference`. `pyphi.estimate_substrate`, `pyphi.phi_posterior` and the classes keep their top-level names |
-| `pyphi.analyze`, `pyphi.sweep` and `pyphi.optimize` as modules (`from pyphi.sweep import SweepResult`) | the modules are `pyphi.analysis`, `pyphi.sweeps` and `pyphi.optimization`; the classes are also `pyphi.Analysis`, `pyphi.SweepResult` and `pyphi.OptimizationResult`. The functions keep their top-level names (since rc4) |
-| `analyze(..., parallel_kwargs={...})`; `parallel_kwargs=` on `Substrate.complexes` and the `pyphi.macro` search functions | `parallel=True`, `False` or `None`, and `progress=`. Finer tuning goes through the options for each level, with `pyphi.config.override`. `bounds=` on the search functions is keyword-only (since rc4) |
+| the module `pyphi.estimate` (`from pyphi.estimate import estimate_substrate`) | `pyphi.inference`. `pyphi.estimate_substrate`, `pyphi.phi_posterior`, and the classes keep their top-level names |
+| `pyphi.analyze`, `pyphi.sweep`, and `pyphi.optimize` as modules (`from pyphi.sweep import SweepResult`) | the modules are `pyphi.analysis`, `pyphi.sweeps`, and `pyphi.optimization`; the classes are also `pyphi.Analysis`, `pyphi.SweepResult`, and `pyphi.OptimizationResult`. The functions keep their top-level names (since rc4) |
+| `analyze(..., parallel_kwargs={...})`; `parallel_kwargs=` on `Substrate.complexes` and the `pyphi.macro` search functions | `parallel=True`, `False`, or `None`, and `progress=`. Finer tuning is configured via the options for each level, with `pyphi.config.override`. `bounds=` on the search functions is keyword-only (since rc4) |
 | `sweep(..., seed=)` | removed, because no random numbers are drawn; record a seed with `pyphi.provenance.save_data(..., seed=)` |
-| `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `resolution_state=` takes a specified state or a mapping from states, and no longer a function or a mapping from cells. `seed=`, `ordering=`, `workloads=` and `strict=` are gone. For only some of the mechanisms, use `scope=` |
+| `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `resolution_state=` takes a specified state or a mapping from states, and no longer a function or a mapping from cells. `seed=`, `ordering=`, `workloads=`, and `strict=` are gone. For only some of the mechanisms, use `scope=` |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods: `Campaign.open(d).status()`, `.collect()`, `.scope_report()`. `status()` only reads the folder. Before you submit the HTCondor job file again, call `.sync()`, which lists the tasks that are left in `remaining.txt`, as `campaign.status` did |
 | `units_per_job=` in `campaign.prepare` and `campaign.prepare_ces`, in work units; `pyphi.cost.units_for_runtime`, `pyphi.cost.runtime_seconds`, `pyphi.cost.SECONDS_PER_UNIT`; `total_units` of a plan or a status | `seconds_per_job=` in `Campaign.sweep` and `Campaign.ces`. All estimates are in seconds now, so nothing has to be converted; `estimated_seconds` |
 | `infeasible_threshold=` in the same functions, in work units | `warn_above=`, in seconds. The default is a day |
-| `pyphi.campaign.CESShardTask`, `CampaignTaskOutput` and `CellOutput` | in `pyphi.campaign.models` |
+| `pyphi.campaign.CESShardTask`, `CampaignTaskOutput`, and `CellOutput` | in `pyphi.campaign.models` |
 | `AxisScope` and `CESScope` from `pyphi.campaign.scope`; `scope.select(candidates)` and `scope.order_bound()` of an `AxisScope` | `pyphi.AxisScope`, `pyphi.CESScope`; `filter(scope.admits, candidates)`; `order_bound` is removed |
-| `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (the full analysis), as in `analyze` (since rc4), and `"all_distinctions"` |
+| `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"`, or a callable | also `"distinctions"` and `None` (the full analysis), as in `analyze` (since rc4), and `"all_distinctions"` |
 | `optimize(..., direction="minimize")`; `OptimizationResult.direction` | `goal="minimize"`; `OptimizationResult.goal` (since rc4) |
 | `optimize(..., objective=)`; `OptimizationResult.objective_name` | `quantity=` (a callable is still accepted; `objective=` raises a `TypeError`); `quantity_name`. `best_objective` and the `objective` column of the trajectory keep their names (since rc4) |
 | `optimize(...)` had the default `quantity="signed_normalized_phi"`, the normalized $\varphi_s$ | the default is `quantity="signed_phi"`, so the search maximizes $\varphi_s$ |
 | `OptimizationResult.config_snapshot` | `OptimizationResult.config` |
 | `pyphi.estimate_analysis`, `pyphi.phi_posterior` | take `formalism=`; `phi_posterior` also takes `progress=` (since rc4) |
-| `phi_posterior(..., screen_margin=)`; the attributes `screen_margin`, `screened` and `reference_margins` of its result | `find_complexes=False` leaves out the search for the maximal complex; the attributes are removed |
+| `phi_posterior(..., screen_margin=)`; the attributes `screen_margin`, `screened`, and `reference_margins` of its result | `find_complexes=False` leaves out the search for the maximal complex; the attributes are removed |
 | `estimate_substrate(..., model="counts")`; `SubstratePosterior(alpha_on, alpha_off, ...)` | leave out `model`; `SubstratePosterior(alpha=..., ...)`, with one array for each unit. `alpha_on` and `alpha_off` can still be read |
 | `pyphi.weight_axis(rules, weights, (0, 1))` | `pyphi.weight_axes(rules, weights, [(0, 1)])` |
 | `pyphi.automorphism.structure_signature(ces, mapping)`, which returned a tuple | `structure_signature(ces.relabel(mapping))`, which returns a `StructureSignature` |
@@ -621,7 +623,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None)`; `SearchBounds.estimate(substrate)`. There is no `limit`, because counting takes well under a second |
 | `SearchEstimate.assemblies_upper_bound`; `SearchEstimate.truncated` | `distinct_systems_upper_bound`, which was the same number; `truncated` is removed, because the counts are always complete |
 | `SearchEstimate.construction_keys_upper_bound` | removed; it counted tables that a search no longer computes |
-| `prune=` in `complexes`, `intrinsic_units`, `valid_systems` and the other search functions of `pyphi.macro`; `num_gated=` in `judge_candidate`; `gated` and `ii_ceiling` of an `ExcludedCandidate` or `EvaluationRecord` | removed. A search computes the φₛ of every candidate, so `candidate.phi` is always a number |
+| `prune=` in `complexes`, `intrinsic_units`, `valid_systems`, and the other search functions of `pyphi.macro`; `num_gated=` in `judge_candidate`; `gated` and `ii_ceiling` of an `ExcludedCandidate` or `EvaluationRecord` | removed. A search computes the φₛ of every candidate, so `candidate.phi` is always a number |
 | `pyphi.macro.unit_integration(substrate, constituents, micro_history)` | `is_intrinsic_unit(substrate, unit, micro_history).phi`, for a `MacroUnit` with these constituents |
 | `pyphi.macro.constituent_system(substrate, constituents, micro_history)` | `MacroSystem.from_micro(substrate, units, micro_history)`. Make units of micro units with `pyphi.macro.micro_unit(index)` |
 | `MacroSystem.macro_cause_marginal`; `MacroUnit.alphabet_size` and `constituent_alphabet_sizes` | `cause_marginal`; removed, because they were always 2 |
@@ -636,10 +638,10 @@ different structures have the same Φ, and the one you get is only a representat
 | `major_complex=` on `true_events` and `extrinsic_events` | `maximal_complex=` (since rc4) |
 | `pyphi.actual.nice_true_ces(links)` | `for link in links: print(link)` |
 | `pyphi.formalism.actual_causation.probability_distance(p, q, alpha_measure=...)` | `measure=`, which can be a name or a function |
-| `Transition(..., partition, noise_background)` positional; `PerceptualSystem(substrate, system_indices, sensory_indices)`; `TriggeredTPM(array, sensory_indices, ...)`; `build_triggered_tpm(substrate, sensory_indices, ...)` | `partition=`, `noise_background=`, `system_indices=` and `sensory_indices=` are keyword-only (since rc4) |
+| `Transition(..., partition, noise_background)` positional; `PerceptualSystem(substrate, system_indices, sensory_indices)`; `TriggeredTPM(array, sensory_indices, ...)`; `build_triggered_tpm(substrate, sensory_indices, ...)` | `partition=`, `noise_background=`, `system_indices=`, and `sensory_indices=` are keyword-only (since rc4) |
 | `actual.directed_account(transition, direction)`; `Transition.find_mice` | `actual.account(transition, direction)`; `Transition.find_causal_link` |
-| `allow_neg` positional on `Transition.find_causal_link` and `find_mip`; `mechanisms`, `purviews` and `allow_neg` positional on `actual.directed_account` | keyword-only, on `actual.account` in place of `directed_account` |
-| `actual.sia(..., **kwargs)` and the `System` mechanism queries (`find_mip`, `find_mice`, ...) with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize` and `sequential_threshold`. Anything else raises a `TypeError` (since rc4) |
+| `allow_neg` positional on `Transition.find_causal_link` and `find_mip`; `mechanisms`, `purviews`, and `allow_neg` positional on `actual.directed_account` | keyword-only, on `actual.account` in place of `directed_account` |
+| `actual.sia(..., **kwargs)` and the `System` mechanism queries (`find_mip`, `find_mice`, ...) with `reduce_func`, `shortcircuit_func`, `map_func`, or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize`, and `sequential_threshold`. Anything else raises a `TypeError` (since rc4) |
 | `MatchingResult.world_differentiation`, `noise_differentiation`, with a value for each trial | `world_by_trial`, `noise_by_trial`. The old names now give the means |
 | `MatchingResult.subsequence`, the window `(a, b)` with the largest estimate | `window_length`. All windows of one length have the same expected value, so PyPhi averages over them |
 | `PerceptualSystem.triggered_state(stimulus, tau=..., tau_clamp=...)` | `PerceptualSystem.triggered_states(tau=..., tau_clamp=...)[stimulus]` |
@@ -664,20 +666,20 @@ different structures have the same Φ, and the one you get is only a representat
 | The level `"partitions"`, as in `pyphi.analyze(..., parallel=["partitions"])` | `"system_partitions"` |
 | `infrastructure.memory_ceiling_percentage`, `infrastructure.memory_ceiling_bytes` | `maximum_cache_memory_percentage`, `maximum_cache_memory_bytes` |
 | Names of options in upper case, as in `pyphi.config.PRECISION`, which gave a warning | lower case, as in `pyphi.config.precision` |
-| The options `cache_potential_purviews`, `actual_causation.version`, `background_scheme` and `alpha_aggregation` | removed, because they had no use |
+| The options `cache_potential_purviews`, `actual_causation.version`, `background_scheme`, and `alpha_aggregation` | removed, because they had no use |
 | `parallel_backend = "process"` | `"local"`, which did the same |
 | The options `cache_repertoires` and `cache_macro_construction` | removed. With `maximum_cache_memory_percentage=0`, PyPhi keeps no intermediate results in memory |
 | The option `clear_system_caches_after_computing_sia` | removed. Call `system.clear_caches()` if you keep many systems |
-| The option `parallel_relation_evaluation`; `parallel=`, `progress=`, `chunksize=` and `sequential_threshold=` of `pyphi.relations.concrete_relations` | removed, because it took longer to list relations in parallel |
+| The option `parallel_relation_evaluation`; `parallel=`, `progress=`, `chunksize=`, and `sequential_threshold=` of `pyphi.relations.concrete_relations` | removed, because it took longer to list relations in parallel |
 | The option `single_micro_nodes_with_selfloops_have_phi` | `single_micro_units_with_selfloops_have_phi` |
 | `label_separator = ""`, the default | the default is `None`: commas separate the labels only if one of them is longer than a letter |
-| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complexes`, `distinctions`, `system_partitions`, `purviews` and `macro_systems`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
+| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complexes`, `distinctions`, `system_partitions`, `purviews`, and `macro_systems`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 | The tie rule `"NONE"`, for example in `purview_tie_resolution` | removed, because it compared nothing. Leave it out of a list of rules |
 | `pyphi.config.override(**pyphi.iit3)` | `pyphi.config.override(pyphi.iit3)`. The asterisks still work, but not together with another value for an option of the preset |
 | `for name, value in pyphi.iit3.items(): setattr(pyphi.config, name, value)`; `pyphi.config.install_snapshot(snapshot)` | `pyphi.config.update(pyphi.iit3)`; `pyphi.config.update(snapshot)` |
 | `pyphi.iit3["iit"].ces_measure` | `pyphi.iit3["ces_measure"]` |
 | `pyphi.config.items()`, `dict(pyphi.config)` | `pyphi.config.snapshot().as_dict()` |
-| `ConfigSnapshot`, `FormalismConfig`, `IITConfig`, `ActualCausationConfig`, `InfrastructureConfig` and `NumericsConfig` in `pyphi.conf` | `pyphi.conf.Settings`, which has all options as attributes. This is the class of `pyphi.config.snapshot()` and of `config` of a result |
+| `ConfigSnapshot`, `FormalismConfig`, `IITConfig`, `ActualCausationConfig`, `InfrastructureConfig`, and `NumericsConfig` in `pyphi.conf` | `pyphi.conf.Settings`, which has all options as attributes. This is the class of `pyphi.config.snapshot()` and of `config` of a result |
 | `snapshot.as_kwargs()`, `snapshot.as_overrides()` | pass `config.override(snapshot)` directly, or use `snapshot.as_dict()` |
 
 ### Examples and imports
@@ -687,24 +689,24 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.ConfigurationError`, `pyphi.conf.UnregisteredValueError`, `pyphi.formalism.MeasureNotCompatibleError` | the same names in `pyphi.exceptions`, which has all of PyPhi's exceptions |
 | `pyphi.PYPHI_USER_CONFIG_PATH` | `pyphi.conf.PYPHI_USER_CONFIG_PATH` |
 | `pyphi.check_config_constraints`; `register_constraint` and `ConfigConstraint` in `pyphi.conf.constraints`; the functions `check_..._compatible` in `pyphi.formalism.base` | removed. PyPhi checks the settings when they change |
-| `evaluate_mechanism` of a version of IIT of your own; `has_state_pins`, `uses_system_phi_measure`, `exact`, `partition_scheme` | `evaluate_mechanism_partition`, which computes φ for one partition; the attributes aren't needed |
-| `compatible_measures` of a version of IIT of your own | also `compatible_mechanism_measures` and `compatible_system_measures`, which say which of the measures are for mechanisms and which for systems |
-| `ExactFormalism`, `ApproximateFormalism` and `ErrorInfo` in `pyphi.formalism` | removed. No version of IIT used them |
-| `AC2019Formalism`, `ActualCausationFormalism` and `ACTUAL_CAUSATION_FORMALISM_REGISTRY` in `pyphi.formalism` | the functions of `pyphi.actual` and the methods of a `Transition`. PyPhi has one version of actual causation. Register a measure of your own in `pyphi.measures.distribution.actual_causation_measures` |
+| `evaluate_mechanism` of a version of IIT of your own; `has_state_pins`, `uses_system_phi_measure`, `exact`, `partition_scheme` | `evaluate_mechanism_partition`, which computes φ for one partition; the attributes are not needed |
+| `compatible_measures` of a version of IIT of your own | also `compatible_mechanism_measures` and `compatible_system_measures`, which specify which measures apply to mechanisms and which apply to systems |
+| `ExactFormalism`, `ApproximateFormalism`, and `ErrorInfo` in `pyphi.formalism` | removed. No version of IIT used them |
+| `AC2019Formalism`, `ActualCausationFormalism`, and `ACTUAL_CAUSATION_FORMALISM_REGISTRY` in `pyphi.formalism` | the functions of `pyphi.actual` and the methods of a `Transition`. PyPhi has one version of actual causation. Register a measure of your own in `pyphi.measures.distribution.actual_causation_measures` |
 | `examples.fig1a_substrate()`, `fig4_substrate()`, `fig4_system()`, and the rest of the unprefixed 2014 examples | `examples.iit3_2014_fig1a_substrate()`, `iit3_2014_fig4_substrate()`, `iit3_2014_fig4_system()`, and so on (since rc4) |
 | `examples.pqr_substrate()`, `pqr_system()` | `examples.basic_substrate()`, `basic_system()`. This network had two names |
 | `cm=` in `examples.basic_substrate` | removed; the connections follow from the probabilities |
-| `pyphi.provenance.save_json`, `save_npz` and `save_dataframe` | `pyphi.provenance.save_data`, which writes JSON unless you give `format="npz"` for arrays or `format="parquet"` for a table. `read_metadata` can still read the old files |
-| `pyphi.parallel.map_reduce(..., ordered=, shortcircuit_callback=)`; `pyphi.parallel.get`, `shortcircuit`, `false` | removed. The results always have the order of the items, and the last one shows whether the computation stopped early |
+| `pyphi.provenance.save_json`, `save_npz`, and `save_dataframe` | `pyphi.provenance.save_data`, which writes JSON unless you give `format="npz"` for arrays or `format="parquet"` for a table. `read_metadata` can still read the old files |
+| `pyphi.parallel.map_reduce(..., ordered=, shortcircuit_callback=)`; `pyphi.parallel.get`, `shortcircuit`, and `false` | removed. The results always have the order of the items, and the last one shows whether the computation stopped early |
 | `chunksize`, the number of items that a worker gets at a time | the largest number; PyPhi usually sends fewer, so that the workers finish together |
-| `System.cache_info()`; `pyphi.cache.register`, `unregister`, `ContentCache` | `pyphi.cache.info()["repertoires"]`; the others are removed. `pyphi.cache.info()` gives `hits`, `misses`, `maxsize` and `currsize` for each cache |
-| `from pyphi import *` bound internal modules, such as `cache`, `combinatorics`, `constants`, `data_structures`, `log`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi import utils`) (since rc4) |
-| the extra `caching`, for `pip install` | leave it out; it installed a package that PyPhi doesn't use |
+| `System.cache_info()`; `pyphi.cache.register`, `unregister`, `ContentCache` | `pyphi.cache.info()["repertoires"]`; the others are removed. `pyphi.cache.info()` gives `hits`, `misses`, `maxsize`, and `currsize` for each cache |
+| `from pyphi import *` bound internal modules, such as `cache`, `combinatorics`, `constants`, `data_structures`, `log`, `registry`, `relabel`, `serializable`, and `utils` | the star import binds the public names only; import those directly (`from pyphi import utils`) (since rc4) |
+| the extra `caching`, for `pip install` | leave it out; it installed a package that PyPhi does not use |
 
 ### AI assistants
 
-The server for AI assistants was removed: the module `pyphi.mcp`, the command `pyphi-mcp` and
-the extra `mcp`. PyPhi's skill shows an assistant how to do the same with Python
+The server for AI assistants was removed: the module `pyphi.mcp`, the command `pyphi-mcp`,
+and the extra `mcp`. PyPhi's skill shows an assistant how to do the same with Python
 ({doc}`/howto/ai-assistants`).
 
 If you ran `pyphi-mcp install`, run `pyphi-mcp uninstall` in the same project before you upgrade.
@@ -712,7 +714,7 @@ It removes the server from the assistant's settings, and the earlier version of 
 
 ### Other functions and classes that were removed
 
-No analysis used these, or they were parts of PyPhi that now work in another way.
+These were unused by analyses or replaced by redesigned internals.
 
 | Module | Removed |
 | --- | --- |
@@ -720,29 +722,29 @@ No analysis used these, or they were parts of PyPhi that now work in another way
 | `pyphi.connectivity` | `apply_boundary_conditions_to_cm`, `relevant_connections` |
 | `pyphi.constants` | `ON` and `OFF`, which were `(1,)` and `(0,)`; `MIGRATION_GUIDE_URL`, `PICKLE_PROTOCOL`, `TPM_WARNING_THRESHOLD` |
 | `pyphi.examples` | `LABELS` |
-| `pyphi.protocols` | the whole module. Use `pyphi.System` in type annotations, and the classes in `pyphi.measures.protocols` for measures. {doc}`/howto/extend` says what your own partitions must provide |
+| `pyphi.protocols` | the whole module. Use `pyphi.System` in type annotations, and the classes in `pyphi.measures.protocols` for measures. {doc}`/howto/extend` specifies what custom partitions must provide |
 | `pyphi.types` | `NodeIndex` and `NodeIndices` are `UnitIndex` and `UnitIndices`; `TPMArray`, `StateArray`, `Phi`, `SmallPhi`, `BigPhi`, `Distance`, `Precision` |
 | `pyphi.utils` | `iter_with_default`, `load_data`, `np_hashable`, `state_of_system_nodes` |
 | `pyphi.validate` | `directions`, `node_states`, `relata`, `substrate`, `system`; `node_labels` is `unit_labels` |
 | `pyphi.warnings` | `MissingOptionalDependenciesWarning`, which was never given |
-| `pyphi.cost`, `pyphi.campaign` | `shard_cache_budget_bytes`; `CampaignTask`, `SIAShardTask`, `CellOutput.aux`, and the helpers in `merge`, `runner` and `shards` |
+| `pyphi.cost`, `pyphi.campaign` | `shard_cache_budget_bytes`; `CampaignTask`, `SIAShardTask`, `CellOutput.aux`, and the helpers in `merge`, `runner`, and `shards` |
 | `pyphi.display` | `Nested`, `Inline.html`, `Row.extra`, `card_label_width`, `description.Component`, `render.render`; `capped_table` and `tone_of` are in `pyphi.display` itself |
-| `pyphi.formalism` | `mechanism_state_pins`, `merge_pair_minima` and `sia_stride_search` in `iit4`; `AlphaAggregationRegistry` and `BackgroundStrategyRegistry` in `actual_causation.compute`; `ActualCausationFormalismRegistry` in `base` |
+| `pyphi.formalism` | `mechanism_state_pins`, `merge_pair_minima`, and `sia_stride_search` in `iit4`; `AlphaAggregationRegistry` and `BackgroundStrategyRegistry` in `actual_causation.compute`; `ActualCausationFormalismRegistry` in `base` |
 | `pyphi.measures` | `distribution.DistanceResult.values_array` |
-| `pyphi.models` | `SIAInterface`, `CauseEffectStructureInterface` and `AcSIAInterface` (use the classes of the results in type annotations), `cmp.numpy_aware_eq`, `distinctions.defaultdict_set`, `distinctions.distinction_table_row`, `explanation.runner_up_from_candidates`, `explanation.sia_runner_up_key`, `pandas.ToDictFromExplicitAttrsMixin`, `fmt.labels`, `fmt.state`, and the functions `fmt.fmt_...` for nodes, mechanisms, parts, partitions, purviews and transitions |
-| `pyphi.cache` | `joblib_memory`; `clear`, `info` and `size` of a `DiskCache` in `pyphi.cache.disk`, which `cache_clear()` and `cache_info()` replace |
+| `pyphi.models` | `SIAInterface`, `CauseEffectStructureInterface`, and `AcSIAInterface` (use the classes of the results in type annotations), `cmp.numpy_aware_eq`, `distinctions.defaultdict_set`, `distinctions.distinction_table_row`, `explanation.runner_up_from_candidates`, `explanation.sia_runner_up_key`, `pandas.ToDictFromExplicitAttrsMixin`, `fmt.labels`, `fmt.state`, and the functions `fmt.fmt_...` for nodes, mechanisms, parts, partitions, purviews, and transitions |
+| `pyphi.cache` | `joblib_memory`; `clear`, `info`, and `size` of a `DiskCache` in `pyphi.cache.disk`, which `cache_clear()` and `cache_info()` replace |
 | `pyphi.relations` | `relations_table` |
-| `pyphi.serialize` | the modules `arrays`, `frames` and `schema`; `encode_document`, `decode_document`, `to_schema`, `from_schema`, `dataframe_to_schema`, `schema_to_dataframe`. `pyphi.save`, `load`, `serialize.dumps` and `serialize.loads` stay |
-| `pyphi.parallel` | the modules `backends`, `sampling` and `scheduler`, and `even_partition` and `iter_chunks` in `chunking` |
+| `pyphi.serialize` | the modules `arrays`, `frames`, and `schema`; `encode_document`, `decode_document`, `to_schema`, `from_schema`, `dataframe_to_schema`, `schema_to_dataframe`. `pyphi.save`, `load`, `serialize.dumps`, and `serialize.loads` remain |
+| `pyphi.parallel` | the modules `backends`, `sampling`, and `scheduler`, and `even_partition` and `iter_chunks` in `chunking` |
 | Whole modules | `pyphi.compositional_state`, `pyphi.deferred`, `pyphi.node`, `pyphi.cache.cache_utils`, `pyphi.cache.content`, `pyphi.cache.policy`, `pyphi.cache.registry`, `pyphi.core.tpm.base`, `pyphi.core.tpm.joint`, `pyphi.data_structures.array_like`, `pyphi.data_structures.deepchainmap`, `pyphi.display.provenance`, `pyphi.display.tables`, `pyphi.display.tones` |
 
 (files-of-release-candidates)=
 ## Files
 
-PyPhi 2.0 has a new file format. It can't load files that a release candidate saved, and the
-release candidates can't load its files, so compute the results again. To read an old file, for
-example to compare its values with new ones, install the version that saved it in a separate
-environment. Later versions of PyPhi will load the files that 2.0 saves.
+PyPhi 2.0 has a new file format. It cannot load files that a release candidate saved, and
+the release candidates cannot load its files, so recompute the results. To read an old file,
+for example to compare its values with new ones, install the version that saved it in a
+separate environment. Later versions of PyPhi will load the files that 2.0 saves.
 
-A campaign can't be continued with another version either. Finish it with the release
+A campaign cannot be continued with another version either. Finish it with the release
 candidate that prepared it.

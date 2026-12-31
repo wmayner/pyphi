@@ -1,8 +1,8 @@
 # API reference
 
-This page has two parts: the functions and classes for everyday work, by task, and all
-modules with what each is for. The networks in `pyphi.examples` have
-[a page of their own](examples.md), and so do [the settings](configuration.md).
+This page has two parts: common functions and classes organized by task, followed by a
+complete listing of modules. The networks in `pyphi.examples` have
+[their own page](examples.md), as do [the configuration options](configuration.md).
 
 ## By task
 
@@ -16,16 +16,16 @@ After `import pyphi`, everything in this table is available without further impo
 | Analyze a system | {func}`pyphi.analyze`, which returns an {class}`pyphi.Analysis` |
 | Compute single quantities of a system | {class}`pyphi.System` |
 | Find the complexes of a network | {meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>` |
-| Analyze many states, systems or networks | {func}`pyphi.sweep`, {func}`pyphi.analyze_trajectory`, {class}`pyphi.campaign.Campaign` |
-| Know the work in advance | {func}`pyphi.estimate_analysis` |
+| Analyze many states, systems, or networks | {func}`pyphi.sweep`, {func}`pyphi.analyze_trajectory`, {class}`pyphi.campaign.Campaign` |
+| Estimate computational cost in advance | {func}`pyphi.estimate_analysis` |
 | Restrict an analysis that is too large | {class}`pyphi.CESScope` |
 | Find the grain with the highest φₛ | {func}`pyphi.macro.complexes`, {class}`pyphi.macro.SearchBounds` |
 | Vary the parameters of a network | {func}`pyphi.landscape_section`, {func}`pyphi.optimize` |
-| Find what caused what in a transition | {class}`pyphi.Transition`, {mod}`pyphi.actual` |
+| Identify actual causes and effects in a transition | {class}`pyphi.Transition`, {mod}`pyphi.actual` |
 | Study perception and matching | {class}`pyphi.matching.PerceptualSystem`, {class}`pyphi.matching.MatchingAnalysis` |
 | Plot results | {func}`pyphi.visualize.plot_ces`, and [more plots](#plots) |
 | Save and load results | {func}`pyphi.save`, {func}`pyphi.load` |
-| Change settings | {doc}`pyphi.config <configuration>`, and the [presets](../howto/earlier-versions.md) `pyphi.iit4_2026`, `pyphi.iit4_2023` and `pyphi.iit3` |
+| Change settings | {doc}`pyphi.config <configuration>`, and the [presets](../howto/earlier-versions.md) `pyphi.iit4_2026`, `pyphi.iit4_2023`, and `pyphi.iit3` |
 
 ```{eval-rst}
 .. autosummary::
@@ -81,7 +81,7 @@ After `import pyphi`, everything in this table is available without further impo
    pyphi.optimization
 ```
 
-These classes are part of {mod}`pyphi.campaign` too:
+These classes are also part of {mod}`pyphi.campaign`:
 
 ```{eval-rst}
 .. autosummary::
@@ -113,9 +113,10 @@ These classes are part of {mod}`pyphi.campaign` too:
 (plots)=
 ### Plots
 
-{func}`pyphi.visualize.plot_system` plots a network, {func}`pyphi.visualize.plot_tpm` its
-transition probabilities and {func}`pyphi.visualize.plot_repertoires` the repertoires of a
-system. These are for cause-effect structures and other results:
+{func}`pyphi.visualize.plot_system` plots a network, {func}`pyphi.visualize.plot_tpm` plots
+its transition probabilities, and {func}`pyphi.visualize.plot_repertoires` plots the
+repertoires of a system. The following functions plot cause-effect structures and other
+results:
 
 ```{eval-rst}
 .. autosummary::
@@ -153,7 +154,7 @@ system. These are for cause-effect structures and other results:
    pyphi.condensation
 ```
 
-These are part of {mod}`pyphi.conf` too:
+These items are also part of {mod}`pyphi.conf`:
 
 ```{eval-rst}
 .. autosummary::
@@ -180,8 +181,8 @@ These are part of {mod}`pyphi.conf` too:
 
 ## Building blocks
 
-These modules contain what the classes above are built from. You need them only to extend
-PyPhi or to compute an intermediate quantity yourself.
+These modules provide the internal building blocks used by the classes above. They are
+needed only when extending PyPhi or computing intermediate quantities directly.
 
 ```{eval-rst}
 .. autosummary::

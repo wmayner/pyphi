@@ -13,7 +13,7 @@ kernelspec:
 
 What happens to a complex when the network changes state, loses a connection,
 or loses a unit? This page compares two results in detail, runs a small lesion
-study, and shows how to ask a single result why it came out as it did.
+study, and shows how to inspect what determined a single result.
 
 ```{code-cell} python
 import pandas as pd
@@ -37,35 +37,36 @@ delta = before.diff(after)
 delta
 ```
 
-The summary has the change in $\Phi$ and in $\varphi_s$. In this example they go
-in opposite directions: the pair's $\varphi_s$ is higher, but it specifies less
-structure.
+The summary reports the change in $\Phi$ and $\varphi_s$. In this example they
+move in opposite directions: the pair's $\varphi_s$ is higher, but it specifies
+less structure.
 
-"MIP changed" says whether the system now divides most easily in a different
-place. It stays `False` when the new partition was already tied for the minimum
-before, or when $\varphi_s$ is zero in both results. The rows under "Changes" compare
-the specified states and the structures piece by piece:
+"MIP changed" indicates whether the system now divides most weakly at a different
+partition. It stays `False` when the new partition was already tied for the
+minimum before, or when $\varphi_s$ is zero in both results. The rows under
+"Changes" compare the specified states and the structures piece by piece:
 
 | Change | What it means |
 | --- | --- |
-| specified state changed | The system specifies another cause state or effect state. |
+| specified state changed | The system specifies a different cause or effect state. |
 | distinction gained, distinction lost | A mechanism specifies a distinction in only one of the two results. |
-| distinction changed | The mechanism specifies one in both, with a different φ, purview or state. |
-| number of relations, Σφ{sub}`r` | How many relations there are, and the sum of their φ. |
-| relations of degree | The same two numbers for relations among that many distinctions. |
+| distinction changed | The mechanism specifies a distinction in both, with a different φ, purview, or state. |
+| number of relations, Σφ{sub}`r` | The number of relations and the sum of their φ values. |
+| relations of degree | The same two quantities for relations among that number of distinctions. |
 
-For a distinction, the columns `a` and `b` give its φ. `delta.plot()` draws its change
-as a bar, with one bar for each distinction.
+For a distinction, the columns `a` and `b` give its φ. `delta.plot()` plots its
+change as a bar chart, with one bar per distinction.
 
-You can also compare two distinctions, causes or effects. The changes are then
-"purview changed", "specified state changed" (another state of the same purview)
-or "repertoire changed" (other probabilities for the same purview and state).
+You can also compare two distinctions, causes, or effects. The changes are then
+"purview changed", "specified state changed" (a different state of the same
+purview), or "repertoire changed" (different probabilities for the same purview
+and state).
 
-Mechanisms are matched by unit index. They are shown by their labels, unless a unit has
-different labels in the two results. For the values in code, use `delta.delta_phi`
-($\varphi_s$), `delta.delta_big_phi` ($\Phi$), and `delta.to_pandas()` for the whole list. In
-code, the changes are called `distinction_lost` and so on, and mechanisms have their unit
-indices.
+Mechanisms are matched by unit index. They are shown by their labels, unless a
+unit has different labels in the two results. For the values in code, use
+`delta.delta_phi` ($\varphi_s$), `delta.delta_big_phi` ($\Phi$), and
+`delta.to_pandas()` for the full list. In code, change types use names such as
+`distinction_lost`, and mechanisms are represented by their unit indices.
 
 ## Change the network
 
@@ -79,7 +80,7 @@ different experiments:
 | --- | --- |
 | `substrate.lesion([("A", "B")])` | Cuts the connection from A to B. B responds as if each state of A were equally likely. |
 | `substrate.inactivate({"C": 0})` | Freezes C in a state, so it can no longer make a difference to anything. Its influence becomes a constant. |
-| `substrate.intervene({"C": 0})` | Sets C to a state at every step, whatever its inputs are. C still influences the other units. |
+| `substrate.intervene({"C": 0})` | Sets C to a state at every step, regardless of its inputs. C still influences the other units. |
 ```
 
 A unit that is merely OFF is different again. It is *inactive*, but it could have
@@ -106,11 +107,11 @@ pd.DataFrame(rows)
 ```
 
 In the intact network, C forms a complex on its own. Cutting the connection
-from A to B makes all three units into a single complex with more than twice
-the $\varphi_s$. Removing a connection does not have to reduce integration, so a
-change like this has to be computed rather than guessed.
+from A to B merges all three units into a single complex with more than twice
+the $\varphi_s$. Removing a connection does not necessarily reduce integration,
+so effects like this must be computed rather than guessed.
 
-To see what a lesion does to one particular system, compare it before and
+To inspect the effect of a lesion on a specific system, compare it before and
 after. The note reminds you that the two results come from different networks:
 
 ```{code-cell} python
@@ -121,8 +122,8 @@ before.diff(pyphi.analyze(lesioned, state, subset=("A", "B")))
 ## Compare two versions of the theory
 
 When two results were computed with different settings, `diff` lists the
-settings as well. This is the quickest way to find out why your number differs
-from a published one:
+differing settings as well. This is the quickest way to identify why a result
+differs from a published value:
 
 ```{code-cell} python
 published = pyphi.analyze(
@@ -134,10 +135,11 @@ published.diff(before)
 $\Phi$ is identical, and $\varphi_s$ is lower under the 2026 definition because it
 also requires intrinsic information. See {doc}`earlier-versions`.
 
-## Ask why a result is what it is
+## Inspect what determined a result
 
-`explain()` lists what determined one result. On a full analysis it covers the
-system; on a distinction, or on its cause or effect, it covers that part:
+`explain()` lists the factors that determined a result. On a full analysis it
+describes the system; on a distinction, cause, or effect, it describes that
+component:
 
 ```{code-cell} python
 before.explain()
@@ -149,15 +151,15 @@ before.distinctions[0].explain()
 
 The rows to look at first:
 
-- **Binding direction** says whether the partition makes the smaller difference
-  to the system's causes or to its effects. Integrated information is always
-  taken from that side.
+- **Binding direction** indicates whether the partition makes the smaller
+  difference to the system's causes or to its effects. Integrated information is
+  always determined by that side.
 - **Intrinsic-information requirement binds** appears when $\varphi_s$ is limited
   by the system's intrinsic information instead of by its weakest partition, as
-  it is here. {doc}`../theory/intrinsic-information` explains the requirement.
-- **Runner-up** and **margin** say how close another partition, state or purview
-  came to being selected. When a margin is zero or tiny, a small change to the
-  network can change which one is reported; see {doc}`tie-breaking`.
+  occurs here. {doc}`../theory/intrinsic-information` explains the requirement.
+- **Runner-up** and **margin** show how close another partition, state, or purview
+  came to being selected. When a margin is zero or very small, a slight change to
+  the network can alter which candidate is reported; see {doc}`tie-breaking`.
 
 Every row is also available in code, through `before.explain().to_pandas()` or as
 a list in `.findings`.
@@ -173,12 +175,12 @@ sweep = pyphi.sweep(substrate, states="all", subsets=[("A", "B")], compute=None)
 sweep.df[["state", "phi", "big_phi", "n_distinctions"]].round(4)
 ```
 
-`compute=None` asks for the full analysis; by default a sweep computes only
+`compute=None` requests the full analysis; by default a sweep computes only
 $\varphi_s$. {doc}`sweep` explains the other options, and {doc}`landscape` varies a
 parameter of the network continuously.
 
 ## Where to go next
 
-- {doc}`visualize` draws a difference with `delta.plot()`.
+- {doc}`visualize` plots a difference with `delta.plot()`.
 - {doc}`query-relations` finds the strongest relations and the distinctions that matter most.
-- {doc}`save-load` keeps results, so that they can be compared later.
+- {doc}`save-load` saves results for later comparison.

@@ -8,7 +8,7 @@ the software or the theory to
 
 ## Set up
 
-Install [uv](https://docs.astral.sh/uv/), fork the project and substitute
+Install [uv](https://docs.astral.sh/uv/), fork the project, and substitute
 your GitHub username. These commands work in PowerShell and Bash.
 
 ```bash
@@ -19,27 +19,27 @@ uv run --no-sync python -c "import pyphi; print(pyphi.examples.iit4_2023_fig1a_s
 uv run --no-sync pytest pyphi/convert.py -k state2le_index
 ```
 
-The calculation gives about 0.134. Each worktree needs its own environment.
+The calculation yields about 0.134. Each worktree needs its own environment.
 Use a full clone with tags for research or packaging. The build derives its
-version from Git and a shallow clone may report a misleading version.
+version from Git, so a shallow clone may report a misleading version.
 
-The default developer tools include tests, style checks and packaging.
-For tests alone use `uv sync --locked --no-default-groups --group test --all-extras`.
+The default developer tools include tests, style checks, and packaging.
+For tests alone, use `uv sync --locked --no-default-groups --group test --all-extras`.
 Use `uv run --no-sync` after syncing so the selected extras stay installed.
 [Just](https://github.com/casey/just) provides shortcuts such as `just test`,
-`just docs` and `just bench`.
+`just docs`, and `just bench`.
 
 ## Where to work
 
 Start with `pyphi.analyze` in `pyphi/analysis.py`. It builds a `System`
-from the requested units and computes $\varphi_s$, the distinctions and the
+from the requested units and computes $\varphi_s$, the distinctions, and the
 relations in turn. [Algorithms](theory/algorithms.md) explains the methods.
-For each step, this list gives its source under `pyphi/`, a property that has to
+For each step, this list gives its source under `pyphi/`, a property that must
 hold, and a quick test of it. Run the test with `uv run --no-sync pytest`
 followed by its path and name.
 
 Version of IIT, `conf/presets.py`
-: A result records the settings that it was computed with.\
+: A result records the settings used to compute it.\
   `test/test_analysis_settings.py::test_raw_and_registered_calls_record_effective_settings`
 
 Candidate systems, `_substrate_search.py`
@@ -51,15 +51,15 @@ Repertoires, `core/repertoire_algebra.py`
   `test/integration/test_iit4_reference.py::test_severed_connections`
 
 Partitions of a system, `formalism/iit4/_system_mip.py`
-: Stopping early or relabeling the units doesn't change which partitions qualify.\
+: Stopping early or relabeling the units does not change which partitions qualify.\
   `test/formalism/test_minimum_partitions.py::test_eligibility_survives_early_stop_and_relabeling`
 
 Distinctions, `models/_composition.py`
-: The best combination of tied distinctions is the one found by trying them all.\
+: The selected combination of tied distinctions matches the result of direct enumeration.\
   `test/models/test_composition.py::test_matches_direct_enumeration`
 
 Relations, `relations.py`
-: Totals from the formulas agree with those of all relations, listed one by one.\
+: Totals from the analytical formulas agree with summing over all relations individually.\
   `test/relations/test_generated_relations.py::test_analytical_relations_match_every_face`
 
 Results, `analysis.py`
@@ -67,7 +67,7 @@ Results, `analysis.py`
   `test/test_analysis.py::test_analysis_inspection_keeps_system_and_structure_phi_distinct`
 
 Saving, `serialize/`
-: A loaded result is the same as the one that was saved, with all its ties and settings.\
+: A loaded result matches the saved one, preserving all ties and settings.\
   `test/serialize/test_round_trips.py::test_computed_results_are_the_same_after_loading`
 
 Before you change a mathematical rule, read the paper in `papers/` and the
@@ -84,9 +84,9 @@ doctests. Add `-n 4` to run the tests in four processes. Use
 values to a complete formalism preset, for example `IIT_3_CONFIG` or `IIT_4_CONFIG`
 from `test/conftest.py`.
 
-The tests don't compare times; the nightly benchmarks in `benchmarks/` do.
-`test/integration/test_perf_counters.py` counts the calls that some analyses make
-and fails if they make more than before.
+The tests do not compare runtimes; the nightly benchmarks in `benchmarks/` do.
+`test/integration/test_perf_counters.py` counts the internal calls made by
+selected analyses and fails if those counts increase.
 
 Run `just coverage-report` to measure branch coverage and write
 `htmlcov/index.html` and `coverage.xml`. Use `just coverage` to open the
@@ -98,7 +98,7 @@ unexpected hit, repeat the report with `COVERAGE_CORE=ctrace just coverage-repor
 For a bug fix, reproduce the failure on the old version and keep a fast
 regression test in the default suite. The checklist in `test/AGENTS.md`
 covers numerical boundaries, equivalent inputs, certificates, optional
-dependencies and cost estimates.
+dependencies, and cost estimates.
 
 To add a reproduction of a published figure, follow the pattern in
 `test/integration/test_paper_reproduction.py`: quote the figure and the
@@ -106,7 +106,7 @@ paper, pin the formalism the paper used, build the substrate from the
 paper's weights, and check that a perturbation of the fixture changes the
 value, so the test is not vacuous.
 
-To check that the tests notice errors in the code, see
+To check that the tests detect errors in the code, see
 [mutation testing](mutation-testing.md).
 
 ## Changelog fragments
@@ -120,7 +120,7 @@ Every user-facing change adds a file `changelog.d/<name>.<type>.md`, where
 
 The pages under `docs/` are MyST Markdown; pages with `{code-cell}` blocks
 execute during the build, and the build treats warnings as errors, so a
-claim that stops being true fails the build. The pages under
+claim that no longer holds fails the build. The pages under
 `docs/getting-started/` and `docs/tutorials/` are paired with notebooks
 that a pre-commit hook regenerates; stage the regenerated `.ipynb` with
 your change. Build with `just docs` or run
@@ -132,9 +132,8 @@ uv run --no-sync python scripts/check_docs_html.py
 ```
 
 Open `docs/_build/html/index.html` to review the result. The last command
-follows local links and finds references to Python names that don't lead
-anywhere. `uv run --no-sync python scripts/check_docs_links.py` checks the
-links to other sites.
+follows local links and flags references to Python names that do not resolve.
+`uv run --no-sync python scripts/check_docs_links.py` checks external links.
 
 Each section of the site has its own purpose:
 
@@ -147,19 +146,20 @@ Each section of the site has its own purpose:
 | Migration | What changed since PyPhi 1.x |
 
 - The list of all arguments of a function belongs in its docstring, not in a
-  guide. The API pages are made from the docstrings. Only a new module needs an
+  guide. The API pages are generated from the docstrings. Only a new module needs an
   entry in `docs/reference/api.md`, or in `docs/_ext/api_reference.py` if it is
   internal.
-- `docs/reference/configuration.md` and `docs/reference/examples.md` are filled
-  from the docstrings in `pyphi/conf/` and `pyphi/examples.py`. Edit those.
+- `docs/reference/configuration.md` and `docs/reference/examples.md` are populated
+  from the docstrings in `pyphi/conf/` and `pyphi/examples.py`. Edit those
+  docstrings.
 - Write examples as `{code-cell}` blocks, so that the build runs them. If that
-  isn't possible, for example inside a dropdown, add a test to
+  is not possible, for example inside a dropdown, add a test to
   `test/docs/test_guides.py` that runs the published code.
-- Keep lines of code to 80 characters. Longer ones don't fit in the column.
+- Keep lines of code to 80 characters. Longer lines do not fit in the column.
 - Use the terms of the [glossary](reference/glossary.md), and write the states of a
   unit as ON and OFF, as the papers do.
-- Give every figure a text alternative. In a code cell, it goes in the
-  metadata, under `mystnb`, `image`, `alt`.
+- Provide alt text for every figure. In a code cell, specify it in the
+  metadata under `mystnb`, `image`, `alt`.
 
 ## Style
 
@@ -181,14 +181,14 @@ metadata, and verify that the second run leaves the files unchanged.
 Describe what the code does and why the constraints matter. Ask what fact
 a reader needs if they have never seen the pull request. Keep design
 history in Git. Preserve citations, reproducible counterexamples,
-migration guidance and limits on the evidence.
+migration guidance, and limits on the evidence.
 
 ## Submit a change
 
-Open a pull request to `main` with the behavior, tests and any effect on
+Open a pull request to `main` with the behavior, tests, and any effect on
 scientific results or runtime. Include an independent numerical check
 for a new formula or optimization. The same standards apply to changes
 written with assistants. CI checks style, supported platforms, dependency
-floors, installed packages and whether the tests notice planted errors.
+floors, installed packages, and whether the tests detect planted errors.
 Documentation changes also run the executed site build. See
 [platforms](platforms.md) for the scope of each check.

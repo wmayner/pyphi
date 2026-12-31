@@ -11,10 +11,10 @@ kernelspec:
 
 # Vary a network's parameters
 
-$\varphi_s$ depends on the strength of connections, the amount of noise and every other
+$\varphi_s$ depends on the strength of connections, the amount of noise, and every other
 parameter of a network. This page shows how to plot $\varphi_s$ against a parameter, how to
-find out whether a result would change if a parameter were slightly different, and how to
-search for the parameters with the highest $\varphi_s$.
+test whether a result would change if a parameter were slightly different, and how to search
+for the parameters with the highest $\varphi_s$.
 
 ## Plot φₛ against a parameter
 
@@ -55,7 +55,7 @@ section.plot()
 As expected, $\varphi_s$ falls when A becomes less reliable, and it is zero when A is ON or OFF
 at random. Only the first point is lower than the next: without any errors in A, the pair has
 fewer {doc}`alternatives <../theory/intrinsic-information>`, and they limit $\varphi_s$ there.
-Halfway, the slope changes. The table shows why:
+At the midpoint, the slope changes. The table shows why:
 
 ```{code-cell} python
 section.df.loc[
@@ -66,8 +66,8 @@ section.df.loc[
 The minimum partition cuts the less reliable of the two connections. Up to 0.25, this is
 the one from A to B. Beyond that, it is the one from B to A.
 
-In other networks, the state may be impossible for some values of the parameter. Such a value
-is an error, unless you add `on_unreachable="skip"`, which leaves it out and lists it in
+In other networks, the state may be unreachable for some values of the parameter. Such a value
+raises an error unless you pass `on_unreachable="skip"`, which omits it and records it in
 `section.skipped`.
 
 ### Where φₛ bends and jumps
@@ -75,7 +75,7 @@ is an error, unless you add `on_unreachable="skip"`, which leaves it out and lis
 The calculation makes several choices: which cause state and effect state the system
 specifies, which partition is the minimum one, and which of the quantities is the smallest
 (`binding`). As long as they all stay the same, $\varphi_s$ changes smoothly. The column
-`regime` numbers these stretches, and `section.boundaries` lists where they end.
+`regime` numbers these smooth intervals, and `section.boundaries` lists where they end.
 
 | What changes at the boundary | What happens to $\varphi_s$ |
 | --- | --- |
@@ -85,9 +85,9 @@ specifies, which partition is the minimum one, and which of the quantities is th
 
 ## Vary a connection weight
 
-If the units are functions of weighted sums, {func}`pyphi.weight_axes` writes the function
-for you. This is the network of Fig. 1A in the IIT 4.0 paper, as a function of the
-weight from A to B, the entry (0, 1):
+If the units are functions of weighted sums, {func}`pyphi.weight_axes` constructs this function
+for you. This is the network of Fig. 1A in the IIT 4.0 paper, as a function of the weight from
+A to B, the entry (0, 1):
 
 ```{code-cell} python
 from pyphi.substrate_generator import ising
@@ -104,8 +104,9 @@ is the weight in the paper, the specified cause state changes, and $\varphi_s$ d
 
 ## Find out how sensitive a result is
 
-{func}`pyphi.perturb` tells you this without a plot. It computes the slope of $\varphi_s$
-at one point, and how far the parameter could move before one of the choices would change:
+{func}`pyphi.perturb` measures local sensitivity directly, without a plot. It computes the slope
+of $\varphi_s$ at a point and estimates how far the parameter can move before one of the
+choices changes:
 
 ```{code-cell} python
 at = pyphi.perturb(figure_1a, (1, 0, 0), 0.7)
@@ -115,9 +116,9 @@ for choice, distance in at.switch_distances.items():
     print(f"{choice}: {distance:.4f}")
 ```
 
-If the weight grew by about 0.002, the network would specify another cause state. The
-distances are extrapolated from the analyses very close to this point, so check the
-result on the other side:
+If the weight increased by about 0.002, the network would specify a different cause state. The
+distances are extrapolated from analyses very close to this point, so check the result on the
+other side:
 
 ```{code-cell} python
 for weight in (0.700, 0.702):
@@ -144,28 +145,28 @@ best = pyphi.optimize(
 best
 ```
 
-The search uses random numbers and can miss the best value. Run it with a few different
-seeds before you rely on the result. `best.plot()` shows all candidates that it tried,
-`best.trajectory` is a table of them, `best.best_substrate` is the best network, and
-`best.save("search.json")` stores everything.
+The search is stochastic and can miss the global optimum. Run it with several different seeds
+before relying on the result. `best.plot()` shows all evaluated candidates, `best.trajectory`
+records them in a table, `best.best_substrate` is the best network, and
+`best.save("search.json")` saves the full result.
 
-To search for something else, set `quantity` to the name of another value or to a function of
+To search for another quantity, set `quantity` to the name of that quantity or to a function of
 the analysis. The network with the highest *normalized* $\varphi_s$, for example, can have a
 much lower $\varphi_s$ than others.
 
-:::{dropdown} Values below zero, and IIT 3.0
+:::{dropdown} Values below zero and IIT 3.0
 **Signed values.** Some partitions can make the specified state *more* probable.
-$\varphi_s$ is zero in that case, but `signed_phi` keeps the negative number, so that you can
-see how far below zero a network is. This is the value that `optimize` maximizes, so that it
-can also rank networks whose $\varphi_s$ is zero. The functions on this page always look for
+$\varphi_s$ is zero in that case, but `signed_phi` retains the negative value so that you can
+see how far below zero a network lies. This is the value that `optimize` maximizes, allowing it
+to rank even networks whose $\varphi_s$ is zero. The functions on this page always search for
 the partition with the lowest value. {func}`pyphi.analyze` stops at the first partition with a
 value of zero or less, so its `signed_phi` can differ unless you set
-`shortcircuit_partitions=False`. `partition_margin` compares these values too. It is missing where
-two partitions have a negative one, because PyPhi keeps only the lowest.
+`shortcircuit_partitions=False`. `partition_margin` compares these values too. It is omitted
+when two partitions have negative values, because PyPhi retains only the lowest.
 
-**IIT 3.0.** `optimize` and `perturb` need `quantity="phi"`, because there are no signed
-values. `regime` then depends only on the partition of the system, and Φ can also jump within
-a regime, where the purview of a concept changes.
+**IIT 3.0.** `optimize` and `perturb` require `quantity="phi"`, because there are no signed
+values. `regime` then depends only on the partition of the system, and Φ can still jump within
+a regime when the purview of a concept changes.
 :::
 
 ## Where to go next

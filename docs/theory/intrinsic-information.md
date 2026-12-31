@@ -16,7 +16,7 @@ each of its states and see that it copies them, so it has cause-effect power for
 But for the unit itself, in its current state, there is only one possible next state.
 Nothing is selected, because there are no alternatives.
 
-To have cause-effect power *intrinsically*, a system has to do two things: provide
+To have cause-effect power *intrinsically*, a system must do two things: provide
 itself with alternatives, and specify one of them. Its **intrinsic information**,
 $\mathit{ii}(s)$, measures whether it does both. The equation numbers on this page are
 those of [Mayner, Marshall & Tononi (2026)](https://doi.org/10.3390/e28040410).
@@ -30,8 +30,8 @@ substrate = pyphi.examples.iit4_2023_fig1a_substrate()
 sia = pyphi.analyze(substrate, (0, 1, 1), subset=("A", "B")).sia
 ```
 
-`sia` stands for *system irreducibility analysis*. It has the results of this page and
-of the {doc}`next one <system-integration>`.
+`sia` stands for *system irreducibility analysis*. It holds the results discussed on this
+page and the {doc}`next <system-integration>`.
 
 ## Specification: the state that the system picks out
 
@@ -73,7 +73,7 @@ In both directions, the pair specifies the state where A is ON and B is OFF.
 
 ## Differentiation: the alternatives
 
-A system has alternatives if the state $s'$ that it specifies isn't the only possible one.
+A system has alternatives if the state $s'$ that it specifies is not the only possible one.
 Its **intrinsic differentiation** measures how far the state is from being certain (Eqs. 4
 and 6):
 
@@ -114,8 +114,8 @@ These values are in *ibits*, like every $\varphi$ in IIT 4.0. An ibit is a bit w
 a probability.
 
 :::{note}
-In the 2023 paper, "intrinsic information" means what is now called the intrinsic
-specification. The 2026 paper renamed it when it added the differentiation.
+In the 2023 paper, "intrinsic information" refers to what is now called intrinsic
+specification. The 2026 paper renamed it when it added differentiation.
 :::
 
 (deterministic-systems)=
@@ -123,7 +123,7 @@ specification. The 2026 paper renamed it when it added the differentiation.
 
 In a deterministic network, the current state leaves only one possible next state. The
 effect differentiation is zero, and therefore so is $\mathit{ii}(s)$, for every state and
-every set of units. System integrated information can't be higher than $\mathit{ii}(s)$
+every set of units. System integrated information cannot be higher than $\mathit{ii}(s)$
 ({doc}`system-integration`), so it is zero as well. Three XOR gates show it:
 
 ```{code-cell} python
@@ -136,13 +136,13 @@ xor = pyphi.analyze(pyphi.examples.xor_substrate(), (0, 0, 0))
 }
 ```
 
-The network can't be cut without a loss, because $\varphi_c$ and $\varphi_e$ are positive.
+The network cannot be cut without a loss, because $\varphi_c$ and $\varphi_e$ are positive.
 But it has no alternatives. Many classic examples in the literature are deterministic, and
 their published $\varphi_s$ is positive only because it was computed before this
 requirement was added.
 
 **You can still study the structure of such a network.** The requirement applies only to
-$\varphi_s$. Distinctions, relations and $\Phi$ are computed in the same way as for any
+$\varphi_s$. Distinctions, relations, and $\Phi$ are computed in the same way as for any
 other system, and can be compared between networks:
 
 ```{code-cell} python
@@ -151,18 +151,18 @@ print(xor.relations.num_relations(), "relations")
 print("Φ =", float(xor.big_phi))
 ```
 
-A system with $\varphi_s = 0$ isn't a complex, however. In IIT's terms, this structure
-doesn't belong to anything that exists as a whole.
+A system with $\varphi_s = 0$ is not a complex, however. In IIT's terms, this structure
+does not belong to anything that exists as a whole.
 
-**To get a positive $\varphi_s$**, the units have to be less than certain. If those of the
-real system are, build this into the model. IIT regards such indeterminism as a property
-of the system itself, and not as something added to it. {doc}`../howto/build-substrate`
+**To obtain a positive $\varphi_s$**, the unit transitions must be indeterministic. If those
+of the real system are, incorporate this into the model. IIT regards such indeterminism as a
+property of the system itself, rather than something added to it. {doc}`../howto/build-substrate`
 shows units with a parameter for it, and {doc}`../howto/landscape` shows how $\varphi_s$
 changes with the parameter.
 
 A network that is *nearly* deterministic can also have more alternatives at a
 {doc}`coarser grain <macro-units>`, where several states of small units count as one
-state of a larger unit. This doesn't help if the network is strictly deterministic: a
+state of a larger unit. This does not help if the network is strictly deterministic: a
 group counts as a unit only if its own $\varphi_s$ is positive.
 
 To compute $\varphi_s$ without the requirement, as published in 2023, use

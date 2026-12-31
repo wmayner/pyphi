@@ -18,7 +18,7 @@ effect. And of several systems that share units, at most *one* is a complex. Eac
 maximizes or minimizes a number. When two candidates have the same value, that comparison
 alone does not decide between them.
 
-Ties arise from symmetries in the connections of a network or in what its units do. They
+Ties arise from symmetries in the connections of a network or in the behavior of its units. They
 are common in small networks of identical units, and unlikely in larger, more realistic ones
 ([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465),
 [S1 Text](https://doi.org/10.1371/journal.pcbi.1011465.s001), p. 2). IIT still needs rules
@@ -53,13 +53,13 @@ the paper itself, after Eq. 23.
 
 | What ties | What is compared next | If that ties too |
 | --- | --- | --- |
-| **Cause or effect states of a system** | $\varphi_s$, then $\Phi$[^main-vs-s1] | The system doesn't specify one definite state, as the information postulate requires, so it isn't a complex. The exception is a tie between structures that are identical from the intrinsic perspective (an *extrinsic* tie). |
+| **Cause or effect states of a system** | $\varphi_s$, then $\Phi$[^main-vs-s1] | The system does not specify one definite state, as the information postulate requires, so it is not a complex. The exception is a tie between structures that are identical from the intrinsic perspective (an *extrinsic* tie). |
 | **Systems that share units** | $\Phi$ | None of them is a complex, and there is **no** such exception. The search continues with systems that have a lower $\varphi_s$. |
 | **Causes or effects of a mechanism** | Whether they are {term}`congruent` with the state that the system specifies, then the $\Phi$ of the whole structure | {ref}`Open in the theory <mechanism-ties>`. $\Phi$ is the same for all of them, while single purviews and relations can differ. |
 | **Partitions of a system with the same normalized $\varphi_s$** | $\varphi_s$ before it is divided by the capacity. The largest value counts. | $\varphi_s$ is the same for all of them, and PyPhi shows one. How the units are numbered matters for this only if the partitions are mirror images of each other. |
 | **Partitions of a mechanism with the same normalized $\varphi$** | The paper gives no rule for these. PyPhi applies the one for systems. | $\varphi$ is the same for all of them. |
 
-[^main-vs-s1]: The paper says after Eq. 20 that the state that maximizes $\varphi_c$ or
+[^main-vs-s1]: The paper states after Eq. 20 that the state that maximizes $\varphi_c$ or
     $\varphi_e$ is chosen. S1 Text (pp. 2–3) is more detailed: it compares $\varphi_s$ and
     then $\Phi$, and PyPhi follows it. By the current definition, $\varphi_s$ includes the
     requirement for intrinsic information
@@ -67,8 +67,8 @@ the paper itself, after Eq. 23.
 
 ## Ties between the states of a system
 
-If several states also tie in $\varphi_s$, `sia.state_tie.status` says how the tie ended.
-There are four cases.
+If several states also tie in $\varphi_s$, `sia.state_tie.status` reports how the tie was
+resolved. There are four cases.
 
 ### One state gives the largest Φ (`"resolved"`)
 
@@ -129,25 +129,24 @@ $\varphi_s$ stays positive, and PyPhi shows one of the two states. Which one dep
 the units are numbered, but the structures differ only in the names of the units.
 
 When are two structures identical from the intrinsic perspective? PyPhi takes this to mean
-that one turns into the other if the units are renamed, and possibly also the states of
-single units, as when ON and OFF are exchanged for one of them
-({func}`~pyphi.automorphism.are_structures_isomorphic`). A unit's states have to be renamed
-in the same way everywhere: in its current state, in the mechanisms, and in the causes and
-effects. A renaming therefore never changes which causes and effects overlap, or whether a
-unit's state in a cause is the one that it is in now.
+that one maps to the other when the units are relabeled, possibly together with the states of
+individual units, such as exchanging ON and OFF for one of them
+({func}`~pyphi.automorphism.are_structures_isomorphic`). A unit's states must be relabeled
+consistently everywhere: in its current state, in the mechanisms, and in the causes and
+effects. Such a relabeling therefore never changes which causes and effects overlap, or
+whether a unit's state in a cause matches its current state.
 
 If causes or effects of mechanisms tie too, a state can have several structures with the
 largest $\Phi$ ({ref}`see below <mechanism-ties>`), and those that PyPhi shows for two states
 need not be mirror images, even if the states are. PyPhi therefore compares all tied causes
-and effects of the two states. If a renaming turns those of one state into those of the
-other, it also turns the structures of one state into those of the other, and the tie is
-extrinsic.
+and effects of the two states. If a relabeling maps those of one state to those of the other,
+it also maps the structures of one state to those of the other, and the tie is extrinsic.
 
 (specificity-zero)=
 ### The structures differ (`"nonunique"`)
 
 Two states can also give the same positive $\varphi_s$ and the same $\Phi$, but structures
-that differ in more than such names. In this network of three units, all units are ON:
+that differ beyond unit and state labels. In this network of three units, all units are ON:
 
 ```{code-cell} python
 def probability_on(a, b, c):
@@ -166,8 +165,8 @@ print("reported φₛ:", float(unresolved.phi))
 
 Two past states are equally good causes, all units OFF and all units ON. Each gives a
 structure with a single distinction, that of C, whose effect is on B. If all units were OFF,
-its cause is on B as well. If all were ON, its cause is on A. No renaming turns one structure
-into the other. `ties` has an analysis for each of the two states, from which you can get
+its cause is on B as well. If all were ON, its cause is on A. No relabeling maps one structure
+to the other. `ties` has an analysis for each of the two states, from which you can obtain
 the structures:
 
 ```{code-cell} python
@@ -179,7 +178,7 @@ for tie in unresolved.ties:
     print(tie.system_state.cause.state, "Φ:", round(structure.big_phi, 4), "causes:", causes)
 ```
 
-S1 Text (p. 3) says that such a system "does not qualify as a complex". PyPhi's convention is
+S1 Text (p. 3) states that such a system "does not qualify as a complex". PyPhi's convention is
 to represent this by setting $\varphi_s$ to zero, with the reason `NONUNIQUE_SYSTEM_STATE`. The
 value that the tied states have in common is kept in `sia.pre_specificity_phi`.
 
@@ -206,20 +205,20 @@ structure = system.ces()
 structure.sia.state_tie.status, structure.sia.system_state.cause.state
 ```
 
-So the specified state in `structure.sia` can be another one than in `sia`. For the
+Thus, the specified state in `structure.sia` can differ from the one in `sia`. For the
 structure, `state_tie` has one of the first three statuses. If it is `"nonunique"`, the
 structure is that of one of several states with the largest $\Phi$, and $\Phi$ is the same
-for the others. Which of them PyPhi shows doesn't depend on how the units are numbered.
+for the others. Which of them PyPhi reports does not depend on how the units are numbered.
 
-If a system isn't strongly connected, $\varphi_s$ is zero whatever its state, and PyPhi
-looks for the states that it specifies only when it computes the structure. A tie is then
+If a system is not strongly connected, $\varphi_s$ is zero whatever its state, and PyPhi
+determines the states it specifies only when computing the structure. A tie is then
 recorded in `ces.sia.state_tie`, but not in the result of `compute="sia"`.
 
 ## Ties between systems that share units
 
 When overlapping systems tie for the highest $\varphi_s$, the one with the largest $\Phi$ is
 a complex. If they tie in $\Phi$ too, **none** of them is, even if they are mirror images of
-each other, because S1 Text (p. 2) makes no exception for them. They don't exclude other
+each other, because S1 Text (p. 2) makes no exception for them. They do not exclude other
 systems either, and the search continues with those that have a lower $\varphi_s$.
 
 Take three units, each of which turns ON when at least one of the others is ON, with 10%
@@ -254,16 +253,16 @@ That leaves the whole network, which is a complex although its $\varphi_s$ is mu
 (mechanism-ties)=
 ## An open question about mechanisms
 
-When a mechanism has several equally irreducible causes or effects, those that aren't
+When a mechanism has several equally irreducible causes or effects, those that are not
 {term}`congruent` with the state that the system specifies are discarded first. From the
 rest, IIT selects the combination that maximizes $\Phi$ (S1 Text, p. 3). Relations exist only
 where causes and effects overlap in the same state, so the choices for different mechanisms
 depend on each other and are made together.
 
 S1 Text does not settle what follows when several combinations give the same maximal $\Phi$,
-but different structures. For the states of a system, the answer is that the system isn't a
+but different structures. For the states of a system, the answer is that the system is not a
 complex. For mechanisms, the question is open. PyPhi shows one of the structures, and
-`ces.reading_status` says whether there are others ({ref}`the guide <what-to-report>` lists
+`ces.reading_status` indicates whether others exist ({ref}`the guide <what-to-report>` lists
 its values). $\Phi$ is the same for all of them. The purviews of single distinctions, and the
 relations between them, can differ.
 
@@ -271,25 +270,26 @@ relations between them, can differ.
 
 Computed numbers have rounding errors. PyPhi therefore treats two values as equal if they
 agree to `config.precision` decimal places, 13 by default. This holds for states,
-purviews, $\Phi$ and overlapping systems. Fewer places are correct for a unit that is in a
+purviews, $\Phi$, and overlapping systems. Fewer places are correct for a unit that is in a
 {ref}`very improbable state <extreme-probabilities>`. There are two exceptions:
 
 - **Zero never ties with a positive value,** however small, because this is the boundary
   between reducible and irreducible.
-- **Partitions are compared exactly** under IIT 4.0. But a computer stores most
-  probabilities, such as 0.3, with a tiny error, so partitions that tie on paper can still
-  differ. Two partitions therefore tie if the difference is no larger than these errors can
-  explain, whatever `precision` is. {ref}`Algorithms <exact-comparison>` gives the exact rule
-  and an example.
+- **Partitions are compared exactly** under IIT 4.0. However, a computer stores most
+  probabilities, such as 0.3, with a tiny error, so partitions that tie in exact arithmetic
+  can still differ. Two partitions therefore tie if the difference is no larger than these
+  errors can explain, regardless of `precision`. {ref}`Algorithms <exact-comparison>` gives
+  the exact rule and an example.
 
-The same errors can make it look as if a partition made a difference when it makes none on
-paper. So $\varphi$ also counts as zero if the errors can explain by how much the partition
-changes the logarithm of the probability: $5 \times 10^{-16}/q$, and $10^{-13}$ at most, where
-$q$ is the smallest probability that a unit has of being in the state in question. In the
-following network, B is equally likely to be ON after either of its own states, if we average
-over the states of A: (0.6 + 0.3)/2 = (0.8 + 0.1)/2. Its connection to itself therefore makes
-no difference to the cause of both units together, and A and B don't specify a distinction
-together. The computer finds two different averages, but the right distinctions:
+The same rounding errors can make a partition appear to have an effect when it has none in
+exact arithmetic. Accordingly, $\varphi$ also counts as zero if rounding error can account
+for the change in the logarithm of the probability induced by the partition: at most
+$5 \times 10^{-16}/q$, capped at $10^{-13}$, where $q$ is the smallest probability that a unit
+has of being in the state in question. In the following network, B is equally likely to be ON
+after either of its own states, if we average over the states of A: (0.6 + 0.3)/2 =
+(0.8 + 0.1)/2. Its self-connection therefore has no effect on the cause of both units together,
+and A and B do not jointly specify a distinction. Floating-point arithmetic produces two
+slightly different averages, yet PyPhi identifies the correct distinctions:
 
 ```{code-cell} python
 p_on = [[0.9, 0.6], [0.9, 0.3], [0.4, 0.8], [0.2, 0.1]]
@@ -300,10 +300,10 @@ print([distinction.mechanism_label for distinction in ces.distinctions])
 ```
 
 A system has no cause if its current state is equally probable after every past state, and
-no effect if it leaves the probability of every next state as it is by chance. Here too,
+no effect if it leaves the probability of every next state unchanged from chance. Here too,
 equal probabilities can be rounded differently. PyPhi counts them as equal up to a relative
 difference of $5 \times 10^{-16}/q$ for each unit, and of $10^{-6}$ at most.
 
 A difference that is just large enough to count can matter as much as a tie, if the
-probabilities of the network are uncertain. {doc}`../howto/tie-breaking` shows how to find out
+probabilities of the network are uncertain. {doc}`../howto/tie-breaking` shows how to determine
 how close each choice was.

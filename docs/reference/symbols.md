@@ -6,10 +6,10 @@ the right-hand column, `analysis` is the result of {func}`pyphi.analyze`,
 `analysis.relations.materialize()`.
 
 Equation numbers are from Albantakis et al. (2023), or from Mayner, Marshall &
-Tononi (2026) where the row says 2026; {doc}`papers` has both references. For the
-meaning of each term, see the {doc}`glossary`.
+Tononi (2026) where indicated by "2026"; {doc}`papers` has both references. For
+the meaning of each term, see the {doc}`glossary`.
 
-All values of $\varphi$, $\Phi$ and intrinsic information are in {term}`ibits <ibit>`.
+All values of $\varphi$, $\Phi$, and intrinsic information are in {term}`ibits <ibit>`.
 
 ## Substrate and system
 
@@ -41,7 +41,7 @@ All values of $\varphi$, $\Phi$ and intrinsic information are in {term}`ibits <i
 | Symbol | Quantity | In PyPhi |
 | --- | --- | --- |
 | $M$, $m$ | Mechanism, and its current state | `distinction.mechanism`, `distinction.mechanism_state` |
-| $Z$ | A purview: the units a mechanism's cause or effect is about | `distinction.cause_purview`, `distinction.effect_purview` |
+| $Z$ | A purview: the units over which a mechanism's cause or effect is specified | `distinction.cause_purview`, `distinction.effect_purview` |
 | $z^{\ast}_c$, $z^{\ast}_e$ | The cause and the effect of the mechanism: its purviews in the states it specifies (Eq. 45) | `distinction.cause.specified_state`, `distinction.effect.specified_state` |
 | $\varphi_c(m)$, $\varphi_e(m)$ | Integrated information of the cause and of the effect (Eq. 46) | `distinction.cause.phi`, `distinction.effect.phi` |
 | $\pi_c$, $\pi_e$ | Cause and effect repertoires: the probability of each past or future state of a purview | {meth}`system.cause_repertoire() <pyphi.system.System.cause_repertoire>`, {meth}`system.effect_repertoire() <pyphi.system.System.effect_repertoire>` |
@@ -63,7 +63,8 @@ All values of $\varphi$, $\Phi$ and intrinsic information are in {term}`ibits <i
 
 ## Names from IIT 3.0
 
-Earlier papers, and code written for PyPhi 1.x, use other words for some of these.
+Earlier papers and PyPhi 1.x code use different terminology for several of these
+quantities.
 
 | Earlier name | Name in IIT 4.0 | In PyPhi 2.0 |
 | --- | --- | --- |

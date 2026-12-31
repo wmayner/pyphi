@@ -1,8 +1,8 @@
 # Port code from PyPhi 1.x
 
-PyPhi 2.0 computes IIT 4.0 by default and has new names for most of the API. The old names
-are gone, so old code stops with an error until you have changed it. A few differences give
-no error, and the next section lists them.
+PyPhi 2.0 computes IIT 4.0 by default and uses new names for most of the API. Old names
+have been removed, so existing code raises an error until updated. A few behavioral
+differences do not raise an error; they are listed in the next section.
 
 This guide is for code written for PyPhi 1.x. Names from the IIT 4.0 development branch are
 in {ref}`their own section <migrate-development-branch>`, and those from the 2.0 release
@@ -12,7 +12,7 @@ candidates on {doc}`their own page <from-release-candidates>`.
 ## What changes without an error
 
 - **The version of IIT.** PyPhi 1.x computed IIT 3.0. PyPhi 2.0 computes IIT 4.0 unless you
-  ask for `formalism="IIT_3_0"`, so the same network gives different numbers.
+  specify `formalism="IIT_3_0"`, so the same network gives different numbers.
 - **Deterministic networks have $\varphi_s = 0$ by default.** This follows from the
   definition of $\varphi_s$ in the current version of IIT, and it applies to most of the
   classic examples, such as `basic` and `xor`. {doc}`/theory/intrinsic-information`
@@ -22,11 +22,12 @@ candidates on {doc}`their own page <from-release-candidates>`.
   1.x name for these was `condensed`.
 - **`CauseEffectStructure` is a different object.** In 1.x it was the list of concepts,
   which is now called `Distinctions`. The new `CauseEffectStructure` contains the
-  distinctions, their relations and the analysis of the system. An old import still works
+  distinctions, their relations, and the analysis of the system. An old import still works
   and gives you the new object.
 - **Most methods of a system have no `formalism=`.** `system.find_mip`,
-  `system.distinction` and others follow the settings, and compute IIT 4.0 unless you change
-  these. {ref}`Change the settings once <port-whole-script>` if your script uses such methods.
+  `system.distinction`, and others follow the active configuration and compute IIT 4.0
+  unless you change it. {ref}`Change the settings once <port-whole-script>` if your script
+  uses such methods.
 - **Actual causation uses other partitions.** By default, 1.x also tried partitions that leave
   an occurrence whole and only cut off a part of its purview. Albantakis et al. (2019) exclude
   these (Figure 3B), and so does 2.0. α is therefore often higher than it was in 1.x. To get
@@ -36,21 +37,23 @@ candidates on {doc}`their own page <from-release-candidates>`.
   2.0 reports the part, as the paper does. 1.x reported the larger one.
 - **Φ can differ under IIT 3.0 too, if purviews tie.** When several purviews of a mechanism
   have the same φ, both versions choose the largest, as the paper does (Oizumi et al. 2014,
-  Figure S1). But the earth mover's distance of 1.x has errors of about 10⁻⁶, so it missed
-  many exact ties and chose a smaller purview. You can tell by a concept that has a larger
-  purview in 2.0. Φ then differs by several percent, in rare cases by more than 20 %. In random
-  networks of three units, this happened in 7 of 40 without noise and in 3 of 120 with noise.
+  Figure S1). However, the earth mover's distance of 1.x has errors of about 10⁻⁶, so it
+  missed many exact ties and chose a smaller purview. This can be recognized when a concept
+  has a larger purview in 2.0. Φ then differs by several percent, and in rare cases by more
+  than 20%. In random networks of three units, this happened in 7 of 40 without noise and in
+  3 of 120 with noise.
 - **`USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` never gives a negative Φ.** In 1.x, the
   difference in summed φ had a sign. A partition can add φ, so Φ could be negative, and then the
-  system couldn't be a complex. In 2.0, the option is `ces_measure="SUM_SMALL_PHI"`, and Φ is the
-  smallest absolute difference (Gomez et al. 2021, Section 5.2). Compute a negative Φ again, and
-  also complexes, because such a system can be one. Any other Φ is the same. In random systems of
-  two or three units, Φ was negative in 17 of 333. The branch `nonbinary` of PyPhi already looked
-  for the smallest absolute difference, but its Φ kept the sign.
-- **State-by-state matrices in big-endian order are converted correctly.** `b2l_sbs`, `l2b_sbs`
+  system could not be a complex. In 2.0, the option is `ces_measure="SUM_SMALL_PHI"`, and Φ is the
+  smallest absolute difference (Gomez et al. 2021, Section 5.2). Recompute any negative Φ
+  values as well as complex searches, because such a system can now be a complex. Any other Φ
+  is unchanged. In random systems of two or three units, Φ was negative in 17 of 333. The
+  branch `nonbinary` of PyPhi already looked for the smallest absolute difference, but its Φ
+  kept the sign.
+- **State-by-state matrices in big-endian order are converted correctly.** `b2l_sbs`, `l2b_sbs`,
   and `be2le_state_by_state` of 1.x changed the order of the rows, but not that of the columns,
-  which gave the matrix of another network. 2.0 changes both. Compute results again if they
-  depend on such a conversion.
+  which gave the matrix of another network. 2.0 changes both. Recompute results that depend on
+  such a conversion.
 
 ## Port an analysis
 
@@ -65,7 +68,7 @@ phi = pyphi.compute.phi(subsystem)
 ces = pyphi.compute.ces(subsystem)
 ```
 
-This one computes the same values in 2.0. It needs the `emd` extra for the earth mover's
+This one computes the same values in 2.0. It requires the `emd` extra for the earth mover's
 distance ({ref}`installation <install-pyphi>`).
 
 ```python
@@ -83,8 +86,8 @@ Without `formalism`, it computes IIT 4.0, and `analysis.phi` is then $\varphi_s$
 different quantity from the Φ of IIT 3.0.
 
 (port-whole-script)=
-To use IIT 3.0 for a whole script, apply its settings at the start. You can then leave out
-`formalism=`, and methods such as `system.find_mip` compute IIT 3.0 too:
+To use IIT 3.0 for a whole script, apply its settings at the start. You can then omit
+`formalism=`, and methods such as `system.find_mip` also compute IIT 3.0:
 
 ```python
 pyphi.config.update(pyphi.iit3)
@@ -99,9 +102,9 @@ The other functions of `pyphi.compute` have these replacements:
 | `compute.ces(subsystem)`, the concepts | `analyze(..., subset=nodes, formalism="IIT_3_0").ces.distinctions`. The `.ces` is a `CauseEffectStructure`, and under IIT 3.0 its `.relations` are empty |
 | `ces.phis`, `ces.mechanisms` | `ces.distinctions.phis`, `ces.distinctions.mechanisms` |
 | `concept.phi`, `concept.mechanism` | unchanged on each distinction |
-| `compute.major_complex(network, state)` | `substrate.maximal_complex(state, formalism="IIT_3_0")`, a `Complex` whose `.sia` is the analysis. If there is no complex, the result counts as `False` |
+| `compute.major_complex(network, state)` | `substrate.maximal_complex(state, formalism="IIT_3_0")`, a `Complex` whose `.sia` is the analysis. If there is no complex, the result evaluates to `False` |
 | `compute.complexes(network, state)`: every irreducible subsystem, overlapping ones included | `substrate.irreducible_sias(state, formalism="IIT_3_0")` |
-| `compute.condensed(network, state)`: the complexes, which don't overlap | `substrate.complexes(state, formalism="IIT_3_0")`, with the highest value first. The result can be empty, so check before you take its first item |
+| `compute.condensed(network, state)`: the complexes, which do not overlap | `substrate.complexes(state, formalism="IIT_3_0")`, with the highest value first. The result can be empty, so check before you take its first item |
 | `compute.all_complexes(network, state)`: the analysis of every subsystem, reducible ones included | `substrate.all_sias(state, formalism="IIT_3_0")` |
 
 IIT 3.0 values from 1.x and 2.0 agree to about 10⁻⁵, unless
@@ -111,18 +114,19 @@ results with stored ones.
 
 ## Names
 
-These tables list the names that changed. Methods and functions that aren't in them have
+These tables list the names that changed. Methods and functions that are not in them have
 usually kept their names, except that *node* is now *unit*, *network* is *substrate*,
 *subsystem* is *system*, and *cut* is *partition*.
 
-Many optional arguments now have to be given by name, as in
+Many optional arguments must now be passed by name, as in
 `system.find_mice(direction, mechanism, purviews=purviews)`. Among them are `purviews=`,
-`allow_neg=`, `subset=` (formerly `nodes`) and `partition=` (formerly `cut`).
+`allow_neg=`, `subset=` (formerly `nodes`), and `partition=` (formerly `cut`).
 
-A name that is gone gives Python's ordinary error, such as
-`AttributeError: module 'pyphi' has no attribute 'Network'`. Look for the new one here.
+A removed name raises a standard Python error, such as
+`AttributeError: module 'pyphi' has no attribute 'Network'`. Use the tables below to find
+the replacement.
 
-### Networks, systems and functions
+### Networks, systems, and functions
 
 | 1.x | 2.0 |
 | --- | --- |
@@ -132,7 +136,7 @@ A name that is gone gives Python's ordinary error, such as
 | `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices`. The labels of a system or a result are now only those of its own units. `system.substrate.unit_labels` has all of them. |
 | `n0`, `n1`, …: the names of units without labels | `u0`, `u1`, … |
 | `node_labels.labels2indices(labels)`, `indices2labels(indices)` | `unit_labels.coerce_to_indices(labels)`, which gives the indices in ascending order, and `coerce_to_labels(indices)` |
-| `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm`. They contain the connections that the probabilities show, not the matrix that you gave. |
+| `network.connectivity_matrix`, `subsystem.connectivity_matrix` | `substrate.cm`, `system.cm`. They contain the connections implied by the transition probabilities, not the matrix passed to the constructor. |
 | `subsystem.tpm_size` | `system.substrate.size` |
 | `node.inputs`, `node.outputs` | `np.flatnonzero(system.cm[:, index])`, `np.flatnonzero(system.cm[index])` |
 | `subsystem.indices2nodes(indices)`, `pyphi.node.generate_nodes` | `system.indices2units(indices)`, `system.units` |
@@ -169,8 +173,8 @@ A name that is gone gives Python's ordinary error, such as
 | `concept.cause.ria`, `concept.effect.ria` | `distinction.cause`, `distinction.effect`. Each is itself the analysis of the mechanism over its purview |
 | `concept.subsystem`, `sia.subsystem` | removed. Keep the `System`, or use `analysis.system` |
 | `concept.time`, `sia.time`, `sia.small_phi_time` | removed |
-| `concept.cause.damaged_by_cut(subsystem)` | removed. Ask the partition with `partition.splits_mechanism(mechanism)` and `partition.cuts_connections(from_units, to_units)` |
-| `sia.cut`, on IIT 3.0, IIT 4.0 and actual-causation results | `sia.partition` |
+| `concept.cause.damaged_by_cut(subsystem)` | removed. Query the partition with `partition.splits_mechanism(mechanism)` and `partition.cuts_connections(from_units, to_units)` |
+| `sia.cut`, on IIT 3.0, IIT 4.0, and actual-causation results | `sia.partition` |
 | `sia.ces`, `sia.partitioned_ces` | `sia.distinctions`, `sia.partitioned_distinctions` |
 | `sia.cut_subsystem` | `system.apply_partition(sia.partition)` |
 | `sia.print()` | `print(sia)` |
@@ -183,7 +187,7 @@ A name that is gone gives Python's ordinary error, such as
 | `pyphi.compute.concept_distance` | removed |
 | `pyphi.compute.sia_concept_style`, `concept_cuts`, `ConceptStyleSystem` | removed, with the concept-style cuts |
 | `pyphi.distance.hamming_emd` | `pyphi.measures.distribution.hamming_emd` |
-| `effect_emd`, `l1`, `kld`, `entropy_difference`, `psq2`, `mp2q` in `pyphi.distance` | the same names in `pyphi.measures.distribution`. `psq2` and `mp2q` now have logarithms to base 2, and their values are 1.44 times as large |
+| `effect_emd`, `l1`, `kld`, `entropy_difference`, `psq2`, `mp2q` in `pyphi.distance` | the same names in `pyphi.measures.distribution`. `psq2` and `mp2q` now use base-2 logarithms, so their values are 1.44 times as large |
 | `pyphi.distance.klm` | `pyphi.measures.distribution.absolute_intrinsic_difference`, with values that are 1.44 times as large |
 | `pyphi.distance.directional_emd(direction, r1, r2)` | `pyphi.measures.distribution.emd(r1, r2, direction)` |
 | `pyphi.distance.repertoire_distance(direction, r1, r2)`, `system_repertoire_distance(r1, r2)` | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction, measure)`. `measure` is a function, such as `emd` in the same module, and `direction` can be `None` |
@@ -209,7 +213,7 @@ A name that is gone gives Python's ordinary error, such as
 | `pyphi.partition.bipartition_indices(n)`, `directed_bipartition_indices(n)`, `directed_tripartition_indices(n)` | `pyphi.partition.bipartition(range(n))`, `directed_bipartition(range(n))`, `directed_tripartition(range(n))` |
 | `pyphi.connectivity.get_inputs_from_cm(i, cm)`, `get_outputs_from_cm(i, cm)` | `np.flatnonzero(cm[:, i])`, `np.flatnonzero(cm[i])` |
 | `pyphi.connectivity.is_full(cm, a, b)` | `block = cm[np.ix_(a, b)]`, then `block.any(axis=0).all() and block.any(axis=1).all()`, if neither `a` nor `b` is empty |
-| `pyphi.connectivity.block_reducible(cm, mechanism, purview)`, `block_cm(cm)`; `pyphi.network.irreducible_purviews(cm, direction, mechanism, purviews)` | `pyphi.connectivity.irreducibility_test(cm, direction, mechanism)`. It returns a function that says for a purview whether φ can be positive |
+| `pyphi.connectivity.block_reducible(cm, mechanism, purview)`, `block_cm(cm)`; `pyphi.network.irreducible_purviews(cm, direction, mechanism, purviews)` | `pyphi.connectivity.irreducibility_test(cm, direction, mechanism)`. It returns a predicate indicating whether φ can be positive for a given purview |
 | `pyphi.utils.combs(a, r)`, `comb_indices(n, k)` | `np.array(list(itertools.combinations(a, r)))`, with `range(n)` for the indices |
 | `pyphi.tpm.infer_cm(tpm)` | `pyphi.Substrate(tpm).tpm.infer_cm()` |
 | `pyphi.tpm.infer_edge(tpm, a, b, contexts)` | `pyphi.Substrate(tpm).tpm.infer_cm()[a, b]` |
@@ -245,8 +249,8 @@ A name that is gone gives Python's ordinary error, such as
 
 ## Macro systems
 
-The 1.x macro module is gone, with `MacroSubsystem`, `CoarseGrain`, `Blackbox`,
-`MacroNetwork` and `effective_info`. The new {mod}`pyphi.macro` follows
+The 1.x macro module has been removed, including `MacroSubsystem`, `CoarseGrain`,
+`Blackbox`, `MacroNetwork`, and `effective_info`. The new {mod}`pyphi.macro` follows
 Marshall et al. (2026). A {class}`~pyphi.macro.MacroUnit` has micro constituents, an update
 grain, and a mapping from the states of its constituents to its own state.
 
@@ -288,13 +292,13 @@ units under IIT 3.0, 0.114, is also the same in both.
 
 **A search across grains may leave out the grouping that you used.** It considers only
 valid macro units, whose own units must form an integrated whole. In the example, the two
-units of a pair don't read each other, so they are not one. `MacroSystem` evaluates any
-grouping.
+units of a pair do not interact with each other, so they do not form an integrated whole.
+`MacroSystem` evaluates any grouping.
 
 ## Configuration
 
-The names of options are in lower case now, in scripts and in a `pyphi_config.yml`. Some options
-were renamed or removed, and the table below lists them. An old name is an error.
+Option names are now lowercase, both in scripts and in `pyphi_config.yml`. Renamed and
+removed options are listed below; using an old name raises an error.
 
 ::::{grid} 1 1 2 2
 :gutter: 3
@@ -317,9 +321,9 @@ progress_bars: false
 ::::
 
 For the settings of a version of IIT, use `formalism=` or a preset
-({doc}`/howto/earlier-versions`) and don't set the options one by one. PyPhi raises a
-`ConfigurationError` for combinations that match no version. {doc}`/howto/configure` has the
-rest.
+({doc}`/howto/earlier-versions`) and do not set the options individually. PyPhi raises a
+`ConfigurationError` for combinations that match no version. {doc}`/howto/configure` covers
+the remaining options.
 
 | PyPhi 1.2.x option | 2.0 option |
 | --- | --- |
@@ -359,9 +363,9 @@ These values changed as well:
 | `PARTITION_TYPE = "ALL"` | `mechanism_partition_scheme = "JOINT_PARTITION_ALL"` |
 | `PICK_SMALLEST_PURVIEW = False` (the 1.x default) | `purview_tie_resolution = ["PHI", "PURVIEW_SIZE"]`, which keeps the largest of the tied purviews |
 | `PICK_SMALLEST_PURVIEW = True` | `purview_tie_resolution = ["PHI", "NEGATIVE_PURVIEW_SIZE"]`, which keeps the smallest |
-| `PARALLEL_COMPLEX_EVALUATION = True` | `pyphi.config.parallel = True` turns on every recommended level. {doc}`/howto/parallel` explains how to set them one by one |
-| `PARALLEL_CUT_EVALUATION = False` and the like | delete the line. PyPhi uses one core unless you ask for more |
-| `MEASURE = "PSQ2"`, `"MP2Q"` | the same names, but the values are 1.44 times as large, because the logarithm now has base 2. With `"PSQ2"`, the Φ of IIT 3.0 differs for a second reason: PyPhi now compares two concepts over all the units of the system, as the 2014 paper does, and not only over their purviews |
+| `PARALLEL_COMPLEX_EVALUATION = True` | `pyphi.config.parallel = True` turns on every recommended level. {doc}`/howto/parallel` explains how to configure each level individually |
+| `PARALLEL_CUT_EVALUATION = False` and the like | delete the line; PyPhi runs on a single core unless parallelism is enabled |
+| `MEASURE = "PSQ2"`, `"MP2Q"` | the same names, but the values are 1.44 times as large, because the logarithm now uses base 2. With `"PSQ2"`, the Φ of IIT 3.0 differs for a second reason: PyPhi now compares two concepts over all the units of the system, as the 2014 paper does, and not only over their purviews |
 | `MEASURE = "KLM"`, `"BLD"` | `"AID"`, the same measure under another name. Its values are 1.44 times as large, for the same reason |
 
 Some methods of `pyphi.config` have changed too:
@@ -374,8 +378,8 @@ Some methods of `pyphi.config` have changed too:
 (files-from-1x)=
 ## Saved results
 
-PyPhi 2.0 can't read results saved with `pyphi.jsonify`, so compute them again. A saved 1.x
-network holds its TPM, connectivity matrix and labels as plain lists, and you can rebuild it
+PyPhi 2.0 cannot read results saved with `pyphi.jsonify`, so recompute them. A saved 1.x
+network holds its TPM, connectivity matrix, and labels as plain lists, and you can rebuild it
 from them:
 
 ```python
@@ -394,7 +398,7 @@ substrate = pyphi.Substrate(
 ## Comparing values of φ
 
 PyPhi 1.x rounded φ to `config.PRECISION` decimal places, so `==` also worked for values that
-differed only by a rounding error. PyPhi 2.0 doesn't round them, and `==` is exact. Use
+differed only by a rounding error. PyPhi 2.0 does not round them, and `==` is exact. Use
 {mod}`pyphi.numerics` to compare within `config.precision`:
 
 ```python
@@ -433,13 +437,13 @@ is available.
 | `examples.frog_example()` | `examples.frog_substrate()` and `examples.frog_transition()` |
 | `examples.differentiation_micro_1_subsystem()` | `examples.differentiation_micro_1_system()` |
 
-Three networks aren't the same as in 1.x:
+Three networks differ from 1.x:
 
 - `iit3_2014_fig5b_substrate()` follows Figure 5B of the paper, in which unit B is AND(A, C).
   In 1.x, `fig5b()` computed OR(A, C), so its results differ.
-- In `propagation_delay_substrate()`, unit D is XOR(B, F). In 1.x, D was by mistake ON only if
-  B had been ON and F OFF, so the results differ.
-- In `residue_substrate()`, the units C, D and E have no inputs, and each is ON with
+- In `propagation_delay_substrate()`, unit D is XOR(B, F). In 1.x, D was erroneously ON only
+  when B was ON and F was OFF, so the results differ.
+- In `residue_substrate()`, the units C, D, and E have no inputs, and each is ON with
   probability 0.5. In 1.x, each of them kept its state. The cause and effect repertoires are
   the same, but more states of the network can occur.
 
@@ -447,7 +451,8 @@ Three networks aren't the same as in 1.x:
 ## From the IIT 4.0 development branch
 
 Before 2.0, IIT 4.0 was available only from the branch `feature/iit-4.0` of the
-repository. Everything above applies to it too, and these names changed in addition:
+repository. Everything above applies to this branch as well, along with the following
+additional name changes:
 
 | Branch | 2.0 |
 | --- | --- |
@@ -465,7 +470,7 @@ repository. Everything above applies to it too, and these names changed in addit
 | `pyphi.tpm.ExplicitTPM` | `pyphi.FactoredTPM` |
 | `PyPhiFloat`, for which `==` compared within `PRECISION` | ordinary numbers. Use {mod}`pyphi.numerics` to compare them ({ref}`see above <comparing-phi>`) |
 | `pyphi.parallel.MapReduce` | {func}`pyphi.parallel.map_reduce` |
-| `pyphi.network_generator` | `pyphi.substrate_generator`. The gates `"or"`, `"and"`, `"parity"` and their negations ignore the size of the weights now. The old `"or"` and `"and"` are `"logical_or"` and `"logical_and"` |
+| `pyphi.network_generator` | `pyphi.substrate_generator`. The gates `"or"`, `"and"`, `"parity"`, and their negations now ignore weight magnitudes. The old `"or"` and `"and"` are `"logical_or"` and `"logical_and"` |
 | `pyphi.metrics` | `pyphi.measures` |
 | `ria.purview_state`, `mice.purview_state` (the current state of the purview units) | `ria.current_state`, `mice.current_state`; the state a mechanism specifies is `mice.specified_state.state` |
 | `state_specification.intrinsic_information` | `state_specification.intrinsic_specification`. `sia.intrinsic_information` is a different quantity, ii(s), and keeps its name |
@@ -492,7 +497,7 @@ get the same values.
 | `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION` | `parallel_purview_evaluation`, `parallel_mechanism_partition_evaluation`. Each takes a mapping. |
 | `PARALLEL_RELATION_EVALUATION` | removed: listing relations in parallel took longer |
 | `RAY_CONFIG` | removed |
-| `LABEL_SEPARATOR` | `label_separator`. By default, labels of several letters are separated by commas; `""` joins them, as before |
+| `LABEL_SEPARATOR` | `label_separator`. By default, multi-character labels are separated by commas; `""` concatenates them, as before |
 | `VALIDATE_JSON_VERSION` | removed |
 
 The values of `SYSTEM_PARTITION_TYPE` have new names:
@@ -504,4 +509,4 @@ The values of `SYSTEM_PARTITION_TYPE` have new names:
 | `"TEMPORAL_DIRECTED_BI"`, `"TEMPORAL_DIRECTED_BI_CUT_ONE"` | the same two. The branch evaluated each partition twice |
 | `"DIRECTED_BI_SIMPLE"` | `"DIRECTED_BIPARTITION_SEQUENTIAL"` |
 | `"GENERAL"` | `"EDGE_CUT_ALL"` |
-| `"GENERAL_BIDIRECTIONAL"` | `"EDGE_CUT_BIDIRECTIONAL"`. From four units on, the branch cut some connections in one direction only. 2.0 cuts both |
+| `"GENERAL_BIDIRECTIONAL"` | `"EDGE_CUT_BIDIRECTIONAL"`. For four or more units, the branch cut some connections in only one direction; 2.0 cuts both |

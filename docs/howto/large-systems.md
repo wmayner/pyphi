@@ -12,8 +12,8 @@ kernelspec:
 # Analyze large systems
 
 A complete, exact analysis is practical for about 8 units, and $\varphi_s$ alone for about 18
-({doc}`estimate-cost`). For larger systems you have to give something up. This page shows
-the three options and what each result means.
+({doc}`estimate-cost`). For larger systems, you must relax one of these requirements. This
+page shows the three options and what each result means.
 
 | You want | Use | What you get |
 | --- | --- | --- |
@@ -70,16 +70,16 @@ smaller = pyphi.Substrate(network.tpm.subtpm(others, [state[i] for i in others])
 pyphi.analyze(smaller, state[:4], formalism="IIT_3_0")
 ```
 
-Don't do this for IIT 4.0. It would change the causes, for which IIT 4.0 averages over the
+Do not do this for IIT 4.0. It would change the causes, for which IIT 4.0 averages over the
 previous states of the other units.
 
 (many-inputs)=
 ### If the units have many inputs
 
-This average can take longer than everything else. PyPhi sums over one unit after another,
-and the more units are connected, the larger the tables get. In our tests with 12 networks of
-each kind, in which every unit had the same number of randomly chosen inputs, the average was
-always possible up to these numbers, and took up to 15 seconds:
+This average can take longer than everything else. PyPhi sums over units sequentially,
+and the more densely units are connected, the larger the intermediate tables become. In our
+tests with 12 networks of each kind, in which every unit had the same number of randomly chosen
+inputs, the average always succeeded up to these sizes and took at most 15 seconds:
 
 | Units in the network | Inputs per unit |
 | --- | --- |
@@ -88,25 +88,25 @@ always possible up to these numbers, and took up to 15 seconds:
 | 50 | 4 |
 | 100 | 3 |
 
-It is easier if units are connected only with others nearby. Rings and chains can have any
-length. On a square grid in which each unit has inputs from itself and the four next to it,
-the average took 1 second for 100 units and 17 seconds for 144.
-{func}`pyphi.estimate_analysis` includes the average in its time, as `background_seconds`. If
-a table would take more than 1 GiB, both the estimate and the analysis raise an
-{class}`~pyphi.exceptions.IntractableCauseInversionError`.
+It is easier when units are connected only to nearby units. Rings and chains can have any
+length. On a square grid in which each unit receives inputs from itself and its four nearest
+neighbors, the average took 1 second for 100 units and 17 seconds for 144.
+{func}`pyphi.estimate_analysis` includes this marginalization in its time estimate as
+`background_seconds`. If a table would take more than 1 GiB, both the estimate and the analysis
+raise an {class}`~pyphi.exceptions.IntractableCauseInversionError`.
 
 You then need a simpler model of what surrounds the system:
 
-- **Fewer units.** Leave out those that have the least influence on the system.
-- **Fewer inputs per unit.** To leave out a weak input, average the unit's table over the
-  states of this input, and remove it from `parents`.
+- **Fewer units.** Omit units that have the least influence on the system.
+- **Fewer inputs per unit.** To omit a weak input, average the unit's table over the
+  states of that input and remove it from `parents`.
 
-Either changes $\varphi$. Try different choices to see by how much, and say what you left out
-when you report the result.
+Either simplification changes $\varphi$. Test different choices to assess the effect, and
+document what you omitted when reporting the result.
 
 ## Compute part of a structure
 
-A scope limits the mechanisms, the purviews or both. Most often you will want the
+A scope limits the mechanisms, the purviews, or both. Most often you will want the
 mechanisms up to a certain size. This is a 12-unit ring with mechanisms of one and two
 units:
 
@@ -117,10 +117,11 @@ part = pyphi.analyze(ring(12), (1,) * 12, scope=scope)
 len(part.distinctions), part.big_phi
 ```
 
-The scope doesn't affect $\varphi_s$. Apart from ties, the distinctions are the same as in
-the complete structure, but others are missing, and so are their relations. This is
-therefore the Φ of only a part of the structure. When you display the result, the card labels it
-`Φ (scoped)`. It is certain not to exceed the Φ of the complete structure if this is `True`:
+The scope does not affect $\varphi_s$. Apart from ties, the distinctions are the same as in
+the complete structure, while other distinctions and their relations are omitted. This is
+therefore the Φ of only part of the structure. When you display the result, the card labels it
+`Φ (scoped)`. It is guaranteed not to exceed the Φ of the complete structure when the
+following flag is `True`:
 
 ```{code-cell} python
 part.ces.big_phi_is_lower_bound
@@ -128,11 +129,11 @@ part.ces.big_phi_is_lower_bound
 
 The label is then `Φ (scoped LB)`, for lower bound.
 
-It is `False` if you limit the purviews too, since a distinction may then have another
+It is `False` if you limit the purviews too, since a distinction may then have a different
 cause or effect than in the complete structure. It is also `False` if tied causes and
 effects could be chosen differently in the complete structure.
 
-To look at one region of the system, or at the mechanisms that include a certain unit, build
+To inspect one region of the system or the mechanisms that include a specific unit, construct
 the scope from an {class}`~pyphi.scope.AxisScope`:
 
 ```{code-cell} python
@@ -143,16 +144,16 @@ pyphi.estimate_analysis(ring(12), scope=in_region).mechanisms
 
 ## Estimate φₛ of a very large system
 
-The exact search for the minimum partition ends at 20 units. In our tests with 19 and 20
-units it took between a few seconds and half an hour, and up to 2 GB of memory. Fully
-connected systems of 20 units with $\varphi_s > 0$ can take longer. We haven't timed one. The
-time depends on how many partitions are almost as good as the minimum partition, so it is
+The exact search for the minimum partition is supported up to 20 units. In our tests with 19
+and 20 units, it took between a few seconds and half an hour, and up to 2 GB of memory. Fully
+connected systems of 20 units with $\varphi_s > 0$ can take longer; we have not timed one. The
+runtime depends on how many partitions are nearly as low as the minimum partition, so it is
 hard to predict.
 
-With `mip_search="UPPER_BOUND"`, PyPhi looks for a good partition by starting from promising
-ones and improving them step by step. It works for networks of 100 units and more, if each
-unit has few inputs. Systems of up to 12 units are searched exactly anyway, because that
-takes no longer.
+With `mip_search="UPPER_BOUND"`, PyPhi searches for a low-$\varphi$ partition by starting from
+promising candidates and improving them iteratively. It scales to networks of 100 or more units
+when each unit has few inputs. Systems of up to 12 units are always searched exactly, because
+exact search takes no longer at that size.
 
 ```{code-cell} python
 sia = pyphi.analyze(network, state, compute="sia", mip_search="UPPER_BOUND")
@@ -170,8 +171,8 @@ with pyphi.config.override(pyphi.iit4_2023, mip_search="UPPER_BOUND"):
 ```
 
 ```{warning}
-This search can miss the minimum partition, and it doesn't tell you when it does. Report
-such a value as an approximation. A positive value doesn't prove that the system is
+This search can miss the minimum partition, and it does not indicate when it does. Report
+the resulting value as an approximation. A positive value does not prove that the system is
 integrated, because $\varphi_s$ could be zero over a partition that the search missed.
 ```
 
@@ -185,18 +186,18 @@ $\varphi_s > 0$
 | Every unit is an input to every unit | in 1,246 of 1,247 systems |
 | Three inputs per unit | in 246 of 247 systems |
 
-In the two others, the normalized $\varphi$ of the partition was at most 3% higher than that of
-the minimum partition, but $\varphi_s$ was 0.45 and 1.8 times as high. The connections in these
-networks are random, without groups of strongly connected units. In networks with such groups,
-and in larger systems, the search may miss the minimum more often.
+In the two remaining cases, the normalized $\varphi$ of the partition was at most 3% higher
+than that of the minimum partition, but $\varphi_s$ was 0.45 and 1.8 times as high. The
+connections in these networks are random, without groups of strongly connected units. In
+networks with such groups, and in larger systems, the search may miss the minimum more often.
 
 For the state that it reports, `sia.partition_score` is an upper bound on the smallest
 normalized $\varphi$ of any partition, before the intrinsic-information requirement is applied.
 `sia.phi` itself is not a bound in either direction.
 
-A system of more than 20 binary units also has too many states to compare them all. PyPhi
-then finds the state that the system specifies in another way, and tells you whether this
-state is certain:
+A system of more than 20 binary units also has too many states to enumerate exhaustively. PyPhi
+then searches for the specified state without full enumeration and reports whether that state
+is certified:
 
 ```{code-cell} python
 sia.specified_state_certified
@@ -212,12 +213,12 @@ ces = pyphi.System(network, state).ces(sia=sia, scope=scope)
 len(ces.distinctions), ces.big_phi
 ```
 
-:::{dropdown} If PyPhi can't find the specified state
-The search for the specified state works well for rings, chains and narrow strips, and for
+:::{dropdown} If PyPhi cannot find the specified state
+The search for the specified state works well for rings, chains, and narrow strips, and for
 square grids of up to about 8 × 8 units. In larger networks with many loops, its tables can
-become too large, and you get an error. You can still compute all distinctions, including
-those that aren't {term}`congruent` with the specified state and therefore don't belong to
-the structure:
+become too large, causing an error. You can still compute all distinctions, including those
+that are not {term}`congruent` with the specified state and therefore do not belong to the
+structure:
 
 ```python
 pyphi.analyze(network, state, compute="all_distinctions", scope=scope)
@@ -226,7 +227,6 @@ pyphi.analyze(network, state, compute="all_distinctions", scope=scope)
 
 ## Where to go next
 
-- {doc}`estimate-cost`: give the estimate the same `scope=`, or run it with the same
-  `mip_search`.
+- {doc}`estimate-cost`: pass the same `scope=` or `mip_search` to the estimator.
 - {doc}`parallel` and {doc}`campaigns` to use many processor cores.
 - {doc}`/theory/algorithms` for how the searches work.

@@ -29,8 +29,8 @@ analysis = pyphi.analyze(substrate, (0, 1, 1), subset=("A", "B"))
 ## Distinctions
 
 A subset of the system's units in its current state is a **mechanism**. The units
-whose state it constrains are its **purview**. Each mechanism goes through much the same
-steps as the system did, once for its cause and once for its effect:
+whose state it constrains are its **purview**. Each mechanism is evaluated by much the same
+steps as the system, once for its cause and once for its effect:
 
 1. **Which state?** For each possible purview, the mechanism specifies the state for which
    its {doc}`intrinsic specification <intrinsic-information>` is largest (Eq. 36). Only
@@ -46,7 +46,7 @@ steps as the system did, once for its cause and once for its effect:
 The result is a distinction: a mechanism, the cause and effect it specifies, and an
 integrated information $\varphi_d$, which is the smaller of the values for the cause and
 the effect (Eq. 47). A mechanism whose cause or effect can be reduced to that of its
-parts has $\varphi_d = 0$ and specifies no distinction. Mechanisms don't need to have
+parts has $\varphi_d = 0$ and specifies no distinction. Mechanisms do not need to have
 alternatives to the states they specify. That requirement applies only to $\varphi_s$.
 
 ```{code-cell} python
@@ -61,9 +61,9 @@ lowercase letter is a unit that is OFF, as in the papers.
 analysis.distinctions[1]
 ```
 
-There is one more condition. The cause and effect of a distinction have to agree with
+There is one more condition. The cause and effect of a distinction must agree with
 the cause and effect state that the system as a whole specifies (Eq. 48). A mechanism
-that picks out a different state isn't part of the system's structure. Distinctions that
+that picks out a different state is not part of the system's structure. Distinctions that
 meet the condition are called *congruent*. All three are congruent here, because the
 system specifies A ON and B OFF in both directions. To see the distinctions of a system
 before this condition is applied, use
@@ -87,9 +87,9 @@ relations
 ```
 
 A relation is as irreducible as its weakest member allows. To find its integrated
-information $\varphi_r$ (Eq. 55), spread the $\varphi_d$ of each distinction evenly over
+information $\varphi_r$ (Eq. 55), distribute the $\varphi_d$ of each distinction evenly over
 the units in its cause and effect, multiply by the number of units in the overlap, and
-take the smallest result. A unit counts twice if the cause and the effect specify
+take the minimum. A unit counts twice if the cause and the effect specify
 different states for it.
 
 $$
@@ -104,7 +104,7 @@ For the relation between A and B:
 
 The smaller of the two is $\varphi_r$ = 0.162, as in the table.
 
-### Relations are rarely listed one by one
+### Relations are rarely enumerated explicitly
 
 A structure with $n$ distinctions can have up to $2^n - 1$ relations. A six-unit
 network in the 2023 paper has 1.5 million of them. But relations are determined entirely
@@ -115,9 +115,9 @@ listing them (S3 Text of the paper). PyPhi does this by default:
 analysis.relations.num_relations(), analysis.relations.sum_phi()
 ```
 
-{meth}`~pyphi.relations.Relations.materialize` lists them, as above, when there are few
-enough. {doc}`../howto/query-relations` shows how to ask for the strongest relations, or
-for those of one distinction, in a structure of any size.
+{meth}`~pyphi.relations.Relations.materialize` enumerates them, as above, when their number
+is sufficiently small. {doc}`../howto/query-relations` shows how to ask for the strongest
+relations, or for those of one distinction, in a structure of any size.
 
 Together, the distinctions and the relations make up the
 {doc}`cause-effect structure <phi-structure>` of the system.

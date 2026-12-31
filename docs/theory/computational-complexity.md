@@ -11,9 +11,9 @@ kernelspec:
 
 # Computational cost
 
-An exact analysis has to deal with a number of candidates that grows faster than
+An exact analysis must handle a number of candidates that grows faster than
 exponentially with the number of units. This page shows how long analyses take, why, and
-what makes them faster or slower. To find out in advance what your own analysis will cost,
+what makes them faster or slower. To estimate in advance what your own analysis will cost,
 see {doc}`/howto/estimate-cost`.
 
 (complexity-scaling)=
@@ -153,12 +153,12 @@ plt.show()
 Each range goes from the faster to the slower of two kinds of random networks: those with three
 inputs per unit, and those in which every unit is an input to every other. The values are medians
 of up to twelve networks of each kind, and single networks can take longer. A dash means that one
-of the kinds wasn't measured, because a smaller size already took more than two minutes.
+of the kinds was not measured, because a smaller size already took more than two minutes.
 
-The time for $\varphi_s$ depends on the result. If some partition makes no difference,
-$\varphi_s$ is 0, and the search ends when it has found one. In the large networks with three
-random inputs per unit, $\varphi_s$ was always 0. The column for $\varphi_s$ above 0 therefore has
-a ring instead, in which each unit has three inputs and follows the same rule.
+The time for $\varphi_s$ depends on the result. If a partition incurs no loss, $\varphi_s$
+is 0, and the search terminates as soon as one is found. In the large networks with three
+random inputs per unit, $\varphi_s$ was always 0. The column for $\varphi_s$ above 0 therefore
+uses a ring instead, in which each unit has three inputs and follows the same rule.
 
 The processor was an Intel Xeon Gold 6138 with 2 GHz, in a server that was also doing other
 work. The [benchmark script](https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/scaling.py)
@@ -172,7 +172,7 @@ A complete analysis is a search within a search:
 1. For every system of the network,
 2. PyPhi compares the partitions of the system to find $\varphi_s$.
 3. For every mechanism in the system,
-4. it goes through the purviews for a cause and an effect,
+4. it evaluates the purviews for a cause and an effect,
 5. and compares the partitions of each mechanism and purview to find $\varphi$.
 6. Finally, sets of distinctions can be related.
 
@@ -217,14 +217,14 @@ pd.DataFrame(
 ).rename_axis(columns="Units")
 ```
 
-PyPhi doesn't go through all of these one by one. It rules out most partitions without
+PyPhi does not enumerate all of these individually. It rules out most partitions without
 evaluating them, and it sums over the relations without listing them. {doc}`algorithms`
 explains how. The results are the same as those of a complete search.
 
 ## What changes the cost
 
 **What you ask for.** $\varphi_s$ alone is far cheaper than the structure. Use
-`compute="sia"` if you don't need distinctions and relations.
+`compute="sia"` if you do not need distinctions and relations.
 
 **The size of the system.** The size of the network around it hardly matters if each unit has
 few inputs. Eight neighboring units in a ring of 100 take no longer than in a ring of ten. With
@@ -232,30 +232,30 @@ many inputs per unit, the average over the previous states of the other units ca
 than the rest of the analysis ({ref}`many-inputs`).
 
 **Connections.** If a unit is not an input to another, many mechanisms and purviews can be
-left out, and fewer systems can be complexes. Random networks with three inputs per unit took
+omitted, and fewer systems can be complexes. Random networks with three inputs per unit took
 about an eighth of the time of fully connected ones for all complexes of 12 units, and about a
 third for the structure of 8.
 
 (complexity-dependence)=
-**Probabilities.** Connections that make no difference can be left out as well. In a network of
-XOR gates, for example, knowing one input of a gate tells nothing about its output if the
-other input is unknown, and PyPhi skips the purviews to which this applies.
+**Probabilities.** Connections that have no effect can be omitted as well. In a network of
+XOR gates, for example, knowing one input of a gate provides no information about its output
+if the other input is unknown, and PyPhi skips the purviews to which this applies.
 
-**A result of zero.** PyPhi stops as soon as it finds a partition that makes no difference.
+**A result of zero.** PyPhi stops as soon as it finds a partition that incurs no loss.
 In fully connected random networks of 16 units, $\varphi_s$ took about 20 seconds if it was
 above 0, and about 1 second if it was 0.
 
-**Symmetry.** If units are alike and in the same state, PyPhi computes only one of the
-mechanisms and systems that differ only in which of these units they have
-({ref}`symmetric-networks`). In the ring, where all units are alike, the structure of 8 units
-took 4 seconds and all complexes of 12 units less than 1 second, much less than for the random
-networks in the table. But many causes and effects of such units are tied, and PyPhi has to
-compare the combinations of them, which can take longer than everything else. The structure of
-the ring can't be completed for ten units for this reason: PyPhi raises an
+**Symmetry.** If units are identical and in the same state, PyPhi computes only one of the
+mechanisms and systems that differ only in which of these units they include
+({ref}`symmetric-networks`). In the ring, where all units are identical, the structure of 8
+units took 4 seconds and all complexes of 12 units less than 1 second, much less than for the
+random networks in the table. But many causes and effects of such units are tied, and PyPhi
+must compare the combinations of them, which can take longer than everything else. The
+structure of the ring cannot be completed for ten units for this reason: PyPhi raises an
 {ref}`UnresolvedCompositionError <unresolved-composition>`. Networks with irregular
-probabilities don't have this problem.
+probabilities do not have this problem.
 
-**Processor cores.** The mechanisms of a structure, the systems of a network and the states
+**Processor cores.** The mechanisms of a structure, the systems of a network, and the states
 of a series can be divided among cores ({doc}`/howto/parallel`) or machines
 ({doc}`/howto/campaigns`). The $\varphi_s$ of one system is computed on a single core. Ten
 times as many cores allow one or two more units.
@@ -267,16 +267,16 @@ impossible. For approximations, see {doc}`/howto/large-systems`.
 ## Searching for macro units
 
 {func}`pyphi.macro.complexes` analyzes many systems, each at a different grain. The number
-of candidates depends on how many micro units can form a group. A state of a group has to
-be assigned to one of two states of the macro unit, and there are 7 ways to do this
-for a group of two units, 127 for three and 32,767 for four, counting those that differ
-only by exchanging the names of the two states once. This is why the default search
-considers only a few of these mappings. {doc}`/howto/grain-search` shows how to count
-the candidates before you start.
+of candidates depends on how many micro units can form a group. Each state of a group must
+be mapped to one of two states of the macro unit, and there are 7 ways to do this
+for a group of two units, 127 for three, and 32,767 for four, counting only once those that
+differ merely by relabeling the two states. This is why the default search considers only a
+few of these mappings. {doc}`/howto/grain-search` shows how to count the candidates before
+you start.
 
 ## IIT 3.0 and actual causation
 
-These are much slower than IIT 4.0. For the ring of units that are alike:
+These are much slower than IIT 4.0. For the ring of identical units:
 
 ```{code-cell} python
 :tags: [remove-input]
@@ -299,14 +299,14 @@ pd.DataFrame(
 ).T.rename_axis(columns="Units")
 ```
 
-For IIT 3.0, PyPhi has to compute the concepts again for each of the $2^n - 2$ partitions of
+For IIT 3.0, PyPhi must recompute the concepts for each of the $2^n - 2$ partitions of
 the system, and much of the time goes into the earth mover's distance, whose cost grows
 exponentially with the size of the purview. There are three ways to make it faster:
 
 - Use several cores ({doc}`/howto/parallel`). With five cores, the ring of five units takes
   about a quarter of the time.
-- If you don't need $\Phi$, `compute="distinctions"` gives only the concepts. For the ring of
-  five units, that takes about 3 seconds instead of 2 minutes.
+- If you do not need $\Phi$, `compute="distinctions"` returns only the concepts. For the ring
+  of five units, that takes about 3 seconds instead of 2 minutes.
 - `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"` considers only the $2n$ partitions
   that cut off a single unit. The result is an upper bound on $\Phi$.
 

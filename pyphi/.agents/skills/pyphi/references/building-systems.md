@@ -1,6 +1,6 @@
 # Building a substrate
 
-How to turn a description of some units into a PyPhi substrate.
+How to construct a PyPhi substrate from unit rules or data.
 
 | You have | Use |
 | --- | --- |
@@ -12,16 +12,17 @@ How to turn a description of some units into a PyPhi substrate.
 
 ## The transition probability matrix
 
-It says, for every current state of the network, how probable it is that each unit is **ON**
-at the next step. It has a row for each state and a column for each unit. The state of the
-**first** unit changes fastest, so with three units the rows are:
+The transition probability matrix (TPM) specifies, for every current state of the network, the
+probability that each unit is **ON** at the next time step. It has one row per state and one
+column per unit. States follow little-endian ordering: the **first** unit changes fastest, so for
+three units the rows are:
 
     (0,0,0), (1,0,0), (0,1,0), (1,1,0), (0,0,1), (1,0,1), (0,1,1), (1,1,1)
 
-Rows in the opposite order are the most common mistake, and PyPhi can't notice it.
+Rows in the opposite order are the most common mistake, and PyPhi cannot detect it.
 
-Write a function for the rules and call it for every state. `all_states` gives them
-in the right order:
+Write a function implementing the unit rules and evaluate it for every state. `all_states` yields
+states in little-endian order:
 
 ```python
 import numpy as np
@@ -39,44 +40,44 @@ tpm = np.array([probability_on(state) for state in pyphi.utils.all_states(3)])
 substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))
 ```
 
-## Give the units some noise
+## Adding noise to deterministic gates
 
-A network of perfect logic gates, with probabilities of 0 and 1 only, always has φₛ = 0 in
-the 2026 version of IIT 4.0, because it has only one possible next state. If the user
-describes such gates, tell them, and suggest probabilities such as 0.9 and 0.1. Keep the
-gates perfect only to reproduce a result from an earlier version of IIT.
+A network of deterministic logic gates (with probabilities of 0 and 1 only) always has φₛ = 0 in
+the 2026 version of IIT 4.0 because each state has only one possible next state. If the user
+specifies deterministic gates, inform them of this and suggest noisy probabilities such as 0.9
+and 0.1. Keep gates deterministic only when reproducing a result from an earlier version of IIT.
 
-`generate_substrate` adds the noise with `params={"floor": 0.1, "ceiling": 0.9}` for all logic
-gates, such as `"or"`, `"and"`, `"xor"`, `"copy"` and `"majority"`.
+`generate_substrate` adds noise with `params={"floor": 0.1, "ceiling": 0.9}` for all built-in
+logic gates, such as `"or"`, `"and"`, `"xor"`, `"copy"`, and `"majority"`.
 
-## What the matrix has to be
+## Matrix requirements
 
-- **Interventional.** It says what a unit does when the network is *put* into a state. It
-  comes from the rules that the units follow, not from how often states occurred in a
-  recording.
-- **Conditionally independent.** The next state of a unit depends only on the current state of
-  the network, and not on the next state of another unit. PyPhi rejects a matrix for which
-  this doesn't hold. If two units do affect each other within a step, use a shorter
-  step, or add the unit that affects both.
+- **Interventional.** The matrix specifies how each unit behaves when the network is *set* into a
+  given state. It reflects the causal rules of the units, not observational state frequencies from
+  a recording.
+- **Conditionally independent.** The next state of a unit must depend only on the current state of
+  the network, not on the simultaneous next state of another unit. PyPhi rejects any matrix that
+  violates this condition. If two units influence each other within a single time step, shorten
+  the time step or include the common cause.
 
 ## Connections
 
-PyPhi finds the connections in the probabilities, so you can leave the connectivity matrix
-out. If you know it, it serves as a check (`cm[i][j]` is 1 if unit i is an input to unit j). A
-matrix that omits a connection which the probabilities depend on raises a `ValueError` naming
-the missing connections. Extra connections are harmless.
+PyPhi infers connections from the transition probabilities, so the connectivity matrix is
+optional. When provided, it serves as a consistency check (`cm[i][j]` is 1 if unit i is an input
+to unit j). A connectivity matrix that omits a connection on which the probabilities depend
+raises a `ValueError` naming the missing connections. Extra connections are harmless.
 
-## Units with more than two states
+## Multi-state units
 
-Pass `alphabet=[k_A, k_B, ...]`, and the matrix as an array of shape
-`(*alphabet, n_units, max_alphabet)`. Entry `[s_A, s_B, ..., i, k]` is the probability that
+Pass `alphabet=[k_A, k_B, ...]` and provide the TPM as an array of shape
+`(*alphabet, n_units, max_alphabet)`. Entry `[s_A, s_B, ..., i, k]` gives the probability that
 unit i is in state k at the next step, given the current state `(s_A, s_B, ...)`. If a unit has
-fewer states than the maximum, the rest of its entries are 0. For two units with three and two
+fewer states than the maximum, set its remaining entries to 0. For two units with three and two
 states, the shape is `(3, 2, 2, 3)`.
 
-## Check it
+## Verification
 
-`describe_substrate` shows the units, the connections and the matrix. Look at a state for which
-you know what should happen, and ask the user whether it is right. Ask them, too, what one step
-of time stands for and which state the network is in, because every result depends on that
+`describe_substrate` displays the units, the connections, and the matrix. Inspect a state whose
+expected transition is known and confirm it with the user. Also confirm what one time step
+represents and which current state should be analyzed, because every IIT result depends on that
 state.

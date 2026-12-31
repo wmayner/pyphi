@@ -1,9 +1,9 @@
 # Configuring PyPhi
 
-`pyphi.config` holds all settings. The defaults compute the current version of IIT exactly, on one
-core.
+`pyphi.config` holds all settings. The defaults compute the current version of IIT exactly on a
+single core.
 
-## Read and change settings
+## Reading and modifying settings
 
 ```python
 pyphi.config.progress_bars                       # read
@@ -13,54 +13,56 @@ with pyphi.config.override(precision=10):        # change it for one block only
     analysis = pyphi.analyze(substrate, state)
 ```
 
-Prefer `override`: it restores the old values at the end of the block, even after an error. A
-wrong name, or a value that doesn't fit the other settings, raises a `ConfigurationError`, and
-nothing changes.
+Prefer `override`: it restores the previous values at the end of the block, even if an error is
+raised. An unknown option name or a value incompatible with other settings raises a
+`ConfigurationError` and leaves the configuration unchanged.
 
-Some settings change results: the version of IIT, its measures, partitions and rules for ties,
-and `precision`, the number of decimal places at which two values of φ count as equal. The
-others decide how PyPhi computes and what it shows, such as cores, caches and output.
+Some settings affect numerical results: the IIT version, its measures, partition schemes,
+tie-resolution rules, and `precision` (the number of decimal places at which two values of φ are
+treated as equal). The remaining settings control execution and display, such as worker cores,
+caches, and output formatting.
 
-## Settings that people change
+## Commonly adjusted settings
 
 | Setting | What it does |
 | --- | --- |
-| `progress_bars` | Shows progress bars (on by default). |
-| `parallel`, `parallel_workers` | Uses several cores (`references/parallelization.md`). |
-| `precision` | Decimal places for comparisons: 13 by default, 6 in the preset for IIT 3.0. |
-| `disk_cache_results` | Keeps finished results on disk (`references/performance.md`). |
-| `maximum_cache_memory_percentage`, `maximum_cache_memory_bytes` | Limits the memory at which the caches stop growing. |
-| `repr_verbosity` | Prints shorter or longer results, from 0 to 4. |
-| `mip_search` | `"UPPER_BOUND"` searches large systems faster, but can miss the minimum partition. |
-| `shortcircuit_partitions` | If `False`, the search for the minimum partition goes on when φ is already known to be 0. Use it to get margins in that case too, and for systems the partition with the lowest value. |
+| `progress_bars` | Displays progress bars (enabled by default). |
+| `parallel`, `parallel_workers` | Enables multiprocessing across multiple cores (`references/parallelization.md`). |
+| `precision` | Decimal places used for equality comparisons: 13 by default, 6 in the IIT 3.0 preset. |
+| `disk_cache_results` | Persists completed results to disk (`references/performance.md`). |
+| `maximum_cache_memory_percentage`, `maximum_cache_memory_bytes` | Caps the memory usage at which caches stop growing. |
+| `repr_verbosity` | Controls output verbosity, from 0 (brief) to 4 (detailed). |
+| `mip_search` | `"UPPER_BOUND"` accelerates partition search on large systems, but may miss the true minimum partition. |
+| `shortcircuit_partitions` | If `False`, partition search continues even after φ is known to be 0. Enable this to obtain margins in zero-φ cases and, for systems, the lowest-scoring partition. |
 
-The end of this file lists every setting with its default, in the form of a settings file. To
-see what one does, read
+The end of this file lists every setting with its default value in valid YAML format. For
+descriptions of individual settings, see
 <https://pyphi.readthedocs.io/en/latest/reference/configuration.html>.
 
 ## Earlier versions of IIT
 
-Use these only to reproduce published values. A value of φₛ or Φ can be compared only with
-values from the same version.
+Use earlier formalisms only to reproduce published values. Values of φₛ or Φ are comparable only
+within the same version.
 
-| | IIT 3.0 | IIT 4.0 (2023) | IIT 4.0 (2026), the default |
+| | IIT 3.0 | IIT 4.0 (2023) | IIT 4.0 (2026), default |
 | --- | --- | --- | --- |
 | `formalism=` | `"IIT_3_0"` | `"IIT_4_0_2023"` | `"IIT_4_0_2026"` |
 | Preset | `pyphi.iit3` | `pyphi.iit4_2023` | `pyphi.iit4_2026` |
 | `analysis.phi` | Φ of IIT 3.0: how much the minimum partition changes the set of concepts | φₛ = min(φ_c, φ_e) | φₛ = min(φ_c, φ_e, ii(s)) |
-| `analysis.big_phi` | An error | Φ, the sum of φ over distinctions and relations | As in 2023 |
+| `analysis.big_phi` | Raises an error | Φ, the sum of φ over distinctions and relations | Same as 2023 |
 | Paper | Oizumi, Albantakis & Tononi 2014 | Albantakis et al. 2023 | Mayner, Marshall & Tononi 2026 |
 
-- **Between the two versions of IIT 4.0**, only φₛ changed. It is never larger now than in
-  2023, and it is 0 for deterministic systems, which could have a positive φₛ in 2023. Φ is the
-  same unless specified states of the system are tied.
-- **IIT 3.0** has *concepts* instead of distinctions (`analysis.distinctions`), and no
-  relations. It measures differences with the earth mover's distance and needs the `emd` extra.
-  Units outside the system keep their current state for causes too, as in PyPhi 1.x. For this
-  reason, a state can be unreachable under IIT 3.0 that is reachable under IIT 4.0.
+- **Between the two versions of IIT 4.0**, only φₛ changed: it is never larger in 2026 than in
+  2023, and it is 0 for deterministic systems (which can have positive φₛ in 2023). Φ is identical
+  unless the system's specified states tie.
+- **IIT 3.0** defines *concepts* instead of distinctions (`analysis.distinctions`) and has no
+  relations. It measures differences with the earth mover's distance and requires the `emd` extra.
+  Background units remain fixed in their current state for causes as well as effects, matching
+  PyPhi 1.x; consequently, a state that is reachable under IIT 4.0 may be unreachable under
+  IIT 3.0.
 
-Choose a version for one call, or for several with a preset, which contains all settings of the
-version:
+Select a version for a single call using `formalism=`, or for multiple calls using a preset
+containing all settings for that version:
 
 ```python
 analysis = pyphi.analyze(substrate, state, formalism="IIT_4_0_2023")
@@ -69,35 +71,36 @@ with pyphi.config.override(pyphi.iit4_2023):
     complexes = substrate.complexes(state)
 ```
 
-Don't set `iit_version` alone. The measures wouldn't match it, so PyPhi raises an error. To use a
-version for everything that follows, write `pyphi.config.update(pyphi.iit4_2023)`.
+Do not set `iit_version` alone: the remaining measures will not match it, and PyPhi raises an
+error. To switch versions for all subsequent calls, call `pyphi.config.update(pyphi.iit4_2023)`.
 
-To change one setting of a version, write it after the preset. `formalism=` always applies the
-complete preset, so it would undo the change. The result is then no longer the published
-version. Say so when you report it.
+To override a single setting on top of a version preset, pass it after the preset. Because
+`formalism=` always applies the complete preset, passing it would overwrite the custom setting.
+Any modified preset no longer matches the published formalism; note this when reporting results.
 
 ```python
 with pyphi.config.override(pyphi.iit4_2023, mechanism_partition_tie_resolution="PHI"):
     analysis = pyphi.analyze(substrate, state)
 ```
 
-## Settings of a project
+## Project-level configuration
 
-If the folder in which Python starts contains a file `pyphi_config.yml`, PyPhi reads it when it
-is imported. The file needs only the settings that differ from the defaults:
+If the working directory from which Python starts contains a `pyphi_config.yml` file, PyPhi loads
+it on import. The file need only list settings that differ from the defaults:
 
 ```yaml
 progress_bars: false
 precision: 10
 ```
 
-Check for such a file if results differ from what you expect.
+Check for a local `pyphi_config.yml` if results differ from expectations.
 
-## Settings of a result
+## Configuration of a result
 
-An analysis records its settings. `analysis.config.diff(pyphi.config.snapshot())` shows how they
-differ from the current ones, and `with pyphi.config.override(analysis.config):` uses them
-again. For a complex, they are in `complex.sia.config`.
+Every analysis records the settings used to produce it.
+`analysis.config.diff(pyphi.config.snapshot())` shows how those settings differ from the current
+configuration, and `with pyphi.config.override(analysis.config):` restores them. For a complex,
+the settings are stored in `complex.sia.config`.
 
 ## All settings with their defaults
 

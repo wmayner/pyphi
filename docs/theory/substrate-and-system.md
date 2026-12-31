@@ -26,19 +26,19 @@ page are those of
 
 $$ \mathcal{T}_U \equiv p(\bar{u} \mid u) $$
 
-These are causal probabilities. They say what would happen if you *set* the units to
+These are causal probabilities. They specify what would happen if you *set* the units to
 $u$, not only what tends to follow when $u$ occurs by itself. This is how the
 existence postulate becomes something to calculate with: a unit has cause-effect power
 if its state depends on what some units did before, and affects what some units do next.
 
-Within one step, the units don't influence each other. Given the current state of all
+Within one step, the units do not influence each other. Given the current state of all
 of them, their next states are independent, and the probabilities factorize over the
 units (Eq. 2):
 
 $$ p(\bar{u} \mid u) = \prod_{i=1}^{n} p(\bar{u}_i \mid u). $$
 
-PyPhi rejects transition probabilities that don't satisfy this.
-{doc}`conditional-independence` explains why, and what to do about it.
+PyPhi rejects transition probabilities that do not satisfy this.
+{doc}`conditional-independence` explains why and what to do about it.
 
 ```{code-cell} python
 import pyphi
@@ -57,21 +57,21 @@ kept as a matrix, where `cm[i, j]` is 1 if unit `i` influences unit `j`:
 substrate.cm
 ```
 
-{doc}`../howto/build-substrate` shows how to describe a network of your own.
+{doc}`../howto/build-substrate` shows how to define your own network.
 
 ## The system has its own perspective
 
 A system $S$ is a subset of the units, in a state $s$. The intrinsicality postulate
-says that its cause-effect power has to be assessed within the system, so the
+requires that its cause-effect power be assessed within the system, so the
 remaining units $W$ are treated as **background**. They influence what the system
-does, but they aren't part of it, and their own causes and effects don't count.
+does, but they are not part of it, and their own causes and effects do not count.
 
 In the example, the system is the pair {A, B}, and C is the background. To consider A and
 B alone, IIT averages over the possible states of C, weighted by how probable each of them
 is given the current state of all three units (Eqs. 3 and 4):
 
-- **For effects**, what counts is the state of C now. It is known to be ON, so nothing has
-  to be averaged.
+- **For effects**, what counts is the state of C now. It is known to be ON, so no averaging
+  is required.
 - **For causes**, what counts is the state of C one step ago, which could have been either.
   Its probability follows from Bayes' rule, with all past states equally likely beforehand.
   Here, C was ON with a probability of 0.44.
@@ -92,5 +92,5 @@ Everything that follows is computed from these two tables.
 
 So far, the system is only a candidate, because you chose its units. The next pages ask
 whether these units exist as one whole: which states they specify
-({doc}`intrinsic-information`), and whether they do so together or could do it in separate
+({doc}`intrinsic-information`), and whether they do so as a whole or could do so as separate
 parts ({doc}`system-integration`).

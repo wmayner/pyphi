@@ -11,9 +11,9 @@ kernelspec:
 
 # Macro units and grains
 
-Any physical system can be described in finer or coarser units: synapses, neurons or
+Any physical system can be described in finer or coarser units: synapses, neurons, or
 groups of neurons, over milliseconds or tenths of a second. In most of science, the
-choice is a matter of convenience. IIT says that there is a fact about it. A system is
+choice is a matter of convenience. IIT holds that there is a fact of the matter. A system is
 *definite*, so it exists at one grain and no other: the one at which its $\varphi_s$ is
 highest ([Marshall et al., 2026](https://doi.org/10.1093/nc/niag013)). The units at that
 grain are the system's **intrinsic units**. The equation numbers on this page are those of
@@ -30,23 +30,23 @@ The units of a substrate, as you describe it, are its **micro units**. A **macro
 built from them and is defined by four things (Eqs. 12–14):
 
 Constituents
-: The units that it is made of. They can be micro units, or macro units themselves.
+: The units that compose it. They can be micro units, or macro units themselves.
 
 Update grain
 : How many steps of the constituents make up one step of the macro unit.
 
 Mapping
-: A rule that turns the states of the constituents, over those steps, into one state of the
+: A rule that maps the states of the constituents, over those steps, to one state of the
   macro unit: ON or OFF.
 
 Background units
-: Units outside the system that are assigned to this macro unit, because they pass on its
-  effects between the steps. This matters only if the update grain is longer than one step.
+: Units outside the system that are assigned to this macro unit, because they relay its
+  effects between steps. This matters only if the update grain is longer than one step.
 
 Two kinds of mapping are common. A **coarse-graining** counts how many constituents are
-ON, regardless of which. For example, a macro unit could be ON when at least two of three
-neurons fire. A **black box** reads the state of one or more output units at the last step,
-and ignores the internal workings.
+ON, regardless of which ones. For example, a macro unit could be ON when at least two of
+three neurons fire. A **black box** reads the state of one or more output units at the last
+step, and ignores the internal workings.
 
 ## Why a coarser grain can win
 
@@ -98,13 +98,13 @@ print("State for constituent states 00, 10, 01, 11:", unit.mapping)
 print("φₛ =", round(float(best.phi), 4))
 ```
 
-The best system that it finds is a single unit made of A and B, which is ON when at least
+The best system found is a single unit composed of A and B, which is ON when at least
 one of them is ON. Its $\varphi_s$ is about thirty times higher, and the third reason
 explains nearly all of this. The link between A and B is weak, and a single unit has
 {doc}`nothing to cut <system-integration>`. Its $\varphi_s$ is its intrinsic information,
-which is hardly more than that of the pair.
+which is only slightly larger than that of the pair.
 
-Grouping doesn't always raise $\varphi_s$, and the mapping matters. In the paper, this unit
+Grouping does not always raise $\varphi_s$, and the mapping matters. In the paper, this unit
 is ON only if both A and B are ON. When it is OFF, it then almost certainly stays OFF. It has
 so few alternatives that its $\varphi_s$ is lower than that of the pair. The last part of the
 {doc}`tutorial <../tutorials/macro>` compares the two mappings.
@@ -112,8 +112,8 @@ so few alternatives that its $\varphi_s$ is lower than that of the pair. The las
 ## When a group counts as one unit
 
 You can draw a circle around any units and call them one. This one unit can even have a higher
-$\varphi_s$ than each of its members, although they have nothing to do with each other
-({ref}`an example <coupling-strength>`). For a macro unit to exist, its constituents have to hold
+$\varphi_s$ than each of its members, although they do not interact with each other
+({ref}`an example <coupling-strength>`). For a macro unit to exist, its constituents must hold
 together as a system. A group can be one of a system's intrinsic units only if it meets two
 conditions (Eqs. 16 and 17):
 
@@ -121,22 +121,21 @@ conditions (Eqs. 16 and 17):
 2. **Its φₛ is higher than that of any alternative** that could be built from the same micro
    units, with units that are no slower than itself.
 
-The mapping plays no part in this. Another single unit made of all the same micro units,
-with another mapping or another number of steps, isn't one of the alternatives. Which of
-these units is best is settled later, when the systems that can be made of them are
-compared. Micro units are exempt from both conditions, because they are where the
-construction starts.
+The mapping plays no part in this. Another single unit composed of the same micro units,
+with another mapping or another number of steps, is not one of the alternatives. Which of
+these units is best is settled later, when the systems built from them are compared. Micro
+units are exempt from both conditions, because they are where the construction starts.
 
 This departs from the wording of Eq. 17, which allows any alternative with units that are no
-slower. A single unit made of all the same micro units is one, and so is the macro unit
+slower. A single unit composed of the same micro units is one, and so is the macro unit
 itself. But in the first example of the paper, the macro unit has a $\varphi_s$ of 0.788 and
-its constituents have 0.005, and it still counts as a unit. So the paper can't mean the macro
-unit itself. PyPhi also leaves out single units that take fewer steps, which the example
-doesn't settle. This matters only for units that take more than one step.
+its constituents have 0.005, and it still counts as a unit. Thus, the paper cannot mean the
+macro unit itself. PyPhi also excludes single units that take fewer steps, a case that the
+example does not settle. This matters only for units that take more than one step.
 
-The same unit can often be built in several ways, for example directly from four micro units,
-or from two pairs of them. PyPhi counts it once, and it qualifies if one of these ways meets
-both conditions.
+The same unit can often be constructed in several ways, for example directly from four micro
+units, or from two pairs of them. PyPhi counts it once, and it qualifies if one of these ways
+meets both conditions.
 
 ```{code-cell} python
 verdict = pyphi.macro.is_intrinsic_unit(substrate, unit, state)
@@ -146,7 +145,7 @@ print("Alternatives:", verdict.num_competitors)
 ```
 
 The group of A and B has a small $\varphi_s$, but the two alternatives, A alone and B alone,
-have none. So the group can be a unit.
+have none. Therefore, the group qualifies as a macro unit.
 
 ## Systems at different grains compete
 
@@ -154,18 +153,18 @@ A system can be made of micro units, of macro units, or of both. Two systems ove
 they share any micro units, at whatever grain, and then at most one of them is a complex
 (Eq. 20). The competition works in the same way as
 {doc}`among systems of micro units <system-integration>`: the system with the highest
-$\varphi_s$ is a complex, everything that overlaps it is excluded, and the search goes on
-with the rest.
+$\varphi_s$ is a complex, everything that overlaps it is excluded, and the search continues
+with the remaining candidates.
 
-So the grain of a system isn't found first and its boundary second. The same comparison
-settles which micro units belong to a complex, how they are grouped into units, and over
-how many steps.
+Thus, the grain of a system is not determined first and its boundary second. The same
+comparison settles which micro units belong to a complex, how they are grouped into units,
+and over how many steps.
 
 ## How far a search can go
 
 The number of possible macro units grows extremely fast. Four micro units have 32,767
-possible mappings at update grain 1 alone, not counting those that only swap the names of
-the two states. A search therefore has to be limited. By default, PyPhi considers groups of
+possible mappings at update grain 1 alone, excluding those that merely relabel the two
+states. A search must therefore be limited. By default, PyPhi considers groups of
 up to four units, an update grain of 1, and the two common kinds of mapping. Its answer is
 the best system *within those limits*, and different limits can find a better one.
 {doc}`../howto/grain-search` explains how to set them and how to estimate the cost.

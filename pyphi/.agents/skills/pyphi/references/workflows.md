@@ -1,51 +1,52 @@
-# What to use for which task
+# Functions by task
 
-The last column gives the page that explains the task with examples that run. Its address, for
-the user, is `https://pyphi.readthedocs.io/en/latest/` followed by `<page>.html`. To read its
-Markdown source yourself, follow the same address with `_sources/<page>.md.txt`.
+The last column lists the documentation page covering each task with runnable examples. For the
+user, its URL is `https://pyphi.readthedocs.io/en/latest/<page>.html`; to read its Markdown source
+directly, use `https://pyphi.readthedocs.io/en/latest/_sources/<page>.md.txt`.
 
 ## Networks
 
 | Task | Use | Page |
 | --- | --- | --- |
-| Use a table of transition probabilities | `pyphi.Substrate(tpm, cm=cm, unit_labels=labels)` | `howto/build-substrate` |
-| Choose a rule and inputs for each unit | `pyphi.substrate_generator.create_substrate(units)` | `howto/build-substrate` |
-| Start from connection weights | `pyphi.substrate_generator.build_substrate(functions, weights)` | `howto/build-substrate` |
-| Describe a large network with few inputs per unit | `pyphi.Substrate.from_factors(factors, parents)` | `howto/large-systems` |
-| Estimate a network from data, and the uncertainty of φₛ | `pyphi.estimate_substrate(...)`, `pyphi.phi_posterior(...)` | `howto/estimate-from-data` |
-| Simulate a network | `substrate.simulate(...)`, `pyphi.dynamics.mean_dynamics(...)` | `howto/dynamics` |
-| Fix a unit in one state, or cut connections | `substrate.inactivate(...)`, `substrate.lesion(...)` | `howto/compare-results` |
-| Export the connections as a graph | `substrate.to_networkx()` | `howto/export` |
-| Find symmetries, or test whether two networks are the same | `pyphi.automorphism.substrate_automorphisms(substrate)`, `are_substrates_isomorphic(a, b)` | `reference/api` |
+| Build a substrate from a transition probability matrix | `pyphi.Substrate(tpm, cm=cm, unit_labels=labels)` | `howto/build-substrate` |
+| Specify a rule and inputs for each unit | `pyphi.substrate_generator.create_substrate(units)` | `howto/build-substrate` |
+| Build a substrate from connection weights | `pyphi.substrate_generator.build_substrate(functions, weights)` | `howto/build-substrate` |
+| Specify a large sparse network (few inputs per unit) | `pyphi.Substrate.from_factors(factors, parents)` | `howto/large-systems` |
+| Estimate a substrate from data and quantify φₛ uncertainty | `pyphi.estimate_substrate(...)`, `pyphi.phi_posterior(...)` | `howto/estimate-from-data` |
+| Simulate network dynamics | `substrate.simulate(...)`, `pyphi.dynamics.mean_dynamics(...)` | `howto/dynamics` |
+| Clamp a unit to a state or lesion connections | `substrate.inactivate(...)`, `substrate.lesion(...)` | `howto/compare-results` |
+| Export connectivity as a graph | `substrate.to_networkx()` | `howto/export` |
+| Find symmetries or test substrate isomorphism | `pyphi.automorphism.substrate_automorphisms(substrate)`, `are_substrates_isomorphic(a, b)` | `reference/api` |
 
 ## Analyses
 
 | Task | Use | Page |
 | --- | --- | --- |
 | Find the complexes of a network | `substrate.complexes(state)`, `substrate.maximal_complex(state)` | `tutorials/recursive-exclusion` |
-| Find the grain of units and time at which a system exists | `pyphi.analyze(substrate, state, grains=True)` | `howto/grain-search` |
-| Find out what caused an event | `pyphi.actual.Transition(...)`, `pyphi.actual.account(transition)` | `tutorials/actual-causation` |
-| Analyze many states, systems or networks, or compare versions of IIT | `pyphi.sweep(...)` | `howto/sweep` |
-| Analyze the states that a network passes through | `pyphi.analyze_trajectory(substrate, states)` | `howto/dynamics` |
-| See how φ depends on a parameter | `pyphi.landscape_section(...)` | `howto/landscape` |
-| Find the parameters with the highest φₛ | `pyphi.optimize(...)` | `howto/landscape` |
+| Search for the spatiotemporal grain at which a system exists | `pyphi.analyze(substrate, state, grains=True)` | `howto/grain-search` |
+| Identify actual causes and effects of a transition | `pyphi.actual.Transition(...)`, `pyphi.actual.account(transition)` | `tutorials/actual-causation` |
+| Analyze multiple states, systems, or networks, or compare IIT versions | `pyphi.sweep(...)` | `howto/sweep` |
+| Analyze a trajectory of states | `pyphi.analyze_trajectory(substrate, states)` | `howto/dynamics` |
+| Evaluate how φ varies with a parameter | `pyphi.landscape_section(...)` | `howto/landscape` |
+| Optimize parameters to maximize φₛ | `pyphi.optimize(...)` | `howto/landscape` |
 | Study perception and matching | `pyphi.matching` | `howto/matching` |
-| Divide a long computation into jobs | `pyphi.campaign` | `howto/campaigns` |
+| Split a long computation into batch or cluster jobs | `pyphi.campaign` | `howto/campaigns` |
 
-`sweep` and `analyze_trajectory` compute only φₛ by default, and everything with `compute=None`.
-They, `landscape_section`, `optimize` and `phi_posterior` accept `parallel=True`.
+`sweep` and `analyze_trajectory` compute only φₛ by default; pass `compute=None` to compute the
+full structure. Both functions, along with `landscape_section`, `optimize`, and `phi_posterior`,
+accept `parallel=True`.
 
 ## Results
 
 | Task | Use | Page |
 | --- | --- | --- |
-| See why φ has its value | `result.explain()` | `howto/read-result` |
-| Compare two results of the same kind | `a.diff(b)` | `howto/compare-results` |
-| Find the strongest relations, even among millions | `analysis.relations.strongest(k=10)` | `howto/query-relations` |
-| Get a table | `result.to_pandas()` | `howto/export` |
-| Save a result and read it back | `pyphi.save(result, path)`, `pyphi.load(path)` | `howto/save-load` |
-| Find out whether a result depends on a tie | `analysis.sia.ties`, `analysis.ces.reading_status` | `howto/tie-breaking` |
+| Inspect what determines φ | `result.explain()` | `howto/read-result` |
+| Compare two results of the same type | `a.diff(b)` | `howto/compare-results` |
+| Retrieve the strongest relations, even among millions | `analysis.relations.strongest(k=10)` | `howto/query-relations` |
+| Export results as a table | `result.to_pandas()` | `howto/export` |
+| Save and reload a result | `pyphi.save(result, path)`, `pyphi.load(path)` | `howto/save-load` |
+| Check whether a result involves a tie | `analysis.sia.ties`, `analysis.ces.reading_status` | `howto/tie-breaking` |
 
-`explain()` and `diff()` exist for an analysis, its φₛ (`analysis.sia`), its structure
-(`analysis.ces`), a distinction, and a distinction's cause or effect. A complex has only
-`explain()`.
+`explain()` and `diff()` are available on an analysis, its φₛ (`analysis.sia`), its structure
+(`analysis.ces`), individual distinctions, and a distinction's cause or effect. A complex provides
+only `explain()`.

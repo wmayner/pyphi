@@ -21,8 +21,8 @@
 
 PyPhi is a Python library for [Integrated Information Theory](https://www.iit.wiki)
 (IIT), a theory of consciousness. You describe a small network of interacting
-units and the state it is in. PyPhi finds which of the units form one whole, and
-works out the structure of causes and effects within it.
+units and the state it is in. PyPhi identifies which of the units form one whole
+and computes the structure of causes and effects within it.
 
 ## Example
 
@@ -47,7 +47,7 @@ the size of the structure within it: the sum over its *distinctions*, which are 
 and effects of the units and of groups of units, and the *relations* among them.
 
 The [first analysis](https://pyphi.readthedocs.io/en/latest/getting-started/index.html)
-in the documentation goes through this example step by step. You can also try
+in the documentation explains this example step by step. You can also try
 PyPhi in your browser with the [demo notebook on Google
 Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb).
 
@@ -57,7 +57,7 @@ Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/exa
 > release on PyPI is still 1.x, which computes IIT 3.0 and has [its own
 > documentation](https://pyphi.readthedocs.io/en/1.2.0/).
 
-PyPhi 2.0 needs Python 3.13 or later and Git. With pip, in a new environment:
+PyPhi 2.0 requires Python 3.13 or later and Git. With pip, in a new environment:
 
 ```bash
 python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@main"
@@ -90,7 +90,7 @@ extras](https://pyphi.readthedocs.io/en/latest/platforms.html) lists them all.
   its environment (Mayner, Juel & Tononi 2024).
 - **Start from data.** Estimate a network, and the uncertainty of its φ, from
   recorded activity.
-- **Run many analyses** over states, subsets and parameters, on a laptop or a
+- **Run many analyses** over states, subsets, and parameters, on a laptop or a
   cluster.
 
 By default, the computation is exact, and its cost grows faster than
@@ -105,18 +105,18 @@ a large analysis.
 - [Getting started](https://pyphi.readthedocs.io/en/latest/getting-started/index.html):
   installation and a first analysis
 - [How-to guides](https://pyphi.readthedocs.io/en/latest/howto/index.html): your own
-  network, reading a result, plots, large systems
+  network, reading a result, plots, and large systems
 - [Theory](https://pyphi.readthedocs.io/en/latest/theory/index.html): each quantity of
   IIT 4.0 beside the code that computes it
 - [Reference](https://pyphi.readthedocs.io/en/latest/reference/index.html): the API,
-  options, examples and error messages
+  options, examples, and error messages
 - [Migration](https://pyphi.readthedocs.io/en/latest/migration/index.html): what is new
   in 2.0, and how to port code from PyPhi 1.x
 
 ### AI assistants
 
 PyPhi includes a skill that shows assistants such as Claude Code and Codex how to
-build networks, estimate costs and run analyses. In your project, `uvx
+build networks, estimate costs, and run analyses. In your project, `uvx
 library-skills --claude` installs it. [IIT Expert](https://learniit.org) answers
 questions about the theory from its primary literature. [Use PyPhi with an AI
 assistant](https://pyphi.readthedocs.io/en/latest/howto/ai-assistants.html)
@@ -130,17 +130,17 @@ all of them in one file.
 ## Contributing and support
 
 - Ask a [usage question](https://github.com/wmayner/pyphi/discussions/categories/q-a),
-  [discuss an idea](https://github.com/wmayner/pyphi/discussions/categories/ideas)
+  [discuss an idea](https://github.com/wmayner/pyphi/discussions/categories/ideas),
   or [report a reproducible bug](https://github.com/wmayner/pyphi/issues/new/choose).
 - The [contributor guide](https://github.com/wmayner/pyphi/blob/main/docs/contributing.md)
-  covers setup, testing and pull requests. Please follow the
+  covers setup, testing, and pull requests. Please follow the
   [code of conduct](https://github.com/wmayner/pyphi/blob/main/.github/CODE_OF_CONDUCT.md).
 - [Report a security vulnerability privately](https://github.com/wmayner/pyphi/security/advisories/new).
 
 ## Citation
 
 Please cite the [PyPhi paper](https://doi.org/10.1371/journal.pcbi.1006343)
-and record the version or commit, formalism and configuration used for your
+and record the version or commit, formalism, and configuration used for your
 analysis. See the [citation guide](https://pyphi.readthedocs.io/en/latest/citing.html)
 for the theory papers and BibTeX.
 

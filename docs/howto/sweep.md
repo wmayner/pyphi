@@ -11,8 +11,8 @@ kernelspec:
 
 # Analyze many states or systems
 
-{func}`pyphi.sweep` repeats an analysis for many states, systems or networks, and puts the
-results into one table.
+{func}`pyphi.sweep` repeats an analysis for many states, systems, or networks, and collects the
+results in a single table.
 
 ```{code-cell} python
 :tags: [remove-cell]
@@ -36,7 +36,7 @@ states.df[["state", "phi"]].round(4)
 ```
 
 The column `phi` is $\varphi_s$. It depends on the state: in four of the eight states, this
-network doesn't exist as one whole. `plot` shows the same numbers:
+network does not exist as one whole. `plot` shows the same numbers:
 
 ```{code-cell} python
 states.plot()
@@ -54,16 +54,16 @@ systems.df[["subset", "phi"]].sort_values("phi", ascending=False).round(4)
 ```
 
 The system with the largest $\varphi_s$, C on its own, is a complex. A system that shares a
-unit with it can't be one, even with the second largest value.
+unit with it cannot be one, even if it has the second-largest value.
 {meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>` applies this rule for you.
 
-To choose the systems yourself, give a list, such as `subsets=[("A", "B"), ("B", "C")]`.
+To specify the systems manually, pass a list such as `subsets=[("A", "B"), ("B", "C")]`.
 
 ## Several networks
 
-Give the networks as a dictionary. Its keys become the names in the `substrate` column. They
-can also be numbers, such as the values of a parameter. Here, the same pair of units has more
-or less noise:
+Pass the networks as a dictionary. Its keys become the labels in the `substrate` column and
+may also be numbers, such as parameter values. Here, the same pair of units is evaluated at
+three noise levels:
 
 ```{code-cell} python
 from pyphi.substrate_generator import build_substrate
@@ -104,12 +104,12 @@ full = pyphi.sweep(substrate, states="all", compute=None)
 full.df[["state", "phi", "big_phi", "n_distinctions", "sum_phi_r"]].round(3)
 ```
 
-The complete result behind each row is `full[0]`, `full[1]` and so on. Here, each one is an
-`Analysis`, as {func}`pyphi.analyze` returns it.
+The complete result behind each row is `full[0]`, `full[1]`, and so on. Here, each one is an
+`Analysis`, as returned by {func}`pyphi.analyze`.
 
-A function gets a {class}`~pyphi.system.System`. If it returns a number, the number is in the
-column `value`. If it returns a dictionary, there is a column for each key. This function
-gives the $\varphi$ of the distinction that A and B specify together:
+A custom function receives a {class}`~pyphi.system.System`. If it returns a number, that
+number appears in the `value` column. If it returns a dictionary, each key becomes a column.
+This function returns the $\varphi$ of the distinction specified by A and B together:
 
 ```{code-cell} python
 def phi_of_ab(system):
@@ -120,34 +120,34 @@ result = pyphi.sweep(substrate, states="all", compute=phi_of_ab)
 result.df[["state", "value"]].round(3)
 ```
 
-They specify one only while one of them is ON and the other is OFF.
+They specify a distinction only when one is ON and the other is OFF.
 
-{class}`~pyphi.SweepResult` describes all columns. The minimum partition, the specified states
-and their margins are only in tables made with `compute="sia"`.
+{class}`~pyphi.SweepResult` describes all columns. The minimum partition, the specified states,
+and their margins appear only in tables created with `compute="sia"`.
 
-## States that can't occur
+## States that cannot occur
 
-In a network without noise, some states have no possible cause, so they can't be analyzed.
-With `"all"`, PyPhi leaves them out and lists them in `skipped`:
+In a network without noise, some states have no possible cause, so they cannot be analyzed.
+With `"all"`, PyPhi omits them and records them in `skipped`:
 
 ```{code-cell} python
 pyphi.sweep(pyphi.examples.basic_substrate(), states="all").skipped
 ```
 
-If you give the states yourself, such a state is an error, unless you add
-`on_unreachable="skip"`. The error comes before anything is computed.
+If you pass the states explicitly, an unreachable state raises an error unless you set
+`on_unreachable="skip"`. The check runs before any computation begins.
 
 ## Long sweeps
 
 - `parallel=True` divides the rows among the cores ({doc}`parallel`).
-- With `pyphi.config.disk_cache_results = True`, finished rows are kept if you have to stop
-  and start again ({doc}`cache`).
-- {doc}`campaigns` divides a sweep among the machines of a cluster.
-- `pyphi.save(states, "states.json")` keeps the table and the complete results
+- With `pyphi.config.disk_cache_results = True`, completed rows are preserved if you stop
+  and restart ({doc}`cache`).
+- {doc}`campaigns` distributes a sweep across the machines of a cluster.
+- `pyphi.save(states, "states.json")` saves the table along with the complete results
   ({doc}`save-load`).
 
 ## Where to go next
 
-- {doc}`dynamics` analyzes the states that a network goes through over time.
+- {doc}`dynamics` analyzes the states a network visits over time.
 - {doc}`compare-results` shows in detail what differs between two rows.
-- {doc}`landscape` varies a parameter of the network and looks for the largest $\varphi$.
+- {doc}`landscape` varies a parameter of the network and searches for the largest $\varphi$.

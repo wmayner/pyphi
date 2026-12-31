@@ -8,59 +8,59 @@
 ### What can PyPhi tell me about my network?
 
 Which of its units form one whole in a given state, and what each unit and each group within
-that whole says about its past and its next state. You can't read this off the connections,
-or off the activity:
+that whole specifies about its past and next state. You can't read this from the connections
+or from the activity:
 
 - The three units in {doc}`../getting-started/index` are connected in a loop, but in the
-  state that the page looks at, they form two wholes and not one.
+  state analyzed there, they form two wholes rather than one.
 - In {doc}`../tutorials/network-architectures`, six units form one whole. When one of their
   connections is strengthened far enough, they divide into two.
-- Two networks can do the same thing, and only one of them is a whole. Marshall et al. (2017)
-  compared two models of the proteins that control cell division in yeast, which go through the
-  same sequence of states. In the full model, eight of the nine proteins formed one whole in
-  all of the states that were analyzed. In a model with only the connections that the sequence
-  needs, they never did. (The study used IIT 3.0. By the current definition, $\varphi_s$ is
-  zero in both, because the models have no {ref}`noise <faq-noise>`.)
+- Two networks can behave identically, yet only one of them forms a whole. Marshall et al.
+  (2017) compared two models of the proteins that control cell division in yeast, which
+  follow the same sequence of states. In the full model, eight of the nine proteins formed
+  one whole in all of the states that were analyzed. In a model with only the connections
+  required for that sequence, they never did. (The study used IIT 3.0. By the current
+  definition, $\varphi_s$ is zero in both, because the models have no {ref}`noise <faq-noise>`.)
 
-PyPhi doesn't tell you what a network computes, or how well. And it can find the wholes only in
-a small network, of up to about twelve units. In a larger one, you can
+PyPhi doesn't determine what a network computes or how well. It can find all wholes only in a
+small network of up to about twelve units. In a larger one, you can
 {ref}`analyze a small part <faq-part>`.
 
 ### How do φₛ and Φ differ from transfer entropy or functional connectivity?
 
-Those measures describe activity that was recorded: how much the past of one unit helps to
-predict what another does next, or how closely two signals go together, on average over the
-recording. IIT asks something else, in three respects:
+Those measures describe recorded activity: how much the past of one unit helps predict what
+another does next, or how closely two signals covary, on average over the recording. IIT
+addresses a different question, in three respects:
 
 - **What the units can do, not what they did.** PyPhi starts from how the network responds to
-  every state that it could be put in, whether or not the state ever occurs.
-- **One state, not an average.** The result is about the state that the network is in.
+  every state it can be placed in, whether or not that state ever occurs.
+- **One state, not an average.** The result applies to the current state of the network.
 - **Sets of units, not pairs.** $\varphi_s$ compares what a set of units specifies as a whole
-  with what its parts specify when they are cut apart.
+  with what its parts specify when partitioned.
 
 (faq-conscious)=
 ### Does a high φₛ or Φ mean that my network is conscious?
 
 No. A network in PyPhi is a mathematical model. In IIT, only something physical can be
-conscious, and the analysis applies to it only if the model describes what its physical units
-do to each other, at the right grain. This also applies to simulations: a computer
+conscious, and the analysis applies to it only if the model describes how its physical units
+causally affect one another, at the right grain. This also applies to simulations: a computer
 that simulates a network has the causal structure of a computer, not that of the network
 (Findlay et al. 2025).
 
-Small models are useful for something else. They show what the theory says about causal
-structure, and why (Albantakis 2025): for example, which kinds of connections make many units
-one whole.
+Small models are useful for something else. They show what the theory implies about causal
+structure and why (Albantakis 2025): for example, which kinds of connections unite many units
+into one whole.
 
 ### How well established is IIT?
 
 It is one of several scientific theories of consciousness, and researchers disagree about it. A
 large experiment compared its predictions about the brain with those of another theory. The
-results agreed with some predictions of each, and challenged central claims of both (Cogitate
+results agreed with some predictions of each and challenged central claims of both (Cogitate
 Consortium et al. 2025).
 
 PyPhi doesn't test the theory. It computes what follows from its definitions for a given model,
 and you can use it for that whether or not you accept them. The definition of $\varphi_s$ that
-it uses is from 2026, by three of the authors of IIT 4.0 and of PyPhi
+it uses is from 2026, by three of the authors of IIT 4.0 and PyPhi
 ([Mayner, Marshall & Tononi](https://doi.org/10.3390/e28040410)).
 
 ### What is the difference between φₛ and Φ?
@@ -69,51 +69,51 @@ $\varphi_s$, `analysis.phi`, measures how strong a candidate a set of units is f
 one whole. It is above zero only if the units specify more together than their parts do,
 however you divide them, and if their state leaves them alternatives. Φ, `analysis.big_phi`,
 is the size of the structure within the set: single units and groups of units have causes and
-effects of their own, which overlap, and Φ adds up the integrated information of them all.
+effects of their own, which overlap, and Φ sums the integrated information of them all.
 {doc}`../getting-started/index` works out both for an example.
 
-A set of units can have a high Φ and $\varphi_s = 0$. It then has a lot of structure, but it
-isn't one whole.
+A set of units can have a high Φ and $\varphi_s = 0$. It then has extensive structure, but it
+is not one whole.
 
-When an article says that IIT measures consciousness with a number called Φ, it means the
+When an article states that IIT measures consciousness with a number called Φ, it means the
 second: the Φ of a complex corresponds to the quantity of its experience. IIT 3.0 had no
-$\varphi_s$, and also used its Φ to decide which units form a complex.
+$\varphi_s$ and used Φ itself to determine which units form a complex.
 
 ### Why is φₛ zero?
 
-`analysis.sia.explain()` tells you. Often some part of the system makes no difference to the
-rest, or the system is deterministic and has a single possible future. Under the current
-version of IIT, both give zero. {ref}`zero-system-phi` lists all the reasons.
+`analysis.sia.explain()` reports the reason. Often some part of the system does not affect the
+rest, or the system is deterministic and has only a single possible future. Under the current
+version of IIT, both yield zero. {ref}`zero-system-phi` lists all the reasons.
 
 ### Can I compare φₛ or Φ between networks?
 
-Yes, if the version of IIT and the settings are the same, and also between networks of
-different sizes. But then part of the difference may come from the size. To see what the
-connections do, keep the number of units the same.
+Yes, provided the version of IIT and the settings are the same, including between networks of
+different sizes. In that case, however, part of the difference may come from the size. To
+isolate the effect of the connections, keep the number of units the same.
 
-No value of $\varphi_s$ or Φ counts as high in itself. For $\varphi_s$, you can compare your value
-with the largest one that is possible for this number of units: 0.75 for two units, and 1.21 for
-four ({ref}`upper-bounds`). For Φ, the only known limit is far above the values that networks
-reach.
+No value of $\varphi_s$ or Φ is inherently high on its own. For $\varphi_s$, you can compare
+your value with the maximum possible value for that number of units: 0.75 for two units and
+1.21 for four ({ref}`upper-bounds`). For Φ, the only known upper bound is far above the values
+that networks reach.
 
 ### Can a single unit be a complex?
 
-Yes. It can't be divided, so by definition it is one whole, and its $\varphi_s$ is its
+Yes. It cannot be divided, so by definition it is one whole, and its $\varphi_s$ equals its
 intrinsic information ([Mayner, Marshall & Tononi, 2026](https://doi.org/10.3390/e28040410),
-Eq. 14). It needs a connection with itself, because otherwise its state says nothing about
-its own past or future. IIT calls such a unit a *monad*, and ascribes to a physical one the
-simplest possible experience ([IIT wiki](https://www.iit.wiki/glossary)).
+Eq. 14). It requires a self-connection, because otherwise its state specifies nothing about its
+own past or future. IIT calls such a unit a *monad* and ascribes to a physical one the simplest
+possible experience ([IIT wiki](https://www.iit.wiki/glossary)).
 
 If a single unit has the highest $\varphi_s$ in your network, no larger set that contains it is
 a whole in this state. {doc}`../tutorials/network-architectures` shows how the connections
-decide which units form one.
+determine which units form one.
 
 ### Which version of IIT should I use?
 
-For new work, the current one, which is PyPhi's default: IIT 4.0 as updated in 2026. Say in
-your report which version you used. To compare your values with those of a paper, use the
-version of the paper ({doc}`earlier-versions`). The versions of 2023 and 2026 differ only in
-how $\varphi_s$ is defined. The definitions of distinctions, relations and Φ are the same.
+For new work, use the current version, which is PyPhi's default: IIT 4.0 as updated in 2026.
+State in your report which version you used. To compare your values with those of a paper, use
+the version of the paper ({doc}`earlier-versions`). The 2023 and 2026 versions differ only in
+how $\varphi_s$ is defined. The definitions of distinctions, relations, and Φ are the same.
 
 ### Why don't my numbers match a paper, or PyPhi 1.x?
 
@@ -127,11 +127,11 @@ If the version is right, check the state and the order of the rows in your matri
 
 ### What does "effectively tied" mean?
 
-Two candidates were equally good, apart from rounding errors: two partitions, states or
-purviews, or two systems that share units. This is common in small, symmetric networks, and
-IIT has rules for it ({doc}`../theory/ties`). φ is well defined all the same, but the
-partition, state or purview that PyPhi reports can be one of several that are equally good.
-{doc}`tie-breaking` shows how to check whether a tie matters for your result.
+Two candidates tied up to rounding error: two partitions, states, or purviews, or two
+overlapping systems. This is common in small, symmetric networks, and IIT specifies rules for
+it ({doc}`../theory/ties`). φ is still well defined, but the partition, state, or purview that
+PyPhi reports may be one of several tied candidates. {doc}`tie-breaking` shows how to check
+whether a tie affects your result.
 
 ### Why did the same call give different results?
 
@@ -142,23 +142,23 @@ settings of the two results with `result.config.diff(other.config)`
 
 ## About the model
 
-### What do ON, OFF and one step mean for real neurons?
+### What do ON, OFF, and one step mean for real neurons?
 
 You decide, because they are part of your model. A neuron could be ON if it fires at least
 once within 10 milliseconds, for example, and each step could then last 10 milliseconds. The
-probabilities have to be those for such a step. If you have a simulation, put it into each
-state, run it for one step many times, and count how often each unit is ON
+transition probabilities must correspond to such a step. If you have a simulation, initialize
+it in each state, run it for one step many times, and count how often each unit is ON
 ({doc}`estimate-from-data`).
 
 Three things are easy to overlook:
 
 - A step has to be short enough that no unit influences another within it
   ({doc}`../theory/conditional-independence`).
-- A neuron also has a voltage, for example, and being ON or OFF doesn't fix it. The
-  probabilities depend on the values that such variables have when a step begins, so say how
-  you chose them.
-- A unit has a connection with itself if what it does next depends on its own current state, for
-  whatever reason. For a neuron, a refractory period is enough.
+- A neuron also has other variables, such as membrane voltage, that being ON or OFF does not
+  fix. The probabilities depend on the values these variables take when a step begins, so state
+  how you chose them.
+- A unit has a self-connection if its next state depends on its own current state, for any
+  reason. For a neuron, a refractory period is sufficient.
 
 The results hold for this description only. With longer steps, or with groups of neurons as
 units, $\varphi_s$ can be very different. According to IIT, a system exists at the *grain* (the
@@ -172,39 +172,39 @@ Yes, with `subset=`. The cost depends on the number of units in the set that you
 the network around it can have a hundred if each has few inputs ({doc}`large-systems`). The
 other units are then {term}`background units`, which influence the set from outside.
 
-The result tells you how strong a candidate this set of units is, and what structure it has.
-It doesn't tell you whether the set is a complex. For that, you would have to compare it with
-every set that overlaps it, and a large network has too many.
+The result indicates how strong a candidate this set of units is and what structure it has.
+It does not determine whether the set is a complex. For that, you would have to compare it with
+every overlapping set, and a large network has too many.
 
 ### Which state should I analyze?
 
 The one that the system is in. $\varphi_s$ and Φ belong to a system in a state, and a
-different state gives different values. IIT 4.0 doesn't average over states. If your network
+different state gives different values. IIT 4.0 does not average over states. If your network
 passes through many states, analyze each of them ({doc}`dynamics`), or every possible one
-({doc}`sweep`), and report how the values are spread.
+({doc}`sweep`), and report the distribution of values.
 
 (faq-noise)=
 ### Can I add noise to a deterministic network?
 
 Yes, but the noise is then part of the network that you measure. Under the current version
-of IIT, $\varphi_s$ is zero without noise ({ref}`why <no-noise>`), and it doesn't simply rise
-or fall with the amount of it. For the two units in {doc}`../getting-started/index` it is 0.03
-with 1% noise, 0.30 with 10%, and zero with 50%. So choose the noise to match how reliable
-your units are, say in your report how much you used, and vary it to see whether your
-conclusions depend on it, for example which units form a complex ({doc}`landscape`).
+of IIT, $\varphi_s$ is zero without noise ({ref}`why <no-noise>`), and it does not vary
+monotonically with the amount of noise. For the two units in {doc}`../getting-started/index`,
+it is 0.03 with 1% noise, 0.30 with 10%, and zero with 50%. Choose the noise level to reflect
+how reliable your units are, report how much you used, and vary it to check whether your
+conclusions (such as which units form a complex) depend on it ({doc}`landscape`).
 
 A model without any noise is often a simplification anyway, and IIT itself holds that the
-smallest physical units can't be fully deterministic
+smallest physical units cannot be fully deterministic
 ([S1 Text](https://doi.org/10.1371/journal.pcbi.1011465.s001) of the 2023 paper). Its measure
 of $\varphi_s$ has taken this into account since 2026.
 
 ### Can I analyze an artificial neural network?
 
 You can describe its units and weights as a network and compute $\varphi_s$ and Φ. The
-result is about that abstract structure. According to IIT, it says nothing about whether the
-computer that runs the network is conscious, because the units exist only in the
-software. Size is the other limit: PyPhi can analyze systems of a few units exactly, not
-thousands ({doc}`large-systems`).
+result is about that abstract structure. According to IIT, this implies nothing about whether
+the computer running the network is conscious, because the units exist only in software. Size
+is the other limit: PyPhi can analyze systems of a few units exactly, not thousands
+({doc}`large-systems`).
 
 ### Can I compute φ from brain recordings?
 
@@ -214,33 +214,32 @@ from them, with its uncertainty ({doc}`estimate-from-data`). It is a model of th
 signals, not of the brain.
 
 The perturbational complexity index is a measure for the brain that was inspired by
-IIT (Casali et al. 2013). It isn't φ, and PyPhi doesn't compute it.
+IIT (Casali et al. 2013). It is not φ, and PyPhi does not compute it.
 
 ## About running PyPhi
 
 ### How large can my system be?
 
-About 18 units for $\varphi_s$ and about 8 for the complete structure, if one core should
-finish within a few minutes. To find all complexes, the whole network can have about 12.
-{doc}`estimate-cost` shows how to find out before you start, and {doc}`large-systems` what to
-do with larger ones.
+About 18 units for $\varphi_s$ and about 8 for the complete structure, to finish within a few
+minutes on a single core. Finding all complexes is practical for networks of up to about 12
+units. {doc}`estimate-cost` shows how to check before you start, and {doc}`large-systems`
+covers options for larger networks.
 
 ### My analysis has been running for hours. What now?
 
-Stop it, and count the work with `pyphi.estimate_analysis`. PyPhi can't continue an
-analysis that was interrupted. Then compute less, for example only $\varphi_s$
-({doc}`estimate-cost`), use several cores ({doc}`parallel`) or a cluster ({doc}`campaigns`).
-For a long series of analyses, turn on the disk cache, which keeps the finished ones
-({doc}`cache`).
+Stop it, and estimate the cost with `pyphi.estimate_analysis`. PyPhi can't resume an
+interrupted analysis. Then compute less (for example, only $\varphi_s$; {doc}`estimate-cost`),
+use several cores ({doc}`parallel`), or run on a cluster ({doc}`campaigns`). For a long series
+of analyses, turn on the disk cache, which keeps the finished results ({doc}`cache`).
 
 ### Can PyPhi use a GPU?
 
-No. It runs on processor cores.
+No. It runs on CPU cores.
 
 ### Do I need to know the theory?
 
 You need its main ideas to interpret a result. {doc}`/getting-started/index` explains
-them as they come up, {doc}`/theory/overview` sums them up on one page, and the
+them as they come up, {doc}`/theory/overview` summarizes them on one page, and the
 [IIT wiki](https://www.iit.wiki) explains the theory in full. You can also ask questions in the
 [discussions](https://github.com/wmayner/pyphi/discussions/categories/q-a) on GitHub.
 

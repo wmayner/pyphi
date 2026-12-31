@@ -1,42 +1,41 @@
 # Reproducible work
 
-Anything that has to be kept, repeated or cited belongs in a script. This page is about how to write
-one.
+Any analysis that must be preserved, reproduced, or cited belongs in a script. This guide
+summarizes practices for writing reproducible PyPhi scripts.
 
-## Say which version of IIT you use
+## Pin the IIT version
 
-A script shouldn't depend on settings that it doesn't make. A `pyphi_config.yml` in the working
-directory, or a later change of PyPhi's defaults, would change its numbers. So apply a complete
-preset:
+A script should not rely on implicit configuration. A local `pyphi_config.yml` or a future change
+to PyPhi's defaults would alter its outputs. Apply a complete preset explicitly:
 
 ```python
 with pyphi.config.override(pyphi.iit4_2026):
     analysis = pyphi.analyze(substrate, state)
 ```
 
-An analysis records its settings in `analysis.config`. In a text, call the theory IIT. Mention a
-version only if the result was computed with an earlier one
+Every analysis records its configuration in `analysis.config`. In prose, refer to the theory as
+IIT; mention a specific version only when results were computed with an earlier formalism
 (`references/configuration.md`).
 
-## Use a seed
+## Use explicit random seeds
 
-Give every function that draws random numbers a `seed` argument, and let it make its own
+Pass a `seed` argument to every function that draws random numbers and instantiate a local
 generator:
 
 ```python
 rng = np.random.default_rng(seed)
 ```
 
-Don't call `np.random.seed()` or `random.seed()`. They change the state of the whole program, so
-functions that should be independent influence each other. Save the seed with the results, not only
-in the log.
+Do not call `np.random.seed()` or `random.seed()`: mutating global RNG state couples otherwise
+independent functions. Record the seed alongside the saved results, not merely in logs.
 
-## Save the results
+## Saving results
 
-`pyphi.save(result, "result.json.gz")` saves a PyPhi object, such as an analysis or a sweep, with
-all its parts, and `pyphi.load` reads it back. It overwrites a file with the same name.
+`pyphi.save(result, "result.json.gz")` serializes any PyPhi object (such as an analysis or sweep)
+completely, and `pyphi.load` restores it. Note that `pyphi.save` overwrites existing files of the
+same name.
 
-For your own data, use `pyphi.provenance.save_data`:
+For custom result structures, use `pyphi.provenance.save_data`:
 
 ```python
 from pyphi.provenance import save_data
@@ -49,24 +48,24 @@ path = save_data(
 )
 ```
 
-It writes JSON, or NumPy arrays with `format="npz"` and a table with `format="parquet"`. It does
-three things that a plain `open()` doesn't:
+It writes JSON by default, NumPy arrays with `format="npz"`, and tabular data with
+`format="parquet"`. Compared with `open()`, it provides three safeguards:
 
-- **It puts the parameters into the file name:** `phi-sweep_seed42_n60.json`.
-- **It never overwrites a file.** If the name exists, the new file gets the ending `_v2`, then
+- **Encodes parameters in the filename:** `phi-sweep_seed42_n60.json`.
+- **Never overwrites existing files:** colliding names automatically receive suffixes `_v2`,
   `_v3`, and so on.
-- **It stores where the data comes from:** the parameters, the seed, the time, the platform, the
-  git commit, and the versions of PyPhi, Python, NumPy and SciPy. `read_metadata(path)` returns
-  this record without reading the data.
+- **Records provenance metadata:** parameters, seed, timestamp, platform, Git commit, and the
+  versions of PyPhi, Python, NumPy, and SciPy. `read_metadata(path)` retrieves this metadata
+  without loading the payload.
 
-## Save the values behind a summary
+## Save raw values alongside summaries
 
-If a script computes a mean, a correlation or a rate, save the values that it was computed from
-too, in the same file. Otherwise nobody can compute the summary in another way without running
-everything again.
+Whenever a script computes a summary statistic (such as a mean, correlation, or rate), save the
+underlying values in the same file so alternative summaries can be computed without rerunning the
+analysis.
 
 ## Before a long run
 
-`pyphi.estimate_analysis` takes a few seconds to count the work, without computing any φ.
-`references/performance.md` explains how to keep what is finished if a run is interrupted, and
-`references/campaigns.md` how to divide a computation into jobs.
+`pyphi.estimate_analysis` takes a few seconds to count the work without computing any φ.
+`references/performance.md` explains how to checkpoint results against interruption, and
+`references/campaigns.md` explains how to divide a computation into jobs.

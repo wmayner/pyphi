@@ -23,9 +23,9 @@ connect the units in five different ways. In some of these networks all six unit
 
 This page shows what makes the difference. It analyzes five networks from the IIT 4.0 paper
 ({doc}`Albantakis et al. 2023 <../reference/papers>`, Figure 6), and then changes a single
-connection until one of them divides. The last part keeps the connections and changes the
-state: what if a unit is OFF, or is taken out of action altogether? All values follow the
-current definition of $\varphi_s$, from 2026.
+connection until one of them divides. The last section keeps the connections fixed and changes
+the state: what happens if a unit is OFF, or inactivated altogether? All values use the current
+(2026) definition of $\varphi_s$.
 
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
@@ -89,7 +89,7 @@ mystnb:
   image:
     alt: 'The five networks with their complexes shaded. Bottleneck: A with B, and
       each of the other four units alone. Modules: three pairs, A with B, C with D,
-      and E with F. Ring and Specialized: all six units. Near miss: A, B, E and F,
+      and E with F. Ring and Specialized: all six units. Near miss: A, B, E, and F,
       and C with D.'
 tags: [hide-input]
 ---
@@ -158,7 +158,7 @@ plt.show()
 
 Each shaded area is a complex. Thicker arrows are stronger connections. A, the dark circle, is
 ON, and the white ones are OFF. (Except in the ring, most units also have a weak connection to
-themselves, which isn't drawn.)
+themselves, which is not drawn.)
 
 The table compares the $\varphi_s$ of the complexes with that of all six units together. With
 `compute="sia"`, `analyze` stops after the *system irreducibility analysis*, which gives
@@ -182,19 +182,19 @@ pd.DataFrame(rows).set_index("network")
 ```
 
 Bottleneck
-: B to F all get their input from A, and A gets its input from all of them. Many combinations of
-  their states can turn A ON. So the more of them a set includes, the less its state says about
-  what came before, and all six units together have a $\varphi_s$ close to zero. Small sets do
-  better. A forms a complex with B, whose connection to A is slightly stronger than the
-  others. C to F have no connections with each other. Each is a complex by itself, though a
-  weak one, because it has a weak connection to itself.
+: B through F all receive their input from A, and A receives its input from all of them. Many
+  combinations of their states can turn A ON. So the more of them a set includes, the less its
+  state constrains what came before, and all six units together have a $\varphi_s$ close to zero.
+  Small sets do better. A forms a complex with B, whose connection to A is slightly stronger than
+  the others. C through F have no connections with each other. Each is a complex by itself,
+  though a weak one, because it has a weak connection to itself.
 
 Modules
 : Strong connections join the units in pairs, and weak ones join the pairs. In the most likely
   next state of the network, only B is ON. The weak connections between {A, B} and the other four
-  units do nothing to bring it about: it has a probability of 0.49, and without them it would
-  even have 0.59. So cutting them loses nothing, $\varphi_s$ of all six units is zero, and each
-  pair is a complex.
+  units do nothing to bring it about: it has a probability of 0.49, and without them its
+  probability would even rise to 0.59. So cutting them loses nothing, $\varphi_s$ of all six
+  units is zero, and each pair is a complex.
 
 Ring
 : Each unit copies the one before it, and has no other input. The connections form a single
@@ -207,11 +207,11 @@ Specialized
   complex, with the highest $\varphi_s$ of the five networks.
 
 Near miss
-: A variant of the specialized network. F is also connected straight to E, and the connections
+: A variant of the specialized network. F is also connected directly to E, and the connections
   between {C, D} and the other units are weaker. From outside, the network looks like one
   highly connected whole, and all six units together do have a positive $\varphi_s$. They miss
-  being a complex because A, B, E and F have a higher one. These four form a complex, and C and
-  D form another.
+  being a complex because A, B, E, and F have a higher $\varphi_s$. These four form a complex,
+  and C and D form another.
 
 ## Compare their structures
 
@@ -235,11 +235,11 @@ for name, network in networks.items():
 pd.DataFrame(rows).set_index(["network", "complex"])
 ```
 
-A higher $\varphi_s$ doesn't mean a higher $\Phi$. Of the three pairs in the modular network, {A, B}
-has the highest $\varphi_s$ and the smallest structure.
+A higher $\varphi_s$ does not imply a higher $\Phi$. Of the three pairs in the modular network,
+{A, B} has the highest $\varphi_s$ and the smallest structure.
 
-$\Phi$ alone doesn't show how many distinctions and relations a structure has, either. In the
-near miss, A, B, E and F specify more distinctions than the ring and many more relations. But
+$\Phi$ alone does not reveal how many distinctions and relations a structure has, either. In the
+near miss, A, B, E, and F specify more distinctions than the ring and many more relations. But
 these are weaker, and their $\Phi$ is less than half that of the ring.
 
 The ring and the specialized network are both complexes of six units, and their structures
@@ -252,7 +252,7 @@ them all up, so nearly all of its 12,395 ibits come from relations. The distinct
 
 ## Change one connection
 
-In the near miss, activity can go from F straight to E, past C and D. That isn't its only
+In the near miss, activity can pass directly from F to E, bypassing C and D. That is not its only
 difference from the specialized network. Is this shortcut alone enough to divide a network? To
 find out, build the specialized network from its weights and strengthen only the connection from
 F to E:
@@ -300,7 +300,7 @@ for f_to_e in [0.03, 0.70]:
 
 The shortcut is enough. It divides the network into the same two complexes as in the near miss.
 The strong connections form the loop A→B→F→C→D→E→A. The one from F to E is a shortcut, which
-gives A, B, F and E a loop of their own.
+gives A, B, F, and E a loop of their own.
 
 {func}`pyphi.landscape_section` shows where this happens. It computes the $\varphi_s$ of a set of
 units for each value of a parameter, which its table calls `theta`:
@@ -311,8 +311,8 @@ mystnb:
   image:
     alt: Line plot of φₛ against the weight of the connection from F to E. The curve
       of all six units starts at 0.49, falls slowly, drops to 0.37 at a weight of
-      0.35 and then falls to 0.04. The curve of A, B, E and F starts at zero and rises
-      to 0.37. The curves cross at a weight of about 0.67.
+      0.35, and then falls to 0.04. The curve of A, B, E, and F starts at zero and
+      rises to 0.37. The curves cross at a weight of about 0.67.
 ---
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -330,8 +330,8 @@ ax.set(xlabel="Weight of the connection from F to E", ylabel=r"$\varphi_s$ (ibit
 plt.show()
 ```
 
-As the shortcut gets stronger, $\varphi_s$ of all six units falls, and that of A, B, E and F
-rises. The stronger E's input from F is, the more certain it is what E will do next, even
+As the shortcut gets stronger, $\varphi_s$ of all six units falls, and that of A, B, E, and F
+rises. The stronger E's input from F is, the more certain E's next state becomes, even
 without D. So cutting the connection from D to E makes less and less of a difference. (The
 first curve drops at about 0.35 because a different partition becomes the minimum one there: it
 cuts the connections from C and D to the other four units. {doc}`../howto/landscape` explains
@@ -350,8 +350,8 @@ for f_to_e in [0.66, 0.67]:
 
 All three pairs in the modular network are connected in the same way, but {A, B} has more than
 twice the $\varphi_s$ of the others. The difference comes from their states. With A ON and B OFF,
-it is less certain what the pair will do next: its most likely next state has a probability of
-0.57, and that of each other pair 0.92. So {A, B} has more {doc}`alternatives
+it is less certain what the pair will do next: its most likely next state has probability 0.57,
+compared with 0.92 for each of the other pairs. So {A, B} has more {doc}`alternatives
 <../theory/intrinsic-information>`. When all six units are OFF, the three pairs are equal:
 
 ```{code-cell} python
@@ -383,7 +383,7 @@ mystnb:
   image:
     alt: The network of five units in the three conditions, with A and B ON. When
       E is ON and when it is OFF, the complex is all five units. When E is inactivated,
-      the complex is A, B, C and D, and E has no connections.
+      the complex is A, B, C, and D, and E has no connections.
 tags: [hide-input]
 ---
 fig, axes = plt.subplots(1, 3, figsize=(6.6, 2.6))
@@ -412,7 +412,7 @@ pd.DataFrame(rows).set_index("condition")
 
 In the last two conditions, the units are in exactly the same state. When E is OFF, it is still
 part of the complex. $\varphi_s$ is only about half as high as with E ON, but the structure has as
-many distinctions, and almost as many relations. When E is inactivated, the complex can't include
+many distinctions, and almost as many relations. When E is inactivated, the complex cannot include
 it, and every distinction and relation that involved E is gone. In IIT, a unit that is OFF still
 contributes to the structure, because it could have been ON.
 
@@ -424,14 +424,14 @@ anything about networks in general:
 - Bottlenecks and weak links keep complexes small.
 - A single loop can hold six units together, but its structure stays simple. A structure with
   many distinctions and relations needs units with different inputs that overlap.
-- Stronger connections don't always make a larger whole. Strengthening one shortcut can divide a
-  complex.
-- Complexes aren't the *communities* that graph analysis finds, which are groups of densely
+- Stronger connections do not always produce a larger whole. Strengthening one shortcut can divide
+  a complex.
+- Complexes are not the *communities* identified by graph analysis, which are groups of densely
   connected units. The ring has the fewest connections of the five networks, and it is one complex.
-- A positive $\varphi_s$ doesn't make a set of units a complex, because an overlapping set can have a
-  higher one.
+- A positive $\varphi_s$ does not make a set of units a complex, because an overlapping set can have
+  a higher $\varphi_s$.
 - The state matters as well as the connections. A unit that is OFF contributes to the
-  structure, and an inactivated one doesn't.
+  structure, whereas an inactivated one does not.
 
 The paper relates these networks to parts of the brain: the modules to the cerebellum, and the
 ring to the loops that run from the cortex through the basal ganglia and the thalamus and back.
@@ -444,7 +444,7 @@ The same steps show which connections hold a circuit together, and how much one 
 change before the circuit divides.
 
 - **Start from the weights or from the probabilities.** {doc}`../howto/build-substrate` covers
-  both. In a network of up to about twelve units, `complexes` goes through all sets of units in
+  both. In a network of up to about twelve units, `complexes` evaluates all subsets of units in
   a few minutes ({doc}`../howto/estimate-cost`).
 - **Compare networks in the same state,** and then in others. A difference can come from the
   state alone, as it does between the three pairs.
@@ -460,8 +460,8 @@ change before the circuit divides.
 The complexes are the ones that the paper reports, and so are the values of $\Phi$, with two
 exceptions: 12,395 instead of 11,452 for the specialized network, and 19.32 instead of 18.55 for
 the network of Figure 7 with E OFF. In these two, some distinctions have several equally good
-causes or effects, and PyPhi {ref}`chooses among them differently <published-values>`. The paper's values of $\varphi_s$ follow the definition of 2023. To get
-those, pass `formalism="IIT_4_0_2023"` to {func}`~pyphi.analyze`
+causes or effects, and PyPhi {ref}`chooses among them differently <published-values>`. The paper's values of $\varphi_s$ follow the 2023 definition. To reproduce
+them, pass `formalism="IIT_4_0_2023"` to {func}`~pyphi.analyze`
 ({doc}`../howto/earlier-versions`).
 
 ## Next steps
@@ -469,7 +469,7 @@ those, pass `formalism="IIT_4_0_2023"` to {func}`~pyphi.analyze`
 - {doc}`../howto/compare-results` compares two structures piece by piece.
 - {doc}`../howto/landscape` varies one or more parameters of a network, and searches for the
   highest $\varphi_s$.
-- {doc}`macro` asks when a group of units counts as a single one.
+- {doc}`macro` examines when a group of units counts as a single unit.
 
 ## Reference
 

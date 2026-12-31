@@ -20,17 +20,17 @@ substrate = pyphi.examples.iit4_2023_fig1a_substrate()
 result = pyphi.analyze(substrate, state=(0, 1, 1))
 ```
 
-Start with this one. The tutorials and guides use it too, so you can compare your results
-with theirs.
+This is a good starting point; the tutorials and guides use it as well, making it easy to
+compare results.
 
 - To find the network of a figure in a paper, see {doc}`papers`.
 - In the current version of IIT, $\varphi_s$ is 0 for every deterministic network
-  ({ref}`deterministic-systems`). Choose a probabilistic one to see other values.
-- A function that ends in `_system` returns the network in one state, as a
+  ({ref}`deterministic-systems`). Choose a probabilistic network to observe nonzero values.
+- A function ending in `_system` returns the network in a specific state as a
   {class}`pyphi.System`.
 
-In the drawings, an arrow from A to B means that the next state of B depends on A. The
-thicker the arrow, the more A can change the probabilities of B.
+In the diagrams, an arrow from A to B indicates that the next state of B depends on A.
+Thicker arrows represent stronger influences on the transition probabilities of B.
 
 ```{code-cell} python
 :tags: [remove-cell]
@@ -87,9 +87,9 @@ gallery("iit4_2023_fig7", "iit4_2023_fig7_inactivated")
 
 ## Larger units
 
-The complex of this network is a single macro unit, made of both of its units. A search
-across grains finds it. {doc}`/howto/grain-search` and {doc}`/tutorials/macro` have larger
-networks with macro units.
+The complex of this network is a single macro unit composed of both micro units, which a
+search across grains identifies. {doc}`/howto/grain-search` and {doc}`/tutorials/macro`
+present larger networks with macro units.
 
 ```{code-cell} python
 :tags: [remove-input]
@@ -97,9 +97,10 @@ networks with macro units.
 gallery("marshall_2026_fig4")
 ```
 
-The next networks were made for versions of the theory that did not require the units
-inside a macro unit to form an integrated whole. IIT 4.0 does, and the groups described
-here don't, so a search across grains does not find them.
+The following networks were constructed for earlier versions of the theory that did not
+require the constituents of a macro unit to form an integrated whole. IIT 4.0 imposes this
+requirement, and the groupings defined here do not satisfy it, so a search across grains
+does not identify them.
 
 ```{code-cell} python
 :tags: [remove-input]
@@ -125,14 +126,14 @@ These are for the analysis of actual causation ({doc}`/tutorials/actual-causatio
 gallery("actual_causation", "disjunction_conjunction", "frog")
 ```
 
-Two more examples are changes from one state to the next, ready for
+Two additional examples represent single-step state transitions ready for
 {func}`pyphi.actual.account`: {func}`~pyphi.examples.prevention_transition`, in which one
 unit prevents another from having an effect, and {func}`~pyphi.examples.frog_transition`,
 the moment at which the simulated frog reacts to a super-bug.
 
 ## Networks of the IIT 3.0 paper
 
-To reproduce the paper's values, analyze them with that version of the theory
+To reproduce the published values, analyze these networks with IIT 3.0
 ({doc}`/howto/earlier-versions`).
 
 ```{code-cell} python
@@ -151,11 +152,11 @@ gallery(
 
 ## Matrices
 
-Two transition probability matrices show what conditional independence means
+Two transition probability matrices illustrate conditional independence
 ({doc}`/theory/conditional-independence`). PyPhi rejects
-{func}`~pyphi.examples.cond_depend_tpm`, in which two units depend on each other within the
-same time step. {func}`~pyphi.examples.cond_independ_tpm` gives them the same dynamics in a
-form that PyPhi accepts, with a third unit as their common cause.
+{func}`~pyphi.examples.cond_depend_tpm`, in which two units are dependent within the
+same time step. {func}`~pyphi.examples.cond_independ_tpm` reproduces the same dynamics in
+a conditionally independent form by including a third unit as their common cause.
 
 ```{code-cell} python
 :tags: [remove-cell]

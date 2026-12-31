@@ -8,12 +8,12 @@ probabilities as `dynamic_tpm`, up to rounding errors and except for three rules
 
 There are two differences in how you write the code:
 
-- **Units.** In `substrate_modeler`, a `Unit` is an object with a rule, inputs and a state.
+- **Units.** In `substrate_modeler`, a `Unit` is an object with a rule, inputs, and a state.
   In PyPhi, you describe each unit with a dictionary, and
   {func}`~pyphi.substrate_generator.create_substrate` builds the network. PyPhi also has a
-  class called `Unit`, but it holds only a unit's index, label and number of states.
-  The numbers of the units have to be 0, 1, 2 and so on, without a gap.
-- **States.** A PyPhi substrate has no current state. You give the state to the analysis.
+  class called `Unit`, but it holds only a unit's index, label, and number of states.
+  Unit indices must be contiguous integers starting from 0 (0, 1, 2, and so on).
+- **States.** A PyPhi substrate has no current state. You pass the state to the analysis.
 
 ## An example
 
@@ -53,7 +53,7 @@ len(analysis.ces.distinctions)      # 4
 ```
 
 `formalism="IIT_3_0"` computes the version of IIT that `substrate_modeler` was written for.
-It needs the `emd` extra ({ref}`installation <install-pyphi>`). Without it, PyPhi computes
+It requires the `emd` extra ({ref}`installation <install-pyphi>`). Without it, PyPhi computes
 IIT 4.0, and the values have a different meaning ({doc}`/howto/earlier-versions`).
 
 ## Replacements
@@ -82,7 +82,7 @@ The names of the rules and of their parameters are the same, and
 - `"weighted_mean"` takes its weights as `input_weights`, like the other rules, instead of
   `weights`.
 - `"sor"` is ON with probability `floor` if the inputs match no pattern. In `dynamic_tpm`,
-  that probability is always 0. PyPhi doesn't accept `selectivity` for this rule, because it
+  that probability is always 0. PyPhi does not accept `selectivity` for this rule, because it
   has no effect on `dynamic_tpm`.
 - `"mismatch_pattern_detector"` stops with an error in `substrate_modeler` because of a
   misspelled name in its code. PyPhi computes what its documentation describes.
@@ -97,7 +97,8 @@ expect results that differ from those of `get_subsystem`.
 
 ### Composite units
 
-Give the parts as a list, and the way to combine them as `mechanism_combination`:
+Specify the component rules as a list under `"composite"`, and the combination rule as
+`"mechanism_combination"`:
 
 ```python
 unit = {
@@ -122,7 +123,7 @@ unit = {
 ```
 
 The combinations also keep their names: `selective` (the default), `average`, `maximal`,
-`first_necessary`, `integrator` and `serial`. `selective` uses the part whose probability is
+`first_necessary`, `integrator`, and `serial`. `selective` uses the part whose probability is
 farthest from ½. If two are equally far, it uses the first in the list.
 
 ## Check the result
@@ -136,12 +137,12 @@ tpm = pyphi.convert.to_multidimensional(np.asarray(substrate.tpm))
 np.allclose(tpm, old_substrate.dynamic_tpm)
 ```
 
-Both arrays then have one dimension for each unit, indexed by its state, and a last one for
-the unit whose probability of being ON they give
+Both arrays then have one dimension for each unit, indexed by its state, and a final
+dimension indexing the unit whose probability of being ON is given
 ({ref}`multidimensional-state-by-unit-form`).
 
 ## Where to go next
 
-- {doc}`/howto/build-substrate` shows other ways to describe a network, including a rule of
-  your own.
-- {doc}`/howto/matching` covers perception, triggered states and matching.
+- {doc}`/howto/build-substrate` shows other ways to describe a network, including custom
+  rules.
+- {doc}`/howto/matching` covers perception, triggered states, and matching.
