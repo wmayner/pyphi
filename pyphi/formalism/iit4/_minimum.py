@@ -20,6 +20,7 @@ from pyphi.formalism._ranking import Criterion
 from pyphi.formalism._ranking import Ranking
 from pyphi.formalism._ranking import tie_width
 
+from . import _phi_terms
 from ._phi_terms import PartitionPhi
 
 PARTITION_RULES = frozenset(
@@ -203,10 +204,17 @@ class MinimumPartition(Ranking):
         These are the values before negative ones are set to zero.
         """
         rows = self._rows[self.minimum]
+        exact_all = bool(self._exact[self.minimum].all())
+        phi = self._values.by_direction(rows, exact=exact_all)
         # If φ is far below zero in one direction, it can still be zero in the other.
         # numerics: exact — a negative φ is no zero, however small it is.
-        exact = self.signed_phi < 0 or bool(self._exact[self.minimum].all())
-        phi = self._values.by_direction(rows, exact=exact)
+        if not exact_all and self.signed_phi < 0:
+            for i, terms in enumerate(self._values.directions):
+                bound = max(terms.rounding, _phi_terms.EXACT_BELOW * terms.selectivity)
+                # numerics: exact — refine float φ within the rounding bound of zero.
+                near = np.abs(phi[i]) <= bound
+                if near.any():
+                    phi[i, near] = terms.exact_phi(rows[near])
         return tuple(
             (self.of.partition(kept), tuple(values))
             for kept, values in zip(rows.tolist(), phi.T.tolist(), strict=True)

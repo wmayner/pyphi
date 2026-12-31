@@ -455,3 +455,19 @@ def test_symmetric_parity_four_units_all_states_and_relabeled():
         sia_perm = System(reordered, (0, 1, 0, 0)).sia()
         assert sia_perm.partition.num_connections_cut() == 12
         assert float(sia_perm.phi) == pytest.approx(phis[0], rel=1e-13, abs=0)
+
+
+def test_negative_signed_phi_keeps_sia_on_asymmetric_systems():
+    """Exact refinement of near-zero φ must not change φₛ on small systems."""
+    substrate = examples.iit4_2023_fig1a_substrate()
+    with config.override(iit4_2023, progress_bars=False):
+        sia = System(substrate, (1, 0, 0)).sia()
+    assert float(sia.phi) == pytest.approx(0.1338731008798765, abs=1e-12)
+    assert float(sia.normalized_phi) == pytest.approx(0.0669365504399382, abs=1e-12)
+
+    rng = np.random.default_rng(2)
+    tpm = rng.uniform(0.1, 0.9, size=(16, 4))
+    with config.override(iit4_2023, progress_bars=False):
+        sia = System(Substrate(tpm), (0, 0, 1, 1)).sia()
+    assert float(sia.phi) == pytest.approx(0.0249924494137713, abs=1e-12)
+    assert float(sia.normalized_phi) == pytest.approx(0.0083308164712571, abs=1e-12)
