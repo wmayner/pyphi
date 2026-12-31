@@ -1,0 +1,1 @@
+When a partition has negative signed φ, exact Fraction evaluation now runs only for directions whose float φ lies within the rounding bound of zero. Asymmetric maximal-complex searches no longer convert every far-from-zero negative φ to exact arithmetic.
