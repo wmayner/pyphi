@@ -112,19 +112,19 @@ def le_index2state(i, n_units):
     >>> le_index2state(7, 8)
     (1, 1, 1, 0, 0, 0, 0, 0)
     """
-    if isinstance(n_units, bool) or not isinstance(n_units, Integral):
+    if isinstance(n_units, (bool, np.bool_)) or not isinstance(n_units, Integral):
         raise ValueError(f"n_units must be a nonnegative integer; got {n_units!r}")
     num_units = int(n_units)
     if num_units < 0:
         raise ValueError(f"n_units must be a nonnegative integer; got {n_units!r}")
-    if isinstance(i, bool) or not isinstance(i, Integral):
+    if isinstance(i, (bool, np.bool_)) or not isinstance(i, Integral):
         raise ValueError(f"state index must be a nonnegative integer; got {i!r}")
     idx = int(i)
-    limit = 1 << num_units
-    if not 0 <= idx < limit:
+    if idx < 0 or idx.bit_length() > num_units:
+        upper = (1 << num_units) - 1 if num_units <= 64 else f"2**{num_units} - 1"
         raise ValueError(
             f"the states of {num_units} binary units have the numbers 0 to "
-            f"{limit - 1}; got {idx}"
+            f"{upper}; got {idx}"
         )
     return tuple((idx >> n) & 1 for n in range(num_units))
 

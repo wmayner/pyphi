@@ -11,6 +11,7 @@ import operator
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from numbers import Integral
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -185,8 +186,8 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
     bad_indices = [
         idx
         for idx in unit_indices
-        if isinstance(idx, bool)
-        or not isinstance(idx, (int, np.integer))
+        if isinstance(idx, (bool, np.bool_))
+        or not isinstance(idx, Integral)
         or int(idx) < 0
     ]
     if bad_indices:

@@ -216,17 +216,24 @@ class TestMappingConstructors:
         with pytest.raises(ValueError, match="output"):
             blackbox(2, update_grain=1, output_constituents=())
 
-    @pytest.mark.parametrize("bad_n", [-2, -1, 0, False, True])
+    @pytest.mark.parametrize("bad_n", [-2, -1, 0, False, True, 1.5])
     def test_coarse_grain_nonpositive_or_bool_num_constituents_rejected(self, bad_n):
         with pytest.raises(ValueError, match="num_constituents"):
             coarse_grain(bad_n, on_counts=(0,))
 
-    @pytest.mark.parametrize("bad_grain", [-2, -1, 0, False, True])
+    @pytest.mark.parametrize(
+        "bad_counts", [(True,), (False,), (np.bool_(True),), (1.0,)]
+    )
+    def test_coarse_grain_bool_or_float_on_counts_rejected(self, bad_counts):
+        with pytest.raises(ValueError, match="on_counts"):
+            coarse_grain(2, on_counts=bad_counts)
+
+    @pytest.mark.parametrize("bad_grain", [-2, -1, 0, False, True, 1.5])
     def test_blackbox_nonpositive_or_bool_update_grain_rejected(self, bad_grain):
         with pytest.raises(ValueError, match="update_grain"):
             blackbox(2, update_grain=bad_grain, output_constituents=(0,))
 
-    @pytest.mark.parametrize("bad_n", [-1, 0, False, True])
+    @pytest.mark.parametrize("bad_n", [-1, 0, False, True, 1.5])
     def test_blackbox_nonpositive_or_bool_num_constituents_rejected(self, bad_n):
         with pytest.raises(ValueError, match="num_constituents"):
             blackbox(bad_n, update_grain=1, output_constituents=(0,))
@@ -236,6 +243,11 @@ class TestMappingConstructors:
     )
     def test_blackbox_bool_output_constituents_rejected(self, bad_outputs):
         with pytest.raises(ValueError, match="bool"):
+            blackbox(2, update_grain=1, output_constituents=bad_outputs)
+
+    @pytest.mark.parametrize("bad_outputs", [(0.0,), (1.0,)])
+    def test_blackbox_float_output_constituents_rejected(self, bad_outputs):
+        with pytest.raises(ValueError, match="integer"):
             blackbox(2, update_grain=1, output_constituents=bad_outputs)
 
 

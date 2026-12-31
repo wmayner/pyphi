@@ -1,1 +1,1 @@
-Validate `time_scale` with `_validate_time_scale` in `pyphi.timescale.dense_time` and `pyphi.timescale.sparse_time` so negative, non-integer, and boolean step counts raise `ValueError` consistently with `run_tpm` and `run_cm` instead of computing a matrix inverse or accepting booleans.
+Validate `time_scale` in `pyphi.timescale.dense_time` and `pyphi.timescale.sparse_time` so negative, non-integer, and boolean step counts raise `ValueError` consistently with `run_tpm` and `run_cm`.

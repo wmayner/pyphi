@@ -219,3 +219,12 @@ def test_connected_rejects_non_finite_cm(fn, bad_val):
     cm = np.array([[bad_val, 1.0], [1.0, 0.0]])
     with pytest.raises(ValueError, match="finite"):
         fn(cm)
+
+    # Non-finite entry outside the selected subset and complex NaN/Inf are also rejected.
+    full = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, bad_val]])
+    with pytest.raises(ValueError, match="finite"):
+        fn(full, (0, 1))
+
+    complex_cm = np.array([[complex(bad_val, 0.0), 1.0], [1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        fn(complex_cm)
