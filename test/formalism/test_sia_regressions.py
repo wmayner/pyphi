@@ -258,3 +258,61 @@ def test_iit4_2023_high_system_phi_with_zero_or_one_distinction(
     assert float(sia.phi) == pytest.approx(expected_phi_s, abs=1e-12)
     assert len(ces.distinctions) == expected_distinctions
     assert float(ces.big_phi) == pytest.approx(expected_big_phi, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("preset_name", "expected_phi", "expected_norm"),
+    [
+        ("iit4_2023", 1.489165921163, 0.744582960581),
+        ("iit4_2026", 0.240588467435, 0.120294233718),
+    ],
+)
+def test_exact_search_includes_bidirectional_cut_on_two_unit_swap(
+    preset_name, expected_phi, expected_norm
+):
+    """EXACT search includes the bidirectional cut on this 2-unit swap."""
+    eps = 0.08
+    tpm = np.array(
+        [
+            [eps, eps],
+            [eps, 1.0 - eps],
+            [1.0 - eps, eps],
+            [1.0 - eps, 1.0 - eps],
+        ],
+        dtype=float,
+    )
+    substrate = pyphi.Substrate(tpm)
+    preset = getattr(presets, preset_name)
+    with pyphi.config.override(preset, mip_search="EXACT"):
+        exact = pyphi.System(substrate, (1, 0)).sia()
+    with pyphi.config.override(preset, mip_search="UPPER_BOUND"):
+        upper = pyphi.System(substrate, (1, 0)).sia()
+    assert float(exact.phi) == pytest.approx(float(upper.phi), abs=1e-12)
+    assert float(exact.normalized_phi) == pytest.approx(
+        float(upper.normalized_phi), abs=1e-12
+    )
+    assert float(exact.phi) == pytest.approx(expected_phi, abs=1e-9)
+    assert float(exact.normalized_phi) == pytest.approx(expected_norm, abs=1e-9)
+
+
+def test_exact_search_includes_multipart_cut_on_five_unit_system():
+    """EXACT search includes the multi-part cut on this 5-unit system."""
+    eps = 0.08
+    hi, lo = 1.0 - eps, eps
+    tpm = np.zeros((32, 5), dtype=float)
+    for s in range(32):
+        p0, m0, m1, u0, u1 = [(s >> u) & 1 for u in range(5)]
+        vals = [p0 ^ m0, p0 ^ m1 ^ u0, p0 ^ m0 ^ u1, m0 ^ u1, m1 ^ u0]
+        tpm[s] = [hi if v else lo for v in vals]
+    substrate = pyphi.Substrate(tpm)
+    state = (0, 1, 0, 1, 0)
+    with pyphi.config.override(presets.iit4_2026, mip_search="EXACT"):
+        exact = pyphi.System(substrate, state).sia()
+    with pyphi.config.override(presets.iit4_2026, mip_search="UPPER_BOUND"):
+        upper = pyphi.System(substrate, state).sia()
+    assert float(exact.phi) == pytest.approx(float(upper.phi), abs=1e-12)
+    assert float(exact.normalized_phi) == pytest.approx(
+        float(upper.normalized_phi), abs=1e-12
+    )
+    assert float(exact.phi) == pytest.approx(0.601471168589, abs=1e-9)
+    assert float(exact.normalized_phi) == pytest.approx(0.050122597382, abs=1e-9)
