@@ -198,14 +198,28 @@ class UnresolvedCompositionError(RuntimeError):
     """The Composition search could not certify a joint maximum.
 
     ``distinctions`` retains a feasible result and its reading alternatives.
+    ``selection`` is true when the error is raised during system or state
+    selection, where ``allow_greedy_composition=True`` does not apply.
     """
 
-    def __init__(self, distinctions: "ResolvedDistinctions") -> None:
+    def __init__(
+        self,
+        distinctions: "ResolvedDistinctions",
+        *,
+        selection: bool = False,
+    ) -> None:
         self.distinctions = distinctions
+        self.selection = selection
+        guidance = (
+            "System and state selection require a certified maximum, so "
+            "allow_greedy_composition=True does not apply."
+            if selection
+            else "Set allow_greedy_composition=True for best-effort reporting only."
+        )
         super().__init__(
             "The search budget could not certify the Φ-maximal mechanism readings. "
             "Inspect exception.distinctions for the feasible representative. "
-            "Set allow_greedy_composition=True for best-effort reporting only."
+            f"{guidance}"
         )
 
     def __reduce__(self):
