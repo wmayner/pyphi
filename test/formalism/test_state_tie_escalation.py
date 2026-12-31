@@ -20,6 +20,7 @@ from contextlib import nullcontext
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Substrate
 from pyphi import System
 from pyphi import _symmetry
@@ -694,3 +695,30 @@ def test_tied_states_give_the_same_result_every_time(parallel, forced_dispatch):
                 result = System(substrate, (0, 1)).sia()
                 assert result == baseline
                 assert result.phi == baseline.phi
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_parity_ring_two_step_resolves_state_tie_without_unresolved_composition(preset):
+    """The marginalized 2-step TPM of a 5-unit noisy parity ring resolves its state tie.
+
+    The exact 2-step state-by-state TPM is conditionally dependent; taking its
+    per-unit marginals yields a symmetric, fully connected 5-unit substrate with
+    a state tie that resolves without raising ``UnresolvedCompositionError``.
+    """
+    n, eps = 5, 0.06
+    sbn = np.zeros((1 << n, n), dtype=float)
+    for s in range(1 << n):
+        bits = [(s >> u) & 1 for u in range(n)]
+        for u in range(n):
+            tgt = bits[(u - 1) % n] ^ bits[(u + 1) % n]
+            sbn[s, u] = (1.0 - eps) if tgt == 1 else eps
+    sbs1 = np.asarray(pyphi.convert.state_by_unit2state_by_state(sbn), dtype=float)
+    sbs2 = np.asarray(pyphi.timescale.dense_time(sbs1, 2), dtype=float)
+    sbn2 = np.asarray(
+        pyphi.convert.state_by_state2state_by_unit(sbs2), dtype=float
+    ).reshape(1 << n, n, order="F")
+
+    substrate = Substrate(sbn2)
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        sia = System(substrate, (0, 0, 0, 0, 0)).sia()
+    assert float(sia.phi) == pytest.approx(0.5491317433981062, abs=1e-10)
