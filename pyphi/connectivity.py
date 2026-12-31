@@ -244,7 +244,14 @@ def _reaches_all(adj: list[int], n: int) -> bool:
 
 def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) -> bool:
     """Test connectivity for the connectivity matrix."""
-    cm_arr = np.asarray(subadjacency(cm, nodes) if nodes is not None else cm)
+    full_cm = np.asarray(cm)
+    if full_cm.ndim != 2 or full_cm.shape[0] != full_cm.shape[1]:
+        raise ValueError(
+            f"Connectivity matrix must be a 2-D square array; got shape {full_cm.shape}"
+        )
+    cm_arr = np.asarray(subadjacency(full_cm, nodes) if nodes is not None else full_cm)
+    if np.issubdtype(cm_arr.dtype, np.floating) and not np.all(np.isfinite(cm_arr)):
+        raise ValueError("Connectivity matrix must contain finite values")
     n = cm_arr.shape[0]
     if n <= 1:
         return True
@@ -281,6 +288,12 @@ def is_strong(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     nodes : tuple[int] or None
         A subset of nodes to consider. If ``None`` (the default), all nodes
         are considered.
+
+    Raises
+    ------
+    ValueError
+        If ``cm`` is not a 2-D square array, or if a floating matrix contains
+        a non-finite entry.
     """
     return _connected(cm, nodes, "strong")
 
@@ -295,6 +308,12 @@ def is_weak(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     nodes : tuple[int] or None
         A subset of nodes to consider. If ``None`` (the default), all nodes
         are considered.
+
+    Raises
+    ------
+    ValueError
+        If ``cm`` is not a 2-D square array, or if a floating matrix contains
+        a non-finite entry.
     """
     return _connected(cm, nodes, "weak")
 
