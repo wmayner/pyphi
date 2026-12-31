@@ -303,9 +303,9 @@ this registry (``config.mechanism_phi_measure``).
 composite_measures = MeasureRegistry("composite measures", COMPOSITE_PARAMETERS)
 """The registered measures for φ and intrinsic information in IIT 4.0.
 
-The options ``mechanism_phi_measure``, ``system_phi_measure`` and
+The options ``mechanism_phi_measure``, ``system_phi_measure``, and
 ``specification_measure`` take their values from it. PyPhi calls a measure with the
-keyword arguments ``forward_repertoire``, ``partitioned_forward_repertoire`` and
+keyword arguments ``forward_repertoire``, ``partitioned_forward_repertoire``, and
 ``selectivity_repertoire``. They are arrays when every state is evaluated, and single
 probabilities when one state is. The function also takes an optional ``state``: if it is
 given, the function returns the value at that state as a :class:`DistanceResult`. See
@@ -374,8 +374,8 @@ def _cube_potentials(n: int) -> np.ndarray:
     Returns
     -------
     numpy.ndarray
-        One function per row, with a value for each state. Its negative is left out,
-        and so is adding a constant. There are 3, 19 and 495 rows for 2, 3 and 4 units.
+        One function per row, with a value for each state. Its negative is omitted,
+        as is adding a constant. There are 3, 19, and 495 rows for 2, 3, and 4 units.
     """
     functions = [[0]]
     for state in range(1, 2**n):
@@ -451,8 +451,8 @@ def effect_emd(p: ArrayLike, q: ArrayLike) -> float:
 
     In an effect repertoire the units are independent, so the distance is the sum of
     one distance per unit: half of the summed absolute differences between the
-    probabilities of the unit's states. The result equals :func:`hamming_emd` for
-    such distributions only.
+    probabilities of the unit's states. The result equals :func:`hamming_emd` only for
+    such distributions.
 
     Parameters
     ----------
@@ -804,9 +804,9 @@ def generalized_intrinsic_difference(
     the cause or effect repertoire. For effects, :math:`s = f`.
 
     This is the measure of φ in IIT 4.0, for mechanisms and for systems, before taking
-    the positive part (Albantakis et al. 2023, Eqs. 19, 20, 41 and 44). With the
+    the positive part (Albantakis et al. 2023, Eqs. 19, 20, 41, and 44). With the
     unconstrained probability in place of the partitioned one, it is the intrinsic
-    information of the state (Eqs. 5, 7, 34 and 35). It is registered under the names
+    information of the state (Eqs. 5, 7, 34, and 35). It is registered under the names
     ``GENERALIZED_INTRINSIC_DIFFERENCE`` and ``INTRINSIC_SPECIFICATION``.
 
     Parameters
@@ -861,9 +861,9 @@ def intrinsic_differentiation(p, state=None):
     -------
     numpy.ndarray or DistanceResult
         The value of each state, or the value at ``state`` if it is given. A value
-        is 0 where p differs from 1 by a rounding error at most
-        (:data:`~pyphi.numerics.STORAGE_TOLERANCE`), and also, instead of infinite,
-        where p = 0.
+        is 0 where p differs from 1 by at most a rounding error
+        (:data:`~pyphi.numerics.STORAGE_TOLERANCE`), as well as where p = 0 (rather
+        than infinite).
     """
     p = np.asarray(p, dtype=float)
     surprisal = -np.log2(p, out=np.zeros_like(p), where=p > 0)

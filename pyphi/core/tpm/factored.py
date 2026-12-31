@@ -6,7 +6,7 @@ state ``s'_i`` next: given the current state, the units update independently of
 each other (Albantakis et al. 2023, Eq. 2). :class:`FactoredTPM` stores one
 table of these conditional probabilities per unit, called the unit's *factor*.
 
-A factor is stored over the unit's *parents* only, the units it is declared to
+A factor is stored only over the unit's *parents*, the units it is declared to
 depend on. The table of unit ``i`` has one axis per parent, in ascending unit
 order, followed by an axis for the unit's own next state. Its shape is
 ``(*(a_p for p in parents(i)), a_i)``, where ``a_j`` is the number of states of
@@ -75,8 +75,8 @@ def _numpy_max_ndim() -> int:
 _MAX_NDIM = _numpy_max_ndim()
 
 MAX_COMPLEMENT_ERROR = 1e-6
-"""How far, relatively, the probability of a unit's state 0 may be from what follows from
-that of state 1, if only the latter is kept."""
+"""Maximum relative error allowed when recovering state 0's probability as ``1 - p``
+from state 1's probability."""
 
 # A dense array smaller than this many bytes is materialized without asking
 # the operating system how much memory is available.
@@ -97,8 +97,8 @@ def probability_tolerance() -> float:
 def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return state 1's probabilities in binary factors, if they determine state 0's.
 
-    A state-by-unit TPM has only the probability that a unit is in state 1. The
-    probability of state 0 is what is missing to 1. This difference is rounded to
+    A state-by-unit TPM stores only the probability that a unit is in state 1. The
+    probability of state 0 is its complement, ``1 - p``. This difference is rounded to
     about 1e-16, which matters if the probability itself is very small.
 
     Parameters
@@ -243,7 +243,7 @@ def _repair_roundoff(factor: NDArray[np.float64]) -> NDArray[np.float64]:
 
     Notes
     -----
-    Even a tiny negative probability would do harm, because its logarithm is ``nan``.
+    Even a tiny negative probability causes errors, because its logarithm is ``nan``.
     """
     if factor.size == 0 or (factor.min() >= 0.0 and factor.max() <= 1.0):
         return factor
@@ -389,7 +389,7 @@ def _validate_structure(
     state_space: tuple[tuple[Any, ...], ...],
     unit_labels: tuple[str, ...] | None,
 ) -> None:
-    """Validate the unit count, state labels and unit labels of a new TPM."""
+    """Validate the unit count, state labels, and unit labels of a new TPM."""
     sizes = tuple(len(labels) for labels in state_space)
     if len(state_space) != n:
         raise exceptions.InvalidTPM(
@@ -498,7 +498,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     Raises
     ------
     pyphi.exceptions.InvalidTPM
-        If the factors, states or unit labels are inconsistent, or a factor is not a
+        If the factors, states, or unit labels are inconsistent, or a factor is not a
         table of conditional probabilities.
 
     Notes
@@ -511,7 +511,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     rescaled to sum to 1. An entry farther outside is an error.
 
     Two TPMs are equal when they have the same alphabet sizes, the same parents
-    for every unit and equal tables, whatever their labels. A factor declared
+    for every unit, and equal tables, regardless of their labels. A factor declared
     over a parent that it does not vary with is therefore a different TPM from
     one declared without that parent, although both describe the same
     transitions.
@@ -756,7 +756,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             unit.
         parents : sequence of sequence of int, optional
             For each unit, the units it depends on. Each unit's table is then
-            stored over those parents only. With ``None``, every unit is stored as
+            stored only over those parents. With ``None``, every unit is stored as
             depending on every unit.
         unit_labels : sequence of str, optional
             One display label per unit.
@@ -778,7 +778,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         Examples
         --------
         Two units that copy each other. The rows are the current states (0, 0),
-        (1, 0), (0, 1) and (1, 1).
+        (1, 0), (0, 1), and (1, 1).
 
         >>> import numpy as np
         >>> tpm = FactoredTPM.from_state_by_unit(
@@ -910,7 +910,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             A read-only array of shape ``(*(a_p for p in parents(i)), a_i)``.
             Indexing it with the states of the parents, in the order of
             :meth:`parents`, gives the distribution of unit ``i``'s next state. It
-            has one more dimension than the unit has parents, whatever the number
+            has one more dimension than the unit has parents, regardless of the number
             of units.
         """
         return self._compact[i]
@@ -1396,7 +1396,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         Returns
         -------
         FactoredTPM
-            The reordered TPM. The factors, their input axes, the state labels and
+            The reordered TPM. The factors, their input axes, the state labels, and
             the unit labels all follow the new order.
 
         Raises
@@ -1441,7 +1441,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         Returns
         -------
         FactoredTPM
-            A TPM over the other units only, in ascending order. :meth:`condition`
+            A TPM over only the remaining units, in ascending order. :meth:`condition`
             keeps the fixed units instead.
 
         Raises
@@ -1449,8 +1449,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
         IndexError
             If a unit or state index is out of range.
         ValueError
-            If every unit is fixed, or one of them twice, if ``state`` has a different
-            length from ``fixed_units``, or if a unit label is unknown.
+            If every unit is fixed, a unit is listed twice, ``state`` has a different
+            length from ``fixed_units``, or a unit label is unknown.
         """
         units = [self._checked_unit(unit) for unit in in_order("units", fixed_units)]
         if len(set(units)) != len(units):
@@ -1609,7 +1609,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     def to_xarray(self) -> Any:
         """Return the TPM as a labeled :class:`xarray.Dataset`.
 
-        This needs the optional ``xarray`` dependency.
+        This requires the optional ``xarray`` dependency.
 
         Returns
         -------

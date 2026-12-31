@@ -2,7 +2,7 @@
 """The relations among the distinctions of a cause-effect structure.
 
 Distinctions are related when they all specify some unit in the same state,
-each through its cause, its effect or both: their purviews overlap
+each through its cause, its effect, or both: their purviews overlap
 congruently. A single distinction has a self-relation when its own cause and
 effect do. The integrated information of a relation is φ_r, and Σφ_r, the sum
 over all relations, is their contribution to Φ, the structure integrated
@@ -12,7 +12,7 @@ information.
 two forms:
 
 - :class:`AnalyticalRelations`, the default, computes the number of relations,
-  Σφ_r and other totals from the distinctions, without listing the relations.
+  Σφ_r, and other totals from the distinctions, without listing the relations.
   Call :meth:`~pyphi.relations.Relations.strongest` for the relations with the
   highest φ_r, or :meth:`~pyphi.relations.Relations.materialize` for all of
   them.
@@ -96,7 +96,7 @@ def _overlap_label(purview, relata) -> str:
 
 
 def _purview_columns(purview: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
-    """Return the units and their states that a relation or a face is about."""
+    """Return the units and their states covered by a relation or face."""
     units = sorted(purview)
     names = (unit.index if unit.label is None else unit.label for unit in units)
     return {"purview": tuple(names), "specified_state": tuple(u.state for u in units)}
@@ -105,7 +105,7 @@ def _purview_columns(purview: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
 class RelationFace(Frozen, Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
     """A set of causes and effects that all specify some unit in the same state.
 
-    A face takes the cause, the effect or both from every distinction of a
+    A face takes the cause, the effect, or both from every distinction of a
     :class:`Relation`. The relation has one face for each choice whose causes and
     effects overlap in this way; see :attr:`Relation.faces`.
 
@@ -117,7 +117,7 @@ class RelationFace(Frozen, Displayable, ToPandasMixin, cmp.OrderableByPhi, froze
     phi : float
         φ_r of the relation that the face belongs to.
     distinctions : frozenset[Distinction]
-        The distinctions of that relation. The face has the cause, the effect or
+        The distinctions of that relation. The face has the cause, the effect, or
         both of each.
     """
 
@@ -237,7 +237,7 @@ class Relation(
 ):
     """A set of distinctions that all specify some unit in the same state.
 
-    Each distinction takes part through its cause, its effect or both. The units
+    Each distinction takes part through its cause, its effect, or both. The units
     that they all specify, with their states, are the relation :attr:`purview`
     (the congruent overlap), and :attr:`phi` is φ_r, the relation's integrated
     information. A self-relation has a single distinction, whose cause and effect
@@ -254,7 +254,7 @@ class Relation(
     Notes
     -----
     Any set of distinctions is accepted. If no unit is specified in the same state
-    by all of them, the purview is empty, φ_r is 0 and ``bool(relation)`` is
+    by all of them, the purview is empty, φ_r is 0, and ``bool(relation)`` is
     False.
     """
 
@@ -290,7 +290,7 @@ class Relation(
     def _faces(self):
         """Yield the faces of the relation.
 
-        A face takes from every distinction its cause, its effect or both, such
+        A face takes from every distinction its cause, its effect, or both, such
         that all the causes and effects taken specify at least one unit in a
         common state.
 
@@ -345,7 +345,7 @@ class Relation(
     def faces(self):
         """The faces of the relation, as a frozenset of :class:`RelationFace`.
 
-        There is one for each way of taking the cause, the effect or both from every
+        There is one for each way of taking the cause, the effect, or both from every
         distinction such that they all specify some unit in the same state: at most
         3ⁿ for n ≥ 2 distinctions, and one for a self-relation.
         """
@@ -635,7 +635,7 @@ class Relations(Frozen, Displayable, ToPandasMixin, Serializable):
     relations. Unless noted, the methods below are available on both and return
     the same values.
 
-    - For totals, use :meth:`num_relations`, :meth:`sum_phi` and
+    - For totals, use :meth:`num_relations`, :meth:`sum_phi`, and
       :meth:`degree_spectrum`.
     - For the relations with the highest φ_r, use :meth:`strongest`.
     - For all relations as a set of :class:`Relation` objects, use
@@ -770,7 +770,7 @@ class Relations(Frozen, Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         dict[int, tuple[int, float]]
-            ``{degree: (count, Σφ_r)}``. Degrees with no relations are left out. The
+            ``{degree: (count, Σφ_r)}``. Degrees with no relations are omitted. The
             counts add up to :meth:`num_relations` and the sums to :meth:`sum_phi`.
         """
         counts: Counter[int] = Counter()
@@ -899,7 +899,7 @@ class Relations(Frozen, Displayable, ToPandasMixin, Serializable):
         entry for units a and b is the sum of this over the relations whose purview
         contains both. A diagonal entry is the same sum over the relations whose
         purview contains that unit, so the diagonal adds up to Σφ_r of the relations
-        included. Self-relations are left out, because the table describes how
+        included. Self-relations are excluded, because the table describes how
         different distinctions are bound together.
 
         Returns
@@ -950,7 +950,7 @@ class Relations(Frozen, Displayable, ToPandasMixin, Serializable):
         min_phi : float, optional
             Stop when φ_r falls below this value, at the configured precision.
         max_degree : int, optional
-            Leave out relations among more distinctions than this.
+            Omit relations among more distinctions than this.
         """
         if k is not None and k <= 0:
             return
@@ -981,9 +981,9 @@ class Relations(Frozen, Displayable, ToPandasMixin, Serializable):
         Parameters
         ----------
         max_degree : int, optional
-            Leave out relations among more distinctions than this.
+            Omit relations among more distinctions than this.
         min_phi : float, optional
-            Leave out relations with φ_r below this value, at the configured
+            Omit relations with φ_r below this value, at the configured
             precision.
         """
         return ConcreteRelations(
@@ -1115,7 +1115,7 @@ class ConcreteRelations(frozenset, Relations):
     :meth:`Relations.materialize` returns one, and ``ces.relations`` is one when
     ``config.relation_computation`` is ``"CONCRETE"``. It is a
     frozenset with the methods of :class:`Relations`. ``to_pandas()`` gives one row
-    per relation, with its mechanisms, φ_r, degree and purview.
+    per relation, with its mechanisms, φ_r, degree, and purview.
 
     Parameters
     ----------
@@ -1456,7 +1456,7 @@ def _strongest_from_bitmasks(
 class AnalyticalRelations(Relations):
     """The relations among a set of distinctions, summarized without listing them.
 
-    This is the default form of ``ces.relations``. The number of relations, Σφ_r
+    This is the default form of ``ces.relations``. The number of relations, Σφ_r,
     and the other totals are computed from the distinctions, so they are available
     even when there are far too many relations to list. The relations cannot be
     iterated or indexed, and have no ``len()``. Use :meth:`num_relations` to count
@@ -1575,8 +1575,8 @@ class AnalyticalRelations(Relations):
     def _without_seeds(self, densities: dict[tuple[int, ...], int]) -> list[int]:
         """Return the densities of the distinctions that are not in the Φ-fold.
 
-        Relations among only these are not part of it. If this isn't a Φ-fold, there are
-        none.
+        Relations among only these are not part of it. If this is not a Φ-fold, there
+        are none.
         """
         if self._seed_mechanisms is None:
             return []
@@ -1606,7 +1606,7 @@ class AnalyticalRelations(Relations):
     def _seeds_first(self) -> tuple[list, int]:
         """Return the distinctions with the seeds first, and the number of seeds.
 
-        If the sums run over all relations, every distinction counts as a seed.
+        If the sums run over all relations, every distinction is treated as a seed.
         """
         seeds = self._seed_mechanisms
         if seeds is None:
@@ -1704,7 +1704,7 @@ class AnalyticalRelations(Relations):
         Returns
         -------
         dict[int, tuple[int, float]]
-            ``{degree: (count, Σφ_r)}``. Degrees with no relations are left out.
+            ``{degree: (count, Σφ_r)}``. Degrees with no relations are omitted.
         """
         return {
             degree: (number, combinatorics.to_float(self._exact_sums_by_degree[degree]))
@@ -1838,7 +1838,7 @@ class AnalyticalRelations(Relations):
         min_phi : float, optional
             Stop when φ_r falls below this value, at the configured precision.
         max_degree : int, optional
-            Leave out relations among more distinctions than this.
+            Omit relations among more distinctions than this.
 
         Notes
         -----
@@ -1869,9 +1869,9 @@ class AnalyticalRelations(Relations):
         Parameters
         ----------
         max_degree : int, optional
-            Leave out relations among more distinctions than this.
+            Omit relations among more distinctions than this.
         min_phi : float, optional
-            Leave out relations with φ_r below this value, at the configured
+            Omit relations with φ_r below this value, at the configured
             precision. This applies to self-relations too.
 
         Raises
@@ -2164,7 +2164,7 @@ def concrete_relations(
     distinctions : Sequence[Distinction]
         The distinctions to relate.
     max_degree : int, optional
-        Leave out relations among more distinctions than this.
+        Omit relations among more distinctions than this.
 
     Raises
     ------

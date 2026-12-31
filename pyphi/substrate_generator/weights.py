@@ -16,7 +16,7 @@ _CANCELLATION_TOLERANCE = 1e-12
 
 
 def _normalize(W, axis):
-    """Divide each line of ``W`` along ``axis`` by its sum."""
+    """Divide each slice of ``W`` along ``axis`` by its sum."""
     W = np.asarray(W, dtype=float)
     # Rounded only once, so that the order of the weights makes no difference.
     total = np.expand_dims(np.apply_along_axis(math.fsum, axis, W), axis)
@@ -219,7 +219,7 @@ def potentiate_laterals(W, unit_indicator, amount=0.0):
     unit_indicator : Sequence[int]
         The group of each unit; units with the same entry are in the same group.
     amount : float, optional
-        What to add. Default 0.
+        Amount to add to each between-group weight. Default 0.
     """
     W = np.array(W, copy=True)
     ind = np.asarray(unit_indicator)
@@ -252,8 +252,8 @@ def separate_weights(W, unit_indicator):
     Returns
     -------
     tuple[numpy.ndarray, numpy.ndarray]
-        Two matrices of the same shape as ``W`` that add up to it: the weights
-        within groups, and the weights between groups.
+        Two matrices of the same shape as ``W`` that sum to ``W``: within-group weights
+        and between-group weights.
     """
     W = np.asarray(W, dtype=float)
     ind = np.asarray(unit_indicator)
@@ -302,9 +302,9 @@ def compensatory_potentiation(W, unit_indicator, self_amount=0.0, lateral_amount
         One entry per unit: 1 for a unit whose weights are strengthened, 0 for any
         other.
     self_amount : float, optional
-        What to add to the self-weight of each indicated unit. Default 0.
+        Amount to add to the self-weight of each indicated unit. Default 0.
     lateral_amount : float, optional
-        What to distribute over each indicated unit's weights to the other
+        Amount to distribute over each indicated unit's weights to the other
         indicated units. Default 0.
 
     Returns
@@ -380,9 +380,9 @@ def compensatory_pareto(
     normalize_input_weights : bool
         Whether to scale each unit's input weights to sum to 1 before strengthening.
     w_self_potentiation : float
-        What to add to the self-weight of each indicated unit.
+        Amount to add to the self-weight of each indicated unit.
     w_lateral_potentiation : float
-        What to distribute over each indicated unit's weights to the other
+        Amount to distribute over each indicated unit's weights to the other
         indicated units.
     layer_state : Sequence[int]
         One entry per unit: 1 for an indicated unit, 0 for any other.

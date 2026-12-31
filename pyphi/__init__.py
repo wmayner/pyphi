@@ -46,7 +46,7 @@ What to use
 - :func:`~pyphi.analyze` analyzes one system, and
   :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the complexes
   of a network.
-- :func:`~pyphi.sweep` analyzes many states, systems or networks, and
+- :func:`~pyphi.sweep` analyzes many states, systems, or networks, and
   :func:`~pyphi.analyze_trajectory` a sequence of states.
 - :func:`~pyphi.cost.estimate_analysis` counts the work of an analysis before you start
   it. The work grows faster than exponentially with the number of units.
@@ -181,8 +181,8 @@ _SUBMODULE_NAMES = frozenset(name for _, name, _ in pkgutil.iter_modules(__path_
 def __getattr__(name: str) -> Any:
     """Import an object or a submodule when it is first used (PEP 562).
 
-    ``pyphi.examples``, ``pyphi.macro`` and the like then work after ``import pyphi``,
-    which stays fast and does not fail because of a submodule that nobody uses.
+    ``pyphi.examples``, ``pyphi.macro``, and the like then work after ``import pyphi``,
+    which stays fast and does not fail because of an unused submodule.
     """
     if name in _EXPORT_MODULES:
         value = getattr(importlib.import_module(_EXPORT_MODULES[name], __name__), name)
@@ -277,7 +277,7 @@ _NOT_IN_STAR_IMPORT = ("cache", "log", "visualize", "warnings")
 
 
 def __dir__() -> list[str]:
-    """Return the public names, also of what is imported on first use."""
+    """Return the public names, including those imported on first use."""
     special = {name for name in globals() if name.startswith("__")}
     return sorted({*special, "__version__", *__all__, *_NOT_IN_STAR_IMPORT})
 

@@ -1,4 +1,4 @@
-"""What the interactive figures have in common: panels, layout, colors and lines."""
+"""Shared helpers for interactive Plotly figures: panels, layout, colors, and lines."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def panels(
     Parameters
     ----------
     fig : plotly.graph_objects.Figure or None
-        The figure given by the caller. None makes a new one.
+        The figure given by the caller. If None, a new figure is created.
     rows, cols : int, optional
         The numbers of panels. Default 1.
     **options : Any
@@ -43,7 +43,7 @@ def panels(
     Raises
     ------
     ValueError
-        If ``fig`` is given and there are several panels.
+        If ``fig`` is provided for a multi-panel layout.
     """
     if rows * cols == 1:
         return (go.Figure() if fig is None else fig), [{}]
@@ -107,10 +107,11 @@ def finish(
 
 
 def named_positions(labels: Sequence[str], most: int = 30) -> dict[str, Any]:
-    """Return the options of an axis that names the positions 0, 1, 2 and so on.
+    """Return Plotly axis options labeling positions ``0, 1, 2, ...``.
 
-    Positions keep items apart that have the same label. If there are more than ``most``,
-    only every second, third and so on is named. Long labels are shortened.
+    Using integer positions keeps items with identical labels distinct. If there are
+    more than ``most`` labels, only every second, third, or sparser tick is labeled.
+    Long labels are truncated.
     """
     positions = range(0, len(labels), max(1, math.ceil(len(labels) / most)))
     shown = [labels[i] for i in positions]

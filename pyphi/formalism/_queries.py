@@ -1,4 +1,4 @@
-"""φ, causes, effects and distinctions, as each version of IIT defines them.
+"""φ, causes, effects, and distinctions, as each version of IIT defines them.
 
 ``config.iit_version`` selects the version. The methods of
 :class:`~pyphi.system.System` call these functions, which take measures as objects and
@@ -309,9 +309,9 @@ class _Candidates(NamedTuple):
 
     purviews: tuple[Purview, ...]
     skipped_zeros: bool
-    """Whether some were left out because the transition probabilities make φ zero."""
+    """Whether some purviews were excluded because the TPM makes φ zero."""
     reason: NullResultReason
-    """Why φ is zero if there are none."""
+    """The reason φ is zero if no candidate purviews remain."""
 
 
 def _candidate_purviews(
@@ -380,7 +380,7 @@ def search_purviews(
     Returns
     -------
     analyses : Sequence
-        The analyses over the purviews that could be chosen, also if there are more
+        The analyses over the purviews that could be chosen, even if there are more
         purviews to choose from than these.
     left_out : Sequence[float]
         The largest φ over the others, if the purview margin can depend on it.

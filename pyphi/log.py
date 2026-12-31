@@ -44,7 +44,7 @@ def enable_logging(level: str = "INFO", file: str | Path | None = None) -> None:
     ----------
     level : str, optional
         The least severe messages to include: ``"DEBUG"``, ``"INFO"`` (default),
-        ``"WARNING"``, ``"ERROR"`` or ``"CRITICAL"``.
+        ``"WARNING"``, ``"ERROR"``, or ``"CRITICAL"``.
     file : str or Path, optional
         A file to add the messages to. By default, they are printed to standard
         error, without breaking progress bars.

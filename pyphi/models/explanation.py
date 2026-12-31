@@ -4,7 +4,7 @@
 An :class:`Explanation` is a list of :class:`Finding` objects, such as the
 minimum partition, the partition that came second (:class:`RunnerUp`), or the
 direction with the smaller φ. If a result is zero without a search over
-partitions, a :class:`NullResultReason` says why.
+partitions, a :class:`NullResultReason` identifies the reason.
 """
 
 from __future__ import annotations
@@ -41,13 +41,13 @@ class NullResultReason(Enum):
         The system is not strongly connected: some unit cannot be reached from
         some other unit.
     NO_WEAK_CONNECTIVITY
-        The transition falls into parts with no connection between them.
+        The transition separates into disconnected components with no
+        connections between them.
     MONAD_WITH_NO_SELFLOOP
         The system is a single unit without a connection to itself.
     MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
         The system is a single unit with a connection to itself, and
-        ``config.single_micro_units_with_selfloops_have_phi`` is
-        off.
+        ``config.single_micro_units_with_selfloops_have_phi`` is disabled.
     NO_VALID_PARTITIONS
         There is no partition to evaluate.
     NO_CAUSE
@@ -64,7 +64,7 @@ class NullResultReason(Enum):
         links.
     NOT_COMPUTED
         A campaign assembled the structure without an analysis of the system, so φₛ
-        is unknown. It is NaN and not zero.
+        is unknown. It is NaN rather than zero.
     NO_PURVIEWS
         The mechanism has no candidate purview.
     NO_POSITIVE_ALPHA
@@ -192,7 +192,7 @@ def phi_for_display(phi: float | None) -> float | str | None:
 
 
 def reason_rows(symbol: str, value: float, reasons: Iterable[Any] | None) -> list[Row]:
-    """Return the rows of a card that say why φ or α is 0, or NaN.
+    """Return the display rows explaining why φ or α is 0 or NaN.
 
     ``symbol`` stands for the quantity, such as ``"φ_s"``.
     """
@@ -242,7 +242,7 @@ class Finding:
     kind : str
         A fixed name for the kind of finding, for use in programs, such as
         ``"winning_partition"``, ``"runner_up"``, ``"gap"``,
-        ``"binding_direction"`` or ``"null_result"``.
+        ``"binding_direction"``, or ``"null_result"``.
     label : str
         A short description of the finding, for display.
     value : Any
@@ -264,7 +264,7 @@ class Finding:
 def binding_direction_finding(
     cause_phi: float | None, effect_phi: float | None, *, precision: int | None = None
 ) -> Finding:
-    """Return the finding that says which direction has the smaller φ.
+    """Return the finding identifying which direction has the smaller φ.
 
     The integrated information of a system or a distinction is the smaller
     of its cause and effect values, so that direction determines it.
@@ -309,9 +309,9 @@ def requirement_binding_finding(
     *,
     precision: int | None = None,
 ) -> Finding | None:
-    """Return the finding that says that intrinsic information determined φₛ.
+    """Return the finding indicating that intrinsic information determined φₛ.
 
-    φₛ is the smallest of φ_c, φ_e and the intrinsic information ii(s)
+    φₛ is the smallest of φ_c, φ_e, and the intrinsic information ii(s)
     (Mayner et al. 2026, Eq. 23), which is itself the smallest of the
     intrinsic specification and intrinsic differentiation of the specified
     cause and effect states (Eq. 13).
@@ -419,7 +419,7 @@ class Explanation(Displayable):
         Returns
         -------
         pandas.DataFrame
-            The columns are ``level``, ``kind``, ``label`` and ``value``. A
+            The columns are ``level``, ``kind``, ``label``, and ``value``. A
             :class:`NullResultReason` appears by its name.
         """
         return records_to_frame(

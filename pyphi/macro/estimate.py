@@ -45,7 +45,7 @@ class SearchEstimate(Displayable, ToPandasMixin):
     bounds : SearchBounds
         The limits of the search.
     judgments_by_level : tuple[int, ...]
-        For each level of macro units, how many candidates have to be checked. A
+        For each level of macro units, how many candidates must be checked. A
         candidate is a set of constituents with an update grain and a background
         apportionment.
     worst_case_pool_by_level : tuple[int, ...]
@@ -60,15 +60,15 @@ class SearchEstimate(Displayable, ToPandasMixin):
         The number of partitions of one system, by its number of units, in the
         configured partition scheme.
     partition_sweeps_upper_bound : int
-        The total number of partitions of all those systems. This many have to be
+        The total number of partitions of all those systems. This many must be
         evaluated to compute φₛ of every one.
     is_exact : bool
         Whether the counts are exact rather than upper bounds. They are when
         ``bounds.max_depth`` is 0.
     partitions_capped : bool
         Whether ``partition_sweeps_upper_bound`` leaves out systems with many units.
-        This happens only with a partition scheme that is not built in, whose partitions
-        have to be listed to be counted.
+        This happens only with a partition scheme that is not built in, whose
+        partitions must be enumerated to be counted.
     """
 
     n: int
@@ -135,7 +135,7 @@ def _num_mappings(num_constituents: int, update_grain: int, bounds: SearchBounds
 
 
 def _num_choices(n: int, size: int, background: int) -> int:
-    """Return in how many ways micro constituents and background units can be chosen."""
+    """Return the number of ways to choose micro constituents and background units."""
     return comb(n, size) * comb(n - size, background)
 
 
@@ -200,7 +200,7 @@ def _count_units(
     -------
     pool : Counter[tuple[int, int, int]]
         For ``(k, b, grain)``, the number of units with ``k`` given micro constituents,
-        ``b`` given apportioned background units and a micro grain of ``grain``.
+        ``b`` given apportioned background units, and a micro grain of ``grain``.
     judgments_by_level, pool_by_level : list[int]
         As in :class:`SearchEstimate`.
     """
@@ -274,9 +274,9 @@ def estimate_search(
     ValueError
         If ``bounds.mappings`` is ``"EXHAUSTIVE"`` and a macro unit within the bounds
         has more than ``bounds.exhaustive_cap`` sequences of constituent states. (The
-        search itself raises this error only if the constituents of such a unit meet the
-        requirements.) Also if the substrate is not binary, or if the active settings are
-        those of IIT 3.0.
+        search itself raises this error only if the constituents of such a unit meet
+        the requirements.) Also raised if the substrate is not binary or if the active
+        settings are those of IIT 3.0.
 
     Examples
     --------

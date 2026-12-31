@@ -240,7 +240,7 @@ def rescale(
     lo, hi : float
         The ends of the range.
     all_values : sequence of float, optional
-        The numbers among which the highest is, if these are only a part.
+        Full set of values used to determine the maximum, if ``values`` is a subset.
 
     Examples
     --------

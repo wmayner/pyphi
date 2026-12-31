@@ -2,7 +2,7 @@
 """Renumber the units in a result.
 
 The functions here give each unit a new index everywhere in a result: in
-mechanisms, purviews, partitions, states and repertoires. No value of φ
+mechanisms, purviews, partitions, states, and repertoires. No value of φ
 changes. This makes it possible to compare results whose units are numbered
 differently, such as those of a substrate and of the same substrate with its
 units in another order.
@@ -61,8 +61,8 @@ def _transpose(array, purview_order, mapping):
 
     The array has an axis for each unit of the purview, of the system, or of the
     substrate, in ascending order of index. In the last case the axes of units
-    outside the system have length 1. Scalars and ``None`` are returned as they
-    are. ``mapping`` has exactly the units of the system.
+    outside the system have length 1. Scalars and ``None`` are returned
+    unchanged. ``mapping`` has exactly the units of the system.
     """
     if array is None:
         return None
@@ -454,7 +454,7 @@ def _validate_mapping(mapping, indices):
     Raises
     ------
     ValueError
-        If the mapping leaves out one of them, or gives two units the same new
+        If the mapping omits one of them, or gives two units the same new
         index.
     """
     mapping = _coerce_mapping(mapping)
@@ -513,8 +513,8 @@ def relabel_sia(sia, mapping, unit_labels=None):
     NotImplementedError
         If ``sia`` is an analysis under IIT 3.0.
     ValueError
-        If ``mapping`` leaves out a unit of the system, or gives two units the
-        same new index, or a new index has no label.
+        If ``mapping`` omits a unit of the system, gives two units the same new
+        index, or leaves a new index without a label.
     """
     if not isinstance(sia, SystemIrreducibilityAnalysis):
         raise NotImplementedError(
@@ -532,7 +532,7 @@ def _relabel_axis_scope(axis, mapping):
     """Return the limit with its units renumbered.
 
     Units without a new index are outside the system. No mechanism or purview
-    contains one, so a limit that leaves them out allows the same sets.
+    contains one, so a limit that omits them allows the same sets.
     """
 
     def renumber(units):
@@ -602,7 +602,7 @@ def _relabel_composition(evidence, mapping):
 def _distinction_indices(distinctions, mapping):
     """Return the indices of the system's units, or of those that are known.
 
-    Distinctions put together by hand may not record the system. The units in the
+    Distinctions constructed manually may not record the system. The units in the
     distinctions and in ``mapping`` are then used.
     """
     if distinctions.resolution_state is not None:
@@ -660,8 +660,8 @@ def relabel_ces(
         If ``ces`` is neither a structure nor the distinctions of one, such as the
         unresolved distinctions of a system.
     ValueError
-        If ``mapping`` leaves out a unit of the system or gives two units the
-        same new index, if a new index has no label, or if ``ces`` is a part of a
+        If ``mapping`` omits a unit of the system or gives two units the same new
+        index, if a new index has no label, or if ``ces`` is a part of a
         structure, such as a Φ-fold. Renumber the whole structure first, and then
         take the part again.
     """

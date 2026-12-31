@@ -62,8 +62,8 @@ _BINARY_SCALE = sys.float_info.mant_dig - sys.float_info.min_exp
 def to_integer(value: float) -> int:
     """Return a float as an integer multiple of 2⁻¹⁰⁷⁴, without rounding.
 
-    Every finite float is such a multiple. Sums of these integers, also times numbers of
-    subsets that are too large for a float, are therefore exact. :func:`to_float` rounds
+    Every finite float is such a multiple. Sums of these integers, even when multiplied
+    by subset counts too large for a float, are therefore exact. :func:`to_float` rounds
     the result once.
 
     Examples
@@ -135,8 +135,8 @@ def comparable_scores(scores: Iterable[Score]) -> list[float]:
     Notes
     -----
     After such a division the largest score is still above 1. A comparison then depends
-    on its relative tolerance and not on its absolute one, so different scores do not
-    count as equal just because they were made smaller.
+    on its relative tolerance and not on its absolute one, so different scores are not
+    treated as equal merely because they were rescaled.
     """
     parts = [s if isinstance(s, tuple) else math.frexp(s) for s in scores]
     if any(not math.isfinite(m) for m, _ in parts):
@@ -231,9 +231,9 @@ def _subset_totals(
     Notes
     -----
     Sort the values in ascending order. The increase from one value to the next
-    contributes to every subset of the ``t`` values from there on. Each of these values
-    belongs to ``2**(t − 1) − 1`` such subsets, and its equal shares of their minima add
-    up to ``(2**t − 1 − t) / t`` times the increase.
+    contributes to every subset of the ``t`` values from that point onward. Each of these
+    values belongs to ``2**(t − 1) − 1`` such subsets, and its equal shares of their
+    minima add up to ``(2**t − 1 − t) / t`` times the increase.
     """
     n = len(values)
     remaining = 0 if marked is None else int(sum(marked))
@@ -275,8 +275,8 @@ def _shared_with_later(
 ) -> Iterator[np.ndarray]:
     """Compare each of the first ``required_prefix`` sets with the sets after it.
 
-    Yields a matrix that tells which elements of the set (columns) each later set (rows)
-    contains.
+    Yields a Boolean matrix indicating which elements of the set (columns) each later
+    set (rows) contains.
     """
     sets = list(sets)
     columns = {element: i for i, element in enumerate(frozenset().union(*sets))}
@@ -290,8 +290,8 @@ def _shared_with_later(
 def _list_intersections(shared: np.ndarray) -> np.ndarray:
     """Return how many elements the sets of each combination of rows have in common.
 
-    The bits of an index tell which rows are in the combination. The first entry is for
-    none of them and counts all elements.
+    The bits of an index indicate which rows are in the combination. The first entry is
+    for none of them and counts all elements.
     """
     common = np.ones((1, shared.shape[1]), bool)
     for row in shared:
@@ -330,7 +330,7 @@ def intersection_sizes(
     Parameters
     ----------
     sets : iterable of frozenset
-        The sets. Equal sets count as different members of a combination.
+        The sets. Equal sets are treated as distinct members of a combination.
     required_prefix : int, optional
         If given, count only the combinations that include at least one of the first
         ``required_prefix`` sets.
@@ -424,9 +424,9 @@ def _set_partition_order(
     """Return a partition's position in the :func:`set_partitions` order, and its parts.
 
     ``labels`` gives the part of each unit. The position is a tuple of integers, one for
-    each unit from the second-last to the first, that says which part the unit is put in.
-    Such tuples compare in the order in which :func:`set_partitions` yields the
-    partitions.
+    each unit from the second-last to the first, indicating which part the unit is
+    placed in. Such tuples compare in the order in which :func:`set_partitions` yields
+    the partitions.
     """
     indices: dict[int, int] = {}
     blocks: list[list[int]] = []

@@ -104,23 +104,23 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         :attr:`cm` and all results are the same without this argument. A connection that
         is missing here is an error, and an additional one is ignored.
     unit_labels : Sequence of str, optional
-        A name for each unit. By default, ``u0``, ``u1`` and so on.
+        A name for each unit. By default, ``u0``, ``u1``, and so on.
     marginals : Sequence of array_like or FactoredTPM, optional
         The transition probabilities of each unit separately, instead of ``tpm``. Each
         array has one axis for each unit's current state and a last axis for the unit's
         next state. :meth:`from_factors` takes smaller arrays, over the inputs only.
     state_space : Sequence, optional
         The names of each unit's states, as strings, such as ``("OFF", "ON")``. A single
-        sequence applies to all units. By default, the states are 0, 1 and so on.
+        sequence applies to all units. By default, the states are 0, 1, and so on.
     alphabet : int or Sequence of int, optional
         The number of states of the units, or of each unit, instead of ``state_space``.
-        The states are then 0, 1, 2 and so on.
+        The states are then 0, 1, 2, and so on.
 
     Raises
     ------
     ValueError
         If the array has an invalid shape or contains values that are not
-        probabilities, if the names in a pandas table don't fit, or if ``cm`` lacks a
+        probabilities, if the names in a pandas table do not fit, or if ``cm`` lacks a
         connection that the probabilities imply.
     ~pyphi.exceptions.ConditionallyDependentError
         If the units' next states depend on each other, given the current state. See
@@ -389,7 +389,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def units(self) -> tuple[Any, ...]:
-        """The units, each with its index, label and number of states."""
+        """The units, each with its index, label, and number of states."""
         return tuple(
             Unit(
                 index=i,
@@ -409,7 +409,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         These are the sets of units that are connected with the mechanism, apart from
         those whose connections with it fall into separate groups, which makes φ zero.
-        A purview with any other unit can't have a larger φ than without it.
+        A purview with any other unit cannot have a larger φ than without it.
 
         Parameters
         ----------
@@ -460,7 +460,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         SystemIrreducibilityAnalysis
-            φₛ (``phi``), the minimum partition, the specified state and the intrinsic
+            φₛ (``phi``), the minimum partition, the specified state, and the intrinsic
             information.
         """
         from pyphi.system import System

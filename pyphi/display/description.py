@@ -1,8 +1,9 @@
 # pyright: strict
-"""The parts of a result's display: rows, tables and sections.
+"""The parts of a result's display: rows, tables, and sections.
 
 A result class returns a :class:`Description` from its ``_describe()`` method.
-It says what to show, and ``pyphi.display.render`` decides how.
+It specifies what to show, and ``pyphi.display.render`` determines how to render
+it.
 """
 
 from __future__ import annotations
@@ -19,16 +20,17 @@ from pyphi.conf import config as _config
 def system_phi_label(config: Any, sia: Any = None) -> str:
     """Return the symbol of the system-level φ under a formalism.
 
-    Under IIT 4.0 that is φₛ, the system integrated information. It is a different
-    quantity from Φ, the structure integrated information. Under IIT 3.0, Φ is the
-    symbol of the system-level quantity.
+    Under IIT 4.0, that symbol is φₛ, the system integrated information, which
+    is distinct from Φ, the structure integrated information. Under IIT 3.0, Φ
+    denotes the system-level quantity.
 
     Parameters
     ----------
     config : Settings or None
         The settings recorded in the result.
     sia : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis, optional
-        The system analysis, which shows the formalism if ``config`` is ``None``.
+        The system analysis, which identifies the formalism if ``config`` is
+        ``None``.
 
     Returns
     -------
@@ -71,7 +73,7 @@ class Table:
     rows : tuple[tuple[Any, ...], ...]
         The rows that are shown.
     overflow : int
-        How many more rows there are. The number is shown below the table.
+        Number of omitted rows, shown below the table.
     grid : bool
         Whether it is a matrix, such as a table of cut connections, which HTML
         shows in a more compact form.
@@ -93,7 +95,7 @@ class Table:
 
 @dataclass(frozen=True)
 class Inline:
-    """Text that is shown as it is.
+    """Text rendered verbatim.
 
     Attributes
     ----------
@@ -113,9 +115,9 @@ class Section:
     label : str or None
         The heading.
     rows : tuple[Row, ...]
-        The lines, which come first.
+        The key-value rows, displayed first.
     body : tuple[Table or Inline, ...]
-        What follows them.
+        Tables and verbatim text blocks displayed after ``rows``.
     tone : str or None
         ``"cause"`` or ``"effect"`` to color the heading in HTML.
     """
@@ -140,7 +142,7 @@ class Description:
     subtitle : str or None
         A line below the title.
     sections : tuple[Section, ...]
-        The sections. Without any, only the one-line form is shown.
+        The sections. If empty, only the one-line form is shown.
     tone : str or None
         ``"cause"`` or ``"effect"`` to color the title in HTML.
     """
@@ -153,7 +155,7 @@ class Description:
 
 
 def tone_of(label: object) -> str | None:
-    """Return which color to use for a direction.
+    """Return the semantic color tone for a direction.
 
     Parameters
     ----------
@@ -180,8 +182,8 @@ def capped_table(
 ) -> Table:
     """Return a table of the first items of a collection.
 
-    It has at most ``config.repr_max_table_rows`` rows. Only the items
-    that are shown are read, so this is fast even for millions of relations.
+    It has at most ``config.repr_max_table_rows`` rows. Only the displayed items
+    are consumed, so this remains fast even for millions of relations.
 
     Parameters
     ----------
@@ -201,7 +203,7 @@ def capped_table(
     Returns
     -------
     Table
-        The table, with the number of items left out in ``overflow``.
+        The table, with the number of omitted items recorded in ``overflow``.
     """
     shown = list(islice(items, _config.repr_max_table_rows))
     return Table(

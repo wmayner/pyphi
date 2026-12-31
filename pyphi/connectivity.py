@@ -149,7 +149,7 @@ def reachable_units(
 def irreducibility_test(
     cm: ArrayLike, direction: Direction, mechanism: tuple[int, ...]
 ) -> Callable[[tuple[int, ...]], bool]:
-    """Return a function that tells whether φ over a purview can be positive.
+    """Return a function that tests whether φ over a purview can be positive.
 
     φ is zero if some mechanism unit has no connection with the purview, or if the
     connections between them fall into separate groups. Some partition of the mechanism

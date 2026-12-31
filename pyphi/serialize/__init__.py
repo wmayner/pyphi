@@ -51,7 +51,7 @@ def _codec(format: str) -> Any:
 
 
 def _unreadable(data: bytes, format: str, error: Exception) -> str:
-    """Say why ``data`` is not a document that this version of PyPhi can read."""
+    """Explain why ``data`` is not a document that this version of PyPhi can read."""
     try:
         content = _codec(format).decode(data)
     except Exception:
@@ -94,7 +94,7 @@ def dumps(obj: Any, *, format: str = "json") -> bytes:
     Raises
     ------
     TypeError
-        If objects of this type can't be saved.
+        If objects of this type cannot be saved.
     """
     codec = _codec(format)
     content = codec.encode(convert.encode(obj))
@@ -126,7 +126,7 @@ def loads(data: bytes, *, format: str = "json", unit_labels: Any = None) -> Any:
     ------
     ValueError
         If ``data`` was not written by PyPhi 2, is damaged, or comes from a
-        newer version. The message says which.
+        newer version. The message indicates which.
     """
     codec = _codec(format)
     try:
@@ -186,11 +186,11 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
     Parameters
     ----------
     obj : object
-        A substrate, a system or a result: an :class:`~pyphi.analysis.Analysis`,
+        A substrate, a system, or a result: an :class:`~pyphi.analysis.Analysis`,
         a system irreducibility analysis, a cause-effect structure,
         distinctions, relations, an actual-causation account, a set of
-        complexes, a sweep, and so on. Numbers, text, ``None``, NumPy arrays and
-        pandas DataFrames can be saved too, as can lists, tuples, sets and
+        complexes, a sweep, and so on. Numbers, text, ``None``, NumPy arrays,
+        and pandas DataFrames can be saved too, as can lists, tuples, sets, and
         dictionaries of any of these.
     target : str, os.PathLike, or binary file object
         Where to save it. A file that exists is replaced once the new one is
@@ -202,7 +202,7 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
     Raises
     ------
     TypeError
-        If ``obj`` is or contains an object of a type that can't be saved.
+        If ``obj`` is or contains an object of a type that cannot be saved.
     NotImplementedError
         If ``obj`` is a part of a cause-effect structure, such as a Φ-fold. Save
         the whole structure instead.
@@ -212,9 +212,9 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
     If the name ends in ``.gz``, as in ``result.json.gz``, the file is
     compressed.
 
-    The columns of a DataFrame can have numbers, dates, text or Python objects. For
-    another type, such as ``category``, the error says which column it is, so that
-    you can convert it.
+    The columns of a DataFrame can contain numbers, dates, text, or Python objects.
+    For another type, such as ``category``, the error identifies the column so that
+    it can be converted.
 
     A version of PyPhi older than this one may not be able to read the file.
 
@@ -269,8 +269,8 @@ def load(target: Any, *, format: str | None = None) -> Any:
     ------
     ValueError
         If the file was not saved by PyPhi 2, is damaged, or comes from a newer
-        version. The message says which. Results saved by PyPhi 1.x or by a release
-        candidate of 2.0 can't be loaded, so they have to be computed again.
+        version. The message indicates which. Results saved by PyPhi 1.x or by a
+        release candidate of 2.0 cannot be loaded and must be recomputed.
 
     Warns
     -----
@@ -283,9 +283,9 @@ def load(target: Any, *, format: str | None = None) -> Any:
     Files saved by any earlier version since 2.0 can be loaded. A table keeps the
     columns that it was saved with.
 
-    Loading a file doesn't run any code from it: only PyPhi's own types and
+    Loading a file does not run any code from it: only PyPhi's own types and
     plain data are created, and nothing is unpickled. The amount of data is not
-    limited, though, so a file from someone you don't trust could use up the
+    limited, however, so a file from an untrusted source could exhaust available
     memory.
     """
     fmt = _infer_format(target, format)

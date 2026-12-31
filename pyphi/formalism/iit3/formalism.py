@@ -31,7 +31,7 @@ class IIT3Formalism:
     parts of the computation follow the version in the configuration.
 
     φ is a distance between repertoires, and Φ a distance between cause-effect
-    structures. The class attributes list the measures, partitions and tie rules that
+    structures. The class attributes list the measures, partitions, and tie rules that
     can be used; see :class:`~pyphi.formalism.base.PhiFormalism`.
     """
 
@@ -199,7 +199,7 @@ class IIT3Formalism:
         system : System
             The system.
         **kwargs
-            ``parallel``, ``progress`` and the other keys of
+            ``parallel``, ``progress``, and the other keys of
             ``config.parallel_system_partition_evaluation`` override that
             option. Any other name raises a TypeError.
 

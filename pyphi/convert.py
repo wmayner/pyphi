@@ -333,7 +333,7 @@ def _is_independent(rows, letters, rtol):
 
 
 def _dependence_message(tpm, row, batch):
-    """Say that a state-by-state TPM has dependent units, and what can be done."""
+    """Format an error message for a state-by-state TPM with dependent units."""
     largest = 0.0
     for start in range(0, len(tpm), batch):
         rows = np.ascontiguousarray(tpm[start : start + batch], dtype=np.float64)

@@ -1,4 +1,4 @@
-"""Reading of transition probabilities from a pandas table, by its names."""
+"""Reading of transition probabilities from a pandas DataFrame by label names."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def in_standard_order(
     """Return a table with the rows and columns in PyPhi's order, and the units' labels.
 
     The table has a row for each state of binary units, and a column for each unit or
-    for each next state. A table that has neither shape is returned as it is.
+    for each next state. A table that has neither shape is returned unchanged.
 
     Parameters
     ----------

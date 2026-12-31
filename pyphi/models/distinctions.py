@@ -145,7 +145,7 @@ class Distinctions(
     Notes
     -----
     Two collections are equal when their distinctions are equal, whatever their
-    settings, scope and class.
+    settings, scope, and class.
     """
 
     system_fingerprint: str | None
@@ -192,7 +192,7 @@ class Distinctions(
     def config(self) -> Settings | None:
         """The settings used to compute these distinctions, or ``None``.
 
-        It is ``None`` for a collection assembled by hand.
+        It is ``None`` for a manually constructed collection.
         """
         return self._config
 
@@ -238,8 +238,8 @@ class Distinctions(
         index tuple.
 
         A string is a single unit label. Labels and indices are converted by
-        :meth:`pyphi.labels.UnitLabels.coerce_to_indices`, the conversion
-        every unit argument in the library goes through.
+        :meth:`pyphi.labels.UnitLabels.coerce_to_indices`, the standard
+        conversion applied to unit arguments across the library.
 
         Raises
         ------
@@ -555,18 +555,19 @@ class Distinctions(
             The cause and effect states that the system specifies, such as
             ``sia.system_state``.
         current_state : tuple[int, ...], optional
-            The current state of the system's units. If several combinations of tied
-            causes and effects give the largest Φ, it helps to tell whether their
-            structures differ only in names (see
+            The current state of the system's units. If several combinations of
+            tied causes and effects give the largest Φ, it determines whether
+            their structures differ only in names (see
             :attr:`CauseEffectStructure.reading_status
-            <pyphi.models.ces.CauseEffectStructure.reading_status>`). Without it, the
-            current states of units that are in no mechanism are ignored.
+            <pyphi.models.ces.CauseEffectStructure.reading_status>`). Without
+            it, the current states of units that are in no mechanism are
+            ignored.
 
         Returns
         -------
         ResolvedDistinctions
             The distinctions that were kept, with one cause and one effect each.
-            Its ``resolution_method`` says how ties were resolved.
+            Its ``resolution_method`` indicates how ties were resolved.
 
         Raises
         ------
@@ -577,10 +578,10 @@ class Distinctions(
         UnresolvedCompositionError
             If the ties can be combined in so many ways that the search for the
             best combination reaches its limit, and
-            ``config.allow_greedy_composition`` is off. The
-            error's ``distinctions`` attribute holds the best combination that
-            the search found. With that setting on, this combination is returned
-            with a warning.
+            ``config.allow_greedy_composition`` is disabled. The error's
+            ``distinctions`` attribute holds the best combination that the
+            search found. When that setting is enabled, this combination is
+            returned with a warning.
 
         Notes
         -----
@@ -896,15 +897,15 @@ class ResolvedDistinctions(Distinctions):
         ----------
         selection : bool, optional
             If True, raise the error even when
-            ``config.allow_greedy_composition`` is on. PyPhi does
-            this when the structure's Φ is about to decide between candidate
-            systems or states.
+            ``config.allow_greedy_composition`` is enabled. PyPhi does this when
+            the structure's Φ is about to decide between candidate systems or
+            states.
 
         Raises
         ------
         UnresolvedCompositionError
-            If the choice was greedy, and either ``selection`` is True or the
-            setting is off.
+            If the choice was greedy and either ``selection`` is True or
+            ``config.allow_greedy_composition`` is disabled.
         """
         if self.resolution_method == "greedy" and (
             selection or not config.allow_greedy_composition

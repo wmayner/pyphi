@@ -54,8 +54,8 @@ def option(
     default : object
         The default value.
     affects_results : bool, optional
-        Whether the option can change a result (default ``True``). If not, results that
-        were computed with different values of it count as computed with the same
+        Whether the option can change a result (default ``True``). If not, results
+        computed with different values of it are treated as computed with the same
         settings, and the cache on disk does not distinguish them.
     registries : tuple, optional
         Where the names that the option accepts are registered, each as a module and
@@ -63,7 +63,8 @@ def option(
     accepted_in : str, optional
         The attribute in which a version of IIT lists the values that it accepts.
     **limits
-        What else the option accepts: ``at_least``, ``at_most`` or ``one_of``.
+        Additional constraints on accepted values: ``at_least``, ``at_most``, or
+        ``one_of``.
     """
     return field(
         default=default,
@@ -108,7 +109,7 @@ def _checked(
     at_most: int | None = None,
     one_of: Sequence[str] | None = None,
 ) -> Any:
-    """Return a value as it is stored, or raise an error if it is not accepted."""
+    """Return a value in its stored form, or raise an error if it is not accepted."""
     value = _plain(value)
     if isinstance(value, (list, tuple)):
         value = tuple(map(_plain, value))
@@ -132,8 +133,8 @@ def checked_value(option: Field[Any], value: Any) -> Any:
     """Return a value for an option in the form in which it is stored.
 
     NumPy numbers and members of enumerations become plain values, and a list becomes a
-    tuple. In the option for a level of parallel work, entries that are left out get
-    their defaults.
+    tuple. In the option for a level of parallel work, omitted entries receive their
+    defaults.
 
     Raises
     ------

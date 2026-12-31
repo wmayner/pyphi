@@ -1,12 +1,12 @@
 # models/cmp.py
-"""How results are compared: equality, hashing and order.
+"""How results are compared: equality, hashing, and order.
 
 All result classes follow the same rules.
 
 Equality
     Two results are equal if they have the same content. Numbers are compared
     within a tolerance: φ at the configured precision, and repertoires within
-    :data:`EQUALITY_TOLERANCE`. Labels, settings, provenance, recorded ties
+    :data:`EQUALITY_TOLERANCE`. Labels, settings, provenance, recorded ties,
     and margins are not compared. Neither is the form in which the content is
     stored, such as the order of the rows of a cut matrix.
 
@@ -17,12 +17,12 @@ Equality
 
 Hashing
     Equal results have the same hash. It is computed only from content that is
-    compared exactly, such as indices, states and partitions.
+    compared exactly, such as indices, states, and partitions.
 
 Order
-    ``<``, ``<=``, ``>`` and ``>=`` compare results of the same kind, such as
-    two system irreducibility analyses, or a cause and an effect. For other
-    results they raise :class:`TypeError`. The order is exact, without a
+    ``<``, ``<=``, ``>``, and ``>=`` compare results of the same kind, such as
+    two system irreducibility analyses or a cause and an effect. For other
+    results, they raise :class:`TypeError`. The order is exact, without a
     tolerance; see :class:`Orderable`.
 """
 
@@ -188,7 +188,7 @@ class OrderableByPhi(Orderable, ordering_mixin=True):
 
 
 EQUALITY_TOLERANCE = 1e-13
-"""The largest difference between repertoires that count as equal.
+"""The largest difference between repertoires considered equal.
 
 It is both a relative and an absolute tolerance, and allows for the rounding
 that depends on the order of floating-point operations. It is separate from
@@ -197,19 +197,19 @@ that depends on the order of floating-point operations. It is separate from
 
 
 def same_array(a: ArrayLike | None, b: ArrayLike | None) -> bool:
-    """Return whether two arrays are equal up to rounding error, or both missing.
+    """Return whether two arrays are equal within rounding error, or both ``None``.
 
     Parameters
     ----------
     a, b : ArrayLike or None
-        An array to compare. Arrays of different shapes are not equal, and neither are
-        those that contain NaN.
+        Arrays to compare. Arrays of different shapes are not equal, and neither
+        are those that contain NaN.
 
     Returns
     -------
     bool
-        True if they have the same shape, and all their values are the same within
-        :data:`EQUALITY_TOLERANCE`.
+        True if both are ``None``, or if they have the same shape and all values
+        agree within :data:`EQUALITY_TOLERANCE`.
     """
     if a is None or b is None:
         return a is b

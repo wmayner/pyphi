@@ -1,7 +1,7 @@
 # validate.py
 """Checks of user input.
 
-Each function raises an exception that says what is wrong with its argument. A function
+Each function raises an exception describing why its argument is invalid. A function
 that returns a value returns it only if the argument is valid.
 """
 
@@ -88,7 +88,8 @@ def connectivity_matrix(cm: np.ndarray, n_units: int | None = None) -> bool:
     Raises
     ------
     ValueError
-        If the matrix is not square, has other entries or has another number of units.
+        If the matrix is not square, has other entries, or has a different number
+        of units.
     """
     if cm.ndim != 2 or cm.shape[0] != cm.shape[1]:
         raise ValueError(f"the connectivity matrix must be square; got shape {cm.shape}")
@@ -160,8 +161,9 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
     ------
     ValueError
         If a label is not a string or is empty, if a label or an index occurs twice, if
-        two labels differ only in case, which shows the state of a unit, if there are
-        more labels than units or fewer, or if an index is not a nonnegative integer.
+        two labels differ only in case (which encodes the state of a unit), if the
+        number of labels does not match the number of units, or if an index is not a
+        nonnegative integer.
     """
     not_text = [
         label for label in unit_labels if not isinstance(label, str) or not label

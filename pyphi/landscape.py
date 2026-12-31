@@ -16,9 +16,9 @@ a guide.
 Notes
 -----
 **Regimes.** φₛ is the smallest of the cause integration φ_c, the effect
-integration φ_e and, with the intrinsic-information requirement, the intrinsic
+integration φ_e, and, with the intrinsic-information requirement, the intrinsic
 information ii(s). A *regime* is a range of the parameter over which the minimum
-partition, the two specified states and the smallest of these terms stay the
+partition, the two specified states, and the smallest of these terms stay the
 same. Within a regime, the values change as smoothly as the transition
 probabilities do, except that ii(s) is itself a minimum and can have a corner.
 From one regime to the next:
@@ -27,7 +27,7 @@ From one regime to the next:
   change.
 - If the minimum partition changes, ``normalized_phi`` is continuous and ``phi``
   can jump, because partitions are compared by their normalized values. If ii(s)
-  is the smallest term, it is the other way round: ``phi`` does not depend on the
+  is the smallest term, the reverse holds: ``phi`` does not depend on the
   partition and ``normalized_phi`` can jump. If ii(s) is the smallest term on only
   one side of the change, both can jump.
 - If a specified state changes, all the values can jump.
@@ -40,7 +40,7 @@ value even where φₛ = 0 (``shortcircuit_partitions=False``). If partitions th
 different numbers of connections tie exactly on a negative value, the order of
 the units decides which ``signed_phi`` is reported.
 
-**IIT 3.0.** The analyses have no specified states of the system, margins or
+**IIT 3.0.** The analyses have no specified states of the system, margins, or
 signed values. A regime then depends on the partition alone, and Φ can jump
 within it where the purview of a concept changes.
 """
@@ -125,7 +125,7 @@ class LandscapeSection(
 ):
     """φₛ and the selections behind it at a series of parameter values.
 
-    Returned by :func:`landscape_section`. Indexing, iterating and ``len()`` apply to
+    Returned by :func:`landscape_section`. Indexing, iterating, and ``len()`` apply to
     ``sias``, so ``section[i]`` is the full analysis behind row ``i`` of
     ``section.df``.
 
@@ -135,14 +135,14 @@ class LandscapeSection(
         One row per parameter value, in the order given. The columns are:
 
         - ``theta``: the parameter value.
-        - ``phi``, ``partition``, ``binding`` and the other columns that describe a
+        - ``phi``, ``partition``, ``binding``, and the other columns that describe a
           system analysis in a :class:`~pyphi.sweeps.SweepResult`.
         - ``partition_margin``: the difference between the two lowest values of the
           signed normalized φ over the partitions. It is missing if one is negative
           and the other is not positive, because an analysis keeps only the lowest.
           ``effectively_tied`` is then missing too, unless a specified state is tied.
         - ``regime``: a number that increases by 1 when ``partition``,
-          ``cause_state``, ``effect_state`` or ``binding`` changes from one row to
+          ``cause_state``, ``effect_state``, or ``binding`` changes from one row to
           the next.
     sias : list of SystemIrreducibilityAnalysis
         The full analysis behind each row of ``df``.
@@ -151,7 +151,7 @@ class LandscapeSection(
     config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
-        The software, the machine and the running time.
+        The software, the machine, and the running time.
 
     Notes
     -----
@@ -288,7 +288,7 @@ def landscape_section(
     Returns
     -------
     LandscapeSection
-        The table (``df``), the full analysis behind each row (``sias``) and the
+        The table (``df``), the full analysis behind each row (``sias``), and the
         parameter values left out (``skipped``).
 
     Raises
@@ -301,7 +301,7 @@ def landscape_section(
 
     Notes
     -----
-    Each value takes one full analysis, which doesn't stop early where φₛ = 0
+    Each value takes one full analysis, which does not stop early where φₛ = 0
     (``shortcircuit_partitions=False``). To compare a row with a result of
     :func:`pyphi.analyze`, use that setting there too.
 
@@ -368,7 +368,7 @@ class Perturbation(
 ):
     """The derivative of φₛ with respect to a parameter at one value.
 
-    Returned by :func:`perturb`. It is computed from the analyses at θ − h, θ and
+    Returned by :func:`perturb`. It is computed from the analyses at θ − h, θ, and
     θ + h.
 
     Attributes
@@ -379,7 +379,7 @@ class Perturbation(
         The step h.
     quantity : str
         The quantity that was differentiated: ``"phi"``, ``"signed_phi"``,
-        ``"normalized_phi"`` or ``"signed_normalized_phi"``.
+        ``"normalized_phi"``, or ``"signed_normalized_phi"``.
     value : float
         The quantity at θ.
     derivative : float
@@ -390,23 +390,23 @@ class Perturbation(
         ``derivative`` is not meaningful.
     margins : dict of str to float
         How far the next best candidate was from being selected at θ, for the
-        ``"partition"``, the ``"cause_state"`` and the ``"effect_state"``, as in a
+        ``"partition"``, the ``"cause_state"``, and the ``"effect_state"``, as in a
         :class:`LandscapeSection`. ``NaN`` if it is missing there, if there was no
         other candidate, and under IIT 3.0.
     margin_derivatives : dict of str to float
         The derivatives of the margins. ``NaN`` if a margin is missing at one of the
         three values.
     same_regime : bool
-        Whether the minimum partition, the specified states and the term that
+        Whether the minimum partition, the specified states, and the term that
         determines φₛ are the same at all three values. If ``False``, use only the
         one-sided derivatives, each on its own side. Under IIT 3.0, only the
         partition is compared, so Φ can jump even if this is ``True``.
     sias : tuple of SystemIrreducibilityAnalysis
-        The analyses at θ − h, θ and θ + h.
+        The analyses at θ − h, θ, and θ + h.
     config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
-        The software, the machine and the running time.
+        The software, the machine, and the running time.
     """
 
     theta: float
@@ -443,7 +443,7 @@ class Perturbation(
     def to_pandas(self) -> pd.DataFrame:
         """Return the values as a table with one row.
 
-        The columns are the attributes other than ``sias``, ``config`` and
+        The columns are the attributes other than ``sias``, ``config``, and
         ``provenance``. Each margin has a column such as ``partition_margin`` and its
         derivative one such as ``partition_margin_derivative``.
         """
@@ -478,7 +478,7 @@ class Perturbation(
 
         This is each margin divided by the size of its derivative: the distance at
         which the margin would reach zero at its present rate. The keys are
-        ``"partition"``, ``"cause_state"`` and ``"effect_state"``. The value is 0 if the
+        ``"partition"``, ``"cause_state"``, and ``"effect_state"``. The value is 0 if the
         selection is tied at θ, infinite if the margin does not change between θ − h
         and θ + h, and ``NaN`` if the margin or its derivative is missing. Zero and
         equal are judged at the precision of the analysis.
@@ -528,7 +528,7 @@ def perturb(
     quantity : str, optional
         What to differentiate. The default, ``"signed_phi"``, is φₛ before a
         negative value is replaced by 0. The others are ``"phi"``,
-        ``"normalized_phi"`` and ``"signed_normalized_phi"``. ``"phi"`` and
+        ``"normalized_phi"``, and ``"signed_normalized_phi"``. ``"phi"`` and
         ``"normalized_phi"`` have derivative 0 wherever the integration is
         negative. IIT 3.0 has only ``"phi"``.
     subset : sequence of int or str, optional
@@ -554,7 +554,7 @@ def perturb(
 
     Notes
     -----
-    This takes three full analyses, which don't stop early where φₛ = 0
+    This takes three full analyses, which do not stop early where φₛ = 0
     (``shortcircuit_partitions=False``), as in :func:`landscape_section`.
 
     Under IIT 3.0, Φ can jump between the three values without a change of the

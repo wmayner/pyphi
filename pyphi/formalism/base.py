@@ -1,7 +1,7 @@
 # pyright: strict
 """The interface of a version of IIT, and the registries of the available versions.
 
-A *formalism* is an object that computes φ, φₛ and cause-effect structures as one
+A *formalism* is an object that computes φ, φₛ, and cause-effect structures as one
 version of IIT defines them. :data:`FORMALISM_REGISTRY` holds those that
 ``config.iit_version`` can select.
 
@@ -63,7 +63,7 @@ class PhiFormalism(Protocol):
       ``system_partition_tie_resolution``;
     - ``compatible_background_conditioning`` limits ``background_conditioning``.
 
-    ``applies_intrinsic_information_requirement`` says whether φₛ is subject to the
+    ``applies_intrinsic_information_requirement`` indicates whether φₛ is subject to the
     intrinsic-information requirement (Mayner et al. 2026, Eq. 23). It is False if
     missing. The system measure must have an attribute of the same name with the
     same value.
@@ -148,7 +148,7 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
     """The available versions of IIT, by name.
 
     :data:`FORMALISM_REGISTRY` holds the names that
-    ``config.iit_version`` accepts: ``"IIT_3_0"``, ``"IIT_4_0_2023"`` and
+    ``config.iit_version`` accepts: ``"IIT_3_0"``, ``"IIT_4_0_2023"``, and
     ``"IIT_4_0_2026"``.
 
     To add a version, subclass one of those of IIT 4.0, override the methods of
@@ -190,7 +190,7 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
         name : str
             The name to use in the configuration.
         instance : PhiFormalism
-            The version, as an object and not as a class.
+            The version, as an instance rather than a class.
 
         Raises
         ------

@@ -11,7 +11,7 @@ from pyphi.core.tpm import _dyadic
 
 
 def _number_for_one_state(function):
-    """Let a function of arrays return a Python number when its result has no axes."""
+    """Wrap an array function to return a Python scalar when the result is 0-D."""
 
     @functools.wraps(function)
     def wrapper(*args, **kwargs):
@@ -22,10 +22,11 @@ def _number_for_one_state(function):
 
 
 def _adding_up_to_one(function):
-    """Let the probabilities of OFF and ON that a function returns add up to exactly 1.
+    """Ensure that the OFF and ON probabilities returned by a function sum to exactly 1.
 
-    The smaller one stays as it is, because it would lose its digits if it were what the
-    other lacks to 1. The larger one becomes what the smaller one lacks to 1.
+    The smaller probability is preserved unchanged to avoid catastrophic cancellation
+    from subtracting the larger probability from 1; the larger probability is set to
+    the complement of the smaller one (``1 − p``).
     """
 
     @functools.wraps(function)
@@ -37,9 +38,9 @@ def _adding_up_to_one(function):
 
 
 def _probability_of_on(function):
-    """Let a function that returns the probabilities of OFF and ON return that of ON.
+    """Wrap a function returning ``(p_off, p_on)`` so it returns only ``p_on``.
 
-    Its attribute ``off_and_on`` is a function that returns both.
+    The wrapped function exposes the original pair via its ``off_and_on`` attribute.
     """
     off_and_on = _adding_up_to_one(function)
 
@@ -53,17 +54,17 @@ def _probability_of_on(function):
 
 
 def _unwrap(function):
-    """Return a function without its :func:`functools.partial`, and what that bound."""
+    """Unwrap a keyword-only :func:`functools.partial` into its callable and kwargs."""
     if isinstance(function, functools.partial) and not function.args:
         return function.func, function.keywords
     return function, {}
 
 
 def _off_and_on(function, *args):
-    """Return the probabilities of OFF and ON that one of PyPhi's functions gives.
+    """Return the ``(p_off, p_on)`` probabilities for a built-in PyPhi unit function.
 
-    A function that can give very small probabilities calculates both. For the others,
-    the probability of OFF is what that of ON lacks to 1.
+    Functions that can produce very small probabilities compute both directly via their
+    ``off_and_on`` attribute; for all others, ``p(OFF)`` is computed as ``1 − p(ON)``.
     """
     base, parameters = _unwrap(function)
     both = getattr(base, "off_and_on", None)
@@ -94,8 +95,8 @@ def inputs(element, weights, state):
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
 
     Returns
     -------
@@ -109,10 +110,10 @@ def inputs(element, weights, state):
 
 
 def _weighted_sum(weights, states):
-    """Return ``Σᵢ weights[i] · states[..., i]``, where the states are −1, 0 or 1.
+    """Return ``Σᵢ weights[i] · states[..., i]``, where the states are −1, 0, or 1.
 
-    The sum is exact and rounded once. Otherwise it would depend on the order of the
-    inputs, and units with the same rule and the same weights could differ.
+    The sum is exact and rounded once. Otherwise the result would depend on input
+    ordering, causing identical units with the same weights to differ.
     """
     weights = np.asarray(weights, dtype=float)
     if not np.isfinite(weights).all():
@@ -151,7 +152,7 @@ def total_weighted_input(element, weights, state):
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1 (or −1 and +1), or an array
+        Current state of every unit in the substrate (0 or 1, or −1 and +1), or an array
         of states with the units on its last axis.
     """
     return _weighted_sum(weights[:, element], np.asarray(state))

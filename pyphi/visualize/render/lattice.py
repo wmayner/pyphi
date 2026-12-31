@@ -81,7 +81,7 @@ def render_lattice(
     projection : CESProjection
         The structure, from :func:`~pyphi.visualize.project_ces`.
     theme : Theme
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
     layout, order, rank, size_by, color_by

@@ -2,8 +2,8 @@
 
 The results of PyPhi's main functions have a :class:`Provenance` as
 ``result.provenance``: the version of PyPhi, the time, how long the computation
-took, and so on. Together with the settings in ``result.config`` it says how to
-compute the result again.
+took, and so on. Together with the settings in ``result.config``, it specifies
+how to reproduce the result.
 
 :func:`save_data` is for your own data, such as the values that a script has
 collected. It stores the record and the parameters of the script in the file, and
@@ -59,7 +59,7 @@ def _pyphi_version() -> str:
 
 @functools.cache
 def _environment() -> tuple[str, str, str, str]:
-    """Return the versions of Python, NumPy and SciPy, and the platform."""
+    """Return the versions of Python, NumPy, and SciPy, and the platform."""
     return (
         _platform.python_version(),
         np.__version__,
@@ -133,7 +133,7 @@ class _EstimatorRecord(Mapping[str, Any]):
 
 @dataclass(frozen=True)
 class Provenance:
-    """How, when and with which software a result was computed.
+    """How, when, and with which software a result was computed.
 
     Attributes
     ----------
@@ -177,7 +177,7 @@ class Provenance:
     note: str | None = None
     estimator: Mapping[str, Any] | None = None
     """How a substrate was estimated from data: the kind of data, the model, the
-    prior and the numbers of samples. Only the results of
+    prior, and the numbers of samples. Only the results of
     :func:`pyphi.estimate_substrate` and :func:`pyphi.phi_posterior` record it. It is
     ``None`` in an analysis of a substrate that they return, since such a substrate
     is like any other. The mapping cannot be changed, but
@@ -285,10 +285,10 @@ def format_stem(
 
     It is ``name``, then each parameter with its value, and then ``run_label``,
     joined by underscores. A ``.`` in a value becomes ``p``, and any other
-    character that is not a letter, a digit, ``_``, ``+`` or ``-`` becomes
-    ``-``. A value is cut after 32 characters, and a parameter with which the name
-    would have more than 200 is left out, because file names cannot be longer than
-    255.
+    character that is not a letter, a digit, ``_``, ``+``, or ``-`` becomes
+    ``-``. A value is truncated after 32 characters, and a parameter that would
+    make the name longer than 200 characters is omitted, because file names
+    cannot exceed 255 characters.
 
     Parameters
     ----------
@@ -297,7 +297,7 @@ def format_stem(
     params : mapping, optional
         The parameters, by name.
     run_label : str, optional
-        A label to tell runs with the same parameters apart.
+        A label to distinguish runs with the same parameters.
 
     Returns
     -------
@@ -327,7 +327,7 @@ def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
     Parameters
     ----------
     directory : str or Path
-        The folder. It is created if it does not exist.
+        The directory. It is created if it does not exist.
     stem : str
         The file name without a suffix.
     suffix : str
@@ -336,8 +336,8 @@ def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
     Returns
     -------
     Path
-        The path. If there already is a file with that name, ``_v2``, ``_v3``
-        and so on is added to ``stem``.
+        The path. If a file with that name already exists, ``_v2``, ``_v3``,
+        and so on is appended to ``stem``.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -444,24 +444,24 @@ def save_data(
     """Save data to a file, together with its parameters and provenance.
 
     The parameters are also part of the file name, shortened if they are long (see
-    :func:`format_stem`). An existing file is never replaced: ``_v2``, ``_v3`` and so
-    on is added to the name instead. :func:`read_metadata` returns the parameters and
-    the provenance.
+    :func:`format_stem`). An existing file is never replaced: ``_v2``, ``_v3``, and
+    so on is appended to the name instead. :func:`read_metadata` returns the
+    parameters and the provenance.
 
     Parameters
     ----------
     data : object
         The data, as described under ``format``.
     directory : str or Path
-        The folder. It is created if it does not exist.
+        The directory. It is created if it does not exist.
     name : str
-        The first part of the file name, without a folder.
+        The first part of the file name, without a directory.
     format : {"json", "npz", "parquet"}, optional
         The format of the file, and its suffix:
 
         - ``"json"`` (default) is for dictionaries, lists, strings, numbers, NumPy
-          arrays and paths, in any combination. Arrays are saved as lists. The
-          file contains an object with ``"provenance"``, ``"params"`` and
+          arrays, and paths, in any combination. Arrays are saved as lists. The
+          file contains an object with ``"provenance"``, ``"params"``, and
           ``"data"``.
         - ``"npz"`` is for a dictionary of NumPy arrays. :func:`numpy.load` reads
           them. Names that begin with ``_`` are reserved.
@@ -473,7 +473,7 @@ def save_data(
     params : mapping, optional
         The parameters of the run.
     run_label : str, optional
-        A label to tell runs with the same parameters apart. It is the last part
+        A label to distinguish runs with the same parameters. It is the last part
         of the file name.
     seed : int, optional
         The seed of the random numbers. By default, ``params["seed"]`` if there
@@ -492,9 +492,9 @@ def save_data(
         If ``data`` has the wrong type for the format, or if ``params``, or ``data``
         for JSON, has a value that cannot be saved as JSON.
     ValueError
-        If ``name`` contains a folder, if ``params``, or ``data`` for JSON, has a
-        number that is infinite or not a number, or if an array contains Python
-        objects or has a reserved name.
+        If ``name`` contains a directory separator, if ``params``, or ``data`` for
+        JSON, has a number that is infinite or not a number, or if an array contains
+        Python objects or has a reserved name.
     MissingOptionalDependenciesError
         If the format is ``"parquet"`` and ``pyarrow`` is not installed. The
         ``parquet`` extra installs it.
@@ -544,7 +544,7 @@ def read_metadata(path: Path | str) -> dict[str, Any]:
     ------
     ValueError
         If the file does not have them, or if its suffix is not ``.json``,
-        ``.npz`` or ``.parquet``.
+        ``.npz``, or ``.parquet``.
     MissingOptionalDependenciesError
         If the file is a parquet file and ``pyarrow`` is not installed.
     """
@@ -566,7 +566,7 @@ def read_metadata(path: Path | str) -> dict[str, Any]:
 
 
 def _set_provenance(result: Any, prov: Provenance) -> None:
-    """Set ``result.provenance``, also if the result cannot be changed otherwise."""
+    """Set ``result.provenance``, even if the result is otherwise immutable."""
     try:
         result.provenance = prov
     except (AttributeError, TypeError):
@@ -606,8 +606,8 @@ def _use_recorded_precision(
 ) -> AbstractContextManager[Any]:
     """Return a context manager that applies the ``precision`` of a result.
 
-    With ``other``, it applies the higher of the two, so that a comparison finds
-    a difference that counts as one for either result. If one of them has no
+    With ``other``, it applies the higher of the two, so that a comparison detects
+    any difference that is significant for either result. If one of them has no
     settings, the current ``precision`` is kept.
     """
     precision = _recorded_precision(result)

@@ -34,7 +34,7 @@ state. An entry that takes differences on the inputs S and sums elsewhere is
 nonzero for some choice of differences exactly when the inputs in S interact.
 With the inputs R retained, the average depends on a source if and only if
 the source belongs to such a set S within R. The arithmetic is exact, so no
-tolerance enters. In most networks it isn't needed, because each input by itself
+tolerance enters. In most networks it is not needed, because each input by itself
 changes the average over all others by more than the rounding error.
 """
 
@@ -58,8 +58,8 @@ MAX_UNITS = 62
 """Largest system to test. Its subsets fit in a signed 64-bit mask."""
 
 MAX_CELLS = 1 << 16
-"""Largest likelihood table to transform, counting the inputs that are averaged out
-too. A larger one is taken to depend on every declared input."""
+"""Largest likelihood table to transform, including inputs that are averaged out. A
+larger table is assumed to depend on every declared input."""
 
 _BLOCK = 1 << 16
 """Number of candidate purviews tested together."""
@@ -194,7 +194,7 @@ def linked_positions(
 
     The state of the other units changes φ only through the selectivity, which is
     multiplied by the probability of that state. φ over every partition is therefore the
-    same for two states of a purview that differ only in units that aren't linked and
+    same for two states of a purview that differ only in units that are not linked and
     have the same selectivity.
     """
     everything = [tuple(range(len(purview))) for purview in purviews]
@@ -331,7 +331,7 @@ def candidate_purviews(
     Notes
     -----
     Without an explicit list, a purview with a unit that has no connection with the
-    mechanism is left out too. φ over it can be positive, but is at most φ over the
+    mechanism is also excluded. φ over it can be positive, but is at most φ over the
     purview without that unit, so the largest φ is still found. Such a purview is not
     counted in the purview margin, and a tie with it is not reported.
 

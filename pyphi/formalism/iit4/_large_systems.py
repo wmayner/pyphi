@@ -8,7 +8,7 @@ probability of the state, and q is the same for all states (Eq. 7). Repertoires 
 arrays with one such value for every state. Here the values come from the probabilities
 of the single units instead.
 
-*Cause.* p·log₂(p/q) grows with p wherever it isn't negative. So the most probable cause
+*Cause.* p·log₂(p/q) grows with p wherever it is nonnegative. So the most probable cause
 state is specified. The posterior probability is a product with one factor for each unit,
 which depends on this unit's inputs. Its maximum and its sum are found by variable
 elimination (:mod:`pyphi.core._elimination`).
@@ -17,11 +17,11 @@ elimination (:mod:`pyphi.core._elimination`).
 to list the most probable effect states in order. For each of them, q is found by
 variable elimination. No state can have more than p·log₂|Ω|, where |Ω| is the number of
 states. Once this is less than the best value so far, the specified state is found. If
-that doesn't happen soon, the best state is improved by changing one unit at a time, and
-it isn't certain that it is the right one.
+that does not happen soon, the best state is improved by changing one unit at a time,
+and optimality is not guaranteed.
 
 The time depends on how densely the units are connected. If the tables for elimination
-would get too large, there is no result.
+would become too large, no result is returned.
 """
 
 from __future__ import annotations
@@ -224,7 +224,7 @@ class _Factors:
     sizes : dict[int, int]
         The number of states of each unit.
     order : tuple of int or None
-        The order in which to eliminate the units. ``None`` if a table would get too
+        The order in which to eliminate the units. ``None`` if a table would become too
         large.
     """
 

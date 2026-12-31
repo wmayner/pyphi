@@ -1,9 +1,9 @@
-"""The task files, output files, manifest and reports of campaigns.
+"""The task files, output files, manifest, and reports of campaigns.
 
 A user receives :class:`CampaignManifest`, :class:`CampaignStatus`,
-:class:`ScopeReport`, :class:`TaskError` and :class:`CalibrationResult` from a
-:class:`~pyphi.campaign.Campaign`. The other classes describe what the files in its
-directory contain.
+:class:`ScopeReport`, :class:`TaskError`, and :class:`CalibrationResult` from a
+:class:`~pyphi.campaign.Campaign`. The other classes describe what the files in
+its directory contain.
 """
 
 from __future__ import annotations
@@ -54,8 +54,8 @@ Label = str | bool | int | float
 """The label of a substrate."""
 
 Cell = tuple[Label, str | None, tuple[int, ...], tuple[int, ...]]
-"""One row of a table: the label of the substrate, the version of IIT or None for the
-active configuration, the candidate system and the state, as indices."""
+"""One row of a table: the label of the substrate, the version of IIT (or None
+for the active configuration), the candidate system, and the state, as indices."""
 
 # ---- the parts of a cause-effect structure that one task can compute ----
 
@@ -88,8 +88,8 @@ class PurviewRangeShardSpec:
 class PartitionRangeShardSpec:
     """A task that evaluates some of the partitions of one mechanism and purview.
 
-    ``partitions`` has the number of the first one, counted from 0, and that of the
-    first one after them. The latter is None in the task that goes to the end.
+    ``partitions`` gives the 0-based ``(start, stop)`` index range, where
+    ``stop`` is ``None`` for the final shard.
     """
 
     kind: ClassVar = "partition_range"
@@ -176,7 +176,7 @@ class MapTask:
 class CESShardTask:
     """A task that computes a part of one cause-effect structure.
 
-    ``spec`` says which part.
+    ``spec`` specifies which part.
     """
 
     task_id: int
@@ -198,10 +198,10 @@ type AnyCampaignTask = SweepTask | MapTask | CESShardTask
 
 @dataclass(frozen=True)
 class CellOutput:
-    """The outcome of one cell, item or part of a search.
+    """The outcome of one cell, item, or part of a search.
 
-    ``status`` is ``"ok"``, ``"skipped"`` (an unreachable state) or ``"error"``,
-    in which case ``traceback`` says what happened.
+    ``status`` is ``"ok"``, ``"skipped"`` (an unreachable state), or ``"error"``,
+    in which case ``traceback`` records the error details.
     """
 
     status: Literal["ok", "skipped", "error"]
@@ -235,7 +235,7 @@ class CampaignTaskOutput:
         task_id : int
             The number of the task.
         reason : str
-            What went wrong. It takes the place of a traceback.
+            The error description, recorded in place of a traceback.
         """
         return cls(task_id, (CellOutput("error", traceback=reason),))
 
@@ -276,7 +276,7 @@ class TaskRecord(msgspec.Struct, frozen=True):
 
 
 class CESGroupRecord(msgspec.Struct, frozen=True):
-    """What planning found for one substrate, version of IIT and candidate system."""
+    """What planning found for one substrate, version of IIT, and candidate system."""
 
     label: Label
     formalism: str | None
@@ -286,7 +286,7 @@ class CESGroupRecord(msgspec.Struct, frozen=True):
 
 
 class CampaignManifest(msgspec.Struct, frozen=True):
-    """The contents of ``manifest.json``: the tasks, axes and settings of a campaign.
+    """The contents of ``manifest.json``: the tasks, axes, and settings of a campaign.
 
     Read it from :attr:`.Campaign.manifest`.
 
@@ -295,7 +295,7 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     kind : {"sweep", "ces", "map"}
         The kind of campaign.
     pyphi_version : str
-        The version of PyPhi that planned the campaign. Every task has to run
+        The version of PyPhi that planned the campaign. Every task must run
         under the same version.
     created : str
         When the directory was written, in ISO 8601 format (UTC).
@@ -368,11 +368,11 @@ def format_estimate(seconds: float | None) -> str:
 
 @dataclass(frozen=True)
 class CampaignStatus(Displayable, ToPandasMixin):
-    """Which tasks of a campaign are done, failed or pending.
+    """Which tasks of a campaign are done, failed, or pending.
 
-    Returned by :meth:`.Campaign.status`, :meth:`.Campaign.sync` and
-    :meth:`.Campaign.run`. It describes the directory at that moment and doesn't
-    change afterwards.
+    Returned by :meth:`.Campaign.status`, :meth:`.Campaign.sync`, and
+    :meth:`.Campaign.run`. It describes the directory at that moment and does
+    not change afterwards.
 
     Attributes
     ----------
@@ -387,11 +387,11 @@ class CampaignStatus(Displayable, ToPandasMixin):
         state is unreachable counts as completed.
     failed : tuple of int
         The tasks with an error in at least one cell or item. This includes
-        tasks whose output file is damaged or doesn't belong to the campaign,
+        tasks whose output file is damaged or does not belong to the campaign,
         for example because the task ran with other inputs.
     pending : tuple of int
         The tasks without a complete output. If an output file was cut off, for
-        example because the disk was full, its task is pending too.
+        example because the disk was full, its task is also pending.
     estimated_seconds : float or None
         The estimated CPU time of all the tasks together, including those that are done.
         None if it is unknown (see :attr:`.CampaignPlan.estimated_seconds`).
@@ -465,7 +465,7 @@ class ScopeReport(Displayable, ToPandasMixin):
         0 and 1, and ``"sia"`` for φₛ. Empty unless the collection was partial.
     sum_phi_r_lower : float or None
         A lower bound on Σφ_r of the full structure in the same specified state.
-        None if what was computed doesn't establish one.
+        None if what was computed does not establish one.
     sum_phi_r_upper : float or None
         An upper bound on Σφ_r of the distinctions that were computed, not of
         the full structure.
@@ -482,7 +482,7 @@ class ScopeReport(Displayable, ToPandasMixin):
     resolved_distinctions : int or None
         The number of distinctions in the result.
     upper_target : str
-        What the upper bounds are about. Always ``"computed_distinctions"``.
+        The target of the upper bounds. Always ``"computed_distinctions"``.
     """
 
     mechanisms_computed: int
@@ -568,8 +568,8 @@ class TaskError(Displayable, ToPandasMixin):
     kind : str
         The kind of task.
     traceback : str
-        The full traceback, as text. If an output file can't be used, a
-        sentence says why.
+        The full traceback, as text. If an output file cannot be used, a
+        sentence explains why.
     """
 
     task_id: int
@@ -619,8 +619,8 @@ class CalibrationResult(Displayable, ToPandasMixin):
     Attributes
     ----------
     ratio : float
-        How many times as long as estimated the tasks took together. For tasks of about
-        an hour on the same machines, plan the next campaign with
+        The overall ratio of measured CPU time to estimated CPU time. For tasks
+        of about an hour on the same machines, plan the next campaign with
         ``seconds_per_job=3600 / ratio``.
     by_kind : dict
         The median of this ratio over the tasks of each kind.

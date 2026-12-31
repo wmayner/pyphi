@@ -1,7 +1,7 @@
 """Checks that a result computed earlier can be used in the analysis of a system.
 
 ``system.ces(sia=..., distinctions=...)`` accepts such results. The checks compare
-what was recorded with them, such as the units, the state and the settings, with
+what was recorded with them, such as the units, the state, and the settings, with
 those of the analysis.
 """
 
@@ -178,8 +178,8 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
         The analysis.
     for_ces : bool, optional
         Whether the analysis is to be part of a cause-effect structure (True by
-        default). If so, the version of IIT, the settings and the specified states
-        are checked too.
+        default). If so, the version of IIT, the settings, and the specified states
+        are checked as well.
 
     Raises
     ------

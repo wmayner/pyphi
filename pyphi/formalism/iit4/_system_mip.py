@@ -68,7 +68,7 @@ MIN_SEARCHED_UNITS = 8
 partition: a system of seven units has 61,888 of them, and one of eight has 510,313."""
 
 MAX_TABULATED_UNITS = 8
-"""Largest system whose partitions are all evaluated if it can't be searched."""
+"""Largest system whose partitions are all evaluated if it cannot be searched."""
 
 
 # ---- when the module applies ----
@@ -158,7 +158,7 @@ def partition_table(n_units: int) -> NDArray[np.intp]:
 
 @dataclass(frozen=True)
 class SpecifiedSystem:
-    """A system with its specified cause state, effect state or both.
+    """A system with its specified cause state, effect state, or both.
 
     A partition is given by the units from which each unit keeps its connection, as
     bitmasks.
@@ -214,7 +214,7 @@ def storage_error(system: Any, states: Mapping[Direction, tuple[int, ...]]) -> f
     system : pyphi.system.System
         The system.
     states : Mapping[Direction, tuple[int, ...]]
-        The specified cause state, effect state or both.
+        The specified cause state, effect state, or both.
     """
     units = tuple(system.unit_indices)
     return max(
@@ -235,7 +235,7 @@ def minimum_partition(
     system : pyphi.system.System
         A system for which :func:`solver` names one of the methods of this module.
     states : Mapping[Direction, tuple[int, ...]]
-        The specified cause state, effect state or both.
+        The specified cause state, effect state, or both.
     """
     units = tuple(system.unit_indices)
     sizes = system.substrate.tpm.alphabet_sizes

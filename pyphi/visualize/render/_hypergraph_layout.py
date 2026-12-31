@@ -33,7 +33,7 @@ class HypergraphGeometry:
     """Distances between the elements of the hypergraph view.
 
     Give this to :func:`~pyphi.visualize.plot_ces` as ``geometry``. Every setting has a
-    default, so give only those to change:
+    default, so specify only the fields to override:
 
     >>> geometry = HypergraphGeometry(z_spacing=0.8)
 
@@ -172,7 +172,7 @@ def _reorder_rings(
     In each of several rounds, a subset is given the mean angle of those it is connected
     to. The subsets of each circle are then spread evenly, in the order of these angles.
     This makes the lines shorter, but does not minimize the number of crossings. The
-    result does not depend on chance.
+    layout is deterministic.
     """
     rings = dict(sorted(rings.items()))
     angles = _ring_angles(rings)
@@ -203,9 +203,9 @@ def _endpoint_positions(
 
     Causes are moved toward −x and effects toward +x by ``direction_offset``. Causes with
     the same purview, and effects with the same purview, are then moved by
-    ``purview_jitter`` in different directions, as ``endpoint_placement`` says. If two
-    are still in the same place, they are moved apart by half as much. Height does not
-    change.
+    ``purview_jitter`` in different directions, according to ``endpoint_placement``. If
+    two are still in the same place, they are moved apart by half as much. Height does
+    not change.
     """
     groups: dict[tuple[tuple[int, ...], str], list[int]] = defaultdict(list)
     for e in projection.endpoints:

@@ -38,8 +38,8 @@ def process_pool(workers: int) -> ProcessPoolExecutor:
 
     Later calls with the same number of workers return the same pool. Its
     processes end after a minute without work, and start again when they are
-    needed. loky also keeps a pool for the whole program, but it closes that pool
-    when someone asks for other settings, while other code may still be using it.
+    needed. loky also maintains a global pool, but closes it when a caller
+    requests different settings, even while other code may still be using it.
     """
     key = (os.getpid(), workers)
     with _lock:

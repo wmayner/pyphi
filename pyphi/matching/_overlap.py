@@ -9,10 +9,10 @@ component once for every structure that holds it, so
     D_p = Σ_i P_i − Σ_c [ Σ_{i ∈ T(c)} p_i(c) − max_{i ∈ T(c)} p_i(c) ]
 
 where the second sum runs over the components c held by two or more
-structures, T(c) are those structures and p_i(c) is the perception value of
+structures, T(c) are those structures, and p_i(c) is the perception value of
 c in structure i. The richness values have a closed form
 (:attr:`pyphi.matching.Perception.richness`), so only the shared components
-have to be listed. This module lists them, as blocks of perception values,
+must be listed. This module lists them, as blocks of perception values,
 and computes the two quantities that need no listing at all: the summed φ of
 all components, which is the differentiation D (Eq. 16), and bounds on the
 bracket above.

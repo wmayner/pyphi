@@ -45,8 +45,8 @@ def format_duration(seconds: float) -> str:
     -------
     str
         The duration in the largest unit of which there are at least two, such as
-        ``"0.35 seconds"``, ``"2.5 hours"`` or ``"12,000 years"``. One second is in
-        the singular.
+        ``"0.35 seconds"``, ``"2.5 hours"``, or ``"12,000 years"``. One second
+        uses the singular form.
     """
     unit, size = "seconds", 1
     for name, length in (
@@ -74,8 +74,8 @@ def format_value(value: Any, sig_figs: int = SIG_FIGS) -> str:
     Returns
     -------
     str
-        A number that is not an integer is rounded, and keeps its decimal point
-        even if it is whole, as in ``"3.0"``. Anything else is written by
+        Non-integer real numbers are rounded and retain a decimal point even
+        when whole-valued, as in ``"3.0"``. All other values are formatted with
         ``str()``.
     """
     if isinstance(value, bool):

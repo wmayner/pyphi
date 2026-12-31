@@ -2,7 +2,7 @@
 # exceptions.py
 """The errors that PyPhi raises.
 
-:doc:`/reference/errors` says what to do about each one.
+:doc:`/reference/errors` explains how to address each one.
 """
 
 from typing import TYPE_CHECKING
@@ -52,8 +52,8 @@ class ConfigurationError(ValueError):
     """An option of ``pyphi.config`` does not exist, or its value cannot be used.
 
     It is raised when an option is set, whether by assignment, in
-    ``pyphi.config.override`` or from a file, and the configuration stays as it
-    was. The message names the option and says what to change. One common cause
+    ``pyphi.config.override``, or from a file, and the configuration stays as it
+    was. The message names the option and specifies what to change. One common cause
     is to set ``version`` alone: a version of IIT needs its own measures and
     partitions, so apply its preset, such as ``pyphi.iit3``.
 
@@ -63,10 +63,10 @@ class ConfigurationError(ValueError):
 
 
 class UnregisteredValueError(ConfigurationError):
-    """An option was set to a measure, scheme or rule that does not exist.
+    """An option was set to a measure, scheme, or rule that does not exist.
 
     The message lists the names that can be used, and suggests one if the name
-    is misspelt.
+    is misspelled.
     """
 
 
@@ -84,7 +84,7 @@ class StateUnreachableError(ValueError):
     """A state or a transition is impossible for the substrate.
 
     This is the base class of :class:`StateUnreachableForwardsError`,
-    :class:`StateUnreachableBackwardsError` and
+    :class:`StateUnreachableBackwardsError`, and
     :class:`TransitionUnreachableError`. Catch it to handle all three.
 
     Attributes
@@ -151,8 +151,8 @@ class StateUnreachableForwardsError(StateUnreachableError):
 class StateUnreachableBackwardsError(StateUnreachableError):
     """No previous state leads to the current state, so its causes cannot be computed.
 
-    The problem is the same as in :class:`StateUnreachableForwardsError`, which
-    says what to do. Here it was found later, when the probabilities of the
+    The cause is the same as in :class:`StateUnreachableForwardsError`, which
+    describes how to address it. Here it was found later, when the probabilities of the
     causes were computed. That happens if the check at the creation of a system
     is turned off (``pyphi.config.validate_system_states``), or if there is no
     system because the probabilities are computed directly from a TPM.
@@ -253,7 +253,7 @@ class InvalidTPM(ValueError):
 
     An entry is not a probability, the probabilities of the next states do not
     add up to 1, or the shape does not match the units and their numbers of
-    states. The message says where. See :doc:`/conventions` for the forms that a
+    states. The message indicates where. See :doc:`/conventions` for the forms that a
     TPM can have.
     """
 
@@ -321,7 +321,7 @@ class BoundViolationError(AssertionError):
 
     This means that PyPhi computed φ incorrectly. It is raised only when
     ``config.validate_phi_bounds`` is set and the bound's
-    assumptions hold: an IIT 4.0 formalism with its own measures, binary units
+    assumptions hold: an IIT 4.0 formalism with its own measures, binary units,
     and, for the size-based bound on φₛ, a partition that severs no
     self-connection.
 
@@ -352,8 +352,8 @@ class BoundViolationError(AssertionError):
 class WorkLimitExceeded(ValueError):
     """A calculation needs more work than is allowed.
 
-    It is raised before that work starts, and the message says what to do. There is a
-    limit on:
+    It is raised before that work starts, and the message explains how to proceed.
+    There is a limit on:
 
     - the number of combinations in a :func:`pyphi.sweep` or a
       :class:`~pyphi.campaign.Campaign`;

@@ -1,4 +1,4 @@
-"""Collect the results, errors and running times of a campaign.
+"""Collect the results, errors, and running times of a campaign.
 
 These functions do the work of the methods of :class:`~pyphi.campaign.Campaign`,
 which describe the results.
@@ -238,7 +238,7 @@ def _load_collection_input(
 def _merge_distinctions(
     tasks: Iterable[tuple[Any, CampaignTaskOutput | None]], system: Any, scope: Any
 ) -> tuple[dict[tuple[int, ...], Any], set[tuple[int, ...]]]:
-    """Put the distinctions of a cell together from what its tasks computed.
+    """Assemble the distinctions of a cell from its completed task outputs.
 
     Parameters
     ----------
@@ -314,7 +314,7 @@ def _merge_distinctions(
 
 
 def _wall_time(outputs: Iterable[CampaignTaskOutput | None]) -> float:
-    """Return how many seconds the tasks took together."""
+    """Return the cumulative wall time in seconds across tasks."""
     return sum(
         output.metrics.get("wall_s") or 0.0
         for output in outputs
@@ -621,7 +621,7 @@ def collect_results(
     sia: Any,
     resolution_state: Any,
 ) -> SweepResult | list[Any]:
-    """Put the results of the tasks together. See :meth:`.Campaign.collect`."""
+    """Assemble the results of the tasks. See :meth:`.Campaign.collect`."""
     if manifest.kind != "ces" and (sia is not None or resolution_state is not None):
         raise ValueError("sia/resolution_state apply only to CES campaigns")
     outputs = list(read_outputs(directory, manifest))
@@ -687,7 +687,7 @@ def load_scope_reports(directory: Path) -> dict[tuple[Any, ...], ScopeReport]:
 
 
 def collect_errors(directory: Path, manifest: CampaignManifest) -> list[TaskError]:
-    """Return why tasks failed. See :meth:`.Campaign.errors`."""
+    """Return the errors from failed tasks. See :meth:`.Campaign.errors`."""
     return [
         TaskError(
             task_id=record.task_id,

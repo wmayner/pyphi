@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, repr=False)
 class Perception(Displayable, ToPandasMixin, Serializable):
-    """A cause-effect structure weighted by how far a stimulus triggered it.
+    """A cause-effect structure weighted by the extent to which a stimulus triggered it.
 
     The paper calls this a *perceptual structure* (Mayner, Juel & Tononi 2024,
     Section 2.3.2). Each distinction and relation has a *perception value*, which

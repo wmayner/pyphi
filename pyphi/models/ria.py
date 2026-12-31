@@ -90,7 +90,7 @@ def _repertoire_table(
 
 
 def _read_only(array: NDArray[np.float64] | None) -> NDArray[np.float64] | None:
-    """Return an array with the same values that can't be changed."""
+    """Return a read-only array with the same values."""
     if array is None or not array.flags.writeable:
         return array
     return utils.np_immutable(array.copy())
@@ -122,7 +122,7 @@ class RepertoireIrreducibilityAnalysis(
         The mechanism, as unit indices.
     purview : tuple[int, ...]
         The purview, as unit indices.
-    partition : JointPartition, EdgeCut or DirectedBipartition
+    partition : JointPartition, EdgeCut, or DirectedBipartition
         The partition that φ is measured over. This is normally the minimum
         partition, the one that makes the least difference: a
         :class:`~pyphi.models.partitions.JointPartition` of the mechanism and
@@ -186,7 +186,7 @@ class RepertoireIrreducibilityAnalysis(
         :attr:`partition_ties` lists only the partitions that remain tied.
         ``None`` when there was no other partition, or when the search stopped at
         a partition that leaves φ at 0, which it does unless
-        ``config.shortcircuit_partitions`` is off.
+        ``config.shortcircuit_partitions`` is disabled.
     precision : int
         The number of decimal places to which φ and the margins are compared.
     unit_labels : UnitLabels or None
@@ -194,10 +194,11 @@ class RepertoireIrreducibilityAnalysis(
 
     Notes
     -----
-    An analysis is true in a boolean test when φ > 0. ``<``, ``>`` and ``max()``
-    compare φ. Two analyses are equal when they agree in direction, mechanism and
-    its current state, purview, specified state, φ and repertoire. The partition is
-    not compared, because several partitions can tie.
+    An analysis is true in a boolean test when φ > 0. ``<``, ``>``, and
+    ``max()`` compare φ. Two analyses are equal when they agree in direction,
+    mechanism and its current state, purview, specified state, φ, and
+    repertoire. The partition is not compared, because several partitions can
+    tie.
     """
 
     direction: Direction
@@ -246,7 +247,7 @@ class RepertoireIrreducibilityAnalysis(
     def mechanism_label(self):
         """The labels of the mechanism, showing the current state of each unit.
 
-        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        A unit is in uppercase if its state is 1 (ON) and in lowercase if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
         return fmt.fmt_units(self.mechanism, self.unit_labels, self.mechanism_state)
@@ -255,9 +256,9 @@ class RepertoireIrreducibilityAnalysis(
     def purview_label(self):
         """The labels of the purview, showing the state specified for each unit.
 
-        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        A unit is in uppercase if its state is 1 (ON) and in lowercase if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`. If no state is
-        specified, as under IIT 3.0, the labels are shown as they are.
+        specified, as under IIT 3.0, the labels are shown unchanged.
         """
         state = None if self.specified_state is None else self.specified_state.state
         return fmt.fmt_units(self.purview, self.unit_labels, state)
@@ -277,9 +278,9 @@ class RepertoireIrreducibilityAnalysis(
     def effectively_tied(self) -> bool:
         """Whether anything here was chosen from a tie.
 
-        True if another partition or another specified state scores the same as the
-        one chosen, at the precision of the analysis. For a maximally irreducible
-        cause or effect, also if another purview does.
+        True if another partition or another specified state scores the same as
+        the one chosen, at the precision of the analysis. For a maximally
+        irreducible cause or effect, this is also True if another purview ties.
         """
         return any(
             margin.value is not None
@@ -336,7 +337,7 @@ class RepertoireIrreducibilityAnalysis(
         Returns
         -------
         Explanation
-            The purview, partition and margins, or why the result is null.
+            The purview, partition, and margins, or why the result is null.
         """
         return Explanation(
             subject=f"φ = {format_value(self.phi)}",
@@ -417,7 +418,7 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def state_ties(self) -> tuple[Self, ...]:
-        """This analysis, and one for each other state that ties with its own.
+        """This analysis, and one for each other tied state.
 
         States tie when the mechanism specifies them equally strongly and with
         the same φ.
@@ -438,7 +439,7 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def partition_ties(self):
-        """This analysis, and one for each other partition that ties with its own.
+        """This analysis, and one for each other tied partition.
 
         These are the partitions that remain tied after every rule in
         ``config.mechanism_partition_tie_resolution``. If φ is 0, this analysis is

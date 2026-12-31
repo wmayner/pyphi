@@ -1,5 +1,5 @@
 # models/actual_causation.py
-"""Results of actual causation: causal links, accounts and analyses of 𝒜.
+"""Results of actual causation: causal links, accounts, and analyses of 𝒜.
 
 The functions and methods of :mod:`pyphi.actual` return these. As there, an
 *occurrence* is a set of units in the states that they had before or after an
@@ -72,9 +72,9 @@ class AcRepertoireIrreducibilityAnalysis(
     purview's actual state given the occurrence with its probability under the
     minimum information partition (Albantakis et al. 2019, Eqs. 15-16).
 
-    An analysis is true in a boolean test when α > 0. ``<``, ``>`` and ``max()``
-    compare α, and then prefer the larger mechanism and the smaller purview. Only
-    analyses in the same direction can be compared.
+    An analysis is true in a boolean test when α > 0. ``<``, ``>``, and
+    ``max()`` compare α, and then prefer the larger mechanism and the smaller
+    purview. Only analyses in the same direction can be compared.
 
     Attributes
     ----------
@@ -153,7 +153,7 @@ class AcRepertoireIrreducibilityAnalysis(
 
     @property
     def partition_ties(self) -> tuple[AcRepertoireIrreducibilityAnalysis, ...]:
-        """This analysis, and one for each other partition that ties with its own."""
+        """This analysis, and one for each other tied partition."""
         return self._partition_ties or (self,)
 
     @property
@@ -355,7 +355,7 @@ def _null_ac_ria(
     """Return an analysis with α = 0 and no probabilities.
 
     ``reasons`` is a list of :class:`~pyphi.models.explanation.NullResultReason`
-    that says why.
+    explaining why.
     """
     return AcRepertoireIrreducibilityAnalysis(
         state=state,
@@ -383,9 +383,9 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
     with a strength of α (:attr:`alpha`).
 
     A causal link is true in a boolean test when α > 0, and false when the
-    occurrence has no actual cause or effect. ``<``, ``>`` and ``max()`` compare
-    α, and then prefer the larger mechanism and the smaller purview. Only links in
-    the same direction can be compared.
+    occurrence has no actual cause or effect. ``<``, ``>``, and ``max()``
+    compare α, and then prefer the larger mechanism and the smaller purview.
+    Only links in the same direction can be compared.
 
     Parameters
     ----------
@@ -910,9 +910,9 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
         -------
         ResultDiff
             The change in the sum of α from this account to ``other``
-            (``delta_phi``), and the links that were gained, lost or changed. A
-            link is identified by its direction, mechanism and purview, or by all
-            its purviews if several tie, and is changed if its α differs. No
+            (``delta_phi``), and the links that were gained, lost, or changed. A
+            link is identified by its direction, mechanism, and purview, or by
+            all its purviews if several tie, and is changed if its α differs. No
             differences in settings are listed, because an account does not
             record its settings.
 
@@ -948,8 +948,8 @@ class DirectedAccount(Account):
 
     :func:`pyphi.actual.account` returns one if it is given ``Direction.CAUSE`` or
     ``Direction.EFFECT``. It works like an :class:`Account`, and a link can also be
-    looked up by its mechanism alone: ``account["A"]``, ``account["A", "B"]`` or
-    ``account[(0, 1)]``.
+    looked up by its mechanism alone: ``account["A"]``, ``account["A", "B"]``,
+    or ``account[(0, 1)]``.
 
     Parameters
     ----------
@@ -989,12 +989,12 @@ class AcSystemIrreducibilityAnalysis(
     :func:`pyphi.actual.sia` returns one, and :func:`pyphi.actual.causal_nexus`
     the one with the largest 𝒜 in a substrate. 𝒜 is the total α that the causal
     account loses under the minimum information partition of the transition
-    (Albantakis et al. 2019, Appendix A). ``explain()`` says what determined it,
-    ``diff()`` compares two analyses, and ``save()`` writes one to a file.
+    (Albantakis et al. 2019, Appendix A). ``explain()`` reports what determined
+    it, ``diff()`` compares two analyses, and ``save()`` writes one to a file.
 
-    An analysis is true in a boolean test when 𝒜 > 0. ``<``, ``>`` and ``max()``
-    compare 𝒜, and then prefer the transition with more units. Only analyses in the
-    same direction can be compared.
+    An analysis is true in a boolean test when 𝒜 > 0. ``<``, ``>``, and
+    ``max()`` compare 𝒜, and then prefer the transition with more units. Only
+    analyses in the same direction can be compared.
 
     Attributes
     ----------
@@ -1029,7 +1029,7 @@ class AcSystemIrreducibilityAnalysis(
     config : Settings
         The settings used for the computation.
     provenance : Provenance
-        The versions, time and duration of the computation.
+        The versions, time, and duration of the computation.
     """
 
     alpha: float  # Override parent to allow None during init
@@ -1087,7 +1087,7 @@ class AcSystemIrreducibilityAnalysis(
 
     @property
     def partition_ties(self) -> tuple[AcSystemIrreducibilityAnalysis, ...]:
-        """This analysis, and one for each other partition that ties with its own."""
+        """This analysis, and one for each other tied partition."""
         return self._partition_ties or (self,)
 
     @property
@@ -1310,8 +1310,9 @@ class AcSystemIrreducibilityAnalysis(
 def _null_ac_sia(transition, direction, account=None, reasons=None):
     """Return an analysis with 𝒜 = 0, in which nothing is partitioned.
 
-    ``account`` has the causal links of the transition, by default none. ``reasons`` is
-    a list of :class:`~pyphi.models.explanation.NullResultReason` that says why 𝒜 is 0.
+    ``account`` has the causal links of the transition, by default none.
+    ``reasons`` is a list of :class:`~pyphi.models.explanation.NullResultReason`
+    explaining why 𝒜 is 0.
     """
     if account is None:
         account = Account(())

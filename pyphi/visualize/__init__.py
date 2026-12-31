@@ -1,10 +1,10 @@
 # visualize/__init__.py
-"""Plots of cause-effect structures, substrates and other PyPhi results.
+"""Plots of cause-effect structures, substrates, and other PyPhi results.
 
 - :func:`~pyphi.visualize.plot_ces` plots the distinctions and relations of a
   cause-effect structure, and :func:`~pyphi.visualize.highlight_phi_fold` one Φ-fold
   within it.
-- :func:`~pyphi.visualize.plot_system`, :func:`~pyphi.visualize.plot_graph` and
+- :func:`~pyphi.visualize.plot_system`, :func:`~pyphi.visualize.plot_graph`, and
   :func:`~pyphi.visualize.plot_tpm` plot the connections between units and their
   transition probabilities.
 - :func:`~pyphi.visualize.plot_repertoires` and
@@ -12,23 +12,24 @@
   :func:`~pyphi.visualize.plot_dynamics` a sequence of states.
 - :func:`~pyphi.visualize.plot_complexes`, :func:`~pyphi.visualize.plot_diff`,
   :func:`~pyphi.visualize.plot_sweep`, :func:`~pyphi.visualize.plot_trajectory`,
-  :func:`~pyphi.visualize.plot_landscape` and :func:`~pyphi.visualize.plot_optimization`
-  plot the results of the functions with similar names.
-- :func:`~pyphi.visualize.plot_phi_posterior`, :func:`~pyphi.visualize.plot_coverage` and
-  :func:`~pyphi.visualize.plot_edge_probability` plot estimates from data
+  :func:`~pyphi.visualize.plot_landscape`, and
+  :func:`~pyphi.visualize.plot_optimization` plot the results of the functions with
+  similar names.
+- :func:`~pyphi.visualize.plot_phi_posterior`, :func:`~pyphi.visualize.plot_coverage`,
+  and :func:`~pyphi.visualize.plot_edge_probability` plot estimates from data
   (:mod:`pyphi.inference`).
-- :func:`~pyphi.visualize.plot_matching`, :func:`~pyphi.visualize.plot_perception` and
+- :func:`~pyphi.visualize.plot_matching`, :func:`~pyphi.visualize.plot_perception`, and
   :func:`~pyphi.visualize.plot_differentiation` plot the results of
   :mod:`pyphi.matching`.
 - :mod:`pyphi.visualize.ising` plots the response of Ising units.
 
-The plots of connections, transition probabilities, states and Ising units use
-Matplotlib, and return a figure and its axes. All others are interactive Plotly figures:
+The plots of connections, transition probabilities, states, and Ising units use
+Matplotlib and return a figure and its axes. All others are interactive Plotly figures:
 call ``fig.show()``, or ``fig.write_html(path)`` to save one. A
-:class:`~pyphi.visualize.Theme` changes the colors, sizes and fonts.
+:class:`~pyphi.visualize.Theme` configures the colors, sizes, and fonts.
 
-The packages needed come with the ``visualize`` extra. Without them, the functions raise
-:class:`~pyphi.exceptions.MissingOptionalDependenciesError`.
+The required packages are included in the ``visualize`` extra. Without them, the
+functions raise :class:`~pyphi.exceptions.MissingOptionalDependenciesError`.
 """
 
 from __future__ import annotations

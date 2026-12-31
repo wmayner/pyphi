@@ -16,7 +16,7 @@ def cost_balanced_partition(weights: list[float], k: int) -> list[list[int]]:
     ----------
     weights : list of float
         The estimated cost of each item, in any unit. A cost that is not
-        positive or not finite counts as almost zero.
+        positive or not finite is treated as effectively zero.
     k : int
         The number of groups. If there are fewer items, there are as many groups
         as items.

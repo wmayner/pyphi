@@ -11,7 +11,7 @@ units*.
 
 To find the complexes of a substrate across grains, use
 ``pyphi.analyze(substrate, state, grains=True)`` or :func:`complexes`. A
-:class:`SearchBounds` says which macro units to consider, and
+:class:`SearchBounds` specifies which macro units to consider, and
 :func:`estimate_search` counts the candidate systems before you start.
 
 To analyze macro units of your own choice, create each one as a

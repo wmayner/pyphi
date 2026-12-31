@@ -1,7 +1,7 @@
 """Positions of causes and effects in the ``"embedding"`` layout of the hypergraph view.
 
-Causes and effects that consist of similar units are near each other, whatever their
-size. The same structure always gives the same positions.
+Causes and effects that consist of similar units are near each other, regardless of
+their size. The same structure always gives the same positions.
 """
 
 from __future__ import annotations
@@ -46,9 +46,9 @@ def _mice_vectors(
 ) -> np.ndarray:
     """Return a vector for each cause and effect, one per row, for :func:`pca_embed`.
 
-    A vector says which units are in the purview, which are in the mechanism, and whether
-    it is a cause or an effect. Each of these parts is multiplied by its weight. The rows
-    are in the order of the ids.
+    Each vector encodes which units belong to the purview, which belong to the
+    mechanism, and whether the endpoint is a cause or an effect. Each part is
+    multiplied by its weight. The rows are in the order of the ids.
     """
     endpoints = projection.endpoints
     mechanisms = [projection.nodes[e.distinction_id].mechanism for e in endpoints]
@@ -188,7 +188,7 @@ def embedding_positions(projection, geometry) -> tuple[np.ndarray, np.ndarray]:
         The structure.
     geometry : HypergraphGeometry
         Its ``embedding_method``, ``embed_purview_weight``, ``embed_mechanism_weight``,
-        ``embed_direction_weight``, ``embed_planar`` and ``max_radius`` are used.
+        ``embed_direction_weight``, ``embed_planar``, and ``max_radius`` are used.
 
     Returns
     -------

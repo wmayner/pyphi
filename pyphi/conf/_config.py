@@ -48,7 +48,7 @@ _lock = RLock()
 
 
 def _version_advice(settings: Settings, *, in_file: bool) -> str:
-    """Return a sentence that says how to select a version of IIT with its preset."""
+    """Return a sentence explaining how to select a version of IIT with its preset."""
     names = ("iit3", "iit4_2023", "iit4_2026")
     selected = settings.iit_version
     name = next((n for n in names if presets.canonical(n) == selected), "iit4_2023")
@@ -78,8 +78,8 @@ def _changed(
 ) -> Settings:
     """Return settings with some options changed, or raise an error if not valid.
 
-    If the options do not agree, the message also says how to change options that have
-    to agree, which depends on where the change comes from.
+    If the options do not agree, the message also explains how to change options that
+    must agree, depending on the source of the change.
     """
     unknown = [name for name in changes if name not in OPTIONS]
     if unknown:
@@ -238,7 +238,7 @@ class Config(_Options):
     ) -> Override:
         """Set options for one ``with`` block or for the calls of one function.
 
-        The earlier values are restored when the block ends, also after an error.
+        The earlier values are restored when the block ends, even after an error.
 
         Parameters
         ----------
@@ -294,7 +294,7 @@ class Config(_Options):
     ) -> None:
         """Set several options at once, until they are set again.
 
-        Use this for options that have to agree with one another, as in
+        Use this for options that must agree with one another, as in
         ``pyphi.config.update(pyphi.iit3)``. Inside an :meth:`override`, the changes last
         until it ends. Otherwise they apply to the whole process.
 
@@ -320,7 +320,7 @@ class Config(_Options):
             precision: 13
 
         Options that are not in the file keep their values. To select a version of IIT,
-        the file has to contain every option that the preset of that version sets.
+        the file must contain every option that the preset of that version sets.
 
         Parameters
         ----------

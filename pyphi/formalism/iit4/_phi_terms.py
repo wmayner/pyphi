@@ -12,7 +12,7 @@ set to zero, is a sum over the targets:
     φ(θ) = \\sum_i a_i(A_i), \\qquad
     a_i(A) = π \\log_2 \\frac{f_i(U)}{f_i(A)},
 
-where π is the selectivity, U is the set of all sources and :math:`f_i` is the
+where π is the selectivity, U is the set of all sources, and :math:`f_i` is the
 factor of target i. The maximum possible φ, by which it is normalized (Eqs. 23
 and 43), is a sum over the targets too, :math:`\\sum_i b(A_i)`, where b(A) is the
 number of sources outside A if they are binary.
@@ -20,7 +20,7 @@ number of sources outside A if they are binary.
 The terms are tabulated for every target and every set of sources. Their sum has a
 known rounding error. Where that error could matter, φ is computed again from exact
 fractions: a stored probability is an integer divided by a power of two, so means,
-products and ratios of probabilities are fractions too. φ is zero if the fraction is
+products, and ratios of probabilities are fractions too. φ is zero if the fraction is
 one, or so close to one that only the storage of the probabilities can make the
 difference (:func:`negligible_change`).
 """
@@ -52,7 +52,7 @@ MAX_NEGLIGIBLE = 1e-13
 """A partition that changes the logarithm of the probability by more always counts."""
 
 _MANY_ROWS = 100
-"""From this many partitions on, methods pay off that take longer to start."""
+"""Partition count above which methods with higher startup cost pay off."""
 
 
 type ExactRatio = Callable[[int, int], tuple[int, int]]
@@ -86,8 +86,8 @@ class TargetFactors:
 
     Notes
     -----
-    Every input that a target doesn't keep is averaged over, whether or not it is one of
-    the sources.
+    Every input that a target does not keep is averaged over, whether or not it is one
+    of the sources.
     """
 
     def __init__(
@@ -119,7 +119,7 @@ class TargetFactors:
             Shape ``(targets, 2**sources)``. Entry ``[i, kept]`` is the probability of
             target i's state when it keeps its connections from the sources in the
             bitmask ``kept``. The product of one entry per target is the partitioned
-            probability of Albantakis et al. (2023), Eqs. 17, 18 and 39.
+            probability of Albantakis et al. (2023), Eqs. 17, 18, and 39.
         """
         given = dict(self._sources)
         table = np.empty((len(self._targets), *(2,) * len(given)))
@@ -135,7 +135,7 @@ class TargetFactors:
     ) -> tuple[NDArray[np.float64], tuple[int, ...]]:
         """Return the probability of one target's state for every set of its inputs.
 
-        This is its row of :meth:`table` without the sources that make no difference.
+        This is its row of :meth:`table` without the sources that do not affect it.
 
         Returns
         -------
@@ -188,7 +188,7 @@ def log2_ratio(numerator: int, denominator: int) -> float:
 def information_lost(
     factors: NDArray[np.float64], exact_ratio: ExactRatio
 ) -> NDArray[np.float64]:
-    """Return how much less probable each target's state gets if connections are cut.
+    """Return how much less probable each target's state becomes if connections are cut.
 
     Parameters
     ----------
@@ -218,10 +218,10 @@ def information_lost(
 def negligible_change(smallest: float) -> float:
     """Return up to which change of the logarithm of the probability φ is zero.
 
-    Most probabilities are rounded when they are stored, so a partition that makes no
-    difference on paper can still change the probability a little. The limit is what this
-    can explain. It is at most :data:`MAX_NEGLIGIBLE`, because the probability of a very
-    improbable state can also be stored exactly.
+    Most probabilities are rounded when stored, so a partition that makes no difference
+    in theory can still change the probability slightly. The limit is the largest
+    change attributable to storage rounding. It is at most :data:`MAX_NEGLIGIBLE`,
+    because the probability of a very improbable state can also be stored exactly.
 
     Parameters
     ----------
@@ -261,7 +261,7 @@ def _phi_of_change(bits: float, selectivity: float) -> float:
     """Return φ if a partition changes the logarithm of the probability by ``bits``.
 
     If φ is closer to zero than the smallest normal float, it is replaced by that float
-    with the same sign, so that dividing it by a number of connections doesn't make it
+    with the same sign, so that dividing it by a number of connections does not make it
     zero.
     """
     size = max(selectivity * abs(bits), numerics.SMALLEST_NORMAL)
@@ -457,7 +457,7 @@ class PhiTerms:
 
     @property
     def uncertain_below(self) -> float:
-        """The φ below which :meth:`phi` isn't accurate enough."""
+        """The φ below which :meth:`phi` is not accurate enough."""
         return max(self.rounding, EXACT_BELOW * self.selectivity)
 
 
@@ -571,7 +571,7 @@ class PartitionPhi:
 
     @property
     def uncertain_below(self) -> float:
-        """The φ below which :meth:`phi` isn't accurate enough."""
+        """The φ below which :meth:`phi` is not accurate enough."""
         return max(terms.uncertain_below for terms in self.directions)
 
 

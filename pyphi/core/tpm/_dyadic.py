@@ -55,7 +55,7 @@ def scaled(
 
 
 def exact_sum(values: NDArray[np.float64]) -> tuple[int, int]:
-    """Return the sum of numbers between -1 and 1 without rounding.
+    """Return the sum of numbers between −1 and 1 without rounding.
 
     Returns
     -------

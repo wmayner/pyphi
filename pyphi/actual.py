@@ -139,7 +139,7 @@ class Transition(Serializable):
 
     Notes
     -----
-    A unit that is considered only as an effect is a background unit too. The
+    A unit that is considered only as an effect is also a background unit. The
     background units are held at their state at t−1 for causes and for effects, as the
     background variables of the paper's causal model are (Sections 2.1 and 3.3). The
     option ``config.background_conditioning`` has no effect here.
@@ -278,7 +278,7 @@ class Transition(Serializable):
         It has the units of the transition, in ``after_state``, and the background
         units, held at ``before_state``. Look at it to see, for example, its TPMs
         (``cause_marginal`` and ``effect_marginal``). Its methods for the IIT
-        analysis of a system, such as ``sia`` and ``ces``, say nothing about the
+        analysis of a system, such as ``sia`` and ``ces``, do not apply to the
         transition.
         """
         return self._directed_system(Direction.CAUSE)
@@ -312,7 +312,7 @@ class Transition(Serializable):
 
         Parameters
         ----------
-        partition : DirectedJointPartition, DirectedBipartition or None
+        partition : DirectedJointPartition, DirectedBipartition, or None
             The partition to apply, in place of the current one. The connections it
             cuts are removed from both the cause and the effect system. ``None``
             restores all connections.
@@ -640,7 +640,7 @@ class Transition(Serializable):
         purview's observed past state given the mechanism with its probability when
         no mechanism is given (``rho_c`` in Albantakis et al. 2019, Eq. 12). Positive
         cause information is necessary for the purview to be a cause of the mechanism,
-        but not sufficient: α must be positive too (:meth:`find_mip`).
+        but not sufficient: α must also be positive (:meth:`find_mip`).
 
         Parameters
         ----------
@@ -665,7 +665,7 @@ class Transition(Serializable):
         purview's observed next state given the mechanism with its probability when
         no mechanism is given (``rho_e`` in Albantakis et al. 2019, Eq. 11). Positive
         effect information is necessary for the purview to be an effect of the
-        mechanism, but not sufficient: α must be positive too (:meth:`find_mip`).
+        mechanism, but not sufficient: α must also be positive (:meth:`find_mip`).
 
         Parameters
         ----------
@@ -697,7 +697,7 @@ class Transition(Serializable):
         direction : Direction
             ``CAUSE`` or ``EFFECT``.
         partition : JointPartition
-            The partition, which also says what the mechanism and the purview are.
+            The partition, which also specifies the mechanism and purview.
         partitioned_repertoire_scheme : callable, optional
             The rule that combines the parts. By default, the one that
             ``config.actual_causation_partitioned_repertoire_scheme``
@@ -731,7 +731,7 @@ class Transition(Serializable):
         direction : Direction
             ``CAUSE`` or ``EFFECT``.
         partition : JointPartition
-            The partition, which also says what the mechanism and the purview are.
+            The partition, which also specifies the mechanism and purview.
         partitioned_repertoire_scheme : callable, optional
             The rule that combines the parts, as in :meth:`partitioned_repertoire`.
 
@@ -805,9 +805,9 @@ class Transition(Serializable):
 
         A purview is left out if its connections with the mechanism fall into separate
         groups, because α is then zero. It can be negative with ``allow_neg``, so
-        :meth:`find_causal_link` considers these purviews too if this option is set.
+        :meth:`find_causal_link` also considers these purviews if this option is set.
         Without ``purviews``, one with a unit that has no connection with the mechanism
-        is left out too. Its α is no larger than without this unit, and the smaller
+        is also omitted. Its α is no larger than without this unit, and the smaller
         purview is then the cause or effect.
 
         Parameters
@@ -968,15 +968,15 @@ def account(
         only. The default, ``BIDIRECTIONAL``, includes both.
     mechanisms : iterable, optional
         The occurrences whose causes and effects are sought, each a unit or a
-        group of units, by index or label. By default all of them are.
+        group of units, by index or label. By default, all occurrences are considered.
     purviews : iterable, optional
-        The candidate causes and effects, in the same form. By default all of
+        The candidate causes and effects, in the same form. By default, all of
         them are considered.
     allow_neg : bool, optional
         Whether to include links with negative α, where an occurrence makes
         another less probable. The paper does not count these "preventative"
         causes and effects as causal links, but notes that their strength can be
-        measured (Section 2.4). By default they are left out.
+        measured (Section 2.4). By default, they are excluded.
     parallel : bool, optional
         Whether to analyze the mechanisms in parallel. By default
         ``config.parallel`` decides.
@@ -1253,9 +1253,9 @@ def events(
     substrate : Substrate
         The substrate to analyze.
     previous_state, current_state, next_state : Sequence of int or str
-        The states of the substrate at times t−1, t and t+1.
+        The states of the substrate at times t−1, t, and t+1.
     subset : tuple of int or str, optional
-        The units considered as mechanisms, causes and effects, by index or
+        The units considered as mechanisms, causes, and effects, by index or
         label. The others are held at their earlier state in each transition. By
         default all the units of the substrate are considered.
     mechanisms : iterable, optional
@@ -1302,7 +1302,7 @@ def true_ces(system, previous_state, next_state):
     Parameters
     ----------
     system : System
-        The system to analyze. Only its substrate, units and state are used, not
+        The system to analyze. Only its substrate, units, and state are used, not
         its partition or its background conditions.
     previous_state : Sequence of int or str
         The state of the substrate before the system's state.
@@ -1364,7 +1364,7 @@ def true_events(
     substrate : Substrate
         The substrate to analyze.
     previous_state, current_state, next_state : Sequence of int or str
-        The states of the substrate at times t−1, t and t+1.
+        The states of the substrate at times t−1, t, and t+1.
     subset : tuple of int or str, optional
         The units of the maximal complex, by index or label, if they are known.
         By default :meth:`~pyphi.substrate.Substrate.maximal_complex` finds
@@ -1409,7 +1409,7 @@ def extrinsic_events(
     substrate : Substrate
         The substrate to analyze.
     previous_state, current_state, next_state : Sequence of int or str
-        The states of the substrate at times t−1, t and t+1.
+        The states of the substrate at times t−1, t, and t+1.
     subset : tuple of int or str, optional
         The units of the maximal complex, by index or label, if they are known.
         By default :meth:`~pyphi.substrate.Substrate.maximal_complex` finds

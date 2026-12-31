@@ -1,8 +1,8 @@
 """Convert a cause-effect structure into the numbers and labels that a figure needs.
 
 :func:`~pyphi.visualize.plot_ces` calls :func:`project_ces` and draws the result, a
-:class:`CESProjection`. Use these directly to draw a structure in your own way. No
-plotting package is needed.
+:class:`CESProjection`. Use these directly to build custom visualizations. No plotting
+package is needed.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ class DistinctionNode:
     mechanism : tuple of int
         Units of the mechanism, by index.
     label : str
-        Labels of those units, in upper case for ON and lower case for OFF.
+        Labels of those units, in uppercase for ON and lowercase for OFF.
     cause_purview, effect_purview : tuple of int
         Units of the purviews, by index.
     mechanism_state : tuple of int
@@ -126,7 +126,7 @@ class EndpointNode:
     phi : float
         φ of the cause or effect.
     label : str
-        Labels of the units, in upper case for ON and lower case for OFF in the specified
+        Labels of the units, in uppercase for ON and lowercase for OFF in the specified
         state.
     """
 
@@ -190,8 +190,8 @@ class InclusionOrder:
 class CESProjection:
     """A cause-effect structure as plain numbers and labels, ready to be drawn.
 
-    :func:`project_ces` returns this. What depends on the relations can take long to
-    compute, so it is computed when it is first used.
+    :func:`project_ces` returns this. Properties that depend on the relations can be
+    expensive to compute and are therefore evaluated lazily on first access.
 
     Attributes
     ----------
@@ -401,10 +401,10 @@ def _pair_sums_by_atom(
 
     Take the densities of the m distinctions that specify a unit in ascending order, and
     let v_k be the one with k lower ones. The lowest density of a set is the sum of the
-    steps v_k − v_(k − 1) up to it. A step is part of it if the set has only members from
-    k on, and 2^(m − k − 2) such sets contain a given pair. The sum for a pair therefore
-    has the steps up to its lower member, each times this number. It is computed exactly
-    and rounded once.
+    steps v_k − v_(k − 1) up to it. A step is included whenever all members of the set
+    have index ``>= k``, and ``2^(m − k − 2)`` such sets contain a given pair. The sum
+    for a pair therefore accumulates each step up to its lower-indexed member, weighted
+    by ``2^(m − k − 2)``. It is computed exactly and rounded once.
     """
     groups: dict[Any, list[tuple[float, tuple[int, ...]]]] = defaultdict(list)
     for d in distinctions:
@@ -445,8 +445,8 @@ def project_ces(
 ) -> CESProjection:
     """Convert a cause-effect structure into plain numbers and labels, ready to be drawn.
 
-    :func:`~pyphi.visualize.plot_ces` uses this. Call it to draw a structure in your own
-    way.
+    :func:`~pyphi.visualize.plot_ces` uses this. Call it directly to build custom
+    visualizations.
 
     Parameters
     ----------

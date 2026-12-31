@@ -52,10 +52,10 @@ _MAX_INTEGER_ELEMENTS = 2**18
 _SMALL_PRODUCT = 2**12
 
 type _Table = tuple[NDArray[Any], tuple[int, ...]]
-"""An array, and the units whose states its axes stand for, in ascending order."""
+"""An array and the units whose states its axes represent, in ascending order."""
 
 type ExactTable = tuple[NDArray[Any], int]
-"""Probabilities as exact integers, and the integer to divide them by."""
+"""Probabilities as exact integers and their common divisor."""
 
 
 class CauseMarginals:
@@ -77,8 +77,9 @@ class CauseMarginals:
     n_units : int
         The number of units of the substrate.
     exact : mapping of int to tuple, optional
-        The probabilities of those units for which some are too small to be stored
-        accurately as floats, as integers and their common divisor.
+        The probabilities of units for which some entries are too small to be stored
+        accurately as floats, represented as integer numerators and their common
+        divisor.
     average : callable, optional
         Returns the tables that are averages over the background units in the form of
         ``exact``. It is called when :meth:`exact_factor` first needs one of them.
@@ -120,7 +121,7 @@ class CauseMarginals:
         self._make_read_only()
 
     def _make_read_only(self) -> None:
-        """Protect the tables from edits, also in a copy, where arrays are writable."""
+        """Mark the tables read-only, including in copies whose arrays are writable."""
         for table in self._tables.values():
             table.setflags(write=False)
 
@@ -177,7 +178,7 @@ class CauseMarginals:
             exact sums would be too large, and if there is nothing to average, this is
             the table of floats.
         divisor : int
-            The number to divide the entries by.
+            Their common divisor.
         """
         if i in self.exact:
             return self.exact[i]
@@ -204,7 +205,8 @@ class CauseMarginals:
             A view of :meth:`compact_factor` with one axis per unit of the substrate,
             for its previous state, and a last axis for unit ``i``'s own state. The axes
             of the background units, and of units that unit ``i`` does not depend on,
-            have size 1. A substrate of more than 63 units has too many for this.
+            have size 1. A substrate of more than 63 units exceeds NumPy's dimension
+            limit for this view.
         """
         table = self._tables[i]
         shape = [1] * self._n_units
@@ -374,7 +376,7 @@ def _observed(
 
 
 def _count_roundings(tpm: FactoredTPM, system: Collection[int]) -> int:
-    """Return how many rounded operations an average over the background takes at most.
+    """Return an upper bound on rounded operations in a background average.
 
     The average is a weighted sum divided by the sum of the weights. To compute the
     weights, one probability of each unit is multiplied into a product, and the states of
@@ -435,7 +437,7 @@ def _average_background(
     averages : dict of int to numpy.ndarray
         The averages for each unit in ``units``.
     exact : dict of int to tuple
-        All averages of those units for which one is too small for a float.
+        All averages of units for which at least one entry underflows a float.
     """
     parents = {i: tpm.parents(i) for i in range(tpm.n_units)}
     outputs = _observed(parents, units, system)
@@ -516,15 +518,15 @@ def cause_marginal(
 
     Notes
     -----
-    For a unit ``i``, a previous state ``s`` of the system and a state ``v`` of the
+    For a unit ``i``, a previous state ``s`` of the system, and a state ``v`` of the
     unit, the probability is::
 
         Σ_w P(s_i = v | s, w) · weight(w) / Σ_w weight(w)
 
     where ``w`` runs over the previous states of the background units and
     ``weight(w)`` is the probability of the substrate's current state, summed over the
-    previous states of the system. The sums are over one unit at a time (variable
-    elimination), so there is never a table of all states of the substrate.
+    previous states of the system. The sums are performed one unit at a time (variable
+    elimination), so a table over all states of the substrate is never constructed.
     """
     require_predecessor(tpm, state)
     system = frozenset(unit_indices)
@@ -545,7 +547,7 @@ def cause_marginal(
 
 
 def averaging_entries(tpm: FactoredTPM, unit_indices: Collection[int]) -> int:
-    """Count the table entries that :func:`cause_marginal` goes through to average.
+    """Count the table entries that :func:`cause_marginal` evaluates while averaging.
 
     The number is 0 if no unit of the system has an input from the background. It does
     not depend on the state.
@@ -575,7 +577,7 @@ def averaging_entries(tpm: FactoredTPM, unit_indices: Collection[int]) -> int:
     def eliminate(
         scopes: list[tuple[int, ...]], keep: Collection[int]
     ) -> list[tuple[int, ...]]:
-        """Do with the tables' units what :func:`_eliminate` does with the tables."""
+        """Mirror :func:`_eliminate` on table scopes to count intermediate entries."""
         nonlocal total
         for unit in _order_of_sums(scopes, sizes, keep):
             joined = {u for scope in scopes if unit in scope for u in scope}

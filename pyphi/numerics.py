@@ -1,17 +1,17 @@
 # pyright: strict
 # numerics.py
-"""Comparisons of φ, Φ and α that allow for rounding error.
+"""Comparisons of φ, Φ, and α that allow for rounding error.
 
 Two values that should be equal often differ slightly after floating-point
 arithmetic. These functions treat them as equal if they differ by at most 10⁻ᵖ, or
 by 10⁻ᵖ times the larger one if that exceeds 1, where p is
-``config.precision`` (13 by default). Use them in place of ``==``, ``<``
-and ``>`` to compare values that were computed in different ways.
+``config.precision`` (13 by default). Use them in place of ``==``, ``<``,
+and ``>`` to compare values computed in different ways.
 
 Notes
 -----
-A search over partitions in IIT 4.0 compares φ more strictly, whatever the precision is
-(:mod:`pyphi.formalism._ranking`).
+A search over partitions in IIT 4.0 compares φ more strictly, regardless of
+``config.precision`` (:mod:`pyphi.formalism._ranking`).
 """
 
 import math
@@ -37,7 +37,7 @@ Most probabilities, such as 0.3, are rounded when they are stored. The error is 
 
 
 def tolerance(precision: int | None = None) -> float:
-    """Return 10⁻ᵖ, the largest difference between values that count as equal.
+    """Return 10⁻ᵖ, the largest difference between values considered equal.
 
     Parameters
     ----------

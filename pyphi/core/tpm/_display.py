@@ -29,7 +29,7 @@ MAX_GRID_COLUMNS = 16
 
 
 def require_xarray() -> Any:
-    """Import the optional ``xarray`` package, or say how to install it.
+    """Import the optional ``xarray`` package, or raise an installation error.
 
     Returns
     -------
@@ -71,7 +71,7 @@ def next_state_frame(
     For binary units it has one row per current state and one column per unit, which
     holds the probability that the unit is in state 1 next. The index has a level per
     unit, named after it. If a unit has more states, there is one row per current
-    state, unit and next state instead.
+    state, unit, and next state instead.
 
     Parameters
     ----------

@@ -267,9 +267,10 @@ def main(argv: list[str] | None = None) -> int:
     Raises
     ------
     SystemExit
-        With code 2, after a message, if the arguments are wrong, the directory does
-        not have a campaign that this version of PyPhi can read, or the command isn't
-        possible, such as ``collect`` before all tasks are done.
+        With code 2, after printing a message, if the arguments are invalid,
+        the directory does not contain a campaign that this version of PyPhi
+        can read, or the command cannot be executed (such as ``collect`` before
+        all tasks are done).
     """
     parser = _build_parser()
     args = parser.parse_args(argv)

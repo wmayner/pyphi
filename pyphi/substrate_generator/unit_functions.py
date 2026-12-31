@@ -4,8 +4,8 @@
 :func:`~pyphi.substrate_generator.build_substrate` takes them by name: each returns
 the probability that unit ``element`` is ON at the next step when the current state of
 the substrate is ``state``. The weighted input of a unit is the sum of the weights of
-its inputs that are ON. :mod:`pyphi.substrate_generator.mechanisms` has the functions
-that both builders take, among them the logic gates.
+its inputs that are ON. :mod:`pyphi.substrate_generator.mechanisms` provides the
+functions accepted by both builders, including the logic gates.
 """
 
 import numpy as np
@@ -32,8 +32,8 @@ def logical_or_function(element, weights, state, **kwargs):
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     **kwargs : Any
         Ignored.
     """
@@ -45,9 +45,9 @@ def logical_and_function(element, weights, state, **kwargs):
     """Return True when the unit's weighted input reaches its number of positive weights.
 
     With input weights of 1, this is an AND gate, and a unit without inputs is always ON.
-    With larger weights, fewer inputs are enough. With smaller ones, the unit can be OFF
-    although all inputs are ON. An input with a negative weight inhibits it. For a gate
-    that ignores the size of the weights, use
+    With larger weights, fewer inputs are enough. With smaller ones, the unit can remain
+    OFF even when all inputs are ON. An input with a negative weight inhibits it. For a
+    gate that ignores the size of the weights, use
     :func:`~pyphi.substrate_generator.mechanisms.and_gate`. The name of this function in
     :func:`~pyphi.substrate_generator.build_substrate` is ``"logical_and"``.
 
@@ -59,8 +59,8 @@ def logical_and_function(element, weights, state, **kwargs):
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     **kwargs : Any
         Ignored.
     """
@@ -73,8 +73,8 @@ def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs)
     """Return the Naka-Rushton response to the unit's weighted input.
 
     The probability of being ON is ``xᵉ / (xᵉ + θ)``, where ``x`` is the weighted
-    input, ``e`` the ``exponent`` and ``θ`` the ``threshold``. For positive weights it
-    rises from 0 without input toward 1 for strong input. Its name in
+    input, ``e`` is the ``exponent``, and ``θ`` is the ``threshold``. For positive
+    weights it rises from 0 without input toward 1 for strong input. Its name in
     :func:`~pyphi.substrate_generator.build_substrate` is ``"naka_rushton"``.
 
     Parameters
@@ -85,8 +85,8 @@ def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs)
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     exponent : float, optional
         Exponent of the weighted input. The larger it is, the steeper the
         response. Default 2.
@@ -129,8 +129,8 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
         Weight matrix with entries 0 and 1; ``weights[i, j]`` is 1 when unit
         ``i`` is an input to unit ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     on_inputs : Collection[Sequence[int]], optional
         The input patterns for which the unit is ON, each with one state (0 or 1)
         per input. With none (the default) the unit is always OFF.
@@ -162,7 +162,7 @@ def gauss(x, mu, sigma):
     Parameters
     ----------
     x : float or numpy.ndarray
-        Where to evaluate it.
+        Point or array of points at which to evaluate the Gaussian.
     mu : float
         The center, ``μ``.
     sigma : float
@@ -202,8 +202,8 @@ def gaussian(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     mu : float, optional
         The center ``μ``. Default 0.
     sigma : float, optional

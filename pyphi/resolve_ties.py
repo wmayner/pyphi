@@ -2,7 +2,7 @@
 """How PyPhi chooses between candidates, and what it does when they tie.
 
 At several points an analysis selects the best of many candidates, and small,
-symmetric or deterministic systems often have more than one. Four options of
+symmetric, or deterministic systems often have more than one. Four options of
 ``pyphi.config`` control the choice:
 
 - ``purview_state_tie_resolution``: the state that a mechanism specifies for a purview.
@@ -109,7 +109,7 @@ class PhiObjectTieResolutionRegistry(Registry):
 
     :data:`phi_object_tie_resolution_strategies` holds the names that can be used
     in the options ``purview_state_tie_resolution``, ``purview_tie_resolution``,
-    ``mechanism_partition_tie_resolution`` and ``system_partition_tie_resolution``. A
+    ``mechanism_partition_tie_resolution``, and ``system_partition_tie_resolution``. A
     strategy gives the value to compare for a candidate. The state and purview options
     keep the candidates with the largest value, and the two partition options those with
     the smallest:
@@ -122,13 +122,13 @@ class PhiObjectTieResolutionRegistry(Registry):
     - ``"PURVIEW_SIZE"``: the number of units in the purview.
     - ``"PARTITION_LEX"``: the partition's place in a fixed order. Partitions tie
       only if they cut the same connections.
-    - ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"`` and
+    - ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"``, and
       ``"NEGATIVE_PURVIEW_SIZE"``: the same with the sign reversed, which reverses
       the preference.
 
-    The first one for partitions has to be ``"NORMALIZED_PHI"``,
-    ``"SIGNED_NORMALIZED_PHI"`` or ``"PHI"``, because φ is that over the partition with
-    the smallest value.
+    The first one for partitions must be ``"NORMALIZED_PHI"``,
+    ``"SIGNED_NORMALIZED_PHI"``, or ``"PHI"``, because φ is that over the partition
+    with the smallest value.
 
     To add a strategy, register a function of one candidate that returns the value
     to compare, and put its name in the option after the one that makes the main

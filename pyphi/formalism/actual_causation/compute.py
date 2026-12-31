@@ -412,7 +412,7 @@ def _directed_account(
     """Return the causal links of a transition in one direction.
 
     ``mechanisms`` and ``purviews`` restrict the search to these sets of unit indices.
-    Links with α = 0 are left out, and so are those with a negative α unless
+    Links with α = 0 are excluded, as are those with a negative α unless
     ``allow_neg`` is True. ``options`` are the options of parallel computation.
     """
     mechanism_indices = transition.mechanism_indices(direction)
@@ -544,8 +544,8 @@ def _sia(transition, direction, **options):
 
     𝒜 is the smallest value of :func:`account_distance` over the partitions, between
     the accounts before and after the partition. It is 0, and no partition is
-    evaluated, if the transition is empty or has no causal links, and for both
-    directions together also if it is not weakly connected. With
+    evaluated, if the transition is empty or has no causal links, or (for both
+    directions together) if it is not weakly connected. With
     ``shortcircuit_partitions``, the search stops at the first partition with a value of
     0 or less.
 
@@ -554,7 +554,7 @@ def _sia(transition, direction, **options):
     transition : Transition
         The transition.
     direction : Direction
-        ``Direction.CAUSE``, ``Direction.EFFECT`` or ``Direction.BIDIRECTIONAL``.
+        ``Direction.CAUSE``, ``Direction.EFFECT``, or ``Direction.BIDIRECTIONAL``.
     **options
         Options of parallel computation.
 

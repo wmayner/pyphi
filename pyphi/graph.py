@@ -2,8 +2,8 @@
 """The connections of a substrate, as a graph.
 
 In the graph each unit is a node and each connection is an edge. Some functions convert
-the graph to other formats: a `NetworkX <https://networkx.org>`_ graph, a GraphML file
-or a pandas table. Others tell whether it is strongly connected, and which parts of it
+the graph to other formats: a `NetworkX <https://networkx.org>`_ graph, a GraphML file,
+or a pandas table. Others test whether it is strongly connected, and which parts of it
 are. For any other question, such as which cycles it has, use the functions of NetworkX.
 :func:`substrate_to_dbn` also exports the transition probabilities, as a dynamic
 Bayesian network.

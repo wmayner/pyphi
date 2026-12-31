@@ -1,8 +1,8 @@
 # cache/__init__.py
 """Caches of results, and functions to inspect and empty them.
 
-PyPhi keeps repertoires, tables of partitions and other intermediate results in
-memory, so that each has to be computed only once. What belongs to a system or a
+PyPhi keeps repertoires, tables of partitions, and other intermediate results in
+memory, so that each needs to be computed only once. What belongs to a system or a
 substrate is deleted with it. When the process uses as much memory as
 ``pyphi.config.maximum_cache_memory_percentage`` allows, PyPhi keeps no more repertoires
 and no more intermediate results of macro units, and computes further ones each time.
@@ -14,7 +14,7 @@ The other caches are small.
   :func:`~pyphi.cache.clear` empties one cache.
 
 If ``pyphi.config.disk_cache_results`` is ``True``, complete results are also
-kept on disk, in the folder ``__pyphi_cache__`` in the working directory.
+kept on disk, in the ``__pyphi_cache__`` directory under the working directory.
 
 Each process has its own caches in memory. All of its threads share them, and
 can use them at the same time.
@@ -137,7 +137,7 @@ class ObjectCache:
 
     Notes
     -----
-    Objects are told apart by their identity, so two equal systems do not share their
+    Objects are distinguished by their identity, so two equal systems do not share their
     results. If two threads need the same result at the same time, both compute it.
     """
 
@@ -148,7 +148,7 @@ class ObjectCache:
         _caches[name] = self
 
     def get(self, owner: Any, key: Any, compute: Callable[[], Any]) -> Any:
-        """Return a result from the cache, or compute it and add it.
+        """Return a result from the cache, or compute and store it.
 
         Parameters
         ----------

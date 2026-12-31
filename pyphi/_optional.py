@@ -17,7 +17,7 @@ from pyphi.exceptions import MissingOptionalDependenciesError
 
 
 class _OptionalModule:
-    """Takes the place of a module, which is imported when an attribute is used."""
+    """Proxy for a module that is imported when an attribute is first accessed."""
 
     def __init__(self, name: str) -> None:
         self._name = name

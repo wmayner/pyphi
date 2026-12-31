@@ -52,7 +52,7 @@ class Serializable:
         TypeError
             If the file holds an object of another type.
         ValueError
-            If the file can't be read. See :func:`pyphi.load`.
+            If the file cannot be read. See :func:`pyphi.load`.
         """
         from pyphi import serialize
 

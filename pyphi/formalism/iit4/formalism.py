@@ -78,8 +78,8 @@ def _evaluate_partition_iit4(
 
     Rounding could decide the sign of a small φ. So with the generalized intrinsic
     difference, φ is computed from exact fractions, or it is ``signed_phi`` if that is
-    given. The result should be that of the measure up to rounding. A warning says so if
-    it isn't.
+    given. The result should agree with the measure up to rounding; a warning is issued
+    if it does not.
 
     The normalized φ of the returned analysis is φ times the
     :func:`~pyphi.models.state_specification.normalization_factor` of the partition.

@@ -1,4 +1,4 @@
-"""Choice among tied causes and effects, so that Φ is as large as possible.
+"""Selection among tied causes and effects to maximize Φ.
 
 If several causes or effects of a mechanism tie, each choice of one cause and
 one effect is called a *reading* of the mechanism. The relations of a distinction
@@ -59,14 +59,16 @@ class Selection:
     choice : tuple[int, ...]
         The position of the chosen reading of each mechanism.
     maximizers : list of tuple[int, ...]
-        The choices that are proved to give the largest sum. These are all of them if
-        every combination was compared, and otherwise at most one.
+        The choices proved to achieve the largest sum. Includes all maximizers
+        when every combination is compared, and at most one otherwise.
     nodes : int or None
-        The number of steps of the search. None if there was no search.
+        The number of search steps, or ``None`` if no search was performed.
     work : int or None
-        The work that the search did.
+        The amount of work performed by the search, or ``None`` if no search
+        was performed.
     gap : float or None
-        The most by which another choice could increase the sum, if the search gave up.
+        Upper bound on how much another choice could increase the sum if the
+        search exhausted its work budget.
     """
 
     method: str
@@ -156,8 +158,8 @@ def choose(rows: Sequence[Sequence[Reading]]) -> Selection:
     -------
     Selection
         The first in order of the choices whose sum ties with the largest at the
-        configured precision. If the search gives up, it is the best choice found,
-        and the method is ``"greedy"``.
+        configured precision. If the search exhausts its work budget, this is
+        the best choice found and ``method`` is ``"greedy"``.
     """
     table, denominator = _integers(rows)
     combinations = math.prod(map(len, table))
@@ -180,7 +182,7 @@ def choose(rows: Sequence[Sequence[Reading]]) -> Selection:
 
 
 def _one_at_a_time(table: _Table, denominator: int) -> Choice:
-    """Choose a reading for one mechanism after another.
+    """Choose a reading for each mechanism sequentially.
 
     Each mechanism gets the first of the readings that give the largest sum, while the
     later mechanisms still have their first readings.
@@ -197,7 +199,7 @@ def _one_at_a_time(table: _Table, denominator: int) -> Choice:
 
 
 class _OutOfWork(Exception):
-    """Raised when the search has done as much work as it may."""
+    """Raised when the search exhausts its work budget."""
 
 
 # The mechanisms that may or may not reach a level, each with the readings that do. A
@@ -220,7 +222,7 @@ def _positions(mask: int) -> Iterator[int]:
 
 
 class _Search:
-    """A branch and bound search for the first choice with the largest sum.
+    """A branch-and-bound search for the first choice with the largest sum.
 
     A *node* is a group of choices, given by the readings that each mechanism may have
     and by how many mechanisms may reach each level. The first node has all choices.
@@ -239,7 +241,7 @@ class _Search:
     bound : int
         An upper bound on all sums.
     nodes, work : int
-        How many steps and how much work were done.
+        Number of steps taken and amount of work performed.
     """
 
     def __init__(self, table: _Table, denominator: int):
@@ -260,9 +262,9 @@ class _Search:
         self.stack: list[_Node] = []
 
     def gap(self, score: int) -> float | None:
-        """Return the most by which a sum can exceed ``score``.
+        """Return an upper bound on how much any sum can exceed ``score``.
 
-        This is None if it is too large for a float.
+        Returns ``None`` if the bound overflows ``float``.
         """
         bound = max((bound for bound, *_ in self.stack), default=self.bound)
         if bound <= score:
@@ -349,7 +351,7 @@ class _Search:
                 levels_of[i].append((mask, least, most))
 
         def advantage(i: int, a: int, b: int) -> int:
-            """Return by how much the sum is larger, at least, with a than with b."""
+            """Return a lower bound on the increase in sum from choosing a over b."""
             values = self.self_relations[i]
             return (
                 values[a]
@@ -414,9 +416,9 @@ class _Search:
     ) -> tuple[tuple[int, ...], int, list[_Level]] | None:
         """Count the mechanisms that reach each level with every reading they may have.
 
-        If no more may reach a level, the level is added to the constant part, and the
-        readings that would reach it are left out. The result is None if more mechanisms
-        reach a level than may do so.
+        If no additional mechanisms can reach a level, the level is added to the
+        constant part, and readings that would reach it are eliminated. Returns
+        ``None`` if more mechanisms reach a level than permitted.
         """
         left = list(options)
         remaining: list[_Level] = []
@@ -495,7 +497,7 @@ class _Search:
     def _divide(
         self, bound: int, options: tuple[int, ...], constant: int, levels: list[_Level]
     ) -> None:
-        """Put the two parts of a node on the stack."""
+        """Split a node into two child nodes and push them onto the stack."""
         parts = list(options)
         free = [level for level in levels if level[2] == level[1] + len(level[3])]
         if free:

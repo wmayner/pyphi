@@ -1,9 +1,9 @@
 """Functions shared by the analyses that repeat a computation for many inputs.
 
 :mod:`pyphi.sweeps`, :mod:`pyphi.landscape`, :mod:`pyphi.optimization`,
-:mod:`pyphi.inference`, :mod:`pyphi.dynamics`, :mod:`pyphi.matching` and
+:mod:`pyphi.inference`, :mod:`pyphi.dynamics`, :mod:`pyphi.matching`, and
 :func:`pyphi.analysis.analyze_trajectory` use them, so that their options for
-parallel processes, progress bars and versions of IIT work alike.
+parallel processes, progress bars, and versions of IIT work alike.
 """
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ def run_batch[T, R](
 def same_value(a: Any, b: Any) -> bool:
     """Return whether two values are equal, where NaN is equal to NaN.
 
-    The values in arrays, lists, tuples, mappings and tables are compared in the same
+    The values in arrays, lists, tuples, mappings, and tables are compared in the same
     way.
     """
     if all(isinstance(x, np.ndarray) and x.dtype.kind in "biuf" for x in (a, b)):

@@ -28,14 +28,14 @@ def _split(
 ) -> tuple[_Uses, tuple[int, ...]]:
     """Choose an input whose values to divide into halves, and which half to try first.
 
-    The halves are the values at even and at odd positions. A half is ruled out only if
+    The halves are the values at even and odd positions. A half is ruled out only if
     it leaves a table without a true entry. If no input has such a half, the choice is
     the input whose halves differ most in the product of the tables' numbers of true
     entries.
 
-    Returns where the input occurs in the tables, and the halves to try, as 0 for even
-    and 1 for odd. The half to try first is the last one. There is none if both are ruled
-    out. Both results are empty if no input is left to divide.
+    Returns where the input occurs in the tables and the halves to try, as 0 for even
+    and 1 for odd. The half to try first is placed last. None are returned if both are
+    ruled out. Both results are empty if no input remains to divide.
     """
     # NumPy counts can be fixed-width. Their products can exceed 2**64.
     totals = [int(np.count_nonzero(row)) for row in rows]
@@ -65,11 +65,11 @@ def _split(
 
 
 def _search(factors: list[_Factor]) -> bool:
-    """Return whether some state of the inputs is true in every table, by a search.
+    """Return whether some state of the inputs is true in every table, using search.
 
-    Each step divides the values of one input into halves, in every table that has this
-    input (:func:`_split`). No table is copied. The time can grow exponentially with the
-    number of inputs.
+    Each step splits the values of one input into halves across every table containing
+    this input (:func:`_split`). No table is copied. Running time can grow exponentially
+    with the number of inputs.
     """
     uses: dict[int, _Uses] = {}
     for i, (scope, _) in enumerate(factors):

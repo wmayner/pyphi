@@ -46,7 +46,7 @@ class MacroUnit(Serializable):
     - Its *update grain* τ′_J is the number of updates of its constituents that make up
       one update of its own.
     - Its *mapping* g′_J gives its state, 0 or 1, for each sequence of states that its
-      constituents can go through in those updates.
+      constituents can take over those updates.
     - Its *background apportionment* Wᴶ matters only for units that take several micro
       updates (see Notes).
 
@@ -88,8 +88,8 @@ class MacroUnit(Serializable):
     macro unit of a system. It then responds only to the micro constituents of that unit
     and to the background units apportioned to it (Eq. 29). A background unit that is
     not apportioned passes nothing on, because its inputs are replaced by noise (Eq.
-    28). In a system whose units all have a micro grain of 1, apportionment makes no
-    difference to the TPMs.
+    28). In a system whose units all have a micro grain of 1, apportionment does not
+    affect the TPMs.
 
     Examples
     --------
@@ -257,7 +257,7 @@ class MacroUnit(Serializable):
         There is one table for the unit's mapping, and one for that of each nested unit
         at each update that matters. An entry is 1 if the mapping leads from the states
         of the constituents to the state on the last axis, and 0 otherwise. States that
-        make no difference have no axis.
+        do not affect the outcome have no axis.
 
         Parameters
         ----------
@@ -323,7 +323,7 @@ class MacroUnit(Serializable):
         apportionment (Marshall et al. 2026, Eqs. 26-40). They are the same for a unit
         however it is divided into constituents, and whichever of its states is called 1.
 
-        g_J is given as the micro states that make a difference to it, each as an update
+        g_J is given as the micro states on which it depends, each as an update
         and a micro unit, and its values for them.
         """
         n = self.micro_constituents[-1] + 1

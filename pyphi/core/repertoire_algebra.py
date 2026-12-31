@@ -27,12 +27,12 @@ causes or effects take a :class:`~pyphi.direction.Direction`:
 - ``cause_info``, ``effect_info``, ``cause_effect_info``: the information measures of
   IIT 3.0.
 
-Functions with "cause" or "effect" in their names that aren't in this list are for one
-direction, and only in this module.
+Functions with "cause" or "effect" in their names that are not in this list apply to
+one direction and are defined only in this module.
 
 The methods describe the arguments. In these functions the system comes first, as
 ``cs``, the mechanism and purview are tuples of unit indices in ascending order, and
-states are tuples of state indices. The methods also accept labels, and units in any
+states are tuples of state indices. The methods also accept labels and units in any
 order.
 
 Notes
@@ -45,9 +45,8 @@ one axis of size 1 for an empty purview, and the methods of ``System`` raise an 
 Both raise an error if a repertoire would have more than
 :data:`MAX_FORWARD_ARRAY_ENTRIES` entries.
 
-Every repertoire is computed from tables of single units' transition probabilities, in
-which the inputs that don't count have been averaged over
-(:class:`~pyphi.core._unit_tables.UnitTables`).
+Every repertoire is computed from tables of single-unit transition probabilities, with
+excluded and cut inputs averaged over (:class:`~pyphi.core._unit_tables.UnitTables`).
 
 Results are kept for as long as the system exists, unless memory is short. These arrays
 are read-only.
@@ -112,7 +111,7 @@ _REPERTOIRES = ObjectCache("repertoires")
 
 
 def _freeze(result: Any) -> Any:
-    """Make an array read-only. Any other value is returned as it is."""
+    """Make an array read-only. Any other value is returned unchanged."""
     if isinstance(result, np.ndarray):
         return _utils.np_immutable(result)
     return result
@@ -216,7 +215,7 @@ def _state(
 
 
 def _scaled_product(shape: Sequence[int], factors: Iterable[Scaled]) -> Scaled:
-    """Return a product of nonnegative arrays, as mantissas and binary exponents.
+    """Return a product of nonnegative arrays as mantissas and binary exponents.
 
     The mantissas are multiplied and the exponents are added as integers, so the only
     rounding is that of the mantissas. Adding logarithms instead would lose more accuracy
@@ -231,10 +230,10 @@ def _scaled_product(shape: Sequence[int], factors: Iterable[Scaled]) -> Scaled:
 
 
 def _rescale(product: Scaled, max_exponent: int = 0) -> tuple[_Probabilities, int]:
-    """Return numbers as floats, divided by a power of two, and the exponent of that.
+    """Return numbers as floats divided by a power of two, together with that exponent.
 
-    The largest one gets the binary exponent ``max_exponent``. If all of them are 0, they
-    stay 0.
+    The largest entry receives binary exponent ``max_exponent``. If all entries are 0,
+    they remain 0.
     """
     mantissa, exponent = product
     positive = mantissa > 0
@@ -261,8 +260,8 @@ def _rescaled_product(
     factors : sequence of numpy.ndarray
         The arrays, which can be broadcast to ``shape``.
     max_exponent : int, optional
-        The binary exponent of the largest entry. A larger exponent keeps small entries
-        from becoming 0 if they are to be added up first.
+        The binary exponent of the largest entry. A larger exponent prevents small
+        entries from underflowing to 0 if they are to be summed first.
 
     Returns
     -------
@@ -290,15 +289,16 @@ def _probability_product(probabilities: list[float]) -> float:
     Raises
     ------
     FloatingPointError
-        If every probability is positive but the product is below the smallest
-        normal float (about 2.2e-308), where it is 0 or has lost accuracy.
+        If every probability is positive but the product is below the smallest normal
+        float (about 2.2e-308), where it underflows to 0 or loses accuracy.
 
     Notes
     -----
     A product of positive probabilities is the probability of a possible event, however
-    improbable. If it were returned as 0, it could not be told from the probability of
-    an impossible event, and a measure based on the ratio of two probabilities would
-    give 0 where the logarithm of the ratio is finite and can be large.
+    improbable. If it were returned as 0, it could not be distinguished from the
+    probability of an impossible event, and a measure based on the ratio of two
+    probabilities would yield 0 even where the logarithm of the ratio is finite and
+    potentially large.
     """
     # Multiply Python floats in part order. A true zero may follow a tiny
     # partial product even when NumPy raises on underflow.
@@ -331,9 +331,9 @@ def scaled_cause_probability(
     purview: tuple[int, ...],
     purview_state: tuple[int, ...],
 ) -> tuple[float, int]:
-    """Return one entry of the cause repertoire, as a mantissa and a binary exponent.
+    """Return one entry of the cause repertoire as a mantissa and a binary exponent.
 
-    It is accurate even when it is too small to be represented as a float.
+    It remains accurate even when too small to be represented as a float.
 
     Parameters
     ----------
@@ -557,7 +557,7 @@ def partitioned_repertoire(
     """Return the repertoire of a mechanism and purview that are partitioned.
 
     See :meth:`System.partitioned_repertoire
-    <pyphi.system.System.partitioned_repertoire>`. Here the measure can't be given by
+    <pyphi.system.System.partitioned_repertoire>`. Here the measure cannot be given by
     its name.
     """
     mechanism_state = kwargs.get("mechanism_state")
@@ -702,16 +702,16 @@ def unconstrained_forward_effect_repertoire(
     Raises
     ------
     ValueError
-        If the repertoire is too large, or if the purview units have so many inputs in
-        common that the average would take too long.
+        If the repertoire is too large, or if the purview units share too many inputs
+        for the average to be computed within the operation limit.
 
     Notes
     -----
     Each purview unit depends only on its own inputs, so the average is over a product of
     small tables. An input of only one purview unit is averaged over in that unit's
-    table. The others are averaged over as the tables are multiplied, one after the other
-    (:func:`~pyphi.core._mean_product.mean_product`). There is never a list of all states
-    of the mechanism.
+    table. The others are averaged over sequentially as the tables are multiplied
+    (:func:`~pyphi.core._mean_product.mean_product`). The full list of mechanism states
+    is never constructed.
     """
     shape = _shape(cs, purview, "unconstrained forward effect repertoire over purview")
     if not purview:
@@ -886,7 +886,7 @@ def cause_info(
     """Return the cause information of a mechanism over a purview, from IIT 3.0.
 
     See :meth:`System.cause_info <pyphi.system.System.cause_info>`. Here the measure is
-    required, and can't be given by its name.
+    required and cannot be given by its name.
     """
     return _repertoire_distance(
         cause_repertoire(cs, mechanism, purview),
@@ -905,7 +905,7 @@ def effect_info(
     """Return the effect information of a mechanism over a purview, from IIT 3.0.
 
     See :meth:`System.effect_info <pyphi.system.System.effect_info>`. Here the measure is
-    required, and can't be given by its name.
+    required and cannot be given by its name.
     """
     return _repertoire_distance(
         effect_repertoire(cs, mechanism, purview),
@@ -1014,11 +1014,12 @@ class _StateMaxima(NamedTuple):
     shape : tuple of int
         The number of states of each purview unit.
     indices : numpy.ndarray
-        The numbers of the tied states, in little-endian order.
+        The flat indices of the tied states, in little-endian order.
     scores : numpy.ndarray
         Their values.
     runner_index : int or None
-        The number of the state with the largest value apart from the first tied state.
+        The flat index of the state with the largest value apart from the first tied
+        state.
     runner_information : float or None
         Its value.
     """
@@ -1064,7 +1065,7 @@ def _specification_from_maxima(
     unconstrained_repertoire: Any,
     maxima: _StateMaxima,
 ) -> StateSpecification:
-    """Return the specified state and its ties, from their numbers and values."""
+    """Return the specified state and its ties from their indices and values."""
 
     def flat_state(index: int) -> tuple[int, ...]:
         coords: list[int] = []
@@ -1100,10 +1101,11 @@ def intrinsic_specification(
     """Return the state that a mechanism specifies over a purview.
 
     See :meth:`System.intrinsic_specification
-    <pyphi.system.System.intrinsic_specification>`. Here the measure is required, and
-    can't be given by its name. A composite measure, as in IIT 4.0, compares the forward
-    repertoire with the unconstrained forward repertoire in each state. Any other measure
-    compares the whole repertoire with the unconstrained one, so all states are tied.
+    <pyphi.system.System.intrinsic_specification>`. Here the measure is required and
+    cannot be given by its name. A composite measure, as in IIT 4.0, compares the
+    forward repertoire with the unconstrained forward repertoire in each state. Any
+    other measure compares the whole repertoire with the unconstrained one, so all
+    states are tied.
     """
     full_state_space = states is None
 
@@ -1235,8 +1237,8 @@ def potential_purviews(
     """Return the candidates for the purview of a mechanism's cause or effect.
 
     See :meth:`System.potential_purviews <pyphi.system.System.potential_purviews>`. Only
-    connections on which the transition probabilities depend count, and those that the
-    system's partition cuts do not.
+    connections on which the transition probabilities depend are included, and those cut
+    by the system's partition are excluded.
     """
     # Apart from an empty mechanism and an explicit list with no valid
     # purview, an empty result always comes from connectivity. The reason

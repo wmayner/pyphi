@@ -1,4 +1,4 @@
-"""PyPhi's settings: the ``pyphi.config`` object, the options and the presets.
+"""PyPhi's settings: the ``pyphi.config`` object, the options, and the presets.
 
 ``pyphi.config`` has an attribute for each option. An option can be read by its name, set
 by assignment, or changed for one block of code::
@@ -9,7 +9,7 @@ by assignment, or changed for one block of code::
         analysis = pyphi.analyze(substrate, state)
 
 The presets :data:`~pyphi.conf.presets.iit3`,
-:data:`~pyphi.conf.presets.iit4_2023` and :data:`~pyphi.conf.presets.iit4_2026`
+:data:`~pyphi.conf.presets.iit4_2023`, and :data:`~pyphi.conf.presets.iit4_2026`
 hold the settings of each version of IIT. Each result records the settings that
 it was computed with as a :class:`~pyphi.conf.settings.Settings` object.
 

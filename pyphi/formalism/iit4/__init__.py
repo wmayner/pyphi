@@ -1,5 +1,5 @@
 # formalism/iit4/__init__.py
-"""IIT 4.0 analysis of a system: specified states, φₛ and cause-effect structure.
+"""IIT 4.0 analysis of a system: specified states, φₛ, and cause-effect structure.
 
 Most users call :func:`pyphi.analyze`, or :meth:`~pyphi.system.System.sia` and
 :meth:`~pyphi.system.System.ces`, which select the measures of the active
@@ -105,7 +105,7 @@ from . import _upper_bound_mip
 _BOTH_DIRECTIONS = Direction.both()
 
 MAX_ENUMERATED_PARTITIONS = 10**12
-"""To compare more partitions than this one after the other would take years."""
+"""Comparing more partitions than this sequentially would take years."""
 
 MAX_RECORDED_STATE_PAIRS = 2**16
 """If more pairs of a cause state and an effect state than this tie in a system that is
@@ -184,9 +184,9 @@ def _specify_states(
 ) -> tuple[SystemStateSpecification, bool | None]:
     """Return the cause and effect states that a system specifies.
 
-    The second value says whether they are certain. It is ``None`` if all states were
-    compared. ``accept_uncertain`` is whether to return the best states that were found
-    if that isn't possible and it isn't certain that they are the right ones.
+    The second value indicates whether they are certified. It is ``None`` if all states
+    were compared. ``accept_uncertain`` controls whether to return the best states found
+    when exhaustive comparison is not possible and optimality is not certain.
     """
     found = _large_systems.specified_states(
         system, specification_measure=specification_measure, directions=directions
@@ -508,7 +508,8 @@ def _exceeds_chance(system: Any, state: StateSpecification) -> bool:
     The probability is a product with one factor for each unit, and the one by chance is
     an average of such products. Most factors, such as 0.1, are rounded when they are
     stored, so equal probabilities can come out slightly different, and more so if one of
-    the factors is small. A difference that this can explain doesn't count.
+    the factors is small. A difference within this bound does not count as exceeding
+    chance.
     """
     if not numerics.strictly_positive(state.intrinsic_specification):
         return False
@@ -703,7 +704,7 @@ def sia(
         ``config.system_partition_scheme``.
     partitions : Iterable, optional
         The partitions to evaluate, in place of those of the scheme. They are
-        evaluated one at a time, also if the system isn't strongly connected, but not
+        evaluated one at a time, even if the system is not strongly connected, but not
         if it specifies no cause or no effect, because φₛ is then 0.
     system_state : SystemStateSpecification, optional
         The specified states. By default they are computed. The units and states
@@ -716,7 +717,7 @@ def sia(
     -------
     SystemIrreducibilityAnalysis
         The analysis over the minimum partition, or a
-        :class:`NullSystemIrreducibilityAnalysis` whose ``reasons`` say why φₛ is
+        :class:`NullSystemIrreducibilityAnalysis` whose ``reasons`` indicate why φₛ is
         zero.
 
     Raises
@@ -794,8 +795,8 @@ def _search_sia(
 ) -> SystemIrreducibilityAnalysis:
     """Find the minimum partition of a system with the method that applies.
 
-    If φₛ is zero whatever the partitions, this returns a null analysis. Otherwise it
-    finds the minimum partition for each pair of tied specified states
+    If φₛ is zero regardless of the partitions, this returns a null analysis. Otherwise
+    it finds the minimum partition for each pair of tied specified states
     (:func:`_find_mip`) and applies the intrinsic-information requirement to it. Then
     :func:`_resolve_pair_sias` selects a pair.
 
@@ -1013,8 +1014,8 @@ def _resolve_pair_sias(
     that leaves a tie between isomorphic structures, or if φₛ is zero, one pair is chosen
     independently of the order of the units. This is always the first of an orbit. A tie
     between structures that are not isomorphic gives a null analysis with one of these
-    states, chosen in the same way. The result records the tied states, also in this
-    case, and its ``ties`` become the analyses of all the tied pairs, each with its tied
+    states, chosen in the same way. The result records the tied states in this case as
+    well, and its ``ties`` become the analyses of all the tied pairs, each with its tied
     partitions.
     """
     # numerics: exact — zero does not tie with a positive φₛ, however small.
@@ -1117,7 +1118,7 @@ def _escalate_state_tie_to_composition(
     The distinctions are computed once, unless they are given. Each state has its own
     congruent causes and effects, among which its structure is chosen. If those of two
     states differ only in names, so do the structures, and at most one of them is
-    computed. This is so for states that are mirror images of each other. They can have
+    computed. This holds for states that are mirror images of each other. They can have
     several structures with the same Φ, and then the ones chosen for each need not be
     mirror images.
 
@@ -1187,9 +1188,9 @@ def _choose_state_at_zero(
     leaves the choice open. As for states with a positive φₛ, it is the one whose
     structure has the largest Φ (Albantakis et al. 2023, S1 Text). If several have the
     largest Φ, one of them is chosen independently of the order of the units, and
-    ``state_tie`` says whether their structures are isomorphic.
+    ``state_tie`` indicates whether their structures are isomorphic.
 
-    ``distinctions`` can be a part of those of the system, if the mechanisms or purviews
+    ``distinctions`` can be a subset of those of the system when mechanisms or purviews
     are limited. If they were already filtered for one of the states, it is this one, and
     Φ is not compared. Neither is it if the largest Φ cannot be found for certain and
     ``config.allow_greedy_composition`` is on.
@@ -1255,7 +1256,7 @@ def _build_untied_system_state(
     effect: StateSpecification | None,
 ) -> SystemStateSpecification:
     """Return a system state with the given cause and effect and no ties, so that a
-    search evaluates this pair only.
+    search evaluates only this pair.
     """
     cause_untied = replace(cause, _ties=()) if cause is not None else None
     effect_untied = replace(effect, _ties=()) if effect is not None else None
@@ -1568,7 +1569,7 @@ def ces(
     Notes
     -----
     If several specified states tie in φₛ, the structure is that of the state with the
-    largest Φ, also if φₛ is 0 (Albantakis et al. 2023, S1 Text). Its ``sia`` is the
+    largest Φ, even if φₛ is 0 (Albantakis et al. 2023, S1 Text). Its ``sia`` is the
     analysis for this state, and ``sia.state_tie`` describes the tie. With a ``scope``,
     Φ is compared among the mechanisms and purviews that are evaluated. If you pass
     ``distinctions`` that were already filtered for one of the states, or if φₛ is 0 and

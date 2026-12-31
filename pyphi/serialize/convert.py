@@ -13,11 +13,11 @@ except that tied objects refer to each other.
 
 Other values are stored as follows:
 
-- None, booleans, text and ordinary numbers, as they are. A NumPy number becomes the
-  Python number with the same value.
+- None, booleans, text, and ordinary numbers, stored directly. A NumPy number becomes
+  the Python number with the same value.
 - A tuple, as a list.
-- Anything else, as an object with one key that says what it is, such as
-  ``{"list": [1, 2]}``, ``{"dict": [["a", 1]]}``, ``{"float": "nan"}`` or
+- Anything else, as an object with a single key identifying its type, such as
+  ``{"list": [1, 2]}``, ``{"dict": [["a", 1]]}``, ``{"float": "nan"}``, or
   ``{"Direction": "CAUSE"}``.
 
 Loading makes objects only of the classes in :data:`CLASSES`, and sets only the
@@ -34,8 +34,8 @@ Later versions of PyPhi must be able to read the files of this one:
   is removed from the code must still be read. No name gets another meaning.
 - A new attribute must allow None, which is its value after loading an older file.
 - ``FORMAT_VERSION`` changes only if the description above does. New classes and
-  attributes don't change it, so an older version of PyPhi can still read the files that
-  don't have them.
+  attributes do not change it, so an older version of PyPhi can still read files that
+  do not have them.
 """
 
 from __future__ import annotations
@@ -170,7 +170,7 @@ _OPTIONAL: dict[str, dict[str, Any]] = {
     "System": {"_checked_conditioning": str | None},
     "SystemIrreducibilityAnalysis": {"_ties": tuple | list | None},
 }
-"""Attributes that an object can lack, so that its class doesn't declare them.
+"""Attributes that an object can lack, so its class does not declare them.
 
 They are lacking after loading if they are not in the file.
 """
@@ -195,7 +195,7 @@ _CALLED: dict[str, dict[str, Any]] = {
 """Classes that are called with these attributes to make an object."""
 
 _MADE: dict[str, tuple[Callable[[Any], dict[str, Any]], Callable[..., Any]]] = {}
-"""For other classes, a function that takes an object apart, and one that makes it."""
+"""For other classes, a pair of functions to decompose and reconstruct an object."""
 
 
 def _made_from[F: Callable[..., Any]](
@@ -273,7 +273,7 @@ def _relation(distinctions: tuple[Distinction, ...]) -> Relation:
 def _memberships(relations: ConcreteRelations) -> dict[str, Any]:
     """Return every distinction once, and a row of bits for each relation.
 
-    Bit ``j`` of byte ``i`` of a row, counted from the least significant bit, says
+    Bit ``j`` of byte ``i`` of a row, counted from the least significant bit, indicates
     whether the relation includes distinction ``8 * i + j``.
     """
     members = list(chain.from_iterable(relations))
@@ -469,7 +469,7 @@ def _declared_types(obj: Any, **names: Any) -> dict[str, Any]:
 
 
 def _checker(annotation: Any) -> Callable[[Any], bool]:  # noqa: PLR0911
-    """Return a function that says whether a value fits an annotation."""
+    """Return a predicate indicating whether a value conforms to an annotation."""
     if isinstance(annotation, typing.TypeAliasType):
         return _checker(annotation.__value__)
     origin, args = typing.get_origin(annotation), typing.get_args(annotation)
@@ -580,7 +580,7 @@ def _kind(name: str) -> _Kind:
 
 @functools.cache
 def _kind_of(cls: type) -> _Kind | None:
-    """Return how the objects of a class are saved, or None if they can't be."""
+    """Return how objects of a class are saved, or None if they cannot be."""
     kind = _kind(cls.__name__) if cls.__name__ in _MODULES else None
     return kind if kind is not None and kind.cls is cls else None
 
@@ -604,7 +604,7 @@ def encode(root: Any) -> dict[str, Any]:
     Raises
     ------
     TypeError
-        If the value has an object that can't be saved.
+        If the value contains an object that cannot be saved.
     NotImplementedError
         If it has a part of a cause-effect structure, such as a Φ-fold.
     """
@@ -679,7 +679,7 @@ def encode(root: Any) -> dict[str, Any]:
 
 
 class UnknownNameError(ValueError):
-    """The data names a class or an attribute that this version of PyPhi doesn't have."""
+    """The data names a class or attribute not present in this version of PyPhi."""
 
 
 def decode(content: dict[str, Any], unit_labels: UnitLabels | None = None) -> Any:
@@ -700,12 +700,13 @@ def decode(content: dict[str, Any], unit_labels: UnitLabels | None = None) -> An
     Raises
     ------
     UnknownNameError
-        If the data has a class or an attribute that this version of PyPhi doesn't have.
+        If the data contains a class or an attribute that this version of PyPhi does
+        not have.
 
     Warns
     -----
     PyPhiWarning
-        If an attribute has another type than the class declares for it.
+        If an attribute has a type different from what the class declares for it.
     """
     made: list[Any] = []
     open_ties: list[tuple[int, _Kind, str, Any]] = []

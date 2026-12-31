@@ -73,11 +73,11 @@ def _run_with_share(share: int | None, run: Callable[[Path], int], path: Path) -
 def _run_in_workers(
     run: Callable[[Path], int], paths: Mapping[int, Path], mode: str, workers: int
 ) -> Iterator[tuple[int, str | None]]:
-    """Run tasks in threads or processes, and yield each number when it is finished.
+    """Run tasks in threads or processes and yield each task ID upon completion.
 
-    With the number comes the reason if the process of the task was killed, or
-    None. No process has more than one task, so it is clear which one was lost. A
-    new process takes over.
+    Each task ID is paired with an error message if its worker process was
+    killed, or ``None`` otherwise. Because each process runs at most one task at
+    a time, any lost task is uniquely identified and replaced by a new process.
     """
     waiting = list(paths)[::-1]
     idle = [_start_worker(mode) for _ in range(workers)]
@@ -122,7 +122,7 @@ class LocalBackend:
         (``ulimit -n``), with eight for each process.
     mode : {"process", "thread", "sequential"}, optional
         Whether to run the tasks in separate processes (the default), in
-        threads, or one after another in this process.
+        threads, or sequentially in the current process.
     progress : bool, optional
         Whether to show a progress bar. By default,
         ``pyphi.config.progress_bars``.
@@ -136,7 +136,7 @@ class LocalBackend:
     -----
     In the ``"process"`` mode, a task whose process is killed, for example
     because memory ran out, counts as failed, and the others continue. Numerical
-    libraries use one thread in each process, so that tasks don't compete for
+    libraries use one thread in each process so that tasks do not compete for
     CPUs.
     """
 
@@ -174,7 +174,7 @@ class LocalBackend:
         campaign : Campaign
             The campaign.
         task_ids : sequence of int, optional
-            The tasks to run. By default, all that are failed or pending.
+            The tasks to run. By default, all failed and pending tasks.
 
         Returns
         -------

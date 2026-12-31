@@ -285,7 +285,7 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         Causes and effects are computed from the system's transition probabilities
         given the stimulus (Mayner, Juel & Tononi 2024, footnote 11), as if the sensory
         interface were always held there. How the sensory units would change if nothing
-        held them therefore doesn't matter. In the words of the paper, the details of
+        held them therefore does not matter. In the words of the paper, the details of
         their activation function "are irrelevant as these units are always clamped to a
         particular stimulus" (S1 Text). For other systems, IIT 4.0 infers the previous
         state of the units outside the system from the current state of the substrate.

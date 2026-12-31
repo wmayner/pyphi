@@ -117,7 +117,7 @@ class Candidate:
         computes the cause-effect structure.
     orbit : hashable, optional
         The same value for candidates that are known to have the same Φ, because an
-        automorphism of the substrate turns one into the other. By default, each
+        automorphism of the substrate maps one to the other. By default, each
         candidate has its own.
     """
 
@@ -139,7 +139,7 @@ class CondensationOutcome:
     accepted : tuple[Candidate, ...]
         The complexes, from the highest φₛ to the lowest.
     ties : tuple[tuple[Candidate, ...], ...]
-        Groups of overlapping candidates that have the same φₛ and also the same Φ, so
+        Groups of overlapping candidates that have both the same φₛ and the same Φ, so
         that none of them is a complex. Under IIT 3.0, the same value of that version's
         Φ is enough.
     """
@@ -204,7 +204,7 @@ def _separate(
 def _not_covered(
     candidates: list[Candidate], compared: list[Candidate], winners: list[Candidate]
 ) -> list[Candidate]:
-    """Return the candidates to go on with after a comparison.
+    """Return the remaining candidates after a comparison.
 
     They are those that were not part of it and overlap none of its winners.
     """

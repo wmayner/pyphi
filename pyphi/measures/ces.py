@@ -174,9 +174,9 @@ def sum_small_phi(
     before and after the partition (Oizumi et al. 2014, Eq. 11).
 
     The code of Gomez et al., in the branch ``nonbinary`` of PyPhi's repository, also
-    takes the partition with the smallest absolute difference. But its Φ keeps the sign
-    of the difference, and a system with a negative Φ is not a complex there. For an
-    analysis ``sia``, the difference with its sign is
+    takes the partition with the smallest absolute difference. However, its Φ retains
+    the sign of the difference, and a system with a negative Φ is not a complex there.
+    For an analysis ``sia``, the signed difference is
     ``sia.distinctions.sum_phi() - sia.partitioned_distinctions.sum_phi()``.
     """
     return abs(math.fsum(_phis(C1)) - math.fsum(_phis(C2)))
@@ -214,7 +214,7 @@ def ces_distance(
 
     Parameters
     ----------
-    C1, C2 : CauseEffectStructure, Distinctions or sequence of Distinction
+    C1, C2 : CauseEffectStructure, Distinctions, or sequence of Distinction
         The structures, or their distinctions.
     measure : str, optional
         The name of a measure in :data:`measures`. ``None`` uses

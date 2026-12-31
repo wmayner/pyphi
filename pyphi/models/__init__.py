@@ -1,11 +1,11 @@
 # models/__init__.py
 """The classes of the results that PyPhi returns.
 
-:func:`pyphi.analyze`, the methods of a :class:`~pyphi.system.System` and the
-functions of :mod:`pyphi.actual` return instances of these. Most of them have
-the methods ``to_pandas()``, which gives a table, ``save()``, ``explain()``,
-which says what determined the result, and ``diff()``, which compares it with
-another. All can be imported from here, as in
+:func:`pyphi.analyze`, the methods of a :class:`~pyphi.system.System`, and the
+functions of :mod:`pyphi.actual` return instances of these. Most define
+``to_pandas()`` (which returns a table), ``save()``, ``explain()`` (which
+reports what determined the result), and ``diff()`` (which compares it with
+another). All can be imported from here, as in
 ``from pyphi.models import Distinction``.
 
 - :class:`~pyphi.models.sia.SystemIrreducibilityAnalysis`: φₛ of a system and
@@ -31,7 +31,7 @@ another. All can be imported from here, as in
 - :class:`~pyphi.models.explanation.Explanation` and
   :class:`~pyphi.models.diff.ResultDiff`: what ``explain()`` and ``diff()``
   return.
-- :mod:`~pyphi.models.actual_causation`: causal links, accounts and other
+- :mod:`~pyphi.models.actual_causation`: causal links, accounts, and other
   results of actual causation.
 """
 

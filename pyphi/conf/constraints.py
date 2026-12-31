@@ -1,16 +1,16 @@
 """Checks that the options in ``pyphi.config`` exist and agree with one another.
 
-A measure, scheme or rule has to be registered under the name that an option gives.
+A measure, scheme, or rule must be registered under the name that an option gives.
 Users can register their own, so the names are looked up when the option is set.
 
-The version of IIT also has to accept it. Values that are each valid can together
+The version of IIT must also accept it. Values that are each valid can together
 match no version of IIT. The result would then be labeled as φ of a version that does
 not define it.
 
 The checks run each time the configuration changes. They run after all the values of an
-``override`` or of a file are in place, so options that have to agree can change
+``override`` or of a file are in place, so options that must agree can change
 together. A change that fails raises :class:`~pyphi.exceptions.ConfigurationError`, and
-the configuration stays as it was. Computations rely on this and do not check it again.
+the configuration remains unchanged. Computations rely on this and do not check it again.
 
 To compute with a combination that is rejected here, set
 ``pyphi.config.validate_config`` to ``False``.
@@ -22,7 +22,7 @@ What each version accepts is defined by its class, in attributes such as
 that a version does not use, such as ``system_phi_measure`` under IIT 3.0, can have any
 registered value.
 
-``iit_version`` and ``system_phi_measure`` have to agree about the
+``iit_version`` and ``system_phi_measure`` must agree on the
 intrinsic-information requirement (Mayner et al. 2026, Eq. 23).
 ``"IIT_4_0_2026"`` includes it and ``"IIT_4_0_2023"`` does not, so with a
 mismatch the result would carry the name of one version and the value of the
@@ -58,7 +58,7 @@ CHECKED_OPTIONS = REGISTRIES.keys() | _ACCEPTED_IN.keys()
 """The options that :func:`check_settings` checks."""
 
 MISSPELLED = 7 / 8
-"""How similar a suggestion has to be to the name that was given.
+"""How similar a suggestion must be to the name that was given.
 
 Two names of eight letters are this similar if one letter differs. A name that is less
 similar can belong to another option or measure, which gives other results."""
@@ -184,7 +184,7 @@ def check_settings(settings: Settings) -> None:
     Raises
     ------
     ConfigurationError
-        For the first problem that is found. The message says what to change.
+        For the first problem found. The message indicates what to change.
     """
     from pyphi.formalism.base import FORMALISM_REGISTRY
 

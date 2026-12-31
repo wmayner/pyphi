@@ -1,7 +1,7 @@
-"""Every option of PyPhi, with its default, what it accepts and what it does.
+"""Every option of PyPhi, with its default, what it accepts, and what it does.
 
 :class:`Settings` has one attribute for each option. ``pyphi.config`` has the same
-attributes, and is where to read and set them. See :doc:`/howto/configure` for how to
+attributes and is where to read and set them. See :doc:`/howto/configure` for how to
 do that, and :doc:`/howto/earlier-versions` for how to compute with an earlier version
 of IIT.
 """
@@ -51,7 +51,7 @@ _REPERTOIRE_SCHEMES: Registries = (
 # ``pyphi.config`` from this class, and those can be set.
 @dataclass(frozen=not TYPE_CHECKING, kw_only=True, repr=False)
 class Settings:
-    """A value for each of PyPhi's options, which cannot be changed.
+    """An immutable snapshot of PyPhi's options, with a value for each option.
 
     ``pyphi.config.snapshot()`` returns the current settings, and each result has those
     with which it was computed in its ``config`` attribute. To compute something else
@@ -70,10 +70,10 @@ class Settings:
     Albantakis et al. (2023) with the intrinsic-information requirement of
     Mayner et al. (2026), ``"IIT_4_0_2023"`` is that of Albantakis et al.
     (2023), and ``"IIT_3_0"`` is that of Oizumi et al. (2014). Change it with a
-    preset (``pyphi.iit4_2026``, ``pyphi.iit4_2023`` or ``pyphi.iit3``) or with
+    preset (``pyphi.iit4_2026``, ``pyphi.iit4_2023``, or ``pyphi.iit3``) or with
     the ``formalism`` argument of :func:`pyphi.analyze`. These also set the
-    other options that the version needs. Setting this option by itself raises
-    an error, because the measures would not match the version."""
+    other options that the version requires. Setting this option by itself
+    raises an error, because the measures would not match the version."""
     mechanism_phi_measure: str = option(
         "GENERALIZED_INTRINSIC_DIFFERENCE",
         registries=_MEASURES,
@@ -84,7 +84,7 @@ class Settings:
     ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` (default). IIT 3.0 accepts ``"EMD"``
     (the earth mover's distance of Oizumi et al. 2014, set by the ``iit3``
     preset), ``"KLD"``, ``"L1"``, ``"ENTROPY_DIFFERENCE"``, ``"ID"``, ``"AID"``,
-    ``"PSQ2"`` and ``"MP2Q"``. :mod:`pyphi.measures.distribution` describes
+    ``"PSQ2"``, and ``"MP2Q"``. :mod:`pyphi.measures.distribution` describes
     them."""
     system_phi_measure: str = option(
         "INTRINSIC_INFORMATION",
@@ -94,9 +94,9 @@ class Settings:
     """How φₛ is computed under IIT 4.0. ``"INTRINSIC_INFORMATION"`` (default)
     gives φₛ = min(φ_c, φ_e, ii(s)), which includes the intrinsic-information
     requirement (Mayner et al. 2026, Eq. 23).
-    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` gives φₛ = min(φ_c, φ_e), the
-    definition of 2023. The value has to match ``iit_version``, so change both
-    with a preset. IIT 3.0 does not use this option."""
+    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` gives φₛ = min(φ_c, φ_e), the 2023
+    definition. The value must match ``iit_version``, so change both with a
+    preset. IIT 3.0 does not use this option."""
     specification_measure: str = option(
         "GENERALIZED_INTRINSIC_DIFFERENCE",
         registries=_MEASURES,
@@ -141,7 +141,7 @@ class Settings:
     the ``iit3`` preset) cuts all connections from one part to the rest, and
     ``"DIRECTED_BIPARTITION_CUT_ONE"`` does so only where one side is a single
     unit. IIT 3.0 accepts these two. The others are
-    ``"DIRECTED_BIPARTITION_SEQUENTIAL"``, ``"EDGE_CUT_ALL"`` and
+    ``"DIRECTED_BIPARTITION_SEQUENTIAL"``, ``"EDGE_CUT_ALL"``, and
     ``"EDGE_CUT_BIDIRECTIONAL"``. Under IIT 4.0, φₛ follows the published
     definition only with the default scheme. :mod:`pyphi.partition` describes
     each scheme and shows how to add one."""
@@ -152,27 +152,27 @@ class Settings:
     mip_search: str = option(
         "EXACT", one_of=("EXACT", "UPPER_BOUND"), accepted_in="compatible_mip_searches"
     )
-    """How the minimum partition of a system is searched for under IIT 4.0.
+    """How to search for the minimum partition of a system under IIT 4.0.
     ``"EXACT"`` (default) finds the minimum over every partition of the scheme.
-    ``"UPPER_BOUND"`` is for systems that are too large for that. It evaluates
-    only the partitions that a faster search comes across, and can miss the
-    minimum. ``sia.partition_margin`` is then ``None``, and
-    ``sia.partition_score`` is an upper bound on the smallest normalized φ for the
-    specified state, before the intrinsic-information requirement; ``sia.phi``
-    itself is not a bound. Systems of up to 12 units are searched exactly in any
-    case, because that takes no longer, and so are mechanisms. See :doc:`the guide
-    to large systems </howto/large-systems>`."""
+    ``"UPPER_BOUND"`` is for systems too large for an exact search. It evaluates
+    only the partitions encountered by a faster search and can miss the minimum.
+    ``sia.partition_margin`` is then ``None``, and ``sia.partition_score`` is an
+    upper bound on the smallest normalized φ for the specified state, before the
+    intrinsic-information requirement; ``sia.phi`` itself is not a bound.
+    Systems of up to 12 units are always searched exactly, because doing so
+    takes no longer, and mechanisms are always searched exactly. See :doc:`the
+    guide to large systems </howto/large-systems>`."""
     distinction_phi_normalization: str = option(
         "NUM_CONNECTIONS_CUT", registries=_NORMALIZATIONS
     )
-    """What the φ of a mechanism over each partition is divided by when partitions
-    are compared to find the minimum. ``"NUM_CONNECTIONS_CUT"`` (default) is the
-    largest φ possible over the partition, whatever the TPM, as in IIT 4.0
-    (Albantakis et al. 2023, Eq. 43). For binary units this is the number of
-    connections that the partition cuts. In general, a connection from a unit
-    with k states counts as log₂ k. ``"NONE"`` compares φ itself, and is set by
-    the ``iit3`` preset. The reported φ is not normalized. Other rules can be
-    registered in
+    """The normalization factor dividing the φ of a mechanism over each
+    partition when comparing partitions to find the minimum.
+    ``"NUM_CONNECTIONS_CUT"`` (default) is the largest φ possible over the
+    partition, whatever the TPM, as in IIT 4.0 (Albantakis et al. 2023, Eq. 43).
+    For binary units this is the number of connections that the partition cuts.
+    In general, a connection from a unit with k states counts as log₂ k.
+    ``"NONE"`` compares φ itself and is set by the ``iit3`` preset. The reported
+    φ is not normalized. Other rules can be registered in
     ``pyphi.models.state_specification.distinction_phi_normalizations``."""
     background_conditioning: str = option(
         "CAUSAL_MARGINALIZATION",
@@ -187,17 +187,17 @@ class Settings:
     is the convention of PyPhi 1.x; the ``iit3`` preset sets it, and IIT 3.0
     accepts no other. In effect repertoires the background is always in its
     current state. This option has no effect on a system that is the whole
-    substrate, which has no background, nor in actual causation and in
+    substrate, which has no background, nor in actual causation or
     :meth:`.PerceptualSystem.perceptions`, which hold the background in a given
     state."""
     relation_computation: str = option("ANALYTICAL", registries=_RELATIONS)
     """How the relations of a Φ-structure are computed. ``"ANALYTICAL"`` (default)
-    finds their number and their summed φ with a formula, so single relations
-    cannot be listed. ``"CONCRETE"`` lists every relation, which can take time
-    and memory that grow exponentially with the number of distinctions. Both
-    give the same Φ, so a preset leaves this option as it is. Others can be
-    registered in ``pyphi.relations.relation_computations``. See
-    :mod:`pyphi.relations`."""
+    computes their count and their summed φ with a formula, so individual
+    relations cannot be listed. ``"CONCRETE"`` lists every relation, which can
+    take time and memory that grow exponentially with the number of
+    distinctions. Both give the same Φ, so a preset leaves this option
+    unchanged. Others can be registered in
+    ``pyphi.relations.relation_computations``. See :mod:`pyphi.relations`."""
     assume_partitions_cannot_create_new_concepts: bool = option(False)
     """Whether IIT 3.0 looks for the concepts of a partitioned system only among
     the mechanisms that specify one in the intact system (default ``False``).
@@ -206,16 +206,16 @@ class Settings:
     shortcircuit_partitions: bool = option(True)
     """Whether the search for the minimum partition of a system or a mechanism can
     stop as soon as φ is known to be 0 (default ``True``). For a given specified
-    state φ is the same either way. When it is 0, a search that stopped early
+    state, φ is the same either way. When it is 0, a search that stopped early
     can report another partition and another ``signed_phi``, and has no
-    ``partition_margin``. With ``False``, the search always goes on until the
+    ``partition_margin``. With ``False``, the search always continues until the
     margin is known, and for a system it reports the partition with the lowest
-    value. For a mechanism, it can report any partition over which φ isn't
+    value. For a mechanism, it can report any partition over which φ is not
     positive, unless ``mechanism_partition_tie_resolution`` contains
-    ``"SIGNED_NORMALIZED_PHI"``. In actual causation, this is about the
-    partitions of a transition, and about 𝒜. The search for a system's Φ under
-    IIT 3.0 has its own rules for stopping early, which this option does not
-    change. See :doc:`the guide to ties </howto/tie-breaking>`."""
+    ``"SIGNED_NORMALIZED_PHI"``. In actual causation, this applies to the
+    partitions of a transition and to 𝒜. The search for a system's Φ under IIT
+    3.0 has its own rules for stopping early, which this option does not change.
+    See :doc:`the guide to ties </howto/tie-breaking>`."""
     shortcircuit_distinctions: bool = option(True)
     """Whether to skip the rest of the search for a mechanism's cause and effect
     once one of them is known to have φ = 0 (default ``True``). The mechanism
@@ -227,7 +227,7 @@ class Settings:
     """Whether a system of one unit that has a connection to itself can have
     positive φₛ (default ``True``). ``False`` defines its φₛ as 0, which is the
     convention of PyPhi 1.x and is set by the ``iit3`` preset. A single unit
-    without such a connection has φₛ = 0 in any case."""
+    without a self-connection always has φₛ = 0."""
     purview_state_tie_resolution: str | Sequence[str] = option(
         "PHI", registries=_TIE_RULES
     )
@@ -236,10 +236,10 @@ class Settings:
     list of names that are applied in order, each keeping the states with the
     largest value. ``"PHI"`` (default) keeps those with the largest φ. If
     several remain, the result records them all. The rules are ``"PHI"``,
-    ``"NORMALIZED_PHI"``, ``"SIGNED_NORMALIZED_PHI"``, ``"PURVIEW_SIZE"``,
-    ``"PARTITION_LEX"``, and ``"NEGATIVE_PHI"``, ``"NEGATIVE_NORMALIZED_PHI"``
-    and ``"NEGATIVE_PURVIEW_SIZE"``, which reverse the order. See
-    :doc:`the guide to ties </howto/tie-breaking>`."""
+    ``"NORMALIZED_PHI"``, ``"SIGNED_NORMALIZED_PHI"``, ``"PURVIEW_SIZE"``, and
+    ``"PARTITION_LEX"``, as well as ``"NEGATIVE_PHI"``,
+    ``"NEGATIVE_NORMALIZED_PHI"``, and ``"NEGATIVE_PURVIEW_SIZE"``, which
+    reverse the order. See :doc:`the guide to ties </howto/tie-breaking>`."""
     mechanism_partition_tie_resolution: str | Sequence[str] = option(
         ("NORMALIZED_PHI", "NEGATIVE_PHI"), registries=_TIE_RULES
     )
@@ -249,8 +249,8 @@ class Settings:
     those with the smallest normalized φ, and among them those with the largest
     φ. The ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``. The names are
     those of ``purview_state_tie_resolution``, but φ is that over the partition
-    with the smallest value, so the first has to be ``"NORMALIZED_PHI"``,
-    ``"SIGNED_NORMALIZED_PHI"`` or ``"PHI"``. See
+    with the smallest value, so the first must be ``"NORMALIZED_PHI"``,
+    ``"SIGNED_NORMALIZED_PHI"``, or ``"PHI"``. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
     purview_tie_resolution: str | Sequence[str] = option("PHI", registries=_TIE_RULES)
     """How the purview of a mechanism's cause or effect is chosen. The value is a
@@ -275,13 +275,12 @@ class Settings:
     replaced by 0; then the ones with the largest φ; and then the first in an
     order that does not depend on how the units are numbered. Under IIT 4.0, two
     values are equal if they differ by no more than the rounding of the stored
-    probabilities can explain, whatever ``precision`` is, and a φ of exactly 0
+    probabilities can explain, regardless of ``precision``, and a φ of exactly 0
     never equals a positive one. The ``iit3`` preset uses
     ``("PHI", "PARTITION_LEX")``. The names are those of
-    ``purview_state_tie_resolution``, without the two for the size of a purview,
-    and the first has to be one of those that
-    ``mechanism_partition_tie_resolution`` can start with. IIT 3.0 accepts only
-    ``"PHI"`` and ``"PARTITION_LEX"`` of them. See
+    ``purview_state_tie_resolution``, excluding the two for purview size, and
+    the first must be one of those that ``mechanism_partition_tie_resolution``
+    can start with. IIT 3.0 accepts only ``"PHI"`` and ``"PARTITION_LEX"``. See
     :doc:`the guide to ties </howto/tie-breaking>`."""
 
     # Actual causation
@@ -312,24 +311,25 @@ class Settings:
     # Equality of numbers
 
     precision: int = option(13, at_least=0)
-    """The number of decimal places to which two values of φ, Φ or α must agree to
-    count as equal (default ``13``). A preset sets it as well: ``iit3`` to ``6``,
-    and the others to ``13``. It decides which candidates tie. A lower value treats
-    larger differences as ties, which helps when rounding in a TPM hides a tie that
-    should be exact. When an exact IIT 4.0 search compares the partitions of a given
-    state, it decides close cases from the probabilities themselves, whatever this
-    value is: two partitions tie if their values differ by no more than the rounding
-    of the stored probabilities can explain. See :func:`pyphi.numerics.eq`."""
+    """The number of decimal places to which two values of φ, Φ, or α must agree
+    to be considered equal (default ``13``). A preset sets it as well: ``iit3``
+    to ``6``, and the others to ``13``. It determines which candidates tie. A
+    lower value treats larger differences as ties, which helps when rounding in
+    a TPM hides a tie that should be exact. When an exact IIT 4.0 search
+    compares the partitions of a given state, it resolves close cases from the
+    probabilities themselves, regardless of this setting: two partitions tie if
+    their values differ by no more than the rounding of the stored probabilities
+    can explain. See :func:`pyphi.numerics.eq`."""
 
     # Parallel computation
 
     parallel: bool = option(False, affects_results=False)
     """Whether to divide work between processes or threads (default ``False``).
     ``True`` applies to :func:`pyphi.sweep`, :func:`pyphi.optimize`,
-    :func:`pyphi.analyze_trajectory`, :func:`pyphi.landscape_section` and
+    :func:`pyphi.analyze_trajectory`, :func:`pyphi.landscape_section`, and
     :func:`pyphi.phi_posterior`, and to each level of an analysis whose
     ``parallel_*_evaluation`` option allows it. Many functions also have a
-    ``parallel`` argument, which takes the place of this option for one call.
+    ``parallel`` argument, which overrides this option for a single call.
     See :doc:`the guide to parallel computation </howto/parallel>`."""
     # Below its sequential_threshold, a level runs in the calling process, because it
     # would take longer to send the work to other processes. System partitions, purviews,
@@ -345,17 +345,17 @@ class Settings:
     """Parallel evaluation of the candidate systems in a search for complexes. The
     value is a mapping with four keys: ``parallel`` allows this level to run in
     parallel; ``sequential_threshold`` is the number of items below which it
-    runs sequentially anyway; ``chunksize`` is the largest number of items that a
-    worker receives at a time; and ``progress`` shows a progress bar, if
-    ``progress_bars`` is also on. Keys that are left out keep their default
-    values. The level runs in parallel only if the ``parallel`` option is also
-    ``True``. See :doc:`the guide to parallel computation </howto/parallel>`."""
+    runs sequentially regardless; ``chunksize`` is the largest number of items
+    that a worker receives at a time; and ``progress`` shows a progress bar, if
+    ``progress_bars`` is also on. Omitted keys keep their default values. The
+    level runs in parallel only if the ``parallel`` option is also ``True``. See
+    :doc:`the guide to parallel computation </howto/parallel>`."""
     parallel_system_partition_evaluation: Mapping[str, Any] = level(
         2**6, 2**12, progress=False
     )
     """Parallel evaluation of the partitions of a system, when φₛ is computed. The
     keys are those of ``parallel_complex_evaluation``. Under IIT 3.0 a partition
-    takes much longer, so each one is sent to a worker by itself, and
+    takes much longer, so each one is sent to a worker individually, and
     ``sequential_threshold`` is at most 8."""
     parallel_distinction_evaluation: Mapping[str, Any] = level(2**4, 2**4)
     """Parallel evaluation of the mechanisms of a system, when its distinctions are
@@ -396,25 +396,25 @@ class Settings:
     """How much memory the process may use before its in-memory caches stop
     growing, as a percentage from ``0`` to ``100`` of the memory that is
     available to it (default ``50``). The memory available is the limit set by a
-    container or a cluster's scheduler, if there is one, or else the computer's
-    memory. The limit applies to repertoires and to the intermediate results of
-    macro units; with ``0``, none are kept. The other caches are small. Worker
-    processes on the same computer share what the main process leaves. An
-    analysis itself can use more than the limit."""
+    container or a cluster's scheduler, if there is one, or otherwise the
+    machine's total memory. The limit applies to repertoires and to the
+    intermediate results of macro units; with ``0``, none are kept. The other
+    caches are small. Worker processes on the same computer share what the main
+    process leaves. An analysis itself can use more than the limit."""
     maximum_cache_memory_bytes: int | None = option(
         None, at_least=0, affects_results=False
     )
     """The limit of ``maximum_cache_memory_percentage`` as a number of bytes for
-    each process, which takes the place of the percentage if it is set (default
-    ``None``). Use it when a job has a memory limit that the system does not
-    report. It is compared with all the memory that the process uses, not only
-    its caches, so choose it with the limit of the whole process in mind."""
+    each process, which overrides the percentage when set (default ``None``).
+    Use it when a job has a memory limit that the system does not report. It is
+    compared with all the memory that the process uses, not only its caches, so
+    choose it with the limit of the whole process in mind."""
     disk_cache_results: bool = option(False, affects_results=False)
     """Whether to save each system irreducibility analysis and cause-effect
-    structure in the folder ``__pyphi_cache__`` of the working directory, and to
-    load it from there when the same one is requested again (default ``False``).
-    A saved result is used only for the same system, settings and version of
-    PyPhi. See :doc:`the guide to caching </howto/cache>`."""
+    structure in the ``__pyphi_cache__`` directory under the working directory,
+    and to load it from there when the same one is requested again (default
+    ``False``). A saved result is used only for the same system, settings, and
+    version of PyPhi. See :doc:`the guide to caching </howto/cache>`."""
 
     # Printed output
 
@@ -425,16 +425,16 @@ class Settings:
     one line, ``1`` is a summary without large tables such as a TPM, and ``2``
     (default) is the full summary. ``3`` adds details, such as how close each
     choice was to another one and which connections the partition of a mechanism
-    cuts. ``4`` adds when, how and with which versions of the software the result
-    was computed."""
+    cuts. ``4`` adds when, how, and with which versions of the software the
+    result was computed."""
     repr_max_table_rows: int = option(50, at_least=0, affects_results=False)
     """The largest number of rows to show when a collection such as distinctions or
-    relations is printed (default ``50``). A last line gives the number of rows
-    left out. ``to_pandas()`` returns all of them."""
+    relations is printed (default ``50``). A final line gives the number of
+    omitted rows. ``to_pandas()`` returns all of them."""
     print_fractions: bool = option(True, affects_results=False)
     """Whether ``print()`` and ``str()`` show the value of a measure as a fraction
     when it equals a simple one, such as ``1/3`` (default ``True``). The
-    denominator can be up to 16, or 32, 64 or 128. This applies to a
+    denominator can be up to 16, or 32, 64, or 128. This applies to a
     :class:`~pyphi.measures.distribution.DistanceResult`, which the functions in
     that module return, and not to the summaries of results."""
     label_separator: str | None = option(None, affects_results=False)
@@ -443,12 +443,12 @@ class Settings:
     any label of a substrate is longer, a comma separates them, as in
     ``V1,MT``."""
     welcome_off: bool = option(False, affects_results=False)
-    """Whether to leave out the message that PyPhi prints when it is imported
+    """Whether to suppress the message that PyPhi prints when it is imported
     (default ``False``). The message appears during the import, so set this
     option in ``pyphi_config.yml``, or set the environment variable
     ``PYPHI_WELCOME_OFF``."""
     agent_note_off: bool = option(False, affects_results=False)
-    """Whether to leave out the note that PyPhi prints when an AI coding agent
+    """Whether to suppress the note that PyPhi prints when an AI coding agent
     imports it (default ``False``). An agent is recognized by the environment
     variable ``CLAUDECODE`` or ``PYPHI_AGENT``. Set this option in
     ``pyphi_config.yml``, or set the environment variable
@@ -473,7 +473,7 @@ class Settings:
     connection that its TPM implies (default ``True``). If one is missing,
     ``ValueError`` is raised and lists the missing connections; with ``False``,
     the probabilities are averaged over the states of the input whose connection
-    is missing, so the substrate is another one. The matrix can contain
+    is missing, yielding a different substrate. The matrix can contain
     connections that the TPM does not use."""
     allow_greedy_composition: bool = option(False, affects_results=False)
     """Whether to accept an approximate Φ-structure when many causes or effects tie
@@ -489,20 +489,19 @@ class Settings:
     validate_phi_bounds: bool = option(False, affects_results=False)
     """Whether to check each φ against proven upper bounds, such as those of
     Zaeemzadeh and Tononi (2024) (default ``False``). A value above its bound
-    raises :class:`~pyphi.exceptions.BoundViolationError` and means
-    that PyPhi has a bug. The check is meant for testing PyPhi. It takes extra
-    time, and is skipped where the bounds do not apply, for example with units
-    that are not binary."""
+    raises :class:`~pyphi.exceptions.BoundViolationError` and indicates a bug
+    in PyPhi. The check is meant for testing PyPhi. It takes extra time and is
+    skipped where the bounds do not apply, for example with non-binary units."""
     validate_config: bool = option(True, affects_results=False)
-    """Whether to check, each time options change, that they agree with one another
-    (default ``True``). A measure, scheme or rule that does not exist, or a
-    combination that matches no version of IIT, raises
-    :class:`~pyphi.exceptions.ConfigurationError`, which says what to change, and the
-    configuration stays as it was. Measures given to a call, and the
-    ``background_conditioning`` given to a system, are checked when they are used.
-    Set this to ``False`` to try combinations that PyPhi does not support. The
-    results may then match no published definition, and some combinations cannot be
-    computed and raise an error."""
+    """Whether to check, each time options change, that they agree with one
+    another (default ``True``). A measure, scheme, or rule that does not exist,
+    or a combination that matches no version of IIT, raises
+    :class:`~pyphi.exceptions.ConfigurationError` indicating what to change, and
+    the configuration remains unchanged. Measures passed to a call, and the
+    ``background_conditioning`` passed to a system, are checked when they are
+    used. Set this to ``False`` to try combinations that PyPhi does not support.
+    The results may then match no published definition, and some combinations
+    cannot be computed and raise an error."""
 
     def __post_init__(self) -> None:
         for each in OPTIONS.values():
@@ -527,7 +526,7 @@ class Settings:
         """Return the options that can change a result, with their values.
 
         Results that were computed with the same values of these are comparable. The
-        others are about speed, memory, printed output and checks.
+        others govern speed, memory, printed output, and validation checks.
         """
         return {name: getattr(self, name) for name in RESULT_OPTIONS}
 

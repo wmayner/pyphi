@@ -24,7 +24,7 @@ from pyphi.visualize._matplotlib import new_axes
 from pyphi.visualize.theme import Theme
 
 #: The largest number of states whose state-by-state TPM :func:`plot_tpm`
-#: builds or draws unless told otherwise. 4,096 states (12 binary units) is a
+#: builds or draws unless specified otherwise. 4,096 states (12 binary units) is a
 #: 16.8-million-cell image, about 134 MB as float64.
 MAX_TPM_STATES = 4096
 
@@ -135,7 +135,7 @@ def plot_system(system: Any, **kwargs: Any) -> tuple[Any, Any]:
     system : System or Substrate
         What to draw.
     **kwargs : Any
-        Options of :func:`plot_graph`, such as ``pos``, ``figsize``, ``theme`` and
+        Options of :func:`plot_graph`, such as ``pos``, ``figsize``, ``theme``, and
         ``ax``. ``pos`` gives the positions of the units, as a dict from label to
         ``(x, y)``.
 
@@ -286,9 +286,9 @@ def plot_tpm(
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM or array_like
+    tpm : Substrate, FactoredTPM, or array_like
         A substrate or its TPM, drawn as the state-by-state matrix that
-        :func:`state_by_state` returns. A 2-D array is drawn as it is.
+        :func:`state_by_state` returns. A 2-D array is drawn directly.
     states : Sequence of str, optional
         Labels of the states. The default is as above for a substrate or its TPM. The
         states of a square array whose size is a power of 2 are labeled as those of
@@ -302,8 +302,9 @@ def plot_tpm(
     label_fontsize : float, optional
         Font size of the state labels.
     show_label_threshold : int, optional
-        The largest number of states for which the axes have these labels, 64 by default.
-        If there is no room for all of them, only every second, third and so on is given.
+        The largest number of states for which the axes have these labels, 64 by
+        default. If all labels do not fit, only a regularly spaced subset (every second,
+        third, or sparser tick) is shown.
     xticks_top : bool, optional
         Whether the labels of the next states are above the matrix (the default) or
         below.

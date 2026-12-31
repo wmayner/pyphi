@@ -193,7 +193,7 @@ class MinimumPartition(Ranking):
 
     @property
     def partition(self) -> Any:
-        """The minimum partition, the first if several tie."""
+        """The minimum partition, or the first if several tie."""
         return self._partition(self.minimum[0])
 
     @functools.cached_property

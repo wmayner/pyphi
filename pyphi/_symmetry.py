@@ -2,25 +2,25 @@
 """Automorphisms of a system, and the orbits of what is computed for it.
 
 An *automorphism* of a system assigns each unit to another one so that the transition
-probabilities, the connections and the current state stay the same. In a ring of equal
+probabilities, the connections, and the current state stay the same. In a ring of equal
 units that are all in the same state, for example, the rotations and reflections are
-automorphisms. If one turns a mechanism into another, both have the same φ. So PyPhi
-computes one mechanism of each *orbit*, which is a set of mechanisms that automorphisms
-turn into each other, and renumbers the units in the result to get the others
-(:mod:`pyphi.relabel`). The same holds for the specified states of a system that tie, and
-for the candidate systems of a substrate.
+automorphisms. If an automorphism maps one mechanism to another, both have the same φ.
+PyPhi therefore computes one mechanism per *orbit* (a set of mechanisms mapped to one
+another by automorphisms) and relabels the units in the result to obtain the others
+(:mod:`pyphi.relabel`). The same holds for tied specified states of a system and for
+candidate systems of a substrate.
 
 Automorphisms are found by color refinement (the one-dimensional Weisfeiler-Leman
-algorithm) and a search that fixes one unit after another. They are not listed, because
-*n* equal units have *n*! of them. The search finds a few, the *generators*, from which
-all others follow.
+algorithm) and a search that fixes units one at a time. They are not enumerated, because
+*n* equal units have *n*! automorphisms. The search finds a small set of *generators*
+from which all other automorphisms are generated.
 
 Notes
 -----
-Two probabilities count as equal here if they differ by at most :data:`TOLERANCE` of
-their size, which allows for the rounding of both. If units are meant to be equal but
-their probabilities differ by more, each of them is computed. Even such a difference can
-decide whether a φ is above 0.
+Two probabilities are treated as equal here if they differ by at most :data:`TOLERANCE`
+relative to their magnitude, allowing for rounding in both. If units are intended to be
+equal but their probabilities differ by more, each of them is computed. Even such a
+difference can determine whether a φ is above 0.
 """
 
 from __future__ import annotations
@@ -53,27 +53,27 @@ if TYPE_CHECKING:
     type _Ints = NDArray[np.int64]
 
 TOLERANCE = 1e-15
-"""Relative difference up to which two probabilities count as equal."""
+"""Relative difference within which two probabilities are treated as equal."""
 
 MAX_FAILURES = 100
-"""How many assignments the search for the automorphisms of a system can try in vain.
+"""Maximum number of unsuccessful assignments tried in the automorphism search.
 
-It then ends with those that it has found. This only limits the time that the search
-takes: more candidates are then computed than necessary.
+Once reached, the search terminates with the generators found so far. This limits only
+search time, at the cost of evaluating more candidates than necessary.
 """
 
 type Assignment = Mapping[int, int]
-"""For each unit, the unit that it is assigned to."""
+"""Mapping from each unit to the unit it is mapped to."""
 
 _ALLOWED: ContextVar[bool] = ContextVar("pyphi_symmetry", default=True)
 
 
 @contextlib.contextmanager
 def disabled() -> Iterator[None]:
-    """Compute every candidate, even if an automorphism turns another one into it.
+    """Compute every candidate, even if an automorphism maps another candidate to it.
 
-    The results are the same, so that the two methods can be compared. This applies to
-    the calling thread, and not to the worker processes of a parallel computation.
+    The results are identical, allowing the two methods to be compared. This applies
+    only to the calling thread and not to worker processes in a parallel computation.
     """
     token = _ALLOWED.set(False)
     try:
@@ -87,10 +87,10 @@ _DEPEND_ON_NUMBERING = {
     "purview_state_tie_resolution": "PARTITION_LEX",
     "purview_tie_resolution": "PARTITION_LEX",
 }
-"""For some options, the value with which results depend on how units are numbered.
+"""Configuration values under which results depend on unit numbering.
 
-For ``PARTITION_LEX``, this is not so in the options for partitions. They put them in an
-order in which the numbers of the units don't matter
+For ``PARTITION_LEX``, this does not apply to partition tie-resolution options, which
+order partitions independently of unit numbering
 (:func:`~pyphi.automorphism.canonical_partition_key_fn`).
 """
 
@@ -98,7 +98,7 @@ order in which the numbers of the units don't matter
 def applies() -> bool:
     """Whether the configuration allows the use of automorphisms.
 
-    Nearly all of PyPhi's own measures, partition schemes and rules for ties treat all
+    Nearly all of PyPhi's own measures, partition schemes, and rules for ties treat all
     units alike. One that a user registers may not.
     """
     return _ALLOWED.get() and all(
@@ -114,15 +114,15 @@ def applies() -> bool:
 class RankedTPM:
     """Transition probabilities, each replaced by its rank among the distinct ones.
 
-    A parent whose state makes no difference to a unit is dropped. So two TPMs are equal
-    exactly when they have the same numbers of states, remaining parents, tables and
-    distinct probabilities, whether they were built from one joint array or from a table
-    per unit.
+    A parent whose state does not affect a unit is dropped. Two TPMs are therefore equal
+    exactly when they have the same numbers of states, remaining parents, tables, and
+    distinct probabilities, whether constructed from a single joint array or from one
+    table per unit.
 
     Attributes
     ----------
     parents : tuple[tuple[int, ...], ...]
-        For each unit, the parents that matter.
+        For each unit, the parents that affect its transition probabilities.
     tables : tuple[numpy.ndarray, ...]
         For each unit, the ranks of its transition probabilities. There is one axis for
         each of these parents, and a last one for the unit's own next state.
@@ -140,10 +140,10 @@ class RankedTPM:
     ) -> RankedTPM:
         """Rank the probabilities of a TPM.
 
-        Neighbors in ascending order count as one probability if they differ by at most
-        ``absolute``, or by at most ``relative`` of their size. Rounding would not do,
-        because two probabilities that differ only by floating-point error can round to
-        different decimals.
+        Adjacent values in ascending order are grouped as a single probability if they
+        differ by at most ``absolute``, or by at most ``relative`` times their
+        magnitude. Rounding is insufficient because two probabilities differing only by
+        floating-point error can round to different values.
         """
         units = range(tpm.n_units)
         values = np.unique(
@@ -202,8 +202,8 @@ def _places(keys: Sequence[Any]) -> list[int]:
 def _scrambled(values: NDArray[np.uint64]) -> NDArray[np.uint64]:
     """Return a pseudorandom number for each value, the same for equal values.
 
-    A sum of such numbers is a summary of the values that doesn't depend on their order.
-    This is the last step of the generator SplitMix64.
+    A sum of such numbers is a summary of the values that does not depend on their
+    order. This is the last step of the generator SplitMix64.
     """
     values = (values ^ (values >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
     values = (values ^ (values >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
@@ -263,9 +263,9 @@ class UnitGraph:
     Attributes
     ----------
     pairs : numpy.ndarray
-        A number for each two units, their *color*. It depends on the connections
-        between them and on how each affects the other. If an automorphism turns two
-        units into two others, both pairs have the same color, but the opposite need
+        A number for each pair of units, their *color*. It depends on the connections
+        between them and on how each affects the other. If an automorphism maps one pair
+        of units to another, both pairs have the same color, though the converse need
         not hold. The diagonal has a color for each unit.
     """
 
@@ -296,7 +296,7 @@ class UnitGraph:
     def _compare(
         self, tables: Sequence[tuple[int, int]], colorings: Sequence[Sequence[int]]
     ) -> _Ints:
-        """Tell pairs of units apart by some of the tables, given colors of all units.
+        """Distinguish pairs of units using selected tables, given unit colors.
 
         ``tables`` has the number of a TPM and of a unit for each table.
         """
@@ -332,10 +332,10 @@ class UnitGraph:
 def _refine(pairs: _Ints, colorings: _Ints) -> _Ints:
     """Divide units of the same color by the colors of the units they are paired with.
 
-    This is repeated until units of the same color can't be told apart in this way. Each
-    row of ``colorings`` has the colors of all units. The rows are refined together, so
-    that their new colors can be compared. ``pairs`` has a matrix for each row, or one
-    for all of them. Colors keep their order.
+    This is repeated until units of the same color can no longer be distinguished in
+    this way. Each row of ``colorings`` has the colors of all units. The rows are
+    refined together, so that their new colors can be compared. ``pairs`` has a matrix
+    for each row, or one for all of them. Colors keep their order.
     """
     n = colorings.shape[1]
     width = int(pairs.max()) + 1
@@ -361,11 +361,11 @@ def _with_own_color(coloring: _Ints, unit: int) -> _Ints:
 
 
 class _TooManyFailuresError(Exception):
-    """The search has tried more assignments in vain than it may."""
+    """Raised when the automorphism search exceeds its limit of failed assignments."""
 
 
 class _Step(NamedTuple):
-    """A step of the search in which units have the same color but aren't all equivalent.
+    """A search step where units share a color but are not all equivalent.
 
     Attributes
     ----------
@@ -374,7 +374,7 @@ class _Step(NamedTuple):
     units : list
         The units of this color.
     automorphisms : tuple
-        Automorphisms that keep the coloring, from which all others of these follow.
+        Generators for the automorphisms that preserve the coloring.
     """
 
     coloring: _Ints
@@ -385,8 +385,8 @@ class _Step(NamedTuple):
 class _Search:
     """A search through the orders of some units.
 
-    It gives one unit after another a color of its own, and refines the coloring each
-    time, until all colors differ.
+    It assigns units distinct colors one at a time, refining the coloring after each
+    step, until all colors differ.
 
     Pairs of units are enough to do this in most networks. In others, a unit combines
     its inputs in a way that no two of them show, such as (A and B) or (C and D). Pairs
@@ -398,10 +398,10 @@ class _Search:
     graph : UnitGraph
         The units.
     roles : Sequence
-        What each unit has to have in common with the unit it is assigned to, such as
-        its current state.
+        Properties that each unit must share with its image under an automorphism, such
+        as its current state.
     limit : int, optional
-        How many assignments to try in vain.
+        Maximum number of unsuccessful assignments to try.
     """
 
     def __init__(
@@ -467,25 +467,25 @@ class _Search:
     def explore(self, coloring: _Ints, found: list[Order]) -> tuple[Order, _Step | None]:
         """Find the automorphisms that keep a coloring, and an order of the units.
 
-        Once a unit has its own color, only automorphisms that leave it alone are left.
-        They are found first, so the search goes from the last step to the first. In
-        each, it looks for an automorphism that assigns the unit to each other one of
-        the same color, unless those found already do. (The result is a strong
-        generating set, as in the Schreier-Sims algorithm.)
+        Once a unit has its own color, only automorphisms that fix it remain. They are
+        found first, so the search proceeds from the last step back to the first. At
+        each step, it searches for an automorphism mapping the unit to every other unit
+        of the same color not already reached by the generators found so far. (The
+        result is a strong generating set, as in the Schreier-Sims algorithm.)
 
         Parameters
         ----------
         coloring : numpy.ndarray
             The colors.
         found : list
-            The search adds automorphisms to it from which all others follow.
+            List to which the search appends generating automorphisms.
 
         Returns
         -------
         order : Order
             The units in the order of their colors after the last step.
         step : _Step or None
-            The first step in which the units of one color aren't all equivalent. The
+            The first step in which the units of one color are not all equivalent. The
             order then depends on how the units are numbered. If there is no such step,
             it is canonical.
         """
@@ -555,11 +555,11 @@ def generators(
     graph : UnitGraph
         The units.
     roles : Sequence
-        What each unit has to have in common with the unit it is assigned to. It must be
-        possible to sort them.
+        Properties that each unit must share with its image under an automorphism.
+        Elements must be sortable.
     limit : int, optional
-        How many assignments to try in vain. The search then ends with the automorphisms
-        that it has found.
+        Maximum number of unsuccessful assignments to try before ending the search with
+        the generators found so far.
     """
     search = _Search(graph, roles, limit)
     found: list[Order] = []
@@ -569,17 +569,17 @@ def generators(
 
 
 class CanonicalOrder(NamedTuple):
-    """An order of some units that doesn't depend on how they are numbered.
+    """An order of some units that does not depend on how they are numbered.
 
-    If the units have automorphisms, several orders are canonical. Automorphisms turn
-    one into another, and all give the same transition probabilities, connections and
-    roles.
+    If the units have automorphisms, several orders are canonical. Automorphisms map one
+    canonical order to another, and all yield the same transition probabilities,
+    connections, and roles.
     """
 
     order: Order
     """One of these orders."""
     automorphisms: tuple[Order, ...]
-    """Automorphisms from which all others follow."""
+    """Generators of the automorphism group."""
 
 
 def canonical_order(graph: UnitGraph, roles: Sequence[Any]) -> CanonicalOrder:
@@ -639,7 +639,7 @@ def of_substrate(
 ) -> tuple[Assignment, ...]:
     """Return automorphisms of a substrate in a state from which all others follow.
 
-    They turn each system of the substrate into one with the same φₛ and Φ, except that
+    They map each system of the substrate to one with the same φₛ and Φ, except that
     Φ of IIT 3.0 can depend on the order of the units if purviews tie. The result is
     empty in the same cases as for :func:`of_system`.
 
@@ -650,8 +650,8 @@ def of_substrate(
     state : tuple[int, ...]
         The current state of each unit.
     subset : tuple[int, ...], optional
-        The units of a system. If they are given, only automorphisms that turn this
-        system into itself are returned.
+        The units of a system. If they are given, only automorphisms that map this
+        system onto itself are returned.
     """
     if not applies() or len(substrate) < 2:
         return ()
@@ -682,7 +682,7 @@ def assigned_state(state: tuple[int, ...], assignment: Assignment) -> tuple[int,
 
 @dataclass(frozen=True)
 class Orbit[T]:
-    """All that automorphisms turn one item into, such as a mechanism.
+    """Orbit of an item, such as a mechanism, under a set of automorphisms.
 
     Attributes
     ----------
@@ -690,14 +690,14 @@ class Orbit[T]:
         The item.
     steps : dict
         For each item of the orbit, the item from which it was first reached and the
-        generator that turns that one into it. ``None`` for the representative.
+        generator that maps the earlier item to it. ``None`` for the representative.
     """
 
     representative: T
     steps: Mapping[T, tuple[T, Assignment] | None]
 
     def assignment(self, item: T) -> Assignment | None:
-        """Return an automorphism that turns the representative into the item.
+        """Return an automorphism that maps the representative to the item.
 
         It is ``None`` for the representative itself.
         """
@@ -717,7 +717,7 @@ class Orbit[T]:
 def orbit[T, G](
     item: T, generators: Sequence[G], act: Callable[[T, G], T]
 ) -> dict[T, tuple[T, G] | None]:
-    """Find everything that the generators turn an item into.
+    """Compute the orbit of an item under the given generators.
 
     Parameters
     ----------
@@ -726,8 +726,8 @@ def orbit[T, G](
     generators : Sequence
         The generators.
     act : Callable
-        A function of an item and a generator that returns what the generator turns it
-        into.
+        A function of an item and a generator returning the image of the item under that
+        generator.
 
     Returns
     -------

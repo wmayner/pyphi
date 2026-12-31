@@ -1,4 +1,4 @@
-"""How far a stimulus caused the state of a mechanism."""
+"""The extent to which a stimulus caused the state of a mechanism."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, repr=False)
 class TriggeringCoefficient(Displayable, ToPandasMixin, Serializable):
-    """How far a stimulus caused the state of a mechanism, from 0 to 1.
+    """The extent to which a stimulus caused the state of a mechanism, from 0 to 1.
 
     Attributes
     ----------
@@ -93,7 +93,7 @@ def triggering_coefficient(triggered_tpm, mechanism, state, stimulus):
     Returns
     -------
     TriggeringCoefficient
-        The coefficient, the connectedness and the probabilities p and q.
+        The coefficient, the connectedness, and the probabilities p and q.
 
     Notes
     -----

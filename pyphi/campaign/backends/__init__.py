@@ -1,15 +1,15 @@
-"""Where the tasks of a campaign can run.
+"""Backends for running campaign tasks.
 
 :class:`~pyphi.campaign.LocalBackend` runs them on this machine and
 :class:`~pyphi.campaign.DaskBackend` runs them on a Dask cluster.
 :class:`~pyphi.campaign.HTCondorBackend` and
-:class:`~pyphi.campaign.SlurmBackend` write job files for a batch scheduler, and
+:class:`~pyphi.campaign.SlurmBackend` write job files for a batch scheduler and
 can submit them. All of them use the same campaign directory, so a campaign
 started with one can be finished with another.
 
-Pass a backend to :meth:`.Campaign.run`, :meth:`.Campaign.stage` or
+Pass a backend to :meth:`.Campaign.run`, :meth:`.Campaign.stage`, or
 :meth:`.Campaign.submit`. To use its default settings, pass its name:
-``"local"``, ``"dask"``, ``"htcondor"`` or ``"slurm"``.
+``"local"``, ``"dask"``, ``"htcondor"``, or ``"slurm"``.
 """
 
 from __future__ import annotations
@@ -45,10 +45,10 @@ def resolve_backend(backend: Any, **options: Any) -> Any:
     Parameters
     ----------
     backend : CampaignBackend or str
-        ``"local"``, ``"dask"``, ``"slurm"`` or ``"htcondor"``, or a backend
+        ``"local"``, ``"dask"``, ``"slurm"``, or ``"htcondor"``, or a backend
         object, which is returned unchanged.
     **options
-        Settings for a backend that is given by name. They can't be combined
+        Settings for a backend that is given by name. They cannot be combined
         with a backend object, which has its own.
 
     Returns
@@ -61,8 +61,8 @@ def resolve_backend(backend: Any, **options: Any) -> Any:
     ValueError
         If the name is unknown.
     TypeError
-        If ``backend`` is neither a name nor a backend, or doesn't have one of
-        the options.
+        If ``backend`` is neither a name nor a backend, or does not accept one
+        of the options.
     """
     if isinstance(backend, str):
         key = backend.strip().lower()

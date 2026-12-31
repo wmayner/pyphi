@@ -31,12 +31,12 @@ def analysis_context(
 
     The settings of the preset that ``formalism`` selects come first, and the
     other arguments replace some of them. They are applied to ``pyphi.config``,
-    so that parallel workers, the disk cache and the result all use the same
+    so that parallel workers, the disk cache, and the result all use the same
     ones.
 
     Parameters
     ----------
-    formalism : str, mapping or None
+    formalism : str, mapping, or None
         The version of IIT, as for :func:`~pyphi.conf.presets.canonical`.
     parallel, progress : bool or None
         Whether to run in parallel and to show progress bars. ``None`` keeps the

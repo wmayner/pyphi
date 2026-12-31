@@ -23,7 +23,7 @@ from pyphi.visualize.theme import Theme
 def _coordinates(nodes: tuple[DistinctionNode, ...]) -> np.ndarray:
     """Return the first two principal components of the units in each distinction.
 
-    They are computed from which units are in the mechanism, the cause purview and the
+    They are computed from unit membership in the mechanism, the cause purview, and the
     effect purview. The same structure always gives the same coordinates. Distinctions
     that would have the same position are moved apart, onto a small circle.
     """
@@ -57,7 +57,7 @@ def render_scatter(
     projection : CESProjection
         The structure, from :func:`~pyphi.visualize.project_ces`.
     theme : Theme
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
     size_by, color_by

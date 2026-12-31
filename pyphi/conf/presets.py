@@ -154,7 +154,7 @@ defaults.
 by_name: FrozenMap[str, _Preset] = FrozenMap(
     {preset["iit_version"]: preset for preset in (iit3, iit4_2023, iit4_2026)}
 )
-"""The presets by version, which is ``"IIT_3_0"``, ``"IIT_4_0_2023"`` or
+"""The presets by version, which is ``"IIT_3_0"``, ``"IIT_4_0_2023"``, or
 ``"IIT_4_0_2026"``.
 
 :meta hide-value:"""
@@ -209,7 +209,7 @@ def canonical(formalism: Any) -> str | None:
 
     Parameters
     ----------
-    formalism : str, mapping or None
+    formalism : str, mapping, or None
         The name of a version (``"IIT_3_0"``) or of its preset (``"iit3"``), in
         upper or lower case, or the preset itself (``pyphi.iit3``).
 
@@ -256,7 +256,7 @@ def use(formalism: Any) -> AbstractContextManager[Any]:
 
     Parameters
     ----------
-    formalism : str, mapping or None
+    formalism : str, mapping, or None
         The version, as for :func:`canonical`. ``None`` changes nothing.
 
     Returns

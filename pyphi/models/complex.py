@@ -99,13 +99,13 @@ class Complex(
 
     To compute the Φ-structure of a complex of micro units, pass its
     :attr:`unit_indices` as the ``subset`` argument of :func:`pyphi.analyze`. Use
-    :meth:`explain` for what determined φₛ, ``to_pandas()`` for a table and
+    :meth:`explain` for what determined φₛ, ``to_pandas()`` for a table, and
     ``save()`` to write the complex to a file.
 
     Attributes
     ----------
     sia : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis
-        The analysis of the system, with φₛ, the minimum partition and the
+        The analysis of the system, with φₛ, the minimum partition, and the
         specified state.
     substrate : Substrate or None
         The substrate that the complex is part of. ``None`` only if a search over
@@ -128,7 +128,7 @@ class Complex(
     -----
     A complex is true in a boolean test when φₛ > 0. If a substrate has no
     complex, ``maximal_complex`` returns one that is false and has no units.
-    ``<``, ``>`` and ``max()`` compare φₛ.
+    ``<``, ``>``, and ``max()`` compare φₛ.
     """
 
     sia: Any  # the analysis of the formalism that computed it
@@ -204,7 +204,7 @@ class Complex(
         Explanation
             The explanation of ``sia``, followed by whether this is the
             maximal complex (unless it has no units), the number of systems it
-            excluded and :attr:`exclusion_margin`.
+            excluded, and :attr:`exclusion_margin`.
         """
         base = self.sia.explain()
         extra = []
@@ -267,7 +267,7 @@ class Complex(
 
 
 def _rows_about_equals(complexes: Iterable[Complex], phi_label: str) -> list[Row]:
-    """Say on a card how many complexes have the highest φₛ, if there are several."""
+    """Return a row reporting how many complexes share the highest φₛ, if several."""
     number = sum(complex_.is_maximal for complex_ in complexes)
     return [Row(f"Complexes with the highest {phi_label}", number)] if number > 1 else []
 
@@ -278,10 +278,10 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
     This is a tuple of :class:`Complex` objects, from the largest φₛ to the
     smallest, and can be used like any other tuple. The complexes do not overlap.
 
-    If systems that share units tie for the largest φₛ and then also in Φ, none of
-    them is a complex. IIT 3.0 has no rule for ties, so there none of them is a
-    complex as soon as they tie in Φ. :attr:`ties` lists these systems, also if
-    there are no complexes.
+    If overlapping systems tie for the largest φₛ and also tie in Φ, none of
+    them is a complex. Under IIT 3.0, which has no tie-breaking rule, none of
+    them is a complex whenever they tie in Φ. :attr:`ties` lists these systems,
+    even when there are no complexes.
 
     Attributes
     ----------

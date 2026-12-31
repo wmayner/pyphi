@@ -1,6 +1,6 @@
 # pyright: strict
 # utils.py
-"""General-purpose functions for states, subsets and arrays."""
+"""General-purpose functions for states, subsets, and arrays."""
 
 import difflib
 import hashlib
@@ -135,7 +135,7 @@ def np_immutable(a: np.ndarray) -> np.ndarray:
 
 
 def np_hash(a: np.ndarray | None) -> int:
-    """Return a hash of a NumPy array's shape, data type and contents.
+    """Return a hash of a NumPy array's shape, data type, and contents.
 
     It is the same in every Python process. ``None`` is also accepted.
     """
@@ -150,7 +150,7 @@ def np_hash(a: np.ndarray | None) -> int:
 
 
 def is_falsy(x: object) -> bool:
-    """Return whether a value counts as false."""
+    """Return whether a value is falsy."""
     return not x
 
 
@@ -159,7 +159,7 @@ def positive_part(x: float) -> float:
 
     This is the operator ``|·|₊`` in the definitions of integrated cause and effect
     information (Albantakis et al. 2023, Eqs. 19 and 20). The value there is negative
-    if a partition raises the probability instead of lowering it, and then counts as
+    if a partition raises the probability instead of lowering it, and is then set to
     0. NaN, which stands for an unknown value, stays NaN.
     """
     x = float(x)
@@ -179,10 +179,10 @@ def explicit_subsets(
     indices : iterable of int
         The units that a set may contain.
     requested : iterable of tuple of int
-        The sets of units. Empty sets, sets with repeated units and sets with
-        other units are left out.
+        The sets of units. Empty sets, sets with repeated units, and sets with
+        other units are omitted.
     max_size : int, optional
-        The largest number of units in a set. Larger sets are left out. ``None``
+        The largest number of units in a set. Larger sets are omitted. ``None``
         sets no limit.
 
     Returns
@@ -220,7 +220,7 @@ def powerset(
     iterable : iterable
         The collection.
     nonempty : bool, optional
-        Whether to leave out the empty set.
+        Whether to omit the empty set.
     reverse : bool, optional
         Whether to give the subsets in the opposite order, largest first, with the
         elements of each also in the opposite order.
@@ -307,13 +307,13 @@ def did_you_mean(
     Parameters
     ----------
     name : object
-        The unknown name. Upper and lower case count as the same.
+        The unknown name. Upper and lower case are treated as equivalent.
     known : iterable of str
         The known names.
     n : int, optional
         The largest number of names to suggest.
     cutoff : float, optional
-        How similar a name has to be, from 0 to 1 (see
+        How similar a name must be, from 0 to 1 (see
         :func:`difflib.get_close_matches`).
 
     Returns

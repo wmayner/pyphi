@@ -1,9 +1,9 @@
-"""Check that a campaign's inputs, settings and outputs belong together.
+"""Check that a campaign's inputs, settings, and outputs belong together.
 
-The manifest records checksums of every task, its input files and its
+The manifest records checksums of every task, its input files, and its
 configuration. An output is accepted only if it was computed from the same ones.
-This module also reads memory sizes such as ``"4GB"``, and turns functions into
-references that a worker can import.
+This module also parses memory sizes such as ``"4GB"`` and converts functions
+into importable references for workers.
 """
 
 from __future__ import annotations
@@ -168,7 +168,7 @@ def config_digests(
     overrides : dict
         The configuration that was active when the campaign was planned.
     formalisms : iterable of str or None
-        The versions of IIT. None stands for that configuration as it is.
+        The versions of IIT. ``None`` uses that configuration unchanged.
 
     Returns
     -------
@@ -284,7 +284,7 @@ def resolve_callable_ref(ref: str) -> Any:
     Raises
     ------
     ValueError
-        If ``ref`` doesn't have that form.
+        If ``ref`` does not have the ``"module:name"`` form.
     """
     module_name, sep, qualname = ref.partition(":")
     if not sep or not module_name or not qualname:
@@ -310,9 +310,9 @@ def validate_callable_ref(fn: Any, *, role: str = "callable") -> str:
     Raises
     ------
     TypeError
-        If ``fn`` can't be called.
+        If ``fn`` is not callable.
     ValueError
-        If importing the reference doesn't give ``fn``. This is the case for
+        If importing the reference does not return ``fn``. This is the case for
         lambdas, functions defined inside others, and functions defined in a
         notebook or script.
     """

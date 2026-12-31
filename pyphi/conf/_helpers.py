@@ -1,4 +1,4 @@
-"""Functions for arguments that take the place of an option."""
+"""Functions for arguments that override configuration options."""
 
 from __future__ import annotations
 
@@ -52,8 +52,8 @@ def parallel_kwargs(
         ``config.parallel_purview_evaluation``. Its ``parallel`` and ``progress`` are
         replaced by ``False`` if ``config.parallel`` or ``config.progress_bars`` is off.
     **user_kwargs
-        The arguments of the call, which take the place of those values unless they
-        are ``None``. Names that are not keys of the option are ignored.
+        The arguments of the call, which override those values unless they are
+        ``None``. Names that are not keys of the option are ignored.
 
     Returns
     -------
@@ -148,7 +148,7 @@ def check_parallel_flag(parallel: Any) -> bool | None:
     Raises
     ------
     TypeError
-        If ``parallel`` is anything but a bool, from Python or NumPy, or
+        If ``parallel`` is anything other than a Python or NumPy ``bool`` or
         ``None``.
     """
     return _check_flag("parallel", parallel)
@@ -160,7 +160,7 @@ def check_progress_flag(progress: Any) -> bool | None:
     Raises
     ------
     TypeError
-        If ``progress`` is anything but a bool, from Python or NumPy, or
+        If ``progress`` is anything other than a Python or NumPy ``bool`` or
         ``None``.
     """
     return _check_flag("progress", progress)
@@ -182,7 +182,7 @@ def parallel_overrides(
         The other levels then run sequentially.
     default_levels : tuple of str, optional
         The levels for ``parallel=True``. By default, the partitions of a
-        system, the purviews of a mechanism and the mechanisms of a system.
+        system, the purviews of a mechanism, and the mechanisms of a system.
 
     Returns
     -------
@@ -231,7 +231,7 @@ def reject_unknown_kwargs(
     """Raise ``TypeError`` if a keyword argument is not one that a function accepts.
 
     A function whose ``**kwargs`` go to code that ignores unknown names calls
-    this first, so that a misspelt argument raises an error. The message
+    this first, so that a misspelled argument raises an error. The message
     suggests a similar name.
 
     Parameters
@@ -243,7 +243,7 @@ def reject_unknown_kwargs(
         The keyword arguments that it was given.
     allowed : iterable of str, optional
         The names that it accepts. By default, ``parallel``, ``progress``,
-        ``chunksize`` and ``sequential_threshold``.
+        ``chunksize``, and ``sequential_threshold``.
 
     Raises
     ------

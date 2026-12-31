@@ -55,11 +55,11 @@ def probability(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     temperature : float, optional
-        How random the unit is: the higher the temperature, the closer the
-        probability is to 0.5. Must not be 0. Default 1.
+        Temperature controlling stochasticity: higher values push the probability
+        closer to 0.5. Must not be 0. Default 1.
     field : float, optional
         External field, subtracted from the weighted input. Default 0.
     constant_log_odds : bool, optional

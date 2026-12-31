@@ -1,9 +1,9 @@
 """The functions and objects that options name.
 
-Measures, partition schemes, rules for ties and versions of IIT are entries of
+Measures, partition schemes, rules for ties, and versions of IIT are entries of
 registries, to which users can add their own. The name is enough while one process
 runs. A worker process also needs the functions themselves, and the cache on
-disk has to know whether the function behind a name has changed since a result
+disk must know whether the function behind a name has changed since a result
 was saved.
 """
 
@@ -66,7 +66,7 @@ def registered_entries(settings: Settings) -> Iterator[RegisteredEntry]:
 
 
 def _this_process() -> tuple[str, int]:
-    """Return a value that no other process has, also on another computer."""
+    """Return a value unique to this process, even across different machines."""
     return _IMPORT_ID, os.getpid()
 
 
@@ -99,8 +99,8 @@ def install_entries(sent: tuple[Any, ...]) -> None:
 def is_part_of_pyphi(entry: Any) -> bool:
     """Whether PyPhi itself defines a registered function or object.
 
-    A function that somebody else made from one of PyPhi's, by wrapping it or
-    fixing some of its arguments, is not part of PyPhi.
+    A user-defined function derived from one of PyPhi's, such as by wrapping it
+    or fixing some of its arguments, is not part of PyPhi.
     """
     module = sys.modules.get(entry.__module__)
     if module is None or not module.__name__.startswith("pyphi."):

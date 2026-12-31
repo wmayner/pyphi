@@ -21,7 +21,7 @@ Two groups of mechanisms have special requirements:
   :func:`~pyphi.substrate_generator.build_substrate`, give the unit a nonzero
   weight to itself.
 - Those in :data:`WEIGHTED` take ``input_weights``, one weight per input in the
-  order of ``inputs``. The others only need to know which units the inputs are.
+  order of ``inputs``. The remaining mechanisms require only the input unit indices.
 
 ``floor`` and ``ceiling`` limit the probability, but do not enter every formula in
 the same way.
@@ -94,16 +94,16 @@ def _matches(mechanism, states, patterns):
 
 
 def look_up(choice, functions, kind):
-    """Return the function that a name stands for, or ``choice`` if it is a function.
+    """Return the function for a name, or ``choice`` if it is already callable.
 
     Parameters
     ----------
     choice : str or Callable
-        The name or function that the user chose.
+        The name or callable selected by the caller.
     functions : Mapping[str, Callable]
         The functions by name.
     kind : str
-        What the function is, for the error message.
+        Description of the function category, used in the error message.
 
     Raises
     ------
@@ -163,8 +163,8 @@ def input_weight_count(mechanism, inputs, params):
 def _input_weights(mechanism, element, weights, indices, input_weights):
     """Return the weights of the unit's inputs.
 
-    They are the mechanism's own ``input_weights``, in the order of the inputs, or
-    without these the entries of the weight matrix.
+    Returns the mechanism's own ``input_weights``, in the order of the inputs, or,
+    if omitted, the corresponding entries of the weight matrix.
     """
     if input_weights is None:
         return weights[indices, element].astype(float)
@@ -215,10 +215,10 @@ def sigmoid(
 
     ``floor + (ceiling − floor) · σ(determinism · (Σᵢ wᵢ xᵢ − threshold))``,
 
-    where ``xᵢ`` is the state of input ``i`` as −1 or +1, ``wᵢ`` its weight and ``σ``
-    the logistic function. With the other parameters at their defaults, this is the
-    unit of Albantakis et al. (2023), Eq. 60, and of Marshall et al. (2023), Eq. 2
-    with ``l = 1``. The papers write ``k`` for ``determinism``.
+    where ``xᵢ`` is the state of input ``i`` as −1 or +1, ``wᵢ`` is its weight, and
+    ``σ`` is the logistic function. With the other parameters at their defaults, this
+    is the unit of Albantakis et al. (2023), Eq. 60, and of Marshall et al. (2023),
+    Eq. 2 with ``l = 1``. The papers write ``k`` for ``determinism``.
 
     Parameters
     ----------
@@ -228,8 +228,8 @@ def sigmoid(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     determinism : float, optional
@@ -295,8 +295,8 @@ def resonator(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     determinism : float
         Slope of the logistic function. The larger it is, the more deterministic
         the unit.
@@ -362,8 +362,8 @@ def sor_gate(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     pattern_selection : Collection[Sequence[int]], optional
         The patterns that turn the unit ON, each with one state (0 or 1) per
         input, in the order of ``inputs``. Default none.
@@ -423,8 +423,8 @@ def mismatch_pattern_detector(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     pattern_selection : Collection[Sequence[int]], optional
         The patterns to detect, each with one state (0 or 1) per input, in the
         order of ``inputs``. Default none.
@@ -434,7 +434,7 @@ def mismatch_pattern_detector(
     selectivity : float, optional
         How many times closer to 0.5 the probability is when the input agrees
         with the unit's state. A value below 1 is replaced by its reciprocal. At 1
-        (the default) the unit's own state makes no difference.
+        (the default), the unit's own state has no effect.
     inputs : Sequence[int], optional
         Indices of the units it reads. By default, those with a nonzero weight to
         it, in index order.
@@ -486,8 +486,8 @@ def gabor_gate(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     preferred_states : Collection[Sequence[int]], optional
         The preferred patterns, each with one state (0 or 1) per input, in the
         order of ``inputs``. With none (the default) the probability is always
@@ -527,8 +527,8 @@ def copy_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -562,8 +562,8 @@ def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -590,8 +590,8 @@ def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **k
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -618,8 +618,8 @@ def nand_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -646,8 +646,8 @@ def nor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -677,8 +677,8 @@ def parity_gate(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -708,8 +708,8 @@ def nparity_gate(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -737,8 +737,8 @@ def xor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -775,8 +775,8 @@ def democracy(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, *
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -810,8 +810,8 @@ def majority(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -860,8 +860,8 @@ def weighted_mean(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Lowest and highest probability. Default 0 and 1.
     inputs : Sequence[int], optional
@@ -911,8 +911,8 @@ def mismatch_corrector(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     floor, ceiling : float, optional
         Probability of being ON when only the unit is ON and when only the input
         is ON. Default 0 and 1.
@@ -982,8 +982,8 @@ def modulated_sigmoid(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     input_weights : Sequence[float]
         One weight for each input that is not a modulator, in the order of
         ``inputs``.
@@ -1056,8 +1056,8 @@ def stabilized_sigmoid(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     input_weights : Sequence[float]
         One weight for each input that is not a modulator, in the order of
         ``inputs``.
@@ -1140,8 +1140,8 @@ def biased_sigmoid(
         Weight matrix; ``weights[i, j]`` is the weight from unit ``i`` to unit
         ``j``.
     state : array_like
-        Current state of every unit in the substrate, 0 or 1, or an array of states with
-        the units on its last axis.
+        Current state of every unit in the substrate (0 or 1), or an array of states
+        with the units on its last axis.
     input_weights : Sequence[float]
         One weight for each input but the last, in the order of ``inputs``, and
         then the bias factor, which is at least 1.
@@ -1232,6 +1232,6 @@ MECHANISMS = {
     "stabilized_sigmoid": stabilized_sigmoid,
     "biased_sigmoid": biased_sigmoid,
 }
-"""The mechanisms by name, as :func:`~pyphi.substrate_generator.create_substrate` takes
-them.
+"""The mechanisms by name, as accepted by
+:func:`~pyphi.substrate_generator.create_substrate`.
 """

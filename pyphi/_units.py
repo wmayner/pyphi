@@ -1,5 +1,5 @@
 # pyright: strict
-"""Reading of the units, and groups of units, that users give as arguments."""
+"""Parsing and validation of user-supplied units and unit groups."""
 
 from __future__ import annotations
 
@@ -107,8 +107,8 @@ def coerce_units(substrate: Substrate, units: Any) -> _Indices:
     Raises
     ------
     TypeError
-        If ``units`` is None, a single index, a string or an iterator, which can be read
-        only once. One unit is written as ``("A",)`` or ``(0,)``.
+        If ``units`` is None, a single index, a string, or an iterator (which can be
+        read only once). One unit is written as ``("A",)`` or ``(0,)``.
     ValueError
         If a unit is unknown or given twice.
     """
@@ -160,9 +160,9 @@ def unit_groups(
     ----------
     coerce : callable
         Returns the indices of one group, as :func:`coerce_units` does.
-    groups : Iterable, NonemptySubsets or None
+    groups : Iterable, NonemptySubsets, or None
         The groups. An index or label that is not in a sequence counts as a group of
-        one unit. None and :class:`NonemptySubsets` are returned as they are.
+        one unit. None and :class:`NonemptySubsets` are returned unchanged.
 
     Raises
     ------

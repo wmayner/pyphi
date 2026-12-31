@@ -114,8 +114,8 @@ def plot_distribution(
         If no distribution is given.
     ValueError
         If the distributions have different shapes, if ``validate`` is True and one of
-        them does not sum to 1, or if there are more or fewer labels than states, units
-        or distributions.
+        them does not sum to 1, or if there are more or fewer labels than states,
+        units, or distributions.
 
     Examples
     --------

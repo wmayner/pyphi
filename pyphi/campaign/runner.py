@@ -1,7 +1,7 @@
 """Run one task of a campaign.
 
-:func:`run_task` reads a task file, runs it and writes its output. The local,
-HTCondor and Slurm backends use it. :func:`execute_task_in_memory` runs a task
+:func:`run_task` reads a task file, runs it, and writes its output. The local,
+HTCondor, and Slurm backends use it. :func:`execute_task_in_memory` runs a task
 that :func:`load_task` has loaded and returns its output. The Dask backend uses
 these two.
 """
@@ -73,7 +73,7 @@ def _cache_totals() -> tuple[int, int]:
 
 
 def _outcome(compute: Callable[[Any], Any], part: Any) -> CellOutput:
-    """Compute one part of a task. An error in it doesn't stop the others."""
+    """Compute one part of a task. An error in one part does not stop the others."""
     try:
         result = compute(part)
     except (Exception, SystemExit):  # A user's function can call `sys.exit`.
@@ -196,8 +196,9 @@ def load_task(
     Returns
     -------
     tuple of (task, dict, str)
-        The task, its inputs and the checksum of all of them. The inputs are the
-        substrates by label or, for a map, the arguments under ``"shared"``.
+        The task, its inputs, and the combined checksum of all of them. The
+        inputs are the substrates by label or, for a map, the arguments under
+        ``"shared"``.
     """
     task, digest = load_artifact(path)
     paths: dict[Any, Path] = {

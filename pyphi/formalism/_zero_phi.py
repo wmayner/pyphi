@@ -19,11 +19,11 @@ from pyphi.models import NullResultReason
 def reason_for_zero_phi(
     cm: NDArray[Any], units: tuple[int, ...]
 ) -> NullResultReason | None:
-    """Return why the integrated information of a system is 0, or None if it may not be.
+    """Return why a system's integrated information is 0, or None if it may be positive.
 
     It is 0 if the system has no units or is not strongly connected, or if it is a
-    single unit without a connection to itself. For a single unit that has one,
-    ``config.single_micro_units_with_selfloops_have_phi`` decides.
+    single unit without a self-loop. For a single unit with a self-loop,
+    ``config.single_micro_units_with_selfloops_have_phi`` determines the result.
 
     Parameters
     ----------

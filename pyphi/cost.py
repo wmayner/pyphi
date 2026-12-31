@@ -81,7 +81,7 @@ evaluated.
 BASE_MEMORY_BYTES = 1 << 30
 """Memory allowed for each campaign task apart from repertoires, in bytes.
 
-This is for Python, the imported packages, the substrate and the inputs of the
+This is for Python, the imported packages, the substrate, and the inputs of the
 task.
 """
 
@@ -281,8 +281,8 @@ def _pair_seconds(
     """Estimate the time to evaluate a mechanism over one purview in one direction.
 
     It depends on the method that the active configuration uses to find the minimum
-    partition at these sizes. If the partitions don't have to be evaluated one by one, an
-    upper bound of φ rules out most purviews first, so that the number of partitions
+    partition at these sizes. If the partitions do not have to be evaluated one by one,
+    an upper bound of φ rules out most purviews first, so that the number of partitions
     hardly matters. ``partitions`` is this number, if it is known.
     """
     from pyphi.formalism.iit4 import _mechanism_mip
@@ -299,9 +299,9 @@ def _specified_state_work(
 ) -> tuple[int, float]:
     """Estimate the work of finding the states that a system specifies.
 
-    Returns the number of states to go through, counted for causes and for effects, and
-    the time. If there are too many states to list, the number is that of the table
-    entries to compute instead, if the connections allow this.
+    Returns the number of states to evaluate, counted for causes and for effects, along
+    with the estimated time. If there are too many states to list, the number is that of
+    the table entries to compute instead, if the connections allow this.
     """
     from pyphi.formalism.iit4 import _large_systems
 
@@ -361,7 +361,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     system_partitions : int or None
         The number of partitions of the system to compare. It is 0 if φₛ is zero
         because of the connections alone, for example if the system is not strongly
-        connected. ``None`` also for the heuristic search over more than 64 units.
+        connected. Also ``None`` for the heuristic search over more than 64 units.
     specified_state_evaluations : int or None
         The size of the search for the system's specified state: the number of
         states, counted once for causes and once for effects. If the system has too
@@ -372,14 +372,14 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         The number of candidate mechanisms: 2ⁿ − 1 for n units, unless a ``scope``
         restricts them.
     equivalent_mechanisms : int or None
-        The number of these that need no search, because a symmetry of the system turns
-        another one into them. In a ring of equal units that are all in the same state,
-        for example, one mechanism stands for all its rotations and reflections. The
-        other counts include them, but not the time. A mechanism that needs no search
-        anyway, because its connections make φ zero, is not included. This is 0 if no
-        ``state`` was given, because it depends on the state.
+        The number of these that need no search, because a symmetry of the system maps
+        another mechanism to them. In a ring of equal units that are all in the same
+        state, for example, one mechanism stands for all its rotations and reflections.
+        The other counts include them, but not the time. A mechanism that needs no
+        search anyway, because its connections make φ zero, is not included. This is 0
+        if no ``state`` was given, because it depends on the state.
     purview_evaluations : int or None
-        The number of combinations of a mechanism, a purview and a direction to
+        The number of combinations of a mechanism, a purview, and a direction to
         evaluate. Combinations that the connections alone rule out are left out.
     mechanism_partition_sweeps : int or None
         The number of mechanism partitions to compare, added up over these
@@ -420,7 +420,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     background_seconds : float or None
         The time to average over the previous states of the units outside the system,
         which the probabilities of causes under IIT 4.0 take. It is small if each unit
-        has few inputs, also in a large network. ``None`` if these units are held in
+        has few inputs, even in a large network. ``None`` if these units are held in
         their current states, as in IIT 3.0.
     distinction_seconds : float or None
         The time to evaluate the mechanisms.
@@ -598,7 +598,7 @@ def estimate_analysis(
     """Count the work of an analysis without running it.
 
     Give the arguments that :func:`pyphi.analyze` would take. If the estimate is too
-    large, analyze fewer units (``subset``), compute less (``compute="sia"``) or
+    large, analyze fewer units (``subset``), compute less (``compute="sia"``), or
     restrict the mechanisms and purviews (``scope``).
 
     Parameters
@@ -622,7 +622,7 @@ def estimate_analysis(
     grains : bool or SearchBounds, optional
         ``True`` or a :class:`~pyphi.macro.SearchBounds` to estimate the search over
         grains instead of the analysis of one system. It cannot be combined with
-        ``subset``, ``compute`` or ``scope``.
+        ``subset``, ``compute``, or ``scope``.
     limit : int, optional
         The largest number of steps to spend on counting, 10⁶ by default, which take
         a few seconds. If a system needs more, counting stops, and the result has
@@ -657,7 +657,7 @@ def estimate_analysis(
 
     Notes
     -----
-    The counts follow from the connections, the numbers of states and the
+    The counts follow from the connections, the numbers of states, and the
     configuration. The transition probabilities can change the work in ways that
     are not counted. A search may stop early at a partition with φ = 0, and some
     purviews are ruled out before they are evaluated. A tie between specified
@@ -743,7 +743,7 @@ def _walk(
     scope: CESScope | None,
     counter: _Counter,
 ) -> Iterator[tuple[tuple[int, ...], Direction, tuple[int, ...]]]:
-    """Yield each mechanism, direction and purview that the connections leave.
+    """Yield each mechanism, direction, and purview that the connections leave.
 
     One step is charged for every mechanism and every purview visited.
     """
@@ -1111,7 +1111,7 @@ def mechanism_workloads(
     scope : CESScope, optional
         The mechanisms and purviews to evaluate. By default, all of them.
     limit : int, optional
-        The largest number of mechanisms and purviews to go through while counting,
+        The largest number of mechanisms and purviews to visit while counting,
         10⁷ by default.
 
     Returns

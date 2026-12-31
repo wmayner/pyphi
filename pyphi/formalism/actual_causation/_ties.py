@@ -1,5 +1,5 @@
 # pyright: strict
-"""The choice among partitions, purviews and transitions by α."""
+"""The choice among partitions, purviews, and transitions by α."""
 
 from __future__ import annotations
 

@@ -234,11 +234,11 @@ class OptimizationResult(
 
         - ``eval``, ``generation``: the number of the candidate and of its
           generation, both counted from 0.
-        - ``p0``, ``p1`` and so on: the parameters.
+        - ``p0``, ``p1``, and so on: the parameters.
         - ``objective``: the optimized quantity.
         - ``reachable``: whether the state can be reached. If not, ``objective`` and
           the remaining columns are empty.
-        - ``phi``, ``normalized_phi`` and the other columns that describe a system
+        - ``phi``, ``normalized_phi``, and the other columns that describe a system
           analysis in a :class:`~pyphi.sweeps.SweepResult`.
     bounds : list of tuple of float
         The lower and upper bound of each parameter.
@@ -249,7 +249,7 @@ class OptimizationResult(
     quantity_name : str
         The name of the optimized quantity, or ``"<callable>"`` for a function.
     settings : dict
-        The settings of the search: ``backend``, ``popsize``, ``maxiter`` and
+        The settings of the search: ``backend``, ``popsize``, ``maxiter``, and
         ``tol``.
     n_evaluations : int
         The number of candidates tried.
@@ -258,7 +258,7 @@ class OptimizationResult(
     config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
-        The software, the machine and the running time.
+        The software, the machine, and the running time.
 
     Notes
     -----
@@ -291,7 +291,7 @@ class OptimizationResult(
         ----------
         **kwargs : Any
             Options of :func:`pyphi.visualize.plot_optimization`, such as
-            ``show_population=False`` to leave out the individual candidates.
+            ``show_population=False`` to omit the individual candidates.
 
         Returns
         -------
@@ -347,9 +347,9 @@ class _Candidates:
     Attributes
     ----------
     best : tuple or None
-        The parameters, the value and the analysis of the best candidate, or None as long
-        as no candidate has a value. Only this analysis is kept, since those of all
-        candidates can fill the memory.
+        The parameters, value, and analysis of the best candidate, or None while
+        no candidate has a value. Only this analysis is kept, since keeping all
+        candidates can exhaust memory.
     error : Exception or None
         What stopped the search. scipy replaces it with an error of its own.
     """
@@ -455,7 +455,7 @@ def _check_inputs(
     formalism: str | None,
 ) -> None:
     """Build the substrate at the midpoint of ``box`` and the candidate system
-    on it, so a wrong bounds length, state or subset raises its own error
+    on it, so a wrong bounds length, state, or subset raises its own error
     before the search starts rather than inside the optimizer.
 
     An unreachable state at the midpoint is not an input error: the search
@@ -515,10 +515,10 @@ def optimize(
         result.
     quantity : str or callable, optional
         What to optimize: ``"signed_phi"`` (the default), ``"phi"``,
-        ``"signed_normalized_phi"`` or ``"normalized_phi"``, or a function that takes
+        ``"signed_normalized_phi"``, or ``"normalized_phi"``, or a function that takes
         the :class:`~pyphi.models.sia.SystemIrreducibilityAnalysis` of a candidate
         and returns a number, or ``NaN`` to rule the candidate out. IIT 3.0 has only
-        ``"phi"``, which then has to be given.
+        ``"phi"``, which must then be given.
     goal : {"maximize", "minimize"}, optional
         Whether to look for the largest value (the default) or the smallest.
     x0 : array_like, optional
@@ -567,7 +567,7 @@ def optimize(
         ``state`` or ``subset`` does not fit the substrate, or ``builder`` returns
         different substrates for the same parameters.
     TypeError
-        If ``seed``, ``popsize`` or ``maxiter`` is not an integer.
+        If ``seed``, ``popsize``, or ``maxiter`` is not an integer.
     StateUnreachableError
         If the state of a candidate cannot be reached and ``on_unreachable`` is
         ``"raise"``.
@@ -584,8 +584,8 @@ def optimize(
     parameter.
 
     With ``"phi"`` and ``"normalized_phi"``, the active ``shortcircuit_partitions``
-    setting applies, so an analysis can stop early where φₛ = 0. With other quantities,
-    it doesn't (``shortcircuit_partitions=False``).
+    setting applies, so an analysis can stop early where φₛ = 0. With other
+    quantities, it does not (``shortcircuit_partitions=False``).
 
     Examples
     --------

@@ -83,7 +83,7 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         The configuration that the structures were computed with, or ``None`` if it was
         not the same for all of them. Not compared by ``==``.
     provenance : Provenance or None
-        The software versions, machine and running time. Not compared by ``==``.
+        The software versions, machine, and running time. Not compared by ``==``.
     """
 
     value: float
@@ -131,9 +131,9 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     def to_dict(self) -> dict[str, Any]:
         """Return the result as a dictionary that ``json.dumps`` can write.
 
-        It holds the standard error, the number of trials and every field except
-        ``config`` and ``provenance``. JSON turns the keys of ``gap_by_length`` into
-        strings.
+        It holds the standard error, the number of trials, and every field
+        except ``config`` and ``provenance``. JSON turns the keys of
+        ``gap_by_length`` into strings.
         """
         return {
             "value": self.value,
@@ -158,10 +158,11 @@ class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
         -------
         pandas.DataFrame
             For an estimate, one row per trial, with the columns ``trial``,
-            ``world_differentiation``, ``noise_differentiation`` and ``difference``. If
-            M is exact, one row per window length, with the columns ``window_length``,
-            ``gap`` and ``is_winning``. If whole sequences were used, a single row with
-            ``k``, ``world_differentiation``, ``noise_differentiation`` and ``value``.
+            ``world_differentiation``, ``noise_differentiation``, and
+            ``difference``. If M is exact, one row per window length, with the
+            columns ``window_length``, ``gap``, and ``is_winning``. If whole
+            sequences were used, a single row with ``k``,
+            ``world_differentiation``, ``noise_differentiation``, and ``value``.
         """
         return self._to_pandas()
 
@@ -249,8 +250,8 @@ def _joined(
     Yields
     ------
     tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]
-        The columns, the values and the multiplicity of a number of components, one row
-        for each. There are at most ``limit`` values, or a single row.
+        The columns, the values, and the multiplicity of a number of components,
+        one row for each. There are at most ``limit`` values, or a single row.
     """
 
     def portions(parts) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
@@ -437,8 +438,8 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
     world_distribution : Mapping[tuple[int, ...], float]
         The probability of each stimulus in the world. The probabilities must sum to 1,
         and stimuli left out have probability 0. For binary sensory units,
-        :func:`segment`, :func:`noise`, :func:`superpose` and the other generators in
-        :mod:`pyphi.matching` make such a mapping.
+        :func:`segment`, :func:`noise`, :func:`superpose`, and the other
+        generators in :mod:`pyphi.matching` make such a mapping.
 
     Raises
     ------
@@ -486,7 +487,8 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
 
         Each stimulus counts with its perception in ``perceptions``, which is that of
         the most probable response. The paper also averages over the other responses
-        that the system can give. The two differ more, the noisier the system is.
+        that the system can give. The noisier the system, the more the two
+        differ.
 
         Parameters
         ----------
@@ -559,12 +561,12 @@ class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         MatchingResult
-            The estimate, its standard error and the values for each trial.
+            The estimate, its standard error, and the values for each trial.
 
         Raises
         ------
         TypeError
-            If ``seed``, ``n_trials`` or ``k`` is not an integer.
+            If ``seed``, ``n_trials``, or ``k`` is not an integer.
         ValueError
             If one of them is too small, or if ``subsequence_max`` is true and ``k``
             is less than 2.

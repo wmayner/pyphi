@@ -22,7 +22,7 @@ _LINE = 1.2
 def new_axes(ax: Any, figsize: tuple[float, float] | None, rows: int = 1) -> Any:
     """Return the axes to draw in: those of the caller, or those of a new figure.
 
-    With several ``rows``, both are arrays of axes, one below the other.
+    When ``rows > 1``, returns a vertically stacked array of axes.
     """
     if ax is not None:
         return ax
@@ -32,8 +32,8 @@ def new_axes(ax: Any, figsize: tuple[float, float] | None, rows: int = 1) -> Any
 def colormap(theme: Theme | None, default: str) -> str:
     """Return the name of the colormap of a theme, or ``default`` without a theme.
 
-    As in Plotly, upper and lower case don't matter, and ``_r`` at the end of a name
-    reverses the colors. Raises a ``ValueError`` if Matplotlib has no such colormap.
+    As in Plotly, matching is case-insensitive, and a trailing ``_r`` reverses the
+    colormap. Raises ``ValueError`` if Matplotlib has no matching colormap.
     """
     if theme is None:
         return default
@@ -50,7 +50,7 @@ def colormap(theme: Theme | None, default: str) -> str:
 
 
 def css_color(color: str) -> Any:
-    """Return a color of a theme, which is written as in CSS, as Matplotlib reads it."""
+    """Convert a CSS-formatted theme color string into a Matplotlib color value."""
     if not color.startswith("rgb"):
         return color
     red, green, blue, *opacity = map(float, re.findall(r"[\d.]+", color))
@@ -58,9 +58,9 @@ def css_color(color: str) -> Any:
 
 
 def finish(ax: Any, theme: Theme | None) -> tuple[Any, Any]:
-    """Apply the background and the text of a theme, and return the figure and the axes.
+    """Apply the background and text styling of ``theme`` and return figure and axes.
 
-    Without a theme, the settings of Matplotlib stay in force.
+    When ``theme`` is None, Matplotlib's current settings remain in effect.
     """
     figure = ax.figure
     if theme is not None:
@@ -87,10 +87,11 @@ def finish(ax: Any, theme: Theme | None) -> tuple[Any, Any]:
 def name_positions(
     axis: Any, labels: Sequence[str], fontsize: float | None = None
 ) -> None:
-    """Name the positions 0, 1, 2 and so on of an axis, for example with states.
+    """Label axis positions ``0, 1, 2, ...`` (for example, with state names).
 
-    If there is no room for all names, only every second, third and so on is given. The
-    names on a horizontal axis are turned if they are too wide.
+    If all labels do not fit, only a regularly spaced subset (every second, third, or
+    sparser tick) is shown. Labels on a horizontal axis are rotated 90 degrees if they
+    exceed the axis width.
     """
     axis.set_ticks(range(len(labels)), labels=labels, fontsize=fontsize)
     if not labels:

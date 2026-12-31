@@ -51,7 +51,7 @@ def _condor_machine_ad(attribute: str) -> int | None:
 def _control_groups(
     resource: str, root: Path, membership: Path
 ) -> tuple[list[Path], list[Path]]:
-    """Return the folders of the process's control groups and of all those above them.
+    """Return the directories of the process's control groups and all those above them.
 
     A container or a cluster's scheduler limits the cores and the memory of a process by
     means of control groups, of which there are two versions.
@@ -68,9 +68,9 @@ def _control_groups(
     Returns
     -------
     tuple of list of pathlib.Path
-        The folders for version 2 and those for version 1. The highest ones are always
-        included, because the limit of a container can be there, even if ``membership``
-        cannot be read.
+        The directories for version 2 and those for version 1. The highest ones
+        are always included, because the limit of a container can be there, even
+        if ``membership`` cannot be read.
     """
     mounts = [root / resource]
     if resource == "cpu":
@@ -275,7 +275,7 @@ def get_num_processes() -> int:
     available cores, and at most the environment variable
     ``PYPHI_PARALLEL_WORKERS`` if that is set. A negative value counts down from
     the available cores: ``-1`` is all of them, ``-2`` is all but one, and so
-    on. A cluster job, a container or CPU affinity can make fewer cores
+    on. A cluster job, a container, or CPU affinity can make fewer cores
     available than the computer has.
 
     Returns

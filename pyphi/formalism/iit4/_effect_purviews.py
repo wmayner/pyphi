@@ -36,8 +36,8 @@ _ENTRIES_PER_PURVIEW = 1 << 13
 def _table(system: Any, mechanism: tuple[int, ...], units: tuple[int, ...]) -> Any:
     """Return the unconstrained repertoires of all purviews among some units.
 
-    Entry 0 of a unit's axis stands for a purview without the unit, and entry ``1 + v``
-    for state ``v`` of the unit.
+    Entry 0 of a unit's axis represents a purview without the unit, and entry ``1 + v``
+    represents state ``v`` of the unit.
     """
     tables = system._unit_tables(Direction.EFFECT)
     factors = []

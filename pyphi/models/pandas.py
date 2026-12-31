@@ -56,7 +56,7 @@ def unit_names(
 ) -> tuple[int | str, ...] | None:
     """Return the labels of some units, or their indices if they have no labels.
 
-    Without units, this is None.
+    Returns ``None`` if ``units`` is ``None``.
     """
     if units is None:
         return None
@@ -129,8 +129,9 @@ def records_to_frame(
 ) -> pd.DataFrame:
     """Return a table with one row for each record.
 
-    A missing number is NaN, also if its column has no other number. The tables of
-    several results then have the same types of columns and can be joined.
+    A missing number is recorded as NaN, even if its column has no other numeric
+    values. Tables from different results therefore share the same column dtypes
+    and can be concatenated.
 
     Parameters
     ----------
@@ -208,9 +209,9 @@ def distribution_rows(
     Returns
     -------
     list[dict[str, Any]]
-        Records with the keys ``direction``, ``kind``, ``purview``, ``state`` and
-        ``probability``. The list is empty if ``repertoire`` is ``None`` or a
-        single number.
+        Records with the keys ``direction``, ``kind``, ``purview``, ``state``,
+        and ``probability``. The list is empty if ``repertoire`` is ``None`` or
+        a single number.
     """
     if repertoire is None:
         return []
@@ -254,7 +255,7 @@ class ToPandasMixin:
         pandas.DataFrame
             One row for a single object, so that the tables of several can be
             joined with :func:`pandas.concat`. For a collection or a distribution,
-            one row for each element or state. Mechanisms, purviews and systems
+            one row for each element or state. Mechanisms, purviews, and systems
             (``subset``) are tuples of unit labels. ``unit_indices`` has the
             indices of the units instead.
         """

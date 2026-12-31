@@ -1,8 +1,8 @@
 # models/diff.py
 """Comparisons of two results, returned by ``a.diff(b)``.
 
-A :class:`ResultDiff` gives the change in φ, whether the minimum partition
-changed, the distinctions, relations or causal links that were gained, lost or
+A :class:`ResultDiff` reports the change in φ, whether the minimum partition
+changed, the distinctions, relations, or causal links that were gained, lost, or
 changed (each a :class:`Change`), and the settings that differ. To see what
 determined a single result, use ``result.explain()``.
 """
@@ -55,24 +55,24 @@ class Change:
     Attributes
     ----------
     kind : str
-        What changed. For distinctions, relations and causal links:
+        What changed. For distinctions, relations, and causal links:
         ``"distinction_gained"``, ``"distinction_lost"``,
         ``"distinction_changed"``, and the same with ``relation`` or ``link`` in
         place of ``distinction``. For the cause or effect of a mechanism:
         ``"purview_changed"``,
-        ``"specified_state_changed"`` (another state of the same purview) or
+        ``"specified_state_changed"`` (another state of the same purview), or
         ``"repertoire_changed"`` (other probabilities of the same purview and
         state). For a system: ``"specified_state_changed"``. For totals:
         ``"big_phi"`` (Φ), ``"relation_count"`` (the number of relations),
-        ``"relation_sum_phi"`` (the sum of their φ_r) or ``"relation_degree"``
+        ``"relation_sum_phi"`` (the sum of their φ_r), or ``"relation_degree"``
         (the number and summed φ_r of the relations of one degree).
     key : Any
-        Which item it is: the mechanism of a distinction, the mechanisms of a
-        relation, the direction, mechanism and purview of a causal link, a
-        degree, or ``"CAUSE"`` or ``"EFFECT"`` for a purview, specified state or
-        repertoire. ``None`` for the other totals of relations.
+        Which item changed: the mechanism of a distinction; the mechanisms of a
+        relation; the direction, mechanism, and purview of a causal link; a
+        degree; or ``"CAUSE"`` or ``"EFFECT"`` for a purview, specified state,
+        or repertoire. ``None`` for the other totals of relations.
     a_value : Any
-        Its value in the first result: usually φ or α, a purview or a state.
+        Its value in the first result: usually φ or α, a purview, or a state.
         ``None`` if the first result does not have it, and for a repertoire.
     b_value : Any
         Its value in the second result, or ``None`` if the second does not have
@@ -93,7 +93,7 @@ class ResultDiff(Displayable):
     """What changes from one result to another.
 
     ``a.diff(b)`` returns one for two results of the same type, such as two
-    analyses, cause-effect structures or distinctions. All differences are the
+    analyses, cause-effect structures, or distinctions. All differences are the
     value in ``b`` minus the value in ``a``. Display it for a summary, or call
     :meth:`to_pandas` or :meth:`plot`.
 
@@ -105,9 +105,10 @@ class ResultDiff(Displayable):
         ``"system"`` or ``"mechanism"``.
     delta_phi : float
         The difference in the quantity by which such results are compared: φₛ for
-        a system analysis or cause-effect structure, Φ for one under IIT 3.0, φ
-        for a distinction, cause or effect, 𝒜 or α in actual causation, and the
-        sum of α for an account. :attr:`delta_phi_symbol` says which.
+        a system analysis or cause-effect structure; Φ for one under IIT 3.0; φ
+        for a distinction, cause, or effect; 𝒜 or α in actual causation; and the
+        sum of α for an account. :attr:`delta_phi_symbol` identifies which
+        quantity is reported.
     mip_changed : bool
         Whether the minimum partition changed. It is false if both results are
         reducible, or if the minimum partition of ``b`` is among the ties recorded
@@ -117,7 +118,7 @@ class ResultDiff(Displayable):
         Whether the direction with the smaller φ changed. ``None`` where this was
         not compared.
     changes : tuple[Change, ...]
-        The items that were gained, lost or changed.
+        The items that were gained, lost, or changed.
     config_diff : Mapping[str, tuple] or None
         The settings that differ, each with its value in ``a`` and in ``b``.
     substrate_note : str or None
@@ -199,7 +200,7 @@ class ResultDiff(Displayable):
         )
 
     def _cells(self, change: Change) -> tuple[Any, ...]:
-        """Return a change as a row of the card: what, which item, before and after."""
+        """Return a change as a row of the card: what, which item, before, and after."""
 
         def cell(value):
             if value is None:
@@ -238,11 +239,11 @@ class ResultDiff(Displayable):
         Returns
         -------
         pandas.DataFrame
-            The columns are ``category``, ``key``, ``a`` and ``b``. The first rows
-            give ``delta_big_phi`` (if it was computed), ``delta_phi`` and
-            ``mip_changed`` in column ``b``. The others give each change, with its
-            ``kind`` as the category, and each setting that differs, with the
-            category ``config``.
+            The columns are ``category``, ``key``, ``a``, and ``b``. The first
+            rows give ``delta_big_phi`` (if computed), ``delta_phi``, and
+            ``mip_changed`` in column ``b``. The others give each change, with
+            its ``kind`` as the category, and each setting that differs, with
+            the category ``config``.
         """
         rows: list[dict[str, Any]] = [
             {"category": "delta_phi", "key": None, "a": None, "b": self.delta_phi},
@@ -409,8 +410,8 @@ def _system_state_changes(a: Any, b: Any) -> tuple[Change, ...]:
 def _purview_changes(a: Any, b: Any) -> tuple[Change, ...]:
     """Return what differs between two causes, or two effects, of a mechanism.
 
-    This is the purview, its specified state or its repertoire: only the first that
-    differs, because the others depend on it.
+    This is the purview, its specified state, or its repertoire: only the first
+    that differs, because the others depend on it.
     """
     key, tone = str(a.direction), tone_of(a.direction)
     if a.purview != b.purview:
@@ -432,11 +433,12 @@ def _item_changes(
     key: Callable[[Any], Any],
     differ: Callable[[Any, Any], Any] = lambda x, y: False,  # noqa: ARG005
 ) -> list[Change]:
-    """Return which items of two results were lost, gained or changed.
+    """Return which items of two results were lost, gained, or changed.
 
-    ``item`` is ``"distinction"``, ``"relation"`` or ``"link"``, and ``key`` returns what
-    identifies one. An item that both results have is changed if its φ or α differs, or
-    if ``differ`` returns something true. The items of ``a`` come first, in their order.
+    ``item`` is ``"distinction"``, ``"relation"``, or ``"link"``, and ``key``
+    returns what identifies one. An item that both results have is changed if
+    its φ or α differs, or if ``differ`` returns a truthy value. The items of
+    ``a`` come first, in their order.
     """
     mine, theirs = ({key(x): x for x in items} for items in (a, b))
     changes = []
@@ -452,7 +454,7 @@ def _item_changes(
 
 
 def _distinction_changes(a: Any, b: Any) -> list[Change]:
-    """Return the distinctions of ``a`` and ``b`` that were lost, gained or changed."""
+    """Return the distinctions of ``a`` and ``b`` that were lost, gained, or changed."""
     return _item_changes(
         "distinction",
         a,
@@ -465,7 +467,7 @@ def _distinction_changes(a: Any, b: Any) -> list[Change]:
 
 
 def _relation_changes(a: Any, b: Any) -> list[Change]:
-    """Return the relations of ``a`` and ``b`` that were lost, gained or changed."""
+    """Return the relations of ``a`` and ``b`` that were lost, gained, or changed."""
 
     def mechanisms(relation):
         return tuple(sorted(relation.mechanisms))

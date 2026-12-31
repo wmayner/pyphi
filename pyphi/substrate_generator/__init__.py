@@ -2,14 +2,14 @@
 """Build a substrate of binary units from weights, or one unit at a time.
 
 - :func:`build_substrate` takes a weight matrix and a unit function, such as a
-  logistic function, for all units or for each one.
+  logistic function, for all units or per unit.
 - :func:`create_substrate` takes a specification of each unit: its mechanism,
-  its inputs and its parameters. Use it for logic gates, for units whose
+  its inputs, and its parameters. Use it for logic gates, for units whose
   parameters differ, and for units that combine several mechanisms.
 - :func:`random_substrate` draws the transition probabilities at random from a
   seed.
 
-To make a substrate from a transition probability matrix you already have, use
+To construct a substrate from an existing transition probability matrix, use
 :class:`~pyphi.substrate.Substrate`.
 """
 
@@ -78,10 +78,11 @@ __all__ = [
 
 
 def _reject_iterators(parameters: Mapping[str, Any], where: str) -> None:
-    """Raise ``TypeError`` for a generator or another iterator.
+    """Raise ``TypeError`` if any parameter value is a generator or other iterator.
 
-    It is empty when it is read again, so a unit would silently lose its inputs. Nested
-    mappings and the parameters bound by :func:`functools.partial` are checked too.
+    An iterator is exhausted after a single pass, so a unit would silently lose its
+    inputs. Nested mappings and parameters bound by :func:`functools.partial` are
+    checked recursively.
     """
     for name, value in parameters.items():
         if isinstance(value, Iterator):
@@ -102,10 +103,10 @@ def _check_unit_function_kwargs(
 
     Keywords given to :func:`build_tpm` are passed to every unit function, and
     the unit functions accept extra keywords so that one set of keywords can
-    serve a mix of functions. A misspelt keyword would therefore change the
+    serve a mix of functions. A misspelled keyword would therefore change the
     substrate silently; this check rejects it instead. A callable outside
     :data:`UNIT_FUNCTIONS` that accepts ``**kwargs`` may read any keyword, so
-    when one is present the check is skipped.
+    when one is present, the check is skipped.
 
     Parameters
     ----------
@@ -152,7 +153,7 @@ def _default_labels(n: int) -> UnitLabels:
 
 
 def _weight_matrix(weights: ArrayLike) -> NDArray[Any]:
-    """Return ``weights`` as an array, after checking that it is a square matrix."""
+    """Return ``weights`` as an array after verifying that it is finite and square."""
     weights = np.asarray(weights)
     if weights.ndim != 2 or weights.shape[0] != weights.shape[1]:
         raise ValueError("weights must be a square matrix")
@@ -185,9 +186,11 @@ def _resolve_unit_functions(
 
 
 def _is_built_in(function: Callable) -> bool:
-    """Return whether a unit function is one of PyPhi's, with parameters or not.
+    """Return whether ``function`` is a built-in PyPhi unit function.
 
-    These take an array of states, and depend only on the units in :func:`_units_read`.
+    Built-in functions (including :func:`functools.partial` wrappers and
+    :class:`Composite` instances of built-in mechanisms) accept an array of states
+    and depend only on the units returned by :func:`_units_read`.
     """
     base, _ = _unwrap(function)
     if isinstance(base, Composite):
@@ -196,7 +199,7 @@ def _is_built_in(function: Callable) -> bool:
 
 
 def _units_read(function: Callable, element: int, weights: NDArray[Any]) -> set[int]:
-    """Return the units that a unit function reads, as its parameters say."""
+    """Return the indices of the units read by ``function`` per its parameters."""
     base, parameters = _unwrap(function)
     if isinstance(base, Composite):
         return set().union(*(_units_read(f, element, weights) for f in base.mechanisms))
@@ -227,11 +230,11 @@ def _states(units: tuple[int, ...], n: int) -> NDArray[np.int8]:
 def _probability_tables(
     functions: Sequence[Callable], weights: NDArray[Any]
 ) -> Iterator[tuple[tuple[int, ...], NDArray[np.float64]]]:
-    """Yield the units that each unit can depend on, and its table of probabilities.
+    """Yield the parent unit indices and conditional probability table for each unit.
 
-    The table has one axis for each of these units and a last one for OFF and ON. A
-    function that is not one of PyPhi's can depend on all units, and takes one state at a
-    time.
+    Each table has one axis per parent unit and a trailing axis of length 2 for OFF
+    and ON. Custom (non-built-in) functions are assumed to depend on all units and are
+    evaluated one state at a time.
     """
     n = len(functions)
     units, states = (), _states((), n)
@@ -358,15 +361,15 @@ def build_substrate(
     **kwargs : Any
         Parameters passed to every unit function, such as ``determinism`` for
         ``"sigmoid"``. Each must be a parameter of at least one of the functions;
-        this is not checked when one of them is your own and accepts ``**kwargs``.
+        this check is skipped when a custom callable accepts ``**kwargs``.
         To give units different parameters, pass one :func:`functools.partial` per
         unit, or use :func:`create_substrate`.
 
     Returns
     -------
     Substrate
-        The substrate. Its connections are the weights other than 0 that make a
-        difference to a unit's probabilities.
+        The constructed substrate. Its connections correspond to nonzero weights
+        that affect a unit's transition probabilities.
 
     Raises
     ------
@@ -387,11 +390,11 @@ def build_substrate(
       (``determinism``), the second a ``temperature``, its inverse.
     - ``"gaussian"`` and ``"naka_rushton"`` are other functions of the weighted
       input. ``"logical_or"`` and ``"logical_and"`` compare it with a threshold.
-    - ``"or"``, ``"and"`` and ``"parity"``, with their negations ``"nor"``,
-      ``"nand"`` and ``"nparity"``, are logic gates for any number of inputs. They
-      ignore the size of the weights. ``"boolean"`` is an arbitrary truth table.
+    - ``"or"``, ``"and"``, and ``"parity"``, together with their negations ``"nor"``,
+      ``"nand"``, and ``"nparity"``, are logic gates for any number of inputs. They
+      ignore weight magnitudes. ``"boolean"`` is an arbitrary truth table.
     - The others are described in :mod:`pyphi.substrate_generator.mechanisms`.
-      :func:`create_substrate` takes these and the logic gates too.
+      :func:`create_substrate` accepts these mechanisms and the logic gates as well.
 
     Examples
     --------
@@ -423,8 +426,8 @@ def _reject_unknown(
 ) -> None:
     """Raise ``TypeError`` for a name outside ``allowed``, with a suggestion.
 
-    The suggestion is a similar name or, for a name in ``params``, to give it in the
-    entry ``"params"``.
+    The suggestion is a similar name or, for a name in ``params``, a hint to pass it
+    under ``"params"``.
     """
     allowed = sorted(allowed)
     for name in names:
@@ -440,7 +443,7 @@ def _reject_unknown(
 def _named_options(func: Any, skip: int) -> set[str] | None:
     """Return the keyword options of ``func`` after its first ``skip`` parameters.
 
-    ``None`` means that ``func`` is not one of PyPhi's and accepts any keyword.
+    ``None`` indicates a custom callable that accepts arbitrary keyword arguments.
     """
     params = list(inspect.signature(func).parameters.values())
     builtin = func in MECHANISMS.values() or func in MECHANISM_COMBINATIONS.values()
@@ -463,7 +466,7 @@ _MECHANISM_PARAMS = {
 def _check_spec(spec: Mapping[str, Any], where: str, size: int | None = None) -> None:
     """Raise for a unit specification that would silently build a different substrate.
 
-    A misspelt key or parameter would otherwise be dropped and the parameter
+    A misspelled key or parameter would otherwise be dropped and the parameter
     left at its default, and ``input_weights`` of the wrong length would be
     paired with the wrong inputs; both change the substrate without warning.
 
@@ -555,7 +558,7 @@ def create_substrate(
     """Build a substrate of binary units from one specification per unit.
 
     A specification names the unit's mechanism (the rule that gives its probability
-    of being ON), its inputs and the mechanism's parameters. Use this for logic
+    of being ON), its inputs, and the mechanism's parameters. Use this for logic
     gates, for units whose mechanisms or parameters differ, and for composite units,
     which combine several mechanisms. For many units that differ only in their
     weights, :func:`build_substrate` is simpler.
@@ -569,7 +572,7 @@ def create_substrate(
 
         - ``"mechanism"`` : a name in
           :data:`~pyphi.substrate_generator.mechanisms.MECHANISMS`, such as
-          ``"copy"``, ``"and"`` or ``"sigmoid"``, or a function like the ones there,
+          ``"copy"``, ``"and"``, or ``"sigmoid"``, or a function like the ones there,
           ``f(element, weights, state, *, inputs, **params)``;
         - ``"inputs"`` : a tuple with the indices of the units it reads;
         - ``"params"`` : a dict with the mechanism's parameters, such as
@@ -599,7 +602,7 @@ def create_substrate(
     TypeError
         If a specification has an unknown key or no ``"inputs"``, if ``"params"`` or
         ``"combination_params"`` has a name that the mechanism or combination does
-        not take or lacks one that it requires, if ``"inputs"``, ``"composite"`` or a
+        not take or lacks one that it requires, if ``"inputs"``, ``"composite"``, or a
         parameter is an iterator, such as a generator, or if an input is not an integer.
     ValueError
         If the name of a mechanism or combination is unknown, if the keys of a
@@ -609,7 +612,7 @@ def create_substrate(
 
     Notes
     -----
-    A unit is connected to every unit it reads: its inputs, its modulators and, for
+    A unit is connected to every unit it reads: its inputs, its modulators, and, for
     a mechanism that depends on the unit's own state, itself. An input is a
     connection even if its weight is 0, whereas in :func:`build_substrate` a weight
     of 0 means no connection.
@@ -671,11 +674,12 @@ def random_substrate(
     n : int
         Number of units, at least 1.
     seed : int
-        Seed of the random number generator. The same ``n``, ``seed``, ``epsilon``
-        and ``cm`` always give the same substrate.
+        Seed of the random number generator. The same ``n``, ``seed``, ``epsilon``,
+        and ``cm`` always produce the same substrate.
     epsilon : float, optional
-        How far every probability stays from 0 and 1; at least 0 and less than
-        0.5. At 0 (the default) some units can be nearly deterministic.
+        Minimum distance of every probability from 0 and 1; must satisfy
+        ``0 <= epsilon < 0.5``. At 0 (the default), some units can be nearly
+        deterministic.
     cm : numpy.ndarray, optional
         ``n × n`` connectivity matrix; a nonzero ``cm[i, j]`` makes unit ``i`` an
         input to unit ``j``. By default every unit is an input to every unit,
@@ -694,10 +698,10 @@ def random_substrate(
 
     Notes
     -----
-    Without a ``cm``, the full matrix of ``2ⁿ`` rows is drawn and stored. With one
-    that leaves out connections, each unit's probabilities are stored only for the
-    configurations of its own inputs, so a sparse substrate can have many more
-    units.
+    Without a ``cm``, the full matrix of ``2ⁿ`` rows is drawn and stored. With a
+    sparse ``cm`` that omits connections, each unit's probabilities are stored only
+    for the configurations of its own inputs, so a sparse substrate can have many
+    more units.
     """
     if isinstance(n, bool) or not isinstance(n, Integral) or int(n) < 1:
         raise ValueError(f"n must be a positive integer; got {n!r}")

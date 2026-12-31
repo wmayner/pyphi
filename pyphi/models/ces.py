@@ -59,8 +59,9 @@ from .explanation import phi_for_display
 from .pandas import ToPandasMixin
 from .quality import reading_quality
 
-#: What a card and a figure say about a structure whose causes and effects had to be
-#: chosen among several that tie, by :attr:`CauseEffectStructure.reading_status`.
+#: Descriptions shown in summaries and figures for structures whose tied causes
+#: and effects were resolved, keyed by
+#: :attr:`CauseEffectStructure.reading_status`.
 TIE_NOTES = {
     "tied": "one of several equivalent structures with the same Φ",
     "indeterminate": "one of several different structures with the same Φ",
@@ -68,8 +69,8 @@ TIE_NOTES = {
     "uncertified": "another choice among ties may give a higher Φ",
 }
 
-#: What a card and ``explain()`` say if several states of the system tie in φₛ, by
-#: ``sia.state_tie.status``.
+#: Descriptions shown in summaries and ``explain()`` when several states of the
+#: system tie in φₛ, keyed by ``sia.state_tie.status``.
 STATE_TIE_NOTES = {
     "resolved": "this one gives the largest Φ",
     "extrinsic": "several give the largest Φ, with equivalent structures",
@@ -122,7 +123,7 @@ class CauseEffectStructure(
     ----------
     sia : SystemIrreducibilityAnalysis
         The analysis of the system that specifies this structure, with φₛ
-        (``sia.phi``), the minimum partition (``sia.partition``) and the
+        (``sia.phi``), the minimum partition (``sia.partition``), and the
         specified cause-effect state (``sia.system_state``).
     distinctions : ResolvedDistinctions
         The distinctions whose cause and effect are congruent with the system's
@@ -134,8 +135,8 @@ class CauseEffectStructure(
     config : Settings or None
         The settings used for the computation, or ``None`` if unknown.
     provenance : Provenance or None
-        The versions, time and duration of the computation, or ``None`` if they
-        were not recorded.
+        The versions, time, and duration of the computation, or ``None`` if not
+        recorded.
     scope : CESScope or None
         The limits placed on the mechanisms and purviews considered, or ``None``
         if there were none.
@@ -153,9 +154,9 @@ class CauseEffectStructure(
     A system with φₛ = 0 still specifies a cause-effect structure, so test
     ``ces.sia`` to ask whether φₛ is positive.
 
-    ``<``, ``>`` and ``max()`` compare structures by φₛ, the quantity that
+    ``<``, ``>``, and ``max()`` compare structures by φₛ, the quantity that
     selects complexes, and not by Φ. Two structures are equal when their system
-    analyses, distinctions, relations and scopes are equal. Relations in closed
+    analyses, distinctions, relations, and scopes are equal. Relations in closed
     form equal the same relations listed one by one.
 
     Examples
@@ -221,8 +222,8 @@ class CauseEffectStructure(
         index tuple.
 
         A string is a single unit label. Labels and indices are converted by
-        :meth:`pyphi.labels.UnitLabels.coerce_to_indices`, the conversion
-        every unit argument in the library goes through.
+        :meth:`pyphi.labels.UnitLabels.coerce_to_indices`, the standard
+        conversion applied to unit arguments across the library.
 
         Raises
         ------
@@ -356,14 +357,14 @@ class CauseEffectStructure(
 
     @property
     def reading_status(self) -> str | None:
-        """How settled the choice among tied causes and effects is.
+        """Certainty of the choice among tied causes and effects.
 
         A mechanism can have several causes, or several effects, that tie: more
         than one purview with the same maximal φ, or more than one state that it
         specifies equally strongly. Each possible answer is called a *reading*
         of the mechanism. PyPhi keeps the combination of readings, one per
-        distinction, that gives the largest Φ. This property says how certain
-        that choice is:
+        distinction, that gives the largest Φ. This property indicates how
+        certain that choice is:
 
         - ``"unique"``: only one combination is possible, or only one gives the
           largest Φ.
@@ -416,7 +417,7 @@ class CauseEffectStructure(
         return self.distinctions.to_pandas()
 
     def _state_tie_note(self) -> str | None:
-        """Say how many states of the system tie, and which one the structure is for."""
+        """Return a note summarizing tied system states and which one is shown."""
         tie = getattr(self.sia, "state_tie", None)
         if tie is None:
             return None
@@ -698,7 +699,7 @@ class CauseEffectStructure(
         does not record its substrate, so two structures from *different
         substrates* with the same unit indices and state are not detected here.
         Their combination contains only the distinctions that agree in purviews,
-        φ and repertoires. The configurations are not compared.
+        φ, and repertoires. The configurations are not compared.
         """
         mine, theirs = (
             tuple(getattr(sia, name, None) for name in ("unit_indices", "current_state"))
@@ -713,8 +714,9 @@ class CauseEffectStructure(
     def meet(self, other: CauseEffectStructure) -> InducedSubstructure:
         """Return the distinctions that two structures share, with their relations.
 
-        Distinctions are shared when they have the same mechanism, cause, effect
-        and φ. The relations are those whose distinctions are all shared.
+        Distinctions are shared when they have the same mechanism, cause,
+        effect, and φ. The relations are those whose distinctions are all
+        shared.
 
         Parameters
         ----------
@@ -765,7 +767,7 @@ class CauseEffectStructure(
         Returns
         -------
         Explanation
-            The explanation of ``sia``, followed by Σφ_d, Σφ_r and Φ, and by
+            The explanation of ``sia``, followed by Σφ_d, Σφ_r, and Φ, and by
             how tied causes and effects were chosen if there was a choice.
         """
         from dataclasses import replace
@@ -875,16 +877,16 @@ class CauseEffectStructure(
 
         Changes are from this structure to ``other``: the change in Φ
         (``delta_big_phi``) and in φₛ (``delta_phi``), the cause or effect state
-        that the system specifies, the distinctions gained, lost or changed, and
-        how the relations differ. A distinction counts as changed if its φ_d
-        differs, or a purview, its specified state or its repertoire. To see
-        which, compare the two with :meth:`Distinction.diff
+        that the system specifies, the distinctions gained, lost, or changed,
+        and how the relations differ. A distinction is considered changed if its
+        φ_d, purview, specified state, or repertoire differs. To see which,
+        compare the two with :meth:`Distinction.diff
         <pyphi.models.distinction.Distinction.diff>`.
 
         Relations are compared by their number and Σφ_r, in total and for each
         degree (the number of distinctions that a relation joins). By default,
         structures hold their relations in closed form. The individual relations
-        gained, lost or changed are listed only if neither structure does. A
+        gained, lost, or changed are listed only if neither structure does. A
         relation is identified by the mechanisms of its distinctions, and is
         changed if its φ_r or its purview differs.
 
@@ -902,7 +904,8 @@ class CauseEffectStructure(
         ------
         TypeError
             If ``other`` is not a cause-effect structure, or if only one of the
-            two was computed under IIT 3.0. Their Φ are different quantities.
+            two was computed under IIT 3.0. Their Φ values are different
+            quantities.
 
         Notes
         -----
@@ -989,7 +992,7 @@ class InducedSubstructure(StructureView):
     return one. It has the attributes and methods of a
     :class:`CauseEffectStructure`, but it is not the cause-effect structure of
     any system: whether its causes and effects are congruent, and how ties among
-    them were resolved, was decided in the whole structure (``parent``).
+    them were resolved, were decided in the whole structure (``parent``).
     """
 
 

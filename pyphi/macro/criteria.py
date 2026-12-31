@@ -151,8 +151,8 @@ def canonical_units(units: Iterable[MacroUnit]) -> tuple[MacroUnit, ...]:
     Returns
     -------
     tuple[MacroUnit, ...]
-        The units in order of their micro constituents, then of their micro grain,
-        mapping and background apportionment.
+        The units ordered by their micro constituents, then by their micro
+        grain, mapping, and background apportionment.
     """
     return tuple(
         sorted(

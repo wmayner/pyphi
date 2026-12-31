@@ -1,4 +1,4 @@
-"""Plots of results: sweeps, trajectories, estimates, complexes, matching and others."""
+"""Plots of results: sweeps, trajectories, estimates, complexes, matching, and more."""
 
 from __future__ import annotations
 
@@ -69,8 +69,7 @@ def _columns_to_plot(
     """Return the values of the columns to plot, by the name of the column.
 
     ``y`` is a column or several. Without it, the first of ``_PREFERRED_NUMERIC_COLS``
-    that the table has is used, or else its first column of numbers that isn't in
-    ``exclude``.
+    that the table has is used, or else its first numeric column not in ``exclude``.
     """
     if y is None:
         numeric = df.select_dtypes(include="number").columns.difference(
@@ -129,11 +128,11 @@ def plot_landscape(
     show_boundaries : bool, optional
         Whether to mark where the regime changes. Default True.
     show_margins : bool, optional
-        Whether to add a second panel that shows how far the next best partition, cause
-        state and effect state were from being selected. Default False. IIT 3.0 has no
+        Whether to add a second panel that shows how far the next-best partition, cause
+        state, and effect state were from being selected. Default False. IIT 3.0 has no
         such margins, so the panel is then left out.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made. This is not possible
         with ``show_margins``.
@@ -260,7 +259,7 @@ def plot_optimization(
     show_population : bool, optional
         Whether to show each candidate, and not only the best value so far. Default True.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 
@@ -357,7 +356,7 @@ def plot_phi_posterior(
     histogram shows how φₛ is distributed in the others. The heights add up to 1.
     Vertical lines mark the median (solid) and the 5% and 95% quantiles (dotted) of the
     positive values alone. Substrates in which the state cannot be reached are left out,
-    and the title says how many there are.
+    and the title reports how many were excluded.
 
     A second panel shows how often each set of units is the maximal complex, as a
     fraction of all substrates drawn. If there are more than 15 sets, the least frequent
@@ -368,16 +367,16 @@ def plot_phi_posterior(
     posterior : PhiPosterior
         The result of :func:`pyphi.phi_posterior`.
     threshold : float, optional
-        A value of φₛ to mark with a dashed line. The legend says in how many of the
-        substrates φₛ exceeds it. In the second panel, only complexes whose φₛ exceeds
-        it are then counted.
+        A value of φₛ to mark with a dashed line. The legend reports the fraction of
+        substrates in which φₛ exceeds it. In the second panel, only complexes whose φₛ
+        exceeds it are then counted.
     show_complexes : bool, optional
         Whether to add the second panel. Default True. It is left out if the maximal
         complexes were not searched for (``find_complexes=False``).
     bins : int, optional
         The largest number of bars in the histogram. Default 30.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made. This is not possible
         if there is a second panel.
@@ -392,8 +391,8 @@ def plot_phi_posterior(
     TypeError
         If ``threshold`` is not a number.
     ValueError
-        If ``threshold`` is negative or ``NaN``, or if ``fig`` is given although there
-        are two panels.
+        If ``threshold`` is negative or ``NaN``, or if ``fig`` is given when there are
+        two panels.
     """
     theme = theme or DEFAULT_THEME
     phi = quantity_label("phi", system_phi_label(posterior.config))
@@ -512,8 +511,9 @@ def plot_coverage(
     """Plot how many transitions were observed from each state.
 
     Each bar is a current state, written as the states of the units, first unit first. A
-    red cross marks a state that was never observed, so the data say nothing about the
-    transitions from it. For more than 64 states, a line is drawn instead of bars.
+    red cross marks a state that was never observed, so the data provide no information
+    about transitions from that state. For more than 64 states, a line is drawn instead
+    of bars.
 
     Parameters
     ----------
@@ -521,7 +521,7 @@ def plot_coverage(
         The counts: the ``coverage`` of the :class:`~pyphi.inference.SubstratePosterior`
         that :func:`pyphi.estimate_substrate` returns.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 
@@ -579,7 +579,7 @@ def plot_edge_probability(
     unit_labels : Sequence[str], optional
         Labels of the units. By default they are numbered.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 
@@ -591,7 +591,7 @@ def plot_edge_probability(
     Raises
     ------
     ValueError
-        If ``matrix`` is not square, or ``unit_labels`` has another length.
+        If ``matrix`` is not square, or ``unit_labels`` has a different length.
     """
     theme = theme or DEFAULT_THEME
     figure, _ = panels(fig)
@@ -632,7 +632,7 @@ def _substrates_are_values(result: Any) -> bool:
     """Whether a sweep labels its substrates with the values of a parameter.
 
     The labels of substrates that were given as a sequence are numbers too, but these
-    are only positions: 0, 1, 2 and so on.
+    are only positional indices (``0, 1, 2, ...``).
     """
     labels = {*result.df["substrate"], *(cell[0] for cell in result.skipped)}
     return all(isinstance(label, Real) for label in labels) and labels != set(
@@ -641,7 +641,7 @@ def _substrates_are_values(result: Any) -> bool:
 
 
 def _row_names(result: Any, columns: Iterable[str]) -> list[str]:
-    """Return, for each row of a sweep, its values in ``columns`` as one text."""
+    """Return one formatted label string per sweep row from ``columns``."""
     names = []
     for column in columns:
         values = result.df[column]
@@ -666,7 +666,7 @@ def plot_sweep(
 ) -> go.Figure:
     """Plot one column of a sweep's table against what differs between its rows.
 
-    Rows can differ in ``substrate``, ``formalism``, ``subset`` (the system) and
+    Rows can differ in ``substrate``, ``formalism``, ``subset`` (the system), and
     ``state``. How many of these take more than one value determines what is drawn:
 
     - One: a bar for each row.
@@ -699,10 +699,10 @@ def plot_sweep(
         determine the color. If ``x`` is one of the results, such as ``"big_phi"``,
         there is a point for each row.
     color : str, optional
-        The column that determines the color of the bars, lines or points. If it is
+        The column that determines the color of the bars, lines, or points. If it is
         given, no heatmap is drawn.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 
@@ -714,7 +714,7 @@ def plot_sweep(
     Raises
     ------
     ValueError
-        If ``y``, ``x`` or ``color`` is not a column, or if ``y`` is omitted and the
+        If ``y``, ``x``, or ``color`` is not a column, or if ``y`` is omitted and the
         table has no column of numbers.
     """
     theme = theme or DEFAULT_THEME
@@ -853,7 +853,7 @@ def plot_trajectory(
         Labels of all units of the substrate, for the second panel. The default is
         ``trajectory.unit_labels``. If that is None, the units are numbered.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made. This needs
         ``show_states=False``.
@@ -867,7 +867,7 @@ def plot_trajectory(
     ------
     ValueError
         If ``y`` is empty or contains something that is not a column, if it is omitted
-        and the table has no column of numbers, or if ``fig`` is given although there are
+        and the table has no column of numbers, or if ``fig`` is given when there are
         two panels.
     """
     theme = theme or DEFAULT_THEME
@@ -947,7 +947,7 @@ def _macro_unit_label(unit: Any, unit_labels: Any) -> str:
     """Write a unit of a macro system, such as ``"AB (0001, 2 steps)"``.
 
     What sets it apart from other units with the same constituents is in the
-    parentheses: the mapping, the update grain if it isn't 1, and the background units
+    parentheses: the mapping, the update grain if it is not 1, and the background units
     apportioned to it. A micro unit is its label alone.
     """
     if all(isinstance(part, int) for part in unit.constituents):
@@ -983,7 +983,7 @@ def plot_complexes(
 
     Each row is a candidate system. A green bar shows the φₛ of a complex, and a gray bar
     the φₛ of a candidate that is not a complex. A yellow bar is a candidate that would
-    be a complex if it didn't tie with another in both φₛ and Φ.
+    be a complex if it did not tie with another in both φₛ and Φ.
 
     A row is labeled with the units of the system. ``AB (0001) | C`` is a system of two
     units, one that consists of the micro units A and B, and one that is the micro unit
@@ -1001,10 +1001,10 @@ def plot_complexes(
         Whether to show the candidates that are not complexes. Default True.
     max_candidates : int, optional
         The largest number of rows. Default 25. All complexes are shown, even if there
-        are more, and then the candidates with the highest values. The title says how
+        are more, and then the candidates with the highest values. The title reports how
         many are not shown.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 
@@ -1097,13 +1097,13 @@ def plot_diff(
     theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot by how much the φ of each distinction, relation or causal link changed.
+    """Plot the change in φ for each distinction, relation, or causal link.
 
-    Each row is a distinction, relation or causal link that differs between the two
+    Each row is a distinction, relation, or causal link that differs between the two
     results, and its bar is the difference in its φ (or α). The largest are at the top. A
     green bar is one that only the second result has, a red bar one that only the first
     has, both with their full φ. A blue bar is one that both have. If its φ is the same,
-    another state, purview or repertoire is what changed.
+    another state, purview, or repertoire changed.
 
     The title gives the difference in φₛ and Φ, or in the quantity by which such results
     are compared. The line below it gives the number of relations in each result and the
@@ -1119,9 +1119,10 @@ def plot_diff(
     diff : ResultDiff
         The differences, from ``a.diff(b)``.
     max_changes : int, optional
-        The largest number of rows. Default 25. The title says how many are not shown.
+        The largest number of rows. Default 25. The title reports how many are not
+        shown.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 
@@ -1234,7 +1235,7 @@ def plot_matching(
         The result of :meth:`.MatchingAnalysis.exact_matching` or
         :meth:`.MatchingAnalysis.matching`.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made. This is not possible
         if there is a second panel.
@@ -1247,7 +1248,7 @@ def plot_matching(
     Raises
     ------
     ValueError
-        If ``fig`` is given although there are two panels.
+        If ``fig`` is given when there are two panels.
     """
     theme = theme or DEFAULT_THEME
     by_length = result.gap_by_length or {}
@@ -1360,9 +1361,10 @@ def plot_perception(
         The structure that a stimulus triggered, from :meth:`PerceptualSystem.perceptions
         <pyphi.matching.PerceptualSystem.perceptions>`.
     max_distinctions : int, optional
-        The largest number of rows. Default 25. The title says how many are not shown.
+        The largest number of rows. Default 25. The title reports how many are not
+        shown.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 
@@ -1453,7 +1455,7 @@ def plot_differentiation(
     differentiation : Differentiation
         The structures, such as those for a sequence of stimuli.
     theme : Theme, optional
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
 

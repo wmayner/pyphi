@@ -106,8 +106,9 @@ def plan_ces_shards(
     scope : CESScope
         The mechanisms and purviews to evaluate.
     seconds_per_job : float
-        The longest that one task should take, by PyPhi's estimate. A warning is given
-        if a single partition, or a search that can't be divided, takes longer.
+        The longest that one task should take, by PyPhi's estimate. A warning is
+        issued if a single partition, or a search that cannot be divided, takes
+        longer.
     workloads : dict
         The time and memory for each mechanism that needs work, from
         :func:`pyphi.cost.mechanism_workloads`.
@@ -277,8 +278,8 @@ def plan_sia_shards(
     Parameters
     ----------
     estimate : AnalysisEstimate
-        The estimate for ``compute="sia"``. The work caused by tied states isn't
-        included.
+        The estimate for ``compute="sia"``. The work caused by tied states is
+        not included.
     seconds_per_job : float
         The longest that one task should take, by PyPhi's estimate.
     memory_floor_bytes : int, optional

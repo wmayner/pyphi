@@ -124,7 +124,7 @@ def concept(
     effect_purviews : Iterable[Iterable[int or str]], optional
         The purviews to consider for the effect, in place of ``purviews``.
     **kwargs
-        ``parallel``, ``progress`` and the other keys of
+        ``parallel``, ``progress``, and the other keys of
         ``config.parallel_purview_evaluation`` override that
         option. Any other name raises a TypeError.
 
@@ -321,7 +321,7 @@ def evaluate_partition(
     unpartitioned_ces : Distinctions
         Its concepts.
     **kwargs
-        ``parallel``, ``progress`` and the other keys of
+        ``parallel``, ``progress``, and the other keys of
         ``config.parallel_distinction_evaluation`` override that
         option.
 
@@ -485,7 +485,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     system : System
         The system.
     **kwargs
-        ``parallel``, ``progress`` and the other keys of
+        ``parallel``, ``progress``, and the other keys of
         ``config.parallel_system_partition_evaluation`` override that
         option.
 
@@ -505,10 +505,10 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     Notes
     -----
     Φ is 0, and no partition is evaluated, if the system is empty, is not strongly
-    connected or has no concepts. The same holds for a single unit that has no
-    connection to itself. If it has one, Φ is also defined as 0 unless
+    connected, or has no concepts. The same holds for a single unit without a
+    self-loop. If it has one, Φ is also defined as 0 unless
     ``config.single_micro_units_with_selfloops_have_phi`` is True. The
-    ``reasons`` of the analysis say which of these applies.
+    ``reasons`` of the analysis indicate which of these applies.
     """
     return record_search(system, _search_sia(system, **kwargs))
 

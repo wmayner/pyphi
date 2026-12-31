@@ -1,7 +1,7 @@
 # pyright: strict
 """Ways to combine the results of a parallel computation as they arrive.
 
-:func:`pyphi.parallel.map_fold` takes a :class:`Fold`, which says how to combine
+:func:`pyphi.parallel.map_fold` takes a :class:`Fold`, which specifies how to combine
 the results, so that they do not all have to be kept in memory.
 :class:`FilterFold` keeps those that meet a condition.
 """
@@ -113,7 +113,7 @@ class FilterFold[T](Fold[T, list[tuple[int, T]], list[T]]):
     ----------
     predicate : callable, optional
         The function, which must be picklable if the workers are processes. By
-        default, :class:`bool`, which keeps every result that counts as true.
+        default, :class:`bool`, which keeps every truthy result.
     """
 
     def __init__(self, predicate: Callable[[T], Any] = bool) -> None:

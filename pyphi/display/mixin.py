@@ -28,10 +28,10 @@ class Displayable:
     - ``MEDIUM`` (1): the summary, without large tables such as a transition
       probability matrix.
     - ``HIGH`` (2, the default): the full summary.
-    - ``FULL`` (3): also details, such as the margin of each choice and the
-      connections that the partition of a mechanism cuts.
-    - ``PROVENANCE`` (4): also when, how and with which versions of the software
-      the result was computed.
+    - ``FULL`` (3): additional details, such as the margin of each choice and
+      the connections cut by a mechanism's partition.
+    - ``PROVENANCE`` (4): additionally includes when, how, and with which
+      software versions the result was computed.
 
     A notebook shows the same content as HTML. In IPython, an object that is
     inside a list or another container is shown on one line.
@@ -83,7 +83,7 @@ class Displayable:
     __str__ = __repr__
 
     def _compact_repr(self) -> str:
-        """Return a one-line summary, to show the object inside another one."""
+        """Return a one-line summary for embedding inside another result."""
         return self._describe(LOW).compact
 
     def _repr_html_(self) -> str:

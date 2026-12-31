@@ -1,4 +1,4 @@
-"""How figures name units, states and quantities."""
+"""Formatting helpers for unit, state, and quantity labels in figures."""
 
 from __future__ import annotations
 
@@ -32,12 +32,12 @@ _QUANTITIES = {
 
 
 def quantity_label(column: str, system_phi: str = "φ_s") -> str:
-    """Return the name of a quantity, for an axis, a legend or a hover text.
+    """Return the formatted name of a quantity for an axis, legend, or hover label.
 
     Parameters
     ----------
     column : str
-        A column of a table of results. A name that PyPhi doesn't use stays as it is.
+        A column name from a results table. Unrecognized names are returned unchanged.
     system_phi : str, optional
         The symbol of the integrated information of a system: ``"φ_s"``, or ``"Φ"``
         under IIT 3.0.
@@ -53,7 +53,7 @@ def quantity_label(column: str, system_phi: str = "φ_s") -> str:
 def system_phi_of(df: Any) -> str:
     """Return the symbol of the integrated information of the systems in a table.
 
-    It is ``"φ_s or Φ"`` if the table has results of IIT 4.0 and of IIT 3.0.
+    Returns ``"φ_s or Φ"`` if the table mixes IIT 4.0 and IIT 3.0 results.
     """
     if "system_phi_symbol" not in df:
         return "φ_s"
@@ -62,7 +62,7 @@ def system_phi_of(df: Any) -> str:
 
 
 def hover_text(heading: str, values: Mapping[str, Any]) -> str:
-    """Return a heading, and a line for each value that isn't missing, as HTML."""
+    """Return an HTML hover label with a heading and one line per non-missing value."""
     lines = [f"<b>{heading}</b>"]
     for symbol, value in values.items():
         name = subscripts(symbol)
@@ -77,7 +77,7 @@ def hover_text(heading: str, values: Mapping[str, Any]) -> str:
 def count(n: int, noun: str = "", plural: str | None = None) -> str:
     """Return a number of things as text, such as ``"1 state"`` or ``"2,000 states"``.
 
-    From 10¹² on, it is rounded.
+    Values of 10¹² and above are rounded.
     """
     noun = noun if n == 1 or not noun else plural or f"{noun}s"
     return f"{format_count(n)} {noun}".rstrip()

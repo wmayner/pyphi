@@ -17,15 +17,14 @@ class SystemQuality(TypedDict):
     Attributes
     ----------
     state_tie_status : str or None
-        What happened to specified states that tied in φₛ. ``"resolved"``: one of
-        them gives the largest Φ. ``"extrinsic"``: several do, and their structures
-        differ only in the names of the units and of their states.
-        ``"nonunique"``: several do, and their structures differ in other ways, so
-        φₛ is set to 0 if it was positive.
-        ``"inapplicable"``: their Φ was not compared, for example because φₛ is 0
-        and no structure was computed.
-        ``None``: there was no tie, or φₛ is 0 for a reason that has nothing to do with
-        the specified states, so that they were not looked for.
+        Resolution status of specified states that tied in φₛ. ``"resolved"``:
+        one of them gives the largest Φ. ``"extrinsic"``: several do, and their
+        structures differ only in the names of the units and of their states.
+        ``"nonunique"``: several do, and their structures differ in other ways,
+        so φₛ is set to 0 if it was positive. ``"inapplicable"``: their Φ was
+        not compared, for example because φₛ is 0 and no structure was
+        computed. ``None``: there was no tie, or φₛ is 0 for a reason unrelated
+        to the specified states, so ties were not checked.
     system_fingerprint : str or None
         Identifies the system that was analyzed.
     search_domain : str or None
@@ -40,8 +39,8 @@ class SystemQuality(TypedDict):
         ``"φₛ"``, or ``"Φ"`` under IIT 3.0.
     specified_state_certified : bool or None
         Whether the specified state is proved to be the only one with the greatest
-        intrinsic specification. Recorded only for a system with more than 2²⁰
-        states, which are not compared one by one.
+        intrinsic specification. Recorded only for systems with more than 2²⁰
+        states, which are not enumerated exhaustively.
     null_reason : str or None
         Why φₛ is 0 without a full search: the names of one or more
         :class:`~pyphi.models.explanation.NullResultReason`, separated by commas.
@@ -81,8 +80,8 @@ class ReadingQuality(TypedDict):
     composition_search_work : int or None
         How much of its budget of operations that search used.
     composition_gap_upper_bound : float or None
-        The most by which another combination could increase Φ, if the search
-        stopped before it was certain.
+        Upper bound on how much another combination could increase Φ if the
+        search stopped before certifying optimality.
     """
 
     scope: str | None

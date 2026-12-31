@@ -11,13 +11,13 @@ Most of them are a :class:`PyPhiWarning`, so one filter hides them::
 The others use one of Python's own categories, such as the ``RuntimeWarning`` for
 two ways to compute the same value that disagree.
 
-:doc:`/reference/errors` says what each one means.
+:doc:`/reference/errors` explains what each one means.
 """
 
 
 class PyPhiWarning(UserWarning):
     """Something about a result or a request that needs attention.
 
-    The message says what. Examples are candidate systems that a search left out,
-    and states that were never observed when a substrate was estimated from data.
+    The message explains the issue. Examples include candidate systems excluded
+    by a search and states never observed when estimating a substrate from data.
     """

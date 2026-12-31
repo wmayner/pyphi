@@ -1,11 +1,11 @@
 """Find the minimum partition by evaluating partitions one at a time.
 
-:func:`search_partitions` does this in one go. If it takes too long for one task, a
-campaign divides the search. Each task then makes the same query, for example
+:func:`search_partitions` performs this in a single pass. If it takes too long for one
+task, a campaign divides the search. Each task then makes the same query, for example
 :func:`pyphi.formalism._queries.find_mip`, but evaluates only a range of the partitions
 (:func:`evaluate_range`). It returns the few partitions that can still affect the
 result. :func:`combine_ranges` makes the query once more and evaluates only those of all
-the ranges. This gives the result of the undivided search, including its ties, margin
+the ranges. This gives the result of the undivided search, including its ties, margin,
 and runner-up.
 """
 
@@ -33,7 +33,7 @@ type Bounds = tuple[int, int | None]
 type RangeOutcome = list[Any]
 
 MAX_WAITING = 64
-"""The number of analyses to collect before the ones that aren't needed are dropped."""
+"""The number of analyses to collect before unneeded ones are dropped."""
 
 _replacement: ContextVar[tuple[Level, Callable[..., Evaluated]] | None] = ContextVar(
     "_replacement", default=None
@@ -74,7 +74,7 @@ class _NeededAnalyses:
 
 
 class _PartitionFold(Fold[Any, list[Any], Evaluated]):
-    """Ranks partitions as their analyses arrive, and forgets those it doesn't need."""
+    """Ranks partitions as their analyses arrive and discards those no longer needed."""
 
     def __init__(self, criterion: Criterion) -> None:
         self._criterion = criterion
@@ -138,7 +138,7 @@ def _can_end(analyses: Sequence[Any], options: Mapping[str, Any]) -> bool:
 def is_divided(level: Level) -> bool:
     """Whether the searches of one level are divided in the running query.
 
-    They then have to start in this process, one after the other.
+    They must then start sequentially in this process.
     """
     replacement = _replacement.get()
     return replacement is not None and replacement[0] == level
@@ -166,8 +166,8 @@ def evaluate_range(
     level : {"mechanism", "system"}
         Which of its searches are divided, as in :func:`search_partitions`.
     bounds : tuple of (int, int or None)
-        The number of the first partition, counted from 0, and that of the first one
-        after the range. None if the range goes to the end.
+        The index of the first partition (counting from 0) and that of the first one
+        after the range, or ``None`` if the range extends to the end.
 
     Returns
     -------

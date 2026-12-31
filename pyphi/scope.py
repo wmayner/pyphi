@@ -3,11 +3,11 @@
 A complete cause-effect structure takes every mechanism and every purview into
 account, which is not feasible for large systems. A :class:`CESScope` limits
 both. Pass it as ``scope=`` to :func:`pyphi.analyze`, ``system.ces()``,
-``system.distinctions()``, :func:`pyphi.estimate_analysis` or a campaign.
+``system.distinctions()``, :func:`pyphi.estimate_analysis`, or a campaign.
 
 A scope changes what the result means:
 
-- φₛ, the minimum partition of the system and the state it specifies stay the
+- φₛ, the minimum partition of the system, and the state it specifies stay the
   same.
 - Distinctions of mechanisms outside the scope are missing, and so are their
   relations, so Φ covers only part of the structure.
@@ -15,8 +15,8 @@ A scope changes what the result means:
   purviews. Its purviews and its φ_d can differ from those in the complete
   structure.
 
-``ces.scope`` records the limits. ``ces.big_phi_is_lower_bound`` tells whether
-the Φ of the partial structure is certain not to exceed that of the complete
+``ces.scope`` records the limits. ``ces.big_phi_is_lower_bound`` indicates whether
+the Φ of the partial structure is guaranteed not to exceed that of the complete
 one.
 """
 
@@ -73,7 +73,7 @@ class AxisScope:
     containing : tuple[int or str, ...], optional
         Units that every set must include.
     within : tuple[int or str, ...], optional
-        Units that a set may include. Sets with any other unit are left out.
+        Units that a set may include. Sets with any other unit are excluded.
 
     Raises
     ------
@@ -213,9 +213,9 @@ class AxisScope:
     ) -> tuple[tuple[int, ...], ...]:
         """Return the allowed purviews that can be a mechanism's cause or effect.
 
-        A purview is left out if the connections make φ zero over it. It is also left
-        out if it has a unit without a connection to the mechanism and is still allowed
-        without this unit, because φ is then at least as large.
+        A purview is excluded if the connections make φ zero over it. It is also
+        excluded if it has a unit without a connection to the mechanism and is still
+        allowed without this unit, because φ is then at least as large.
 
         Parameters
         ----------
@@ -802,10 +802,10 @@ def enumerate_scoped_mechanisms(
 ) -> tuple[tuple[int, ...], ...]:
     """Return the mechanisms in a scope that could have a distinction.
 
-    This leaves out mechanisms that are reducible whatever the transition
+    This omits mechanisms that are reducible regardless of the transition
     probabilities, because their units fall into groups that have no inputs in
     common (for causes) or no outputs in common (for effects). Mechanisms listed in
-    ``explicit`` are never left out.
+    ``explicit`` are never omitted.
 
     Parameters
     ----------

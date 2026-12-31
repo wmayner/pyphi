@@ -1,24 +1,24 @@
-"""The minimum partition among partitions with known φ, its margin and the runner-up.
+"""The minimum partition among partitions with known φ, its margin, and the runner-up.
 
 The minimum partition is the one with the least normalized φ (Albantakis et al.
 2023, Eqs. 24 and 44). If several partitions tie, the rules in the configuration
 (``mechanism_partition_tie_resolution`` and ``system_partition_tie_resolution``) are
-applied one after the other.
+applied sequentially.
 
 *When two values tie.* φ is a real number, but it is computed from transition
 probabilities that are stored as floats. Partitions with the same φ in theory can then
 have slightly different values. For example, 0.3 and 1 - 0.7 are stored differently. So
 in IIT 4.0 two values tie if they differ by no more than the storage of the
 probabilities can explain (:func:`ties`). Zero ties only with zero: a partition that
-changes nothing shows that a mechanism or system is reducible, and one that changes very
-little doesn't. In IIT 3.0, values tie up to ``config.precision``.
+changes nothing shows that a mechanism or system is reducible, whereas one that changes
+very little does not. In IIT 3.0, values tie up to ``config.precision``.
 
 *What is reported.* All the minimum partitions are reported, with their margin, which is
 how far the closest other partition is, and the runner-up, which is the closest one that
-doesn't tie. If φ is zero over some partition, the mechanism or system is reducible. Any
-such partition shows it, so only one is reported, and there is no runner-up. By default
-the search ends there. Then there is no margin either, even if this partition is the last
-one, because the order of the partitions depends on how the units are numbered.
+does not tie. If φ is zero over some partition, the mechanism or system is reducible.
+Any such partition shows it, so only one is reported, and there is no runner-up. By
+default the search ends there. Then there is no margin either, even if this partition is
+the last one, because the order of the partitions depends on how the units are numbered.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ RELATIVE_TOLERANCE = 1e-14
 """Relative difference up to which two values tie."""
 
 WEAK_TOLERANCE = 1e-6
-"""Largest relative difference that is put down to the storage of the probabilities."""
+"""Largest relative difference attributed to the storage precision of probabilities."""
 
 
 # ---- how partitions are compared ----
@@ -138,7 +138,7 @@ def _criterion(
 ) -> Criterion:
     """Return a criterion with configured rules.
 
-    ``partitioned`` says what is partitioned, for
+    ``partitioned`` specifies what is partitioned, for
     :func:`~pyphi.automorphism.canonical_partition_key_fn`.
     """
     rules = resolve_ties.rules(strategy)
@@ -194,7 +194,7 @@ def system_criterion(
     system : pyphi.system.System
         The system.
     states : Mapping[Direction, tuple[int, ...]], optional
-        The specified cause state, effect state or both, in IIT 4.0.
+        The specified cause state, effect state, or both, in IIT 4.0.
     error : float, optional
         How much storing the probabilities can change normalized φ, in IIT 4.0.
     """
@@ -311,7 +311,7 @@ class Ranking(ABC):
 
     @property
     def runner_up(self) -> RunnerUp | None:
-        """The closest partition by the first rule that doesn't tie.
+        """The closest partition under the first rule that does not tie.
 
         If several tie for this place, the other rules decide between them, and then a
         fixed order of partitions. ``None`` if φ is zero, if there is no such partition,
@@ -384,7 +384,7 @@ class Evaluated(Ranking):
     def needed(self) -> list[int]:
         """Return the partitions that can affect the result when more are added.
 
-        A search can forget the others. What ties with the least value of all the
+        A search can discard the others. What ties with the least value of all the
         partitions also ties with the least value of these, so nothing is lost.
         """
         if not self.analyses:

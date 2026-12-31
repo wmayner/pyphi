@@ -2,13 +2,13 @@
 
 To measure irreducibility, IIT cuts some of the connections, replaces the
 inputs they carried with independent noise, and asks how much difference that
-makes. A partition says which connections are cut. The *minimum partition* is
-the one that makes the least difference; results hold it as ``partition``.
+makes. A partition specifies which connections are cut. The *minimum partition*
+is the one that makes the least difference; results hold it as ``partition``.
 
 Partitions of a system:
 
 - :class:`DirectedSetPartition` divides the units into two or more parts and
-  cuts the inputs, the outputs or both of each part. IIT 4.0 searches these
+  cuts the inputs, the outputs, or both of each part. IIT 4.0 searches these
   (Albantakis et al. 2023, Eqs. 14-16).
 - :class:`TotalCut` cuts every connection, including self-connections. Under
   IIT 4.0 it is the only partition of a single unit.
@@ -93,10 +93,10 @@ def _cut_grid(partition: _PartitionBase) -> Table:
     """Return a labeled table of the connections that a partition cuts.
 
     Rows are the units that connections leave and columns the units they reach. A
-    :class:`JointPartition` doesn't know whether its purview is a cause or an effect,
-    so there the rows are the units of the mechanism and the columns those of the
-    purview. A cell is ``✕`` if the connection is cut and ``·`` otherwise. At most 16
-    rows and columns are shown.
+    :class:`JointPartition` does not record whether its purview is a cause or an
+    effect, so there the rows are the units of the mechanism and the columns those
+    of the purview. A cell is ``✕`` if the connection is cut and ``·`` otherwise.
+    At most 16 rows and columns are shown.
     """
     from pyphi.core.tpm import _display
 
@@ -157,13 +157,13 @@ def concise_partition(partition: _PartitionBase | None) -> str:
 
     Parameters
     ----------
-    partition : JointPartition, DirectedSetPartition or other partition, or None
+    partition : JointPartition, DirectedSetPartition, or other partition, or None
         An instance of any partition class in this module.
 
     Returns
     -------
     str
-        For example ``"A/∅ × ∅/B"`` for a partition of the mechanism A and the
+        For example, ``"A/∅ × ∅/B"`` for a partition of the mechanism A and the
         purview B. ``"none"`` if there is no partition, as in a result that needed
         none.
     """
@@ -224,9 +224,10 @@ def _ascending_order(unit_indices: tuple[int, ...]) -> list[int] | None:
 class _PartitionBase(Frozen, ToPandasMixin):
     """The methods shared by all partitions.
 
-    Subclasses implement :attr:`indices`, :meth:`removed_edges` and ``_relabel()``,
-    from which the other methods are derived. Partitions are immutable: assigning to
-    an attribute of one raises :class:`dataclasses.FrozenInstanceError`.
+    Subclasses implement :attr:`indices`, :meth:`removed_edges`, and
+    ``_relabel()``, from which the other methods are derived. Partitions are
+    immutable: assigning to an attribute of one raises
+    :class:`dataclasses.FrozenInstanceError`.
     """
 
     unit_labels: UnitLabels | None
@@ -354,7 +355,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
 
         Returns
         -------
-        JointPartition, DirectedSetPartition or other partition
+        JointPartition, DirectedSetPartition, or other partition
             A partition of the same class, which cuts the same connections between the
             renumbered units.
 
@@ -488,8 +489,8 @@ class _PartitionBase(Frozen, ToPandasMixin):
         Parameters
         ----------
         alphabet_sizes : Sequence[int], optional
-            The number of states of each unit, indexed by unit index. By default
-            every unit is taken to be binary.
+            The number of states of each unit, indexed by unit index. By
+            default, every unit is assumed to be binary.
         direction : Direction, optional
             The direction in which φ is evaluated. Needed for a partition of a
             mechanism and purview when ``alphabet_sizes`` is given, because the
@@ -563,7 +564,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
 
         Parameters
         ----------
-        other : JointPartition, DirectedSetPartition or other partition
+        other : JointPartition, DirectedSetPartition, or other partition
             The partition to compare with.
 
         Returns
@@ -578,7 +579,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
 
         Parameters
         ----------
-        other : JointPartition, DirectedSetPartition or other partition
+        other : JointPartition, DirectedSetPartition, or other partition
             The partition to compare with.
 
         Returns
@@ -1056,7 +1057,7 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     over a purview, as in ``distinction.cause.partition``, is one of these.
     Indexing and iteration give the parts.
 
-    In text, each part is shown as its mechanism units, a slash and its purview
+    In text, each part is shown as its mechanism units, a slash, and its purview
     units. For example, ``AC/B × B/AC`` leaves A and C connected only to B, and B
     only to A and C.
 
@@ -1076,7 +1077,7 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     Notes
     -----
     A partition of this class does not record whether the purview is a cause or
-    an effect. :meth:`cut_matrix`, :meth:`removed_edges` and
+    an effect. :meth:`cut_matrix`, :meth:`removed_edges`, and
     ``cuts_connections()`` describe every connection as running from the
     mechanism to the purview.
 

@@ -104,9 +104,10 @@ def _fold_chunks(
     """Let the workers evaluate the chunks, and combine the results in the same order.
 
     The workers have at most ``window`` chunks at a time, which limits how much is
-    evaluated in vain when the computation stops early. While one chunk takes long, they
-    go on with later ones, until ``ahead`` chunks have been read but not combined yet.
-    Returns the number of items evaluated and whether these are all.
+    evaluated unnecessarily when the computation stops early. While one chunk takes
+    long, they continue with later ones until ``ahead`` chunks have been read but not
+    yet combined. Returns the number of items evaluated and whether all items were
+    evaluated.
     """
     pending: deque[tuple[Any, int]] = deque()
     free = threading.Semaphore(window)
@@ -179,8 +180,8 @@ def map_fold[T, R](
         those that meet a condition. For anything else, define a subclass of
         :class:`~pyphi.parallel.Fold`.
     parallel : bool, optional
-        Whether to run in parallel (default ``True``). Otherwise, and also
-        inside a parallel worker, the items are evaluated one after another.
+        Whether to run in parallel (default ``True``). Otherwise, as well as
+        inside a parallel worker, the items are evaluated sequentially.
     total : int, optional
         The number of items, if none of the iterables has a length. The progress
         bar shows it, and it determines how the items are divided.
@@ -212,21 +213,21 @@ def map_fold[T, R](
     Returns
     -------
     object
-        What ``folder`` made of the results.
+        The folded result produced by ``folder``.
 
     Raises
     ------
     ValueError
         If ``size_func`` is given with ``shortcircuit_func``, because it changes the
-        order in which the items are evaluated. Also if ``chunksize`` is not a
+        order in which the items are evaluated; also raised if ``chunksize`` is not a
         positive integer or ``backend`` does not exist.
     TypeError
         If ``parallel`` or ``progress`` is not a bool or ``None``.
 
     Notes
     -----
-    Processes and clusters need ``fn``, its arguments and its results to be
-    picklable. Functions that are defined in a notebook can be used as well.
+    Processes and clusters require ``fn``, its arguments, and its results to be
+    picklable. Functions defined in a notebook can be used as well.
 
     Examples
     --------
@@ -318,7 +319,7 @@ def map_reduce(
     **options
         The options of :func:`map_fold`, except ``folder``. For example,
         ``map_kwargs`` contains keyword arguments for ``fn``, ``parallel=False``
-        evaluates the items one after another, and ``progress`` shows or hides the
+        evaluates the items sequentially, and ``progress`` shows or hides the
         progress bar.
 
     Returns

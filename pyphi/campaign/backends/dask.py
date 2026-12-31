@@ -1,7 +1,7 @@
 """Run a campaign's tasks on a Dask cluster.
 
 The session that calls :meth:`DaskBackend.run` sends the inputs to the workers
-and saves each output when it arrives, so the workers don't need access to the
+and saves each output when it arrives, so the workers do not need access to the
 campaign directory.
 """
 
@@ -47,7 +47,7 @@ class DaskBackend:
 
     The workers need the same version of PyPhi as this session, but no access to
     the campaign directory. This session sends them the inputs and saves each
-    result when it arrives, so it has to stay connected until the run ends.
+    result when it arrives, so it must remain connected until the run finishes.
 
     Parameters
     ----------
@@ -80,7 +80,7 @@ class DaskBackend:
         campaign : Campaign
             The campaign.
         task_ids : sequence of int, optional
-            The tasks to run. By default, all that are failed or pending.
+            The tasks to run. By default, all failed and pending tasks.
 
         Returns
         -------

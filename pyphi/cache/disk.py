@@ -2,22 +2,22 @@
 
 If ``pyphi.config.disk_cache_results`` is ``True``, each system irreducibility
 analysis and cause-effect structure is saved in ``__pyphi_cache__/results`` in
-the working directory. When the same one is requested again, also by another
+the working directory. When the same one is requested again, even by another
 process, it is loaded from there.
 
 The name of a file is a checksum of everything that the result depends on: the
-system, the options that can change a result, the version of PyPhi and the
+system, the options that can change a result, the version of PyPhi, and the
 format of the file. In some cases there is no such checksum, and the result
-is computed without the cache. A :class:`~pyphi.warnings.PyPhiWarning` then says
-why:
+is computed without the cache. A :class:`~pyphi.warnings.PyPhiWarning` then
+explains why:
 
 - PyPhi runs from its repository, and its code has uncommitted changes.
 - The settings name a function or object that is not part of PyPhi, such as a
-  measure, a partition scheme, a rule for ties or a version of IIT that you
+  measure, a partition scheme, a rule for ties, or a version of IIT that you
   registered. Give it a ``__pyphi_cache_id__``, a string that must change
   whenever the function does, so that its results can be cached.
 - The analysis is called with arguments other than ``partition_scheme``,
-  ``parallel`` and ``progress``.
+  ``parallel``, and ``progress``.
 
 A file that cannot be read or is damaged is ignored, and its result is computed
 again.
@@ -89,7 +89,7 @@ class DiskCache:
     name : str
         The name under which :func:`pyphi.cache.info` lists the cache.
     subdir : str
-        The folder for the files, inside ``__pyphi_cache__`` in the working
+        The subdirectory for the files, inside ``__pyphi_cache__`` in the working
         directory.
 
     Attributes
@@ -212,7 +212,7 @@ def result_cache_key(system: Any, kind: str, settings: Settings) -> str | None:
     Returns
     -------
     str or None
-        A checksum in hexadecimal. The module docstring says when there is none.
+        A hexadecimal checksum. The module docstring explains when this is ``None``.
     """
     from pyphi import serialize
 
@@ -240,7 +240,7 @@ _RESULT_DISK_CACHE = DiskCache("disk.results", "results")
 
 
 def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -> Any:
-    """Return a result from the disk cache, or compute it and save it there.
+    """Return a result from the disk cache, or compute and save it there.
 
     Parameters
     ----------
@@ -257,8 +257,8 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
     -------
     object
         The result. It is computed without the cache if the cache is off or
-        cannot be used, for the reasons that the module docstring lists. A
-        warning then says why.
+        cannot be used, for the reasons listed in the module docstring. A
+        warning then explains why.
     """
     if not config.disk_cache_results:
         return compute()

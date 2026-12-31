@@ -64,9 +64,9 @@ class UnitState(Displayable, ToPandasMixin):
 
     Notes
     -----
-    Two are equal when their index and state are equal. They sort by index, then
-    by state. :class:`pyphi.core.unit.Unit` identifies a unit apart from its
-    state.
+    Two instances are equal when their index and state are equal. They sort by
+    index, then by state. :class:`pyphi.core.unit.Unit` identifies a unit apart
+    from its state.
     """
 
     index: int
@@ -131,8 +131,8 @@ class StateSpecification(
 
     Notes
     -----
-    A specification is immutable. The ties, the runner-up and the labels are not
-    compared for equality.
+    A specification is immutable. The ties, the runner-up, and the labels are
+    not compared for equality.
     """
 
     direction: Direction
@@ -187,7 +187,7 @@ class StateSpecification(
     def purview_label(self) -> str:
         """The labels of the purview, showing the state specified for each unit.
 
-        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        A unit is in uppercase if its state is 1 (ON) and in lowercase if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`. Without
         labels, the unit indices take their place.
         """
@@ -198,7 +198,8 @@ class StateSpecification(
         """All the states with the greatest intrinsic specification, this one included.
 
         A state stays in this list even if a later rule, such as comparing φₛ,
-        chose between them. It is empty for a specification created by hand.
+        chose between them. It is empty for a manually constructed
+        specification.
         """
         return (self,) if self._ties is None else self._ties
 
@@ -323,8 +324,8 @@ def normalization_factor(
     partition : JointPartition
         A partition of the mechanism and the purview.
     alphabet_sizes : Sequence[int], optional
-        The number of states of each unit, indexed by unit index. By default every unit
-        is taken to be binary.
+        The number of states of each unit, indexed by unit index. By default,
+        every unit is assumed to be binary.
     direction : Direction, optional
         ``Direction.CAUSE`` or ``Direction.EFFECT``. Needed with ``alphabet_sizes``.
 

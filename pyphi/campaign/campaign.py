@@ -1,4 +1,4 @@
-"""The ``Campaign`` class, which plans, runs and collects a campaign."""
+"""The ``Campaign`` class, which plans, runs, and collects a campaign."""
 
 from __future__ import annotations
 
@@ -42,9 +42,9 @@ class Campaign(Displayable, ToPandasMixin):
     A campaign is a set of independent tasks made from a sweep, from a
     cause-effect analysis divided into parts, or from a Python ``map``. Each
     task is a file, and so is each result, so a run that stops can continue with
-    the tasks that are left, on the same machine or on another one.
+    the remaining tasks, on the same machine or on another.
 
-    To make a campaign, call :meth:`sweep`, :meth:`ces` or :meth:`map`. They
+    To make a campaign, call :meth:`sweep`, :meth:`ces`, or :meth:`map`. They
     return a :class:`~pyphi.campaign.CampaignPlan`, which gives the number of
     tasks and their estimated time and writes nothing.
     :meth:`.CampaignPlan.write` then creates the directory and returns a
@@ -52,7 +52,7 @@ class Campaign(Displayable, ToPandasMixin):
 
     Next, call :meth:`run` to compute the tasks locally or with Dask, or
     :meth:`stage` or :meth:`submit` to use HTCondor or Slurm. :meth:`status`
-    reports which tasks are done, failed or pending, and :meth:`errors` gives
+    reports which tasks are done, failed, or pending, and :meth:`errors` gives
     the traceback of each failure. :meth:`collect` returns the results: a
     :class:`~pyphi.sweeps.SweepResult`, or a list if the campaign is a ``map``.
 
@@ -132,12 +132,12 @@ class Campaign(Displayable, ToPandasMixin):
 
     @property
     def manifest(self) -> CampaignManifest:
-        """The tasks, axes and settings that ``manifest.json`` contains."""
+        """The tasks, axes, and settings that ``manifest.json`` contains."""
         return self._manifest
 
     @property
     def kind(self) -> Literal["sweep", "ces", "map"]:
-        """The kind of campaign, which is ``"sweep"``, ``"ces"`` or ``"map"``."""
+        """The kind of campaign, which is ``"sweep"``, ``"ces"``, or ``"map"``."""
         return self._manifest.kind
 
     @property
@@ -153,7 +153,7 @@ class Campaign(Displayable, ToPandasMixin):
     # ---- lifecycle methods ----
 
     def status(self) -> CampaignStatus:
-        """Report which tasks are done, failed or pending.
+        """Report which tasks are done, failed, or pending.
 
         This only reads the directory, so it is safe while tasks are running.
 
@@ -165,14 +165,14 @@ class Campaign(Displayable, ToPandasMixin):
         return inspect_status(self._directory, self._manifest)
 
     def sync(self) -> CampaignStatus:
-        """Report the state of each task, and list those that are left for new jobs.
+        """Report the state of each task and list the remaining tasks for new jobs.
 
         If the campaign has job files, this rewrites ``remaining.txt``, the list
         of tasks that the next HTCondor submission runs. Memory requests that
         you edited there are kept.
 
-        :meth:`run` and :meth:`stage` do this too. Call it yourself before you
-        submit the existing job file again.
+        :meth:`run` and :meth:`stage` do this too. Call it directly before
+        resubmitting an existing job file.
 
         Returns
         -------
@@ -188,7 +188,7 @@ class Campaign(Displayable, ToPandasMixin):
         ``sbatch pyphi.sbatch`` in the campaign directory. For more than 1,000
         tasks on Slurm, a warning gives the commands to run instead.
         :meth:`submit` does both steps if you are on the submitting machine. Call
-        this again after failures to write job files for the tasks that are left.
+        this again after failures to write job files for the remaining tasks.
 
         Parameters
         ----------
@@ -208,8 +208,8 @@ class Campaign(Displayable, ToPandasMixin):
         ------
         ValueError
             If the backend's code or data files differ from those of the first
-            staging, or are added after some tasks have run. All the tasks of a
-            campaign have to use the same files.
+            staging, or are added after some tasks have run. All tasks in a
+            campaign must use the same files.
         """
         resolved = resolve_backend(backend)
         return list(resolved.stage(self))
@@ -243,7 +243,7 @@ class Campaign(Displayable, ToPandasMixin):
             number of CPUs available. By default, as many as possible.
         mode : {"process", "thread", "sequential"}, optional
             For a local run, whether to run the tasks in separate processes (the
-            default), in threads, or one after another in this process.
+            default), in threads, or sequentially in the current process.
         progress : bool, optional
             Whether to show a progress bar. By default,
             ``pyphi.config.progress_bars``.
@@ -251,13 +251,13 @@ class Campaign(Displayable, ToPandasMixin):
         Returns
         -------
         CampaignStatus
-            The task numbers in each state afterwards. A task that fails doesn't
-            stop the others, so check ``failed``.
+            The task numbers in each state afterwards. A task that fails does
+            not stop the others, so check ``failed``.
 
         Raises
         ------
         TypeError
-            If ``backend`` is HTCondor or Slurm, or if ``workers``, ``mode`` or
+            If ``backend`` is HTCondor or Slurm, or if ``workers``, ``mode``, or
             ``progress`` is combined with a backend object, which has its own.
         """
         options = {"workers": workers, "mode": mode, "progress": progress}
@@ -290,7 +290,8 @@ class Campaign(Displayable, ToPandasMixin):
         Returns
         -------
         str
-            What the command printed, or a message that no tasks remain.
+            The output of the command, or a message indicating that no tasks
+            remain.
 
         Raises
         ------
@@ -313,7 +314,7 @@ class Campaign(Displayable, ToPandasMixin):
     # ---- inspection & collection ----
 
     def errors(self) -> list[TaskError]:
-        """Return why tasks failed.
+        """Return the errors from failed tasks.
 
         Returns
         -------
@@ -325,18 +326,19 @@ class Campaign(Displayable, ToPandasMixin):
         return collect_errors(self._directory, self._manifest)
 
     def metrics(self) -> pd.DataFrame:
-        """Return the running time, estimated time and cache use of each task.
+        """Return the running time, estimated time, and cache use of each task.
 
         Returns
         -------
         pandas.DataFrame
             One row for each task that has run, including failed ones, whose
             ``status`` is ``"error"``. ``wall_s`` is the elapsed time, ``cpu_s``
-            the CPU time and ``estimated_s`` the estimated CPU time, in seconds, and
-            ``ratio`` is ``cpu_s / estimated_s``. These two are missing if the time
-            is unknown (see :attr:`.CampaignPlan.estimated_seconds`). Cache counts are
-            missing for tasks that ran in threads, which share their caches. They and
-            the CPU time are missing for tasks that used several processes.
+            the CPU time, and ``estimated_s`` the estimated CPU time (in seconds),
+            and ``ratio`` is ``cpu_s / estimated_s``. These two are missing if the
+            time is unknown (see :attr:`.CampaignPlan.estimated_seconds`). Cache
+            counts are missing for tasks that ran in threads, which share their
+            caches. They and the CPU time are missing for tasks that used several
+            processes.
         """
         return collect_metrics(self._directory, self._manifest)
 
@@ -346,13 +348,13 @@ class Campaign(Displayable, ToPandasMixin):
         If the ``ratio`` is 2, they took twice as long as estimated. For tasks of about
         an hour on the same machines, plan the next campaign with
         ``seconds_per_job=3600 / ratio``. Tasks of less than a second make the ratio too
-        high, because each also needs some milliseconds to start.
+        high, because each task also incurs startup overhead.
 
         Returns
         -------
         CalibrationResult
-            How many times as long as estimated the tasks took, over all of them and for
-            each kind of task.
+            The ratio of measured CPU time to estimated CPU time, overall and by
+            task kind.
 
         Raises
         ------
@@ -368,7 +370,7 @@ class Campaign(Displayable, ToPandasMixin):
         sia: Any = None,
         resolution_state: Any = None,
     ) -> SweepResult | list[Any]:
-        """Put the results of the tasks together.
+        """Assemble the results of the completed tasks.
 
         Parameters
         ----------
@@ -388,7 +390,7 @@ class Campaign(Displayable, ToPandasMixin):
         SweepResult or list
             For a sweep or ``ces`` campaign, a
             :class:`~pyphi.sweeps.SweepResult`, even if there is one cell. Its
-            ``provenance.wall_time`` is the time that the tasks took together.
+            ``provenance.wall_time`` is the cumulative wall time across tasks.
             For a map, a list in the order of the items. Use :meth:`collect_one`
             to get a single result by itself.
 
@@ -397,20 +399,20 @@ class Campaign(Displayable, ToPandasMixin):
         RuntimeError
             If some tasks have failed or are pending and ``partial`` is False.
         ValueError
-            If ``sia`` or ``resolution_state`` doesn't apply to this campaign.
+            If ``sia`` or ``resolution_state`` does not apply to this campaign.
 
         Notes
         -----
-        A partial result has everything that was computed, also by tasks in which
-        something else failed. A sweep leaves out the other cells, and a map has
-        ``pyphi.campaign.MISSING`` in the place of each missing value. A
-        cause-effect structure has only the mechanisms that were completed, and
-        its :meth:`scope_report` lists what is missing. If that includes the
-        analysis of the system, φₛ is NaN.
+        A partial result includes everything that was computed, including
+        completed entries from tasks in which another entry failed. A sweep
+        leaves out the other cells, and a map has ``pyphi.campaign.MISSING`` in
+        the place of each missing value. A cause-effect structure has only the
+        mechanisms that were completed, and its :meth:`scope_report` lists what
+        is missing. If that includes the analysis of the system, φₛ is NaN.
 
         Without write access to the directory, you can still collect the results.
-        For a ``ces`` campaign, a warning then says that :meth:`scope_report` has
-        not been updated.
+        For a ``ces`` campaign, a warning then indicates that
+        :meth:`scope_report` has not been updated.
         """
         return collect_results(
             self._directory,

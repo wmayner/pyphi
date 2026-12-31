@@ -262,7 +262,7 @@ class MacroSystem(System):
         """A digest of everything that the repertoires depend on.
 
         Systems with the same fingerprint have identical repertoires. It covers the
-        state, the units, the partition and both TPMs: the one for effects, which
+        state, the units, the partition, and both TPMs: the one for effects, which
         is the macro substrate, and the one for causes (:attr:`cause_marginal`).
         :attr:`System._fingerprint` leaves out the second one, because an ordinary
         system derives it from the first, and two macro systems can differ in it alone.

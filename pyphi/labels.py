@@ -39,10 +39,10 @@ def label_with_state(label: str | int, state: int) -> str:
     Returns
     -------
     str
-        The label in lower case for state 0 and in upper case for state 1. For
-        higher states, the label in upper case followed by the state as a
-        subscript. A label without letters that have a case, such as ``"7"``, is
-        followed by the state in every case.
+        The label in lowercase for state 0 and in uppercase for state 1. For
+        higher states, the label in uppercase followed by the state as a
+        subscript. A label without cased letters, such as ``"7"``, is always
+        followed by the state.
 
     Examples
     --------
@@ -83,7 +83,7 @@ class UnitLabels(Sequence[str]):
     labels : str or Sequence[str] or None
         One label for each unit. They must differ in more than their case, which shows
         whether a unit is ON or OFF. A string gives one single-letter label for each
-        character. ``None`` gives ``u0``, ``u1`` and so on.
+        character. ``None`` gives ``u0``, ``u1``, and so on.
     unit_indices : Sequence[int]
         The indices of the units, in the same order.
 
@@ -107,7 +107,7 @@ class UnitLabels(Sequence[str]):
     >>> UnitLabels("AB", (0, 1))
     UnitLabels(('A', 'B'))
 
-    The indices are shown if they are not 0, 1, 2 and so on:
+    The indices are shown if they are not 0, 1, 2, and so on:
 
     >>> UnitLabels("BC", (1, 2))
     UnitLabels(('B', 'C'), (1, 2))
@@ -226,7 +226,7 @@ class UnitLabels(Sequence[str]):
         Raises
         ------
         TypeError
-            If ``units`` is a single index, a string or an iterator, which can be read
+            If ``units`` is a single index, a string, or an iterator, which can be read
             only once. Write one unit as ``("A",)`` or ``(0,)``.
         ValueError
             If an index or label is unknown, if a unit is given twice, or if an
@@ -321,7 +321,7 @@ class UnitLabels(Sequence[str]):
         """Return the labels of several units as one string.
 
         If ``state`` is given, the string also shows the state of each unit. A
-        label is in lower case if the unit's state is 0 (OFF) and in upper case if
+        label is in lowercase if the unit's state is 0 (OFF) and in uppercase if
         it is 1 (ON). For higher states, and for a label without letters, the
         state follows as a subscript.
 
@@ -331,8 +331,8 @@ class UnitLabels(Sequence[str]):
             The units, each given by its index or its label. ``None`` stands for
             all the units.
         state : Sequence[int], optional
-            The state of each of those units, in the same order. By default the
-            labels are written as they are.
+            The state of each of those units, in the same order. By default, the
+            labels are written unchanged.
         sep : str, optional
             The text to put between labels. The default is :attr:`separator`.
 

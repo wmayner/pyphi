@@ -98,8 +98,8 @@ def _from_micro_states(
 ) -> tuple[NDArray[Any], tuple[int, ...]]:
     """Return the probability of a unit's next state for each micro state before it.
 
-    This is the sum in Eq. 35 over the sequences of Eq. 31. It is taken over the micro
-    states at one update after the other, from the last to the first.
+    This is the sum in Eq. 35 over the sequences of Eq. 31. It is evaluated over the
+    micro states at successive updates, from last to first.
 
     Parameters
     ----------
@@ -119,7 +119,7 @@ def _from_micro_states(
         One axis for each micro unit in ``inputs``, and a last one for the unit's next
         state. The entries are proportional to the probabilities.
     inputs : tuple of int
-        The micro units whose states make a difference, in ascending order.
+        The micro units on which the transition depends, in ascending order.
 
     Raises
     ------
@@ -453,9 +453,9 @@ def macro_tpms(substrate, units, micro_history):
     pyphi.exceptions.IntractableMacroTransitionError
         If the transition probabilities of a macro unit need too large a table.
     pyphi.exceptions.IntractableCauseInversionError
-        If averaging over the background needs too large a table. Also if every state of
-        the background is so improbable that floats cannot represent it, and a table of
-        exact integers would be too large.
+        If averaging over the background needs too large a table. Also raised if every
+        state of the background is so improbable that floats cannot represent it and a
+        table of exact integers would be too large.
 
     Notes
     -----

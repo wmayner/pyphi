@@ -13,11 +13,11 @@ a complex and excludes the candidates that share micro units with it, and this
 is repeated among the rest (Eq. 20).
 
 There are far too many possible macro units to try them all.
-:class:`SearchBounds` says which ones are considered, so a search with other
-bounds can find other complexes.
+:class:`SearchBounds` specifies which ones are considered, so a search with
+other bounds can find other complexes.
 
 A candidate in a state that no earlier state could have led to specifies no
-cause, so it is left out. A warning says how many were.
+cause, so it is left out. A warning reports how many were omitted.
 """
 
 from __future__ import annotations
@@ -150,7 +150,7 @@ class SearchBounds:
         The largest number of candidate systems. Once the search knows the intrinsic
         units, it counts the systems that they can form. If there are more than this, it
         raises an error before it builds any of them. The default is one million, which
-        need about 15 GB of memory and more than an hour on one core.
+        requires about 15 GB of memory and more than an hour on one core.
 
     Raises
     ------
@@ -395,7 +395,7 @@ def _same_system(a: MacroSystem, b: MacroSystem) -> bool:
     """Whether two systems are the same up to how their units are described.
 
     The units are the same in micro terms, except for their background apportionment,
-    which makes no difference to the TPMs beyond rounding error.
+    which does not affect the TPMs beyond rounding error.
     """
 
     def windows(system):
@@ -529,7 +529,7 @@ def _apportionments(n, footprint, inherited, bounds: SearchBounds):
     Always contains the union of the constituents' apportionments
     (Eq. 13). Under ENUMERATE, extends it with subsets of the remaining
     background up to ``max_background`` total, unless no unit can take more
-    than one micro update. Apportionment makes no difference then.
+    than one micro update. Apportionment has no effect in that case.
     """
     inherited = tuple(sorted(inherited))
     if bounds.apportionment == "NONE" or bounds.max_micro_grain == 1:
@@ -604,7 +604,7 @@ class _Decomposition(NamedTuple):
 
     @property
     def scope(self) -> tuple[tuple[int, ...], tuple[int, ...], int]:
-        """Uᴶ, Wᴶ and τ_J, on which the competing systems depend (Eq. 17)."""
+        """Uᴶ, Wᴶ, and τ_J, on which the competing systems depend (Eq. 17)."""
         return (
             _system_micro_indices(self.constituents),
             self.background_apportionment,
@@ -687,7 +687,7 @@ class _Search:
         self._phis: dict[bytes, float] = {}
 
     def _map(self, description: str, function, items) -> list:
-        """Apply a function to each item, in workers if the configuration says so."""
+        """Apply a function to each item, using workers if enabled by configuration."""
         if not items:
             return []
         options = parallel_kwargs(
@@ -841,7 +841,7 @@ class _Search:
         return tuple(pool), tuple(verdicts)
 
     def warn_dropped(self) -> None:
-        """Say how many candidates were left out because their state is unreachable."""
+        """Warn how many candidates were omitted because their state is unreachable."""
         dropped = Counter(
             max(unit.micro_grain for unit in units)
             for units, system in self._systems.items()
@@ -915,7 +915,7 @@ def competing_systems(
     ValueError
         If the micro grain of ``unit`` is above ``bounds.max_micro_grain``, or ``unit``
         cannot be a unit of a system in ``substrate``. The errors for ``substrate``,
-        ``micro_history`` and the number of systems are those of :func:`complexes`.
+        ``micro_history``, and the number of systems are those of :func:`complexes`.
 
     Notes
     -----
@@ -988,7 +988,7 @@ def is_intrinsic_unit(
     ValueError
         If the micro grain of ``unit`` is above ``bounds.max_micro_grain``, or ``unit``
         cannot be a unit of a system in ``substrate``. The errors for ``substrate``,
-        ``micro_history`` and the number of systems are those of :func:`complexes`.
+        ``micro_history``, and the number of systems are those of :func:`complexes`.
 
     Notes
     -----
@@ -1044,7 +1044,7 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
         micro constituents.
     verdicts : tuple[DecompositionVerdict, ...]
         A verdict for every micro unit, and for every combination of constituents,
-        background apportionment and micro grain that the search tried.
+        background apportionment, and micro grain that the search tried.
     """
 
     units: tuple[MacroUnit, ...]
@@ -1222,7 +1222,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
     """The complexes that a search across grains found.
 
     :func:`complexes` returns one, and so does :func:`pyphi.analyze` with ``grains``. It
-    is a sequence of its complexes, so ``len(result)``, ``result[0]`` and iteration
+    is a sequence of its complexes, so ``len(result)``, ``result[0]``, and iteration
     work. ``to_pandas()`` makes a table of them, and ``save()`` writes the result to a
     file.
 
@@ -1420,7 +1420,7 @@ def complexes(
     Returns
     -------
     ComplexesResult
-        The complexes, all the candidates and any ties.
+        The complexes, all candidate systems, and any ties.
 
     Raises
     ------
@@ -1442,7 +1442,8 @@ def complexes(
     Notes
     -----
     If overlapping candidates have the same φₛ, the one with the higher Φ is the
-    complex. If Φ is the same too, none of them is, and they are listed in ``ties``.
+    complex. If Φ is also equal, none of them is a complex, and they are listed in
+    ``ties``.
 
     The number of candidates grows extremely fast with the size of the substrate. Count
     them first with :func:`~pyphi.macro.estimate.estimate_search`.

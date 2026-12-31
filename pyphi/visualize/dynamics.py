@@ -43,14 +43,14 @@ def plot_dynamics(
     unit_labels : Sequence of str, optional
         Labels of the units. By default they are numbered.
     num_states : int, optional
-        How many states the color scale covers. By default it ends at the highest state
-        in ``data``, or at 1 if that is higher. Give the number of states of the units if
-        several plots are to have the same colors.
+        How many states the color scale covers. By default, the scale spans up to the
+        highest state in ``data`` (or 1 if ``data`` contains only 0s). Specify the
+        state-space size explicitly to share a consistent color scale across plots.
     title : str, optional
         Title of the plot.
     figsize : tuple of float, optional
-        Width and height of a new figure, in inches. By default, it is higher for more
-        units.
+        Width and height of a new figure, in inches. By default, the height scales with
+        the number of units.
     theme : Theme, optional
         Colors and fonts. The default is Matplotlib's settings.
     ax : matplotlib.axes.Axes, optional

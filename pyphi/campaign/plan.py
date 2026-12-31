@@ -1,9 +1,9 @@
 """Plan a campaign: decide its tasks and estimate how long they take.
 
-:func:`plan_sweep`, :func:`plan_ces` and :func:`plan_map` return a
+:func:`plan_sweep`, :func:`plan_ces`, and :func:`plan_map` return a
 :class:`CampaignPlan`, whose :meth:`~CampaignPlan.write` method creates the
 campaign directory. They are available as :meth:`.Campaign.sweep`,
-:meth:`.Campaign.ces` and :meth:`.Campaign.map`.
+:meth:`.Campaign.ces`, and :meth:`.Campaign.map`.
 """
 
 from __future__ import annotations
@@ -142,10 +142,10 @@ def _cell_times(
     too short.
 
     The work that is the same for every state is counted once for each version,
-    subset and network of connections, since nothing else about the probabilities
-    matters. A check for each state then adds the work of extra partition
-    searches, and of an unrestricted distinction search, when its intrinsic
-    specification is tied.
+    subset, and network of connections, since nothing else about the
+    probabilities matters. A check for each state then adds the work of extra
+    partition searches, and of an unrestricted distinction search, when its
+    intrinsic specification is tied.
     """
     if compute_name is None:
         return None, [False] * len(cells)
@@ -301,7 +301,7 @@ def given_states(
 class CampaignPlan(Displayable, ToPandasMixin):
     """The tasks of a campaign and how long they take, before anything is written.
 
-    :meth:`.Campaign.sweep`, :meth:`.Campaign.ces` and :meth:`.Campaign.map`
+    :meth:`.Campaign.sweep`, :meth:`.Campaign.ces`, and :meth:`.Campaign.map`
     return one. Print it for a summary. If the number of tasks and their time
     are acceptable, call :meth:`write` to create the campaign directory.
 
@@ -320,7 +320,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
 
     @property
     def kind(self) -> Literal["sweep", "ces", "map"]:
-        """The kind of campaign: ``"sweep"``, ``"ces"`` or ``"map"``."""
+        """The kind of campaign: ``"sweep"``, ``"ces"``, or ``"map"``."""
         return self._manifest.kind
 
     @property
@@ -337,10 +337,10 @@ class CampaignPlan(Displayable, ToPandasMixin):
     def estimated_seconds(self) -> float | None:
         """The estimated CPU time of all the tasks together, in seconds.
 
-        It is None if the campaign calls a function of your own, whose time PyPhi can't
-        estimate. For a map, give the time of each item as ``weights``. After a trial
-        run, :meth:`.Campaign.calibrate` compares the estimate with the time that the
-        tasks took on your computer.
+        It is None if the campaign calls a user-defined function whose runtime
+        PyPhi cannot estimate. For a map, give the time of each item as
+        ``weights``. After a trial run, :meth:`.Campaign.calibrate` compares the
+        estimate with the time that the tasks took on your computer.
         """
         return self._manifest.estimated_seconds
 
@@ -364,7 +364,7 @@ class CampaignPlan(Displayable, ToPandasMixin):
             a map has ``"map_items"``. A ``ces`` campaign has ``"mechanisms"``
             (whole mechanisms), ``"purview_range"`` (some purviews of one
             mechanism), ``"partition_range"`` (some partitions of one mechanism
-            and purview), ``"whole_sia"`` (the search for φₛ) and
+            and purview), ``"whole_sia"`` (the search for φₛ), and
             ``"sia_range"`` (some partitions of the system).
         """
         return dict(Counter(record.kind for record in self._manifest.tasks))
@@ -511,8 +511,8 @@ def plan_sweep(
 ) -> CampaignPlan:
     """Plan a campaign that computes one result for each cell of a sweep.
 
-    A cell is a combination of a substrate, a version of IIT, a candidate system and
-    a state. Each task computes one or more cells, and :meth:`.Campaign.collect`
+    A cell is a combination of a substrate, a version of IIT, a candidate system,
+    and a state. Each task computes one or more cells, and :meth:`.Campaign.collect`
     returns the same table and results as :func:`pyphi.sweep`. To divide the
     analysis of a single large system into several tasks, use :meth:`.Campaign.ces`.
 
@@ -530,8 +530,8 @@ def plan_sweep(
         is the whole substrate and ``"all"`` is every nonempty subset of its units.
     formalisms : iterable of str, optional
         Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its complete
-        preset. By default, the active configuration is used as it is.
-    compute : str, None or callable, optional
+        preset. By default, the active configuration is used unchanged.
+    compute : str, None, or callable, optional
         What to compute in each cell, as in :func:`pyphi.sweep`. The default,
         ``"sia"``, finds φₛ. None gives the full :class:`~pyphi.analysis.Analysis`.
         A callable takes a :class:`~pyphi.system.System` and must be defined at the
@@ -541,9 +541,9 @@ def plan_sweep(
         ``compute="sia"`` or a callable.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a state that cannot be reached from any state, as in
-        :func:`pyphi.sweep`. If one system of several can't be in a state that you
-        give, the error comes when its task runs, and :meth:`.Campaign.errors` reports
-        it.
+        :func:`pyphi.sweep`. If one of several systems cannot be in a given
+        state, the error occurs when its task runs, and :meth:`.Campaign.errors`
+        reports it.
     jobs : int, optional
         Group the cells into at most this many tasks that take about equally long.
     seconds_per_job : float, optional
@@ -778,7 +778,7 @@ def plan_ces(
     """Plan a campaign that divides cause-effect analyses into several tasks.
 
     Use this when the cause-effect structure of one system in one state is too much
-    work for one job. Each task evaluates some of the mechanisms, purviews or
+    work for one job. Each task evaluates some of the mechanisms, purviews, or
     partitions, and :meth:`.Campaign.collect` combines them into the structure, with
     the same ties as an undivided analysis. For many small analyses, use
     :meth:`.Campaign.sweep`.
@@ -796,7 +796,7 @@ def plan_ces(
         is the whole substrate and ``"all"`` is every nonempty subset of its units.
     formalisms : iterable of str, optional
         Versions of IIT, such as ``"IIT_4_0_2023"``, each applied with its complete
-        preset. By default, the active configuration is used as it is.
+        preset. By default, the active configuration is used unchanged.
     scope : CESScope, optional
         Limits on the mechanisms and purviews to evaluate. By default, all of them
         are.
@@ -804,8 +804,8 @@ def plan_ces(
         ``"ces"`` (the default) gives the cause-effect structure. ``"distinctions"``
         gives its distinctions alone, without the partition search for φₛ and
         without relations. ``"all_distinctions"`` also gives those that are not
-        congruent with the state that the system specifies. That state doesn't have
-        to be found then.
+        congruent with the state that the system specifies. That state does not
+        then need to be computed.
     on_unreachable : {"skip", "raise"}, optional
         What to do with a state that cannot be reached from any state, as in
         :func:`pyphi.sweep`.
@@ -813,7 +813,7 @@ def plan_ces(
         The longest that one task should take, in seconds on one core, by PyPhi's
         estimate (:func:`pyphi.estimate_analysis`). By default nothing is divided: the
         distinctions of a cell are one task (or one for each memory size) and its search
-        for φₛ is another. A warning says if something that can't be divided takes
+        for φₛ is another. A warning is issued if a task that cannot be divided takes
         longer.
     limit : int, optional
         The most steps to spend on counting the work of each system. Raise it if
@@ -981,7 +981,7 @@ def plan_map(
         a module that the workers can import, not in a notebook or ``__main__``.
     items : iterable
         The items. An item can be a PyPhi object, number, string, NumPy array,
-        pandas DataFrame, or a nested list, tuple or dict of these. So can the value
+        pandas DataFrame, or a nested list, tuple, or dict of these. So can the value
         that ``fn`` returns.
     shared : mapping, optional
         Keyword arguments that are the same in every call, as in ``fn(item,
@@ -989,8 +989,8 @@ def plan_map(
     weights : iterable of float, optional
         About how many seconds each item takes on one core. ``jobs`` balances the tasks
         with these times. For that, any numbers in the right proportion are enough, but
-        the times that the plan shows are then wrong. By default, the time is unknown
-        and all items count the same.
+        the estimated times in the plan will then be inaccurate. By default, the time
+        is unknown and all items count the same.
     jobs : int, optional
         Group the items into at most this many tasks that take about equally long.
     seconds_per_job : float, optional

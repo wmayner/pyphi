@@ -1,4 +1,4 @@
-"""The interface of campaign backends, and functions they share."""
+"""The campaign backend interface and shared helper functions."""
 
 from __future__ import annotations
 
@@ -82,7 +82,8 @@ class CampaignBackend(Protocol):
         Returns
         -------
         list of Path
-            The files written. Empty if the backend doesn't need any.
+            The files written, or an empty list if the backend does not require
+            any.
         """
         ...
 
@@ -100,12 +101,12 @@ def resolve_task_ids(campaign: Campaign, task_ids: Sequence[int] | None) -> list
     campaign : Campaign
         The campaign.
     task_ids : sequence of int or None
-        The tasks requested. None stands for all that are failed or pending.
+        The tasks requested. ``None`` selects all failed and pending tasks.
 
     Raises
     ------
     ValueError
-        If the campaign has no task with one of the numbers.
+        If any task ID is out of range for the campaign.
     """
     if task_ids is None:
         st = campaign.status()
@@ -130,8 +131,8 @@ def stage_extra_files(
     """Copy the code and data that jobs need into the campaign directory.
 
     The first call records a checksum of each file. Later calls, for retries,
-    have to give the same files, so that all the tasks of a campaign use the
-    same ones.
+    must supply the same files so that all tasks in a campaign use the same
+    inputs.
 
     Parameters
     ----------
@@ -150,7 +151,7 @@ def stage_extra_files(
     Raises
     ------
     FileNotFoundError
-        If one of the files doesn't exist.
+        If one of the files does not exist.
     ValueError
         If the files differ from those of the first call, if they are added
         after some tasks have run, or if the name of one is already taken.
@@ -213,14 +214,15 @@ def stage_extra_files(
 
 
 def run_submit_command(directory: Path, command: str, *arguments: str) -> str:
-    """Submit jobs from the campaign directory, and return what the command printed.
+    """Submit jobs from the campaign directory and return the command's output.
 
     Raises
     ------
     FileNotFoundError
         If the command is not installed on this machine.
     subprocess.CalledProcessError
-        If it fails. A note on the error has what it printed.
+        If the command fails. Its standard error is attached as a note on the
+        exception.
     """
     executable = shutil.which(command)
     if executable is None:
@@ -263,7 +265,7 @@ def warn_unshipped_callables(
     manifest: CampaignManifest,
     code_files: Sequence[Path | str] = (),
 ) -> None:
-    """Warn if a campaign calls a function from a module that the jobs won't have.
+    """Warn if a campaign calls a function from a module unavailable to the jobs.
 
     Parameters
     ----------

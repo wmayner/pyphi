@@ -59,9 +59,10 @@ class SlurmBackend:
 
     :meth:`stage` writes the job script, which you submit by running
     ``sbatch pyphi.sbatch`` in the campaign directory. :meth:`submit` does both.
-    Each task is one element of the array. More than 1,000 tasks need several
-    arrays, which :meth:`submit` takes care of. The compute nodes need access to
-    the campaign directory and the version of PyPhi that planned the campaign.
+    Each task is one element of the array. More than 1,000 tasks require
+    multiple arrays, which :meth:`submit` submits in turn. The compute nodes
+    need access to the campaign directory and the version of PyPhi that planned
+    the campaign.
 
     Parameters
     ----------
@@ -76,7 +77,7 @@ class SlurmBackend:
         The Slurm account to charge. By default, the cluster's own default.
     cpus_per_task : int, optional
         The CPUs to request for each task. Default 1. If there are more, a task
-        uses that many processes. They divide its systems, items or mechanisms
+        uses that many processes. They divide its systems, items, or mechanisms
         among them. If it has fewer of these than CPUs, they divide the work on
         each one, as with ``parallel=True``.
     memory : str, optional
@@ -94,7 +95,7 @@ class SlurmBackend:
         The name of the job. By default, ``pyphi-`` and the name of the campaign
         directory.
     python_executable : str, optional
-        The Python to use. Default ``"python3"``.
+        The Python executable to use. Default ``"python3"``.
 
     Raises
     ------
@@ -151,7 +152,7 @@ class SlurmBackend:
         return paths
 
     def _write_script(self, campaign: Campaign) -> tuple[list[Path], list[list[str]]]:
-        """Write the files, and return them with the arguments of each ``sbatch``."""
+        """Write the job files and return their paths and ``sbatch`` arguments."""
         directory = campaign.directory
         status = campaign.status()
         for name in ("outputs", "logs"):
@@ -224,15 +225,16 @@ class SlurmBackend:
         Returns
         -------
         str
-            What ``sbatch`` printed, or a message that no tasks remain.
+            The output of ``sbatch``, or a message indicating that no tasks
+            remain.
 
         Raises
         ------
         FileNotFoundError
             If ``sbatch`` is not installed on this machine.
         subprocess.CalledProcessError
-            If ``sbatch`` fails. With more than 1,000 tasks, some of the arrays
-            can have been submitted before.
+            If ``sbatch`` fails. With more than 1,000 tasks, earlier arrays may
+            already have been submitted before the failure.
         """
         _, arrays = self._write_script(campaign)
         if not arrays:

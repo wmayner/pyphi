@@ -45,7 +45,7 @@ class _Table(NamedTuple):
     array : numpy.ndarray
         One axis per input, and a last axis for the unit's own state.
     inputs : tuple of int
-        The input that each axis stands for.
+        The input corresponding to each axis.
     position : int
         The unit's position in the result.
     """
@@ -71,8 +71,8 @@ def mean_product(
     Parameters
     ----------
     tables : sequence of tuple
-        For each unit, an array and the inputs that its axes stand for. The last axis
-        is for the unit's own state and has no input.
+        For each unit, an array and the inputs that its axes represent. The last axis
+        corresponds to the unit's own state and has no input.
 
     Returns
     -------
@@ -86,11 +86,11 @@ def mean_product(
 
     Notes
     -----
-    The units are divided into two halves. In each half, the tables are multiplied one
-    after the other, and an input is averaged over as soon as no later table and no
-    table of the other half depends on it. A matrix product then multiplies the halves
-    and adds up the states of the inputs that they have in common. If a table would be
-    too large, some of these inputs are held in each of their states in turn.
+    The units are divided into two halves. Within each half, the tables are multiplied
+    sequentially, and an input is averaged over as soon as no remaining table in either
+    half depends on it. A matrix product then multiplies the halves and sums over the
+    states of their shared inputs. If an intermediate table would be too large, some of
+    these inputs are fixed to each of their states in turn.
     """
     named = [_Table(array, inputs, k) for k, (array, inputs) in enumerate(tables)]
     shape = [table.states for table in named]
@@ -117,12 +117,12 @@ def mean_product(
 def multiplications(
     inputs: Sequence[tuple[int, ...]], states: Sequence[int], sizes: Mapping[int, int]
 ) -> int:
-    """Return about how many multiplications :func:`mean_product` needs.
+    """Return the approximate number of multiplications :func:`mean_product` requires.
 
     Parameters
     ----------
     inputs : sequence of tuple of int
-        For each unit, the inputs that its table has.
+        For each unit, the inputs in its table.
     states : sequence of int
         For each unit, its number of states.
     sizes : mapping of int to int
@@ -177,10 +177,11 @@ def _common(halves: _Halves) -> list[int]:
 
 
 def _divide(tables: Sequence[_Table], sizes: Mapping[int, int]) -> _Halves:
-    """Divide the tables into two halves, each in the order in which to multiply it.
+    """Divide the tables into two halves, each in multiplication order.
 
-    Each next table is the one that adds the fewest inputs. If the cost is high, every
-    table is tried as the first and the halves can differ in length.
+    Each successive table is the one that introduces the fewest new inputs. If the cost
+    is high, every table is tried as the starting point and the halves may differ in
+    length.
     """
 
     def order(first: _Table) -> list[_Table]:
@@ -207,7 +208,7 @@ def _divide(tables: Sequence[_Table], sizes: Mapping[int, int]) -> _Halves:
 
 
 def _needed(half: Sequence[_Table], common: Sequence[int]) -> list[set[int]]:
-    """Return the inputs that still matter after each table of a half is multiplied."""
+    """Return inputs that are still needed after each table in a half is multiplied."""
     needed = set(common)
     result = [needed]
     for table in reversed(half[1:]):
@@ -217,7 +218,7 @@ def _needed(half: Sequence[_Table], common: Sequence[int]) -> list[set[int]]:
 
 
 def _cost(halves: _Halves, sizes: Mapping[int, int]) -> tuple[int, int]:
-    """Return the cost of a division, and the number of entries of the largest table."""
+    """Return the cost of a division and the number of entries in the largest table."""
     common = _common(halves)
     entries = largest = 0
     states = 1
@@ -238,9 +239,9 @@ def _cost(halves: _Halves, sizes: Mapping[int, int]) -> tuple[int, int]:
 
 
 def _average(halves: _Halves, held: Sequence[int]) -> _Matrix:
-    """Return the average with the first half's states as rows, the second's as columns.
+    """Return the average with the first half as rows and the second as columns.
 
-    The inputs in ``held`` are held in each of their states in turn.
+    The inputs in ``held`` are fixed to each of their states in turn.
     """
     if held:
         first, *rest = held
@@ -266,7 +267,7 @@ def _average(halves: _Halves, held: Sequence[int]) -> _Matrix:
 
 
 def _hold(table: _Table, unit: int, state: int) -> _Table:
-    """Return a table with one of its inputs held in a state."""
+    """Return a table with one of its inputs fixed to a given state."""
     if unit not in table.inputs:
         return table
     array = np.asarray(table.array.take(state, axis=table.inputs.index(unit)))

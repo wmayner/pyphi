@@ -78,7 +78,7 @@ def plot_inputs(
     theme: Theme | None = None,
     ax: Any = None,
 ) -> tuple[Any, Any]:
-    """Plot labeled points, with the labels of points at the same x one above the other.
+    """Plot labeled points, stacking labels vertically for identical x-coordinates.
 
     :func:`plot` uses this to mark the states on the curve.
 

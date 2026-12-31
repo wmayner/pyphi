@@ -109,7 +109,7 @@ def _resolve_measure(argument: str, measure: Any, resolve: Any) -> Any:
 class System(Displayable, ToPandasMixin, Serializable):
     """A set of units of a substrate, in a state.
 
-    To analyze a system, call :func:`pyphi.analyze` with the substrate, the state and
+    To analyze a system, call :func:`pyphi.analyze` with the substrate, the state, and
     the units. Create a ``System`` to compute single quantities, such as the cause of
     one mechanism, or to evaluate your own partitions.
 
@@ -164,12 +164,12 @@ class System(Displayable, ToPandasMixin, Serializable):
     Notes
     -----
     Systems cannot be changed after they are created. Two systems are equal if they have
-    the same transition probabilities, connections, state, units and partition.
+    the same transition probabilities, connections, state, units, and partition.
 
     **Version of IIT.** Every method follows the settings, which select IIT 4.0 (2026) by
-    default. :meth:`sia`, :meth:`ces`, :meth:`distinctions` and :meth:`all_distinctions`
-    also have an argument for another version, ``formalism``. For the other methods,
-    change the settings, as in the last example.
+    default. :meth:`sia`, :meth:`ces`, :meth:`distinctions`, and
+    :meth:`all_distinctions` also have an argument for another version, ``formalism``.
+    For the other methods, change the settings, as in the last example.
 
     Examples
     --------
@@ -326,7 +326,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def __getstate__(self) -> dict[str, Any]:
-        """Leave out what is computed again, including for macro systems.
+        """Omit derived attributes that are recomputed, including for macro systems.
 
         A hash can differ between processes, and a copied array can be edited.
         """
@@ -357,7 +357,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         """A hash of everything that :meth:`__eq__` compares.
 
         This is the substrate, the state, the units, the background units, the
-        connections cut by the partition and the treatment of the background, but no
+        connections cut by the partition, and the treatment of the background, but no
         labels.
         """
         h = hashlib.blake2b(digest_size=32)
@@ -375,7 +375,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def fingerprint(self) -> str:
         """A hash that identifies the system, whatever its labels.
 
-        Systems with the same transition probabilities, state and units have the same
+        Systems with the same transition probabilities, state, and units have the same
         one. Results record it, so that PyPhi can check which system they belong to.
         """
         return self._fingerprint.hex()
@@ -456,7 +456,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Parameters
         ----------
-        partition : DirectedBipartition, EdgeCut, NullCut or None
+        partition : DirectedBipartition, EdgeCut, NullCut, or None
             The partition. ``None`` restores all connections.
 
         Returns
@@ -594,9 +594,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         is ``"CONDITION_CURRENT_STATE"``, these units are held in their current states
         instead.
 
-        Equation 4 is about a background of every unit outside the system in its current
-        state. For another one, given by ``external_indices`` or ``background_state``,
-        a :exc:`ValueError` is raised.
+        Equation 4 applies to a background consisting of every unit outside the system
+        in its current state. For another one, given by ``external_indices`` or
+        ``background_state``, a :exc:`ValueError` is raised.
         """
         convention = self._resolved_background_conditioning()
         if convention not in self._cause_marginals:
@@ -738,7 +738,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def units(self) -> tuple[Any, ...]:
-        """The system's units, each with its index, label and current state."""
+        """The system's units, each with its index, label, and current state."""
         return tuple(
             UnitState(
                 index=i,
@@ -1296,12 +1296,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         formalism : str, optional
             An earlier version of IIT to use for this call, as in :func:`pyphi.analyze`.
         system_state : SystemStateSpecification, optional
-            The state that the system specifies, if you have computed it already. It has
-            to be the one that this method would compute. Whether it is optimal is not
+            The state that the system specifies, if you have computed it already. It must
+            be the one that this method would compute. Whether it is optimal is not
             checked.
         partitions : Iterable of DirectedBipartition, optional
             The partitions to evaluate, in place of all partitions of the scheme. They
-            are evaluated even if the system isn't strongly connected, and φₛ is then
+            are evaluated even if the system is not strongly connected, and φₛ is then
             the value over the one with the smallest normalized φ. If the system
             specifies no cause or no effect, φₛ is 0 and none is evaluated.
         partition_scheme : str, optional
@@ -1325,7 +1325,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         SystemIrreducibilityAnalysis
-            φₛ (``phi``), the minimum partition, the specified state and the intrinsic
+            φₛ (``phi``), the minimum partition, the specified state, and the intrinsic
             information. ``config`` holds the settings that were used.
 
         Raises
@@ -1391,7 +1391,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> CauseEffectStructure:
-        """Compute the cause-effect structure: the distinctions, their relations and Φ.
+        """Compute the cause-effect structure: the distinctions, their relations, and Φ.
 
         Parameters
         ----------
@@ -1404,8 +1404,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             it. By default, they are computed.
         allow_unverified : bool, optional
             Accept a ``sia`` or ``distinctions`` for which PyPhi cannot check that they
-            belong to this system, such as those that you put together yourself. By
-            default, they are rejected.
+            belong to this system, such as those constructed manually. By default, they
+            are rejected.
         scope : CESScope, optional
             The mechanisms and purviews to evaluate. By default, all of them. It cannot
             be combined with ``distinctions``.
@@ -1432,7 +1432,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         -----
         Only the distinctions that agree with the state specified by the system are part
         of the structure. If several states tie in φₛ, it is the one that gives the
-        structure with the largest Φ, also if φₛ is 0.
+        structure with the largest Φ, even if φₛ is 0.
 
         Under IIT 3.0, the structure has no relations and no Φ in this sense.
         """
@@ -1532,9 +1532,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> UnresolvedDistinctions:
-        """Compute all distinctions, also those outside the cause-effect structure.
+        """Compute all distinctions, including those outside the cause-effect structure.
 
-        They do not have to agree with the states that the system specifies. Those states
+        They do not need to agree with the states that the system specifies. Those states
         are not computed, so this is also possible for systems that are too large for
         :meth:`distinctions`.
 
@@ -1646,7 +1646,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         """Return the sorted indices of units of the system given by index or label.
 
         Raises ``TypeError`` for ``None``, and ``ValueError`` for a unit that does not
-        exist, is outside the system or occurs twice.
+        exist, is outside the system, or occurs twice.
         """
         units = coerce_units(self.substrate, given)
         own = self.unit_indices
@@ -1769,12 +1769,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         -------
         MaximallyIrreducibleCause
             The cause, with its purview, the state that the mechanism specifies, the
-            minimum partition and φ.
+            minimum partition, and φ.
 
         Raises
         ------
         ValueError
-            If a unit does not exist, is outside the system or is given twice.
+            If a unit does not exist, is outside the system, or is given twice.
         """
         return self.find_mice(Direction.CAUSE, mechanism, purviews=purviews)
 
@@ -1795,12 +1795,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         -------
         MaximallyIrreducibleEffect
             The effect, with its purview, the state that the mechanism specifies, the
-            minimum partition and φ.
+            minimum partition, and φ.
 
         Raises
         ------
         ValueError
-            If a unit does not exist, is outside the system or is given twice.
+            If a unit does not exist, is outside the system, or is given twice.
         """
         return self.find_mice(Direction.EFFECT, mechanism, purviews=purviews)
 
@@ -1831,7 +1831,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         Distinction
-            The cause, the effect and φ_d, which is the smaller of their two values. If
+            The cause, the effect, and φ_d, which is the smaller of their two values. If
             φ_d is 0, the mechanism does not contribute to the system's structure.
         """
         from pyphi.formalism._queries import distinction
@@ -1931,9 +1931,9 @@ class System(Displayable, ToPandasMixin, Serializable):
     def potential_purviews(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
         """Return the candidates for the purview of a mechanism's cause or effect.
 
-        A purview is left out if its connections with the mechanism fall into separate
+        A purview is omitted if its connections with the mechanism fall into separate
         groups, because φ is then zero. Without ``purviews``, one with a unit that has no
-        connection with the mechanism is left out too, because φ is at least as large
+        connection with the mechanism is omitted too, because φ is at least as large
         without this unit.
 
         Parameters

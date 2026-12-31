@@ -80,7 +80,7 @@ def compute_distinctions(
     scope : CESScope, optional
         The mechanisms and purviews to consider. By default, all of them.
     **kwargs
-        ``parallel``, ``progress`` and the other keys of
+        ``parallel``, ``progress``, and the other keys of
         ``config.parallel_distinction_evaluation`` override that
         option.
 

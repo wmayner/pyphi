@@ -1,5 +1,5 @@
 # pyright: strict
-"""Colors, sizes and fonts of the plots."""
+"""Colors, sizes, and fonts for PyPhi plots."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Theme:
-    """Colors, sizes and fonts, given to a plotting function as ``theme``.
+    """Colors, sizes, and fonts passed to a plotting function as ``theme``.
 
-    Every setting has a default, so give only those to change:
+    Every setting has a default, so specify only the fields to override:
 
     >>> theme = Theme(colorscale="Plasma", text_size=14)
 
@@ -24,8 +24,8 @@ class Theme:
         the colormap of the same name, and raise an error if there is none. Default
         ``"Viridis"``.
     node_size_range : tuple of float, optional
-        Size of the marker of a distinction, cause or effect whose value is 0, and of the
-        one with the highest value. Default 10 and 36.
+        Marker sizes for a distinction, cause, or effect with value 0 and for the one
+        with the highest value. Default 10 and 36.
     edge_color : str, optional
         Color of the lines between distinctions, and between mechanisms and purviews.
     edge_width : float, optional
@@ -35,7 +35,7 @@ class Theme:
     background : str, optional
         Color of the background.
     text_color : str, optional
-        Color of titles, names and numbers.
+        Color of titles, labels, and numbers.
     cause_color, effect_color : str, optional
         Color of causes, and color of effects. Figures without causes and effects use
         these two as their main colors.
@@ -63,7 +63,7 @@ class Theme:
         Size of the diamond of a relation face with a φ_r of 0, and of the one with the
         highest φ_r. Default 4 and 22.
     relation_rgb : tuple of int, optional
-        Color of relation faces, as amounts of red, green and blue from 0 to 255.
+        Color of relation faces as RGB values (red, green, and blue) from 0 to 255.
     relation_alpha_range : tuple of float, optional
         Opacity of a relation face with a φ_r of 0, and of the one with the highest φ_r,
         from 0 to 1. Default 0.06 and 0.95.
@@ -93,7 +93,7 @@ class Theme:
 
 
 DEFAULT_THEME = Theme()
-"""The theme of Plotly figures that are not given one.
+"""Default theme for Plotly figures when no ``theme`` is provided.
 
 :meta hide-value:
 """

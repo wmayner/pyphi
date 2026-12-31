@@ -71,7 +71,7 @@ Four mechanism units over five purview units have 9,195 partitions, and five ove
 have 48,001."""
 
 MAX_TABULATED_PARTITIONS = 50_000
-"""Largest number of partitions to tabulate if the pair can't be searched."""
+"""Largest number of partitions to tabulate if the pair cannot be searched."""
 
 MAX_SOURCES = 16
 """Largest number of sources in a search, which needs a number for every set of them."""
@@ -163,8 +163,8 @@ class JointPartitionTable:
     """Every partition of a mechanism and a purview with given numbers of units.
 
     The rows are in the order of :func:`pyphi.partition.all_joint_partitions`. A set of
-    units is a bitmask, in which bit i stands for the i-th unit of the mechanism or of
-    the purview.
+    units is a bitmask, in which bit i represents the i-th unit of the mechanism or
+    purview.
 
     Attributes
     ----------
@@ -301,7 +301,7 @@ def minimum_partition(
     Raises
     ------
     BelowCutoff
-        If the search finds that φ doesn't exceed a positive ``phi_cutoff``.
+        If the search finds that φ does not exceed a positive ``phi_cutoff``.
     """
     pair = Pair(system, direction, mechanism, purview, state)
     sizes = [int(size) for size in system.substrate.tpm.alphabet_sizes]
@@ -441,8 +441,8 @@ def find_mip(
         The measure of the difference that a partition makes.
     known : dict, optional
         The minimum partitions found for other specified states of the same purview.
-        States that differ only in units that make no difference share one, and what is
-        found is added.
+        States that differ only in unlinked units share one, and any newly found
+        minimum partition is added.
 
     Returns
     -------

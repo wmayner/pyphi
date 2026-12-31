@@ -1,7 +1,7 @@
 # models/frozen.py
 """Base class of results that cannot be changed after they are created.
 
-This keeps the hash, the printed form and the saved form of a result in
+This keeps the hash, the printed form, and the saved form of a result in
 agreement. :class:`Frozen` raises :class:`dataclasses.FrozenInstanceError`, a
 subclass of :class:`AttributeError`, when an attribute is assigned or deleted.
 Code that must complete a result after creating it, for example to record ties,

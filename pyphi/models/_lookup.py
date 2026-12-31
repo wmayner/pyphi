@@ -23,11 +23,11 @@ def coerce_mechanism_key(
     Parameters
     ----------
     mechanism : str or Iterable[int or str]
-        One label, or several labels or indices.
+        A single unit label, or an iterable of unit labels or indices.
     unit_labels : UnitLabels or None
-        The labels of the units, if they are known.
+        The labels of the units, if known.
     container_name : str
-        What to call the collection in an error message.
+        Name of the collection used in error messages.
     empty_reason : str
         The error message to use if the collection is empty.
     has_items : bool
@@ -88,11 +88,11 @@ def format_missing_mechanism(
     unit_labels : UnitLabels or None
         The labels of the units, if they are known.
     container_name : str
-        What to call the collection.
+        Name of the collection.
     absent_reason : str
-        Why it does not have the mechanism.
+        Explanation of why the mechanism is absent.
     error : ValueError, optional
-        The error raised for a mechanism that could not be read, whose message is
+        Error raised when the mechanism could not be parsed, whose message is
         used instead of ``absent_reason``.
 
     Returns

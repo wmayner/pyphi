@@ -124,8 +124,8 @@ def subset_table(
     -------
     numpy.ndarray
         An array of shape ``(2**m, ...)`` for m inputs. In entry ``kept``, the inputs
-        whose bits are set in ``kept`` are in their states. The others are averaged over,
-        in the same way as by :func:`marginalize_out`.
+        whose bits are set in ``kept`` are in their states. The others are averaged over
+        as in :func:`marginalize_out`.
     """
     # The first axis has an entry for every subset of the inputs so far.
     table = np.ascontiguousarray(array, dtype=np.float64)[np.newaxis]

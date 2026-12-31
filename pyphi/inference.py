@@ -2,8 +2,8 @@
 
 :func:`estimate_substrate` takes a recording of the units' states, or the results
 of an experiment, and estimates the probability of each transition. The result
-is a :class:`SubstratePosterior`, a probability distribution that also says how
-uncertain each probability is. :func:`phi_posterior` carries this uncertainty over
+is a :class:`SubstratePosterior`, a probability distribution that also quantifies the
+uncertainty of each probability. :func:`phi_posterior` carries this uncertainty over
 to φₛ: it draws many substrates from the distribution and computes φₛ for each.
 
 Do not compute φₛ from a single estimated substrate, such as the most probable or
@@ -215,7 +215,7 @@ class CoverageReport(Displayable, ToPandasMixin, Serializable, ComparedByValue):
     """How often each current state was observed.
 
     This is the ``coverage`` of a :class:`SubstratePosterior`. If a state was never
-    observed, the data say nothing about the transitions from it, and their
+    observed, the data provide no information about the transitions from it, and their
     estimated probabilities come from the prior alone.
 
     Attributes
@@ -369,7 +369,7 @@ class SubstratePosterior(
     unit_labels : sequence of str or None
         The labels of the units.
     provenance : Provenance
-        The software, the machine and the settings of the estimate.
+        The software, the machine, and the settings of the estimate.
 
     Notes
     -----
@@ -458,7 +458,7 @@ class SubstratePosterior(
         """Return a table of the estimated transition probabilities.
 
         There is one row for each combination of a current state (``state``), a unit
-        (``unit``) and a next state of that unit (``next_state``). The other columns
+        (``unit``), and a next state of that unit (``next_state``). The other columns
         are:
 
         - ``mean``: the estimated probability of the transition (the posterior mean).
@@ -703,7 +703,7 @@ class SubstratePosterior(
         kind : {"coverage", "edge_probability"}, optional
             ``"coverage"`` (the default) shows the number of observations of each state.
             ``"edge_probability"`` shows the result of :meth:`edge_probability`, and
-            needs its arguments ``n_samples``, ``seed`` and ``threshold``.
+            needs its arguments ``n_samples``, ``seed``, and ``threshold``.
         **kwargs : Any
             These arguments, and options of :func:`pyphi.visualize.plot_coverage` or
             :func:`pyphi.visualize.plot_edge_probability`.
@@ -770,7 +770,7 @@ class PhiPosterior(
     coverage : CoverageReport
         How often each state was observed in the data.
     mean_margins : dict of str to float or None
-        How far the next best ``"partition"``, ``"cause_state"`` and
+        How far the next best ``"partition"``, ``"cause_state"``, and
         ``"effect_state"`` were from being selected, for the system in the average
         substrate. An entry is ``None`` if there is no margin to report, for example
         because there was only one candidate or the search stopped early. The whole
@@ -780,7 +780,7 @@ class PhiPosterior(
     config : Settings or None
         The configuration of the analyses.
     provenance : Provenance
-        The software, the machine, the running time and the settings of the estimate.
+        The software, the machine, the running time, and the settings of the estimate.
     """
 
     samples: NDArray[np.float64]
@@ -857,7 +857,7 @@ class PhiPosterior(
         analyses can be combined: ``state``, ``subset``, ``seed``, ``regime``,
         ``prior``, ``assumes_causal_dynamics`` (whether the regime is
         ``"observational"``), ``uncovered_states`` and their number
-        ``prior_only_rows``, ``formalism`` and ``precision``.
+        ``prior_only_rows``, ``formalism``, and ``precision``.
 
         Returns
         -------
@@ -936,7 +936,7 @@ class PhiPosterior(
         Do not use this to decide whether the system is integrated. If the true φₛ is 0
         because a connection is missing, the estimated probabilities still show a weak
         one, and φₛ > 0 in many of the draws however much data there is. More data only
-        make these values smaller. Use :meth:`p_above` with the smallest φₛ that matters
+        makes these values smaller. Use :meth:`p_above` with the smallest φₛ that matters
         to you.
 
         ``NaN`` if the state cannot be reached in any draw. Values up to the numerical
@@ -1245,12 +1245,12 @@ def phi_posterior(
     **When an interval can mislead.** φₛ can jump where another partition or another
     specified state is selected. If the true substrate is close to such a point,
     many draws lie on the other side of it, and an interval can miss the true φₛ
-    even with a lot of data. To check this, compare ``mean_margins`` in the result
+    even with abundant data. To check this, compare ``mean_margins`` in the result
     with the spread of φₛ. If a margin is smaller, report the margin and the whole
     distribution rather than an interval.
 
     With few observations, the values are also biased, because the prior pulls every
-    probability towards the middle (1/2 for binary units). φₛ can then be too low or
+    probability toward the middle (1/2 for binary units). φₛ can then be too low or
     too high, depending on the substrate and the version of IIT.
 
     **Small priors.** With a prior of 0.1 or less, some of the drawn probabilities are
@@ -1461,7 +1461,7 @@ def estimate_substrate(
     shows the same probabilities only if nothing outside it affects both the current
     state and the next, which the data cannot confirm. The estimated uncertainty
     comes from the limited number of observations. It does not include doubts about
-    this, about the model, or about the choice of units, states and time step.
+    this, about the model, or about the choice of units, states, and time step.
 
     **States that were not observed.** Nothing is known about what follows them, and φₛ
     can depend on it strongly. ``coverage.uncovered_states`` lists them. The number of

@@ -58,7 +58,7 @@ def _xyz(points: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def _joined(paths: np.ndarray) -> np.ndarray:
-    """Return the points of all paths one after the other, with a gap after each path."""
+    """Concatenate all path point sequences with a NaN separator after each path."""
     gaps = np.full((len(paths), 1, 3), np.nan)
     return np.concatenate([paths, gaps], axis=1).reshape(-1, 3)
 
@@ -267,9 +267,9 @@ def _faces(
 
 
 def _scene(points: np.ndarray) -> dict[str, Any]:
-    """Return axes and a camera with which all points are in the picture.
+    """Return axes and a camera framing all points in the scene.
 
-    All axes have the same length, which keeps the proportions, also of a flat structure.
+    All axes share the same span, preserving aspect ratio even for a flat structure.
     """
     center = (points.min(axis=0) + points.max(axis=0)) / 2
     points = points - center
@@ -320,7 +320,7 @@ def render_hypergraph(
     highlight: tuple[Collection[int], Collection[frozenset[int]]] | None = None,
     title: str | None = None,
 ) -> go.Figure:
-    """Draw the causes, effects and relations of a structure in three dimensions.
+    """Draw the causes, effects, and relations of a structure in three dimensions.
 
     This is the ``"hypergraph"`` view of :func:`~pyphi.visualize.plot_ces`, which
     explains the figure.
@@ -330,7 +330,7 @@ def render_hypergraph(
     projection : CESProjection
         The structure, from :func:`~pyphi.visualize.project_ces`.
     theme : Theme
-        Colors, sizes and fonts.
+        Colors, sizes, and fonts.
     fig : plotly.graph_objects.Figure, optional
         A figure to add the plot to. By default, a new one is made.
     geometry, show, layout, degrees, star_min_degree

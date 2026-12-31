@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class Unit:
-    """One unit of a substrate: its index, its label and its number of states.
+    """One unit of a substrate: its index, its label, and its number of states.
 
     :attr:`Substrate.units <pyphi.substrate.Substrate.units>` returns one for each
     unit. A unit together with the state it is in is a

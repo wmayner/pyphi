@@ -37,9 +37,9 @@ def fmt_number(p: Any) -> str:
     -------
     str
         The decimal with ``config.precision`` places. If
-        ``config.print_fractions`` is on and the number equals a
-        fraction with a denominator up to 16, or 32, 64 or 128, that fraction.
-        Anything that is not a number is returned as ``str(p)``.
+        ``config.print_fractions`` is enabled and the number equals a fraction
+        with a denominator up to 16, or 32, 64, or 128, that fraction is
+        returned. Anything that is not a number is returned as ``str(p)``.
     """
     try:
         formatted = format(p, f".{config.precision}f")
@@ -80,7 +80,7 @@ def fmt_units(
     Returns
     -------
     str
-        For example ``"AB"``, ``"V1,MT"`` or ``"0,1"``; see
+        For example, ``"AB"``, ``"V1,MT"``, or ``"0,1"``; see
         :meth:`pyphi.labels.UnitLabels.label_string`. ``"∅"`` if there are none.
     """
     if unit_labels is None:

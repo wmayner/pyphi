@@ -58,7 +58,7 @@ class Distinction(
 
     :attr:`phi` is φ_d, the smaller of the φ of the cause and the φ of the
     effect. ``cause`` and ``effect`` hold the purviews, the states
-    specified for them and the minimum partitions; ``distinction[direction]``
+    specified for them, and the minimum partitions; ``distinction[direction]``
     selects one of them by :class:`~pyphi.direction.Direction`. Use
     :meth:`explain` for what determined φ_d and :meth:`diff` to compare two
     distinctions.
@@ -74,7 +74,7 @@ class Distinction(
 
     Notes
     -----
-    A distinction is true in a boolean test when φ_d > 0. ``<``, ``>`` and
+    A distinction is true in a boolean test when φ_d > 0. ``<``, ``>``, and
     ``max()`` compare φ_d. Two distinctions are equal when their causes are equal
     and their effects are equal. Distinctions are immutable.
     """
@@ -87,7 +87,7 @@ class Distinction(
 
     @property
     def effectively_tied(self) -> bool:
-        """Whether a purview, state or partition was chosen from a tie.
+        """Whether a purview, state, or partition was chosen from a tie.
 
         True if, for the cause or the effect, some alternative scores the same as
         the one chosen, at the precision of the analysis. The distinction could
@@ -246,7 +246,7 @@ class Distinction(
     def cause_purview_label(self):
         """The labels of the cause purview, showing the state specified for each unit.
 
-        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        A unit is in uppercase if its state is 1 (ON) and in lowercase if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
         return self.cause.purview_label
@@ -255,7 +255,7 @@ class Distinction(
     def effect_purview_label(self):
         """The labels of the effect purview, showing the state specified for each unit.
 
-        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        A unit is in uppercase if its state is 1 (ON) and in lowercase if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
         return self.effect.purview_label
@@ -291,7 +291,7 @@ class Distinction(
     def mechanism_label(self):
         """The labels of the mechanism, showing the current state of each unit.
 
-        A unit is in upper case if its state is 1 (ON) and in lower case if it is
+        A unit is in uppercase if its state is 1 (ON) and in lowercase if it is
         0 (OFF); see :meth:`pyphi.labels.UnitLabels.label_string`.
         """
         return fmt.fmt_units(self.mechanism, self.unit_labels, self.mechanism_state)
@@ -369,7 +369,7 @@ class Distinction(
         Returns
         -------
         bool
-            True if the mechanism, φ and both repertoires are exactly equal,
+            True if the mechanism, φ, and both repertoires are exactly equal,
             without a numerical tolerance.
         """
         return (

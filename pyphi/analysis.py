@@ -81,7 +81,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         active settings, which can select another version of IIT than ``formalism``.
     sia : SystemIrreducibilityAnalysis
         φₛ and what determines it: the state that the system specifies, its minimum
-        partition and its intrinsic information.
+        partition, and its intrinsic information.
     ces : CauseEffectStructure
         The distinctions and the relations among them, with their total Φ.
 
@@ -92,8 +92,8 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
     ``big_phi`` is Φ, the structure integrated information, which is the sum of φ over
     its distinctions and relations. A system with φₛ = 0 can have a positive Φ.
 
-    An analysis does not say whether the system is a complex. For that, its φₛ has to be
-    compared with those of the systems that share units with it. See
+    An analysis does not determine whether the system is a complex. For that, its φₛ
+    has to be compared with those of the systems that share units with it. See
     :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>`.
 
     Under IIT 3.0, ``phi`` is that version's Φ, the structure has no relations, and
@@ -113,13 +113,13 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
     def config(self) -> Settings | None:
         """The settings that the analysis was computed with.
 
-        None if the results were put together without them.
+        None if the results were assembled without recorded settings.
         """
         return self.sia.config or self.ces.config
 
     @property
     def provenance(self) -> Provenance | None:
-        """A record of the versions, time and platform used for the computation.
+        """A record of the versions, time, and platform used for the computation.
 
         None if it was not recorded.
         """
@@ -328,7 +328,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         pandas.DataFrame
             The columns include ``formalism``, ``subset`` (unit labels), ``state`` (of
             the substrate), ``current_state`` (of the system), ``phi`` (φₛ),
-            ``big_phi`` (Φ), ``n_distinctions``, ``sum_phi_d`` and ``sum_phi_r``. The
+            ``big_phi`` (Φ), ``n_distinctions``, ``sum_phi_d``, and ``sum_phi_r``. The
             names are the same as in the table of a :func:`pyphi.sweep`.
         """
         return super().to_pandas()
@@ -366,7 +366,7 @@ type Compute = Product | Callable[[System], Any] | None
 class AnalysisRequest:
     """One analysis: a system, what to compute for it, and by which version of IIT.
 
-    :func:`analyze`, :func:`pyphi.estimate_analysis`, :func:`pyphi.sweep` and
+    :func:`analyze`, :func:`pyphi.estimate_analysis`, :func:`pyphi.sweep`, and
     :func:`analyze_trajectory` make requests, so all of them accept the same options
     and check them in the same way. Make one yourself to estimate an analysis and then
     run it. Its arguments are those of :func:`analyze`.
@@ -383,7 +383,7 @@ class AnalysisRequest:
     formalism : str or None
         The version of IIT, such as ``"IIT_4_0_2023"``. None stands for the active
         configuration.
-    compute : str, callable or None
+    compute : str, callable, or None
         What to compute. None stands for everything.
     scope : CESScope or None
         The mechanisms and purviews to evaluate, with units as indices. None stands for
@@ -614,8 +614,9 @@ def analyze(
         - ``"ces"``: the cause-effect structure.
         - ``"distinctions"``: its distinctions, without φₛ or the relations, as from
           :meth:`System.distinctions() <pyphi.system.System.distinctions>`.
-        - ``"all_distinctions"``: also those that do not agree with the state that the
-          system specifies, and are therefore not part of the structure, as from
+        - ``"all_distinctions"``: all distinctions, including those that do not agree
+          with the state specified by the system and are therefore not part of the
+          structure, as from
           :meth:`System.all_distinctions() <pyphi.system.System.all_distinctions>`.
         - a function: whatever it returns when called with the
           :class:`~pyphi.system.System`.
@@ -628,7 +629,7 @@ def analyze(
         Search for the grain of the units at which φₛ is highest, instead of analyzing
         one system. ``True`` uses the default limits, and a
         :class:`~pyphi.macro.SearchBounds` sets them. It cannot be combined with
-        ``subset``, ``compute`` or ``scope``. See :doc:`/howto/grain-search`.
+        ``subset``, ``compute``, or ``scope``. See :doc:`/howto/grain-search`.
     mip_search : {"EXACT", "UPPER_BOUND"}, optional
         How to search for the minimum partition of the system under IIT 4.0. Applied
         after ``formalism``, so ``mip_search="UPPER_BOUND"`` can be combined with a
@@ -690,8 +691,8 @@ class TrajectoryAnalysis(
 ):
     """The analyses of a sequence of states, from :func:`pyphi.analyze_trajectory`.
 
-    Each distinct state is analyzed once. Use ``len()``, an index or a loop to get the
-    result for each time step, or :attr:`df` for a table.
+    Each distinct state is analyzed once. Use ``len()``, an index, or a loop to obtain
+    the result for each time step, or :attr:`df` for a table.
 
     Attributes
     ----------
@@ -759,7 +760,7 @@ class TrajectoryAnalysis(
         return self._frame.copy()
 
     def summary(self) -> pd.DataFrame:
-        """Return the mean, standard deviation and quantiles of each numeric column.
+        """Return the mean, standard deviation, and quantiles of each numeric column.
 
         Every time step has the same weight, so a state counts as often as it occurs.
 
@@ -820,7 +821,7 @@ def analyze_trajectory(
         The units of the system, as indices or labels. By default, all of them.
     formalism : str, optional
         An earlier version of IIT to use, as in :func:`analyze`.
-    compute : str, callable or None, optional
+    compute : str, callable, or None, optional
         What to compute for each state, as in :func:`analyze`. By default, only φₛ and
         what determines it (``"sia"``). ``None`` computes everything.
     scope : CESScope, optional

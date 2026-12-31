@@ -3,7 +3,7 @@
 
 - :class:`SystemIrreducibilityAnalysis` has φₛ and the minimum partition under IIT 4.0.
   :class:`NullSystemIrreducibilityAnalysis` is the analysis of a system for which φₛ
-  follows from something else than a partition, for example that no state leads to its
+  is determined without searching partitions, for example when no state leads to its
   current state.
 - :class:`IIT3SystemIrreducibilityAnalysis` has the Φ of IIT 3.0, to reproduce published
   results (see :doc:`/howto/earlier-versions`).
@@ -159,7 +159,7 @@ class SystemIrreducibilityAnalysis(
     provenance : Provenance
         When and with which software versions the analysis was computed.
     system_fingerprint : str or None
-        A hash of the system's dynamics, units, state and background, used to
+        A hash of the system's dynamics, units, state, and background, used to
         check that a precomputed analysis belongs to the system it is given for.
     search_domain : str or None
         ``"configured"`` when both directions and all the partitions of the
@@ -249,9 +249,9 @@ class SystemIrreducibilityAnalysis(
     """Whether the specified state of a very large system is proved to be the
     unique state of greatest intrinsic specification.
 
-    It is recorded for systems with more than 2²⁰ states, whose states are not
-    compared one by one. ``False`` means that states tie, or that another state may
-    be the right one. ``None`` means that all states were compared.
+    It is recorded for systems with more than 2²⁰ states, which are not
+    enumerated exhaustively. ``False`` means that states tie, or that another
+    state may be the right one. ``None`` means that all states were compared.
     """
     partition_score: float | None = None
     """Normalized φ over the partition, before the intrinsic-information requirement.
@@ -305,9 +305,9 @@ class SystemIrreducibilityAnalysis(
         ``partition_margin`` is zero if there are any.
 
         When several states tie for the greatest intrinsic specification, these are
-        the analyses of all the states that have the same φₛ. If these states give
-        different structures, the system doesn't specify a unique state, and its φₛ is
-        0. This analysis then isn't one of them.
+        the analyses of all the states that have the same φₛ. If these states yield
+        different structures, the system does not specify a unique state, and its φₛ
+        is 0. This analysis is then not one of them.
         """
         return getattr(self, "_ties", ()) or [self]
 
@@ -341,7 +341,7 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def tied_selections(self) -> tuple[str, ...]:
-        """Which of the partition, cause state and effect state selections are tied.
+        """Which of the partition, cause state, and effect state selections are tied.
 
         A subset of ``("partition", "cause_state", "effect_state")``. A selection is
         tied when its margin (``partition_margin`` or :attr:`state_margins`) is zero
@@ -504,7 +504,7 @@ class SystemIrreducibilityAnalysis(
         return fmt.fmt_units(self.unit_indices, self.unit_labels)
 
     def _binding(self, cause_phi: float | None, effect_phi: float | None) -> str | None:
-        """Name the smallest of φ_c, φ_e and, if the requirement applies, ii(s).
+        """Name the smallest of φ_c, φ_e, and, if the requirement applies, ii(s).
 
         That term determines φₛ. Terms that are equal within the tolerance are joined
         by ``"+"``, so terms that are equal by symmetry always give the same text.
@@ -845,10 +845,11 @@ class SystemIrreducibilityAnalysis(
 class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
     """An analysis in which φₛ is zero and there is no minimum partition.
 
-    ``reasons`` says why: for example, the system is not strongly connected, it
-    specifies no cause or no effect, or its tied specified states give different
-    structures. ``partition`` is a :class:`~pyphi.models.partitions.NullCut`, and
-    ``cause`` and ``effect`` are ``None``. If φₛ was not computed, it is NaN.
+    ``reasons`` explains why: for example, the system is not strongly connected,
+    it specifies no cause or no effect, or its tied specified states give
+    different structures. ``partition`` is a
+    :class:`~pyphi.models.partitions.NullCut`, and ``cause`` and ``effect`` are
+    ``None``. If φₛ was not computed, it is NaN.
     """
 
     def __init__(self, unit_indices=None, unit_labels=None, phi: float = 0, **kwargs):
@@ -896,7 +897,8 @@ class IIT3SystemIrreducibilityAnalysis(
     the least difference.
 
     Use :meth:`explain` for what determined Φ, :meth:`diff` to compare two
-    analyses, ``to_pandas()`` for a table and ``save()`` to write one to a file.
+    analyses, ``to_pandas()`` for a table, and ``save()`` to write one to a
+    file.
 
     Attributes
     ----------
@@ -925,7 +927,7 @@ class IIT3SystemIrreducibilityAnalysis(
     config : Settings or None
         The settings used for the analysis.
     provenance : Provenance or None
-        The versions, time and duration of the computation.
+        The versions, time, and duration of the computation.
     system_fingerprint : str or None
         Identifies the system that was analyzed. PyPhi uses it to refuse an
         analysis that belongs to another system.
@@ -935,11 +937,12 @@ class IIT3SystemIrreducibilityAnalysis(
 
     Notes
     -----
-    An analysis is true in a boolean test when Φ > 0. ``<``, ``>`` and ``max()``
-    compare Φ exactly, then the partitions in a fixed order. Where PyPhi itself
-    selects among analyses, it treats values of Φ that are equal at the
-    configured precision as tied. Two analyses are equal when they agree in the
-    units and their state, the partition, the distinctions before and after it, and Φ.
+    An analysis is true in a boolean test when Φ > 0. ``<``, ``>``, and
+    ``max()`` compare Φ exactly, then the partitions in a fixed order. Where
+    PyPhi itself selects among analyses, it treats values of Φ that are equal at
+    the configured precision as tied. Two analyses are equal when they agree in
+    the units and their state, the partition, the distinctions before and after
+    it, and Φ.
     """
 
     _formalism_family = "IIT_3_0"
@@ -1058,7 +1061,7 @@ class IIT3SystemIrreducibilityAnalysis(
         -------
         ResultDiff
             The change in Φ from this analysis to ``other`` (``delta_phi``),
-            whether the partition changed, the distinctions gained, lost or
+            whether the partition changed, the distinctions gained, lost, or
             changed, and the settings that differ.
 
         Raises
@@ -1121,7 +1124,7 @@ def _null_sia(
 ) -> IIT3SystemIrreducibilityAnalysis:
     """Return an analysis without a minimum partition, by default with Φ = 0.
 
-    ``reasons`` says why the system is reducible, or why Φ is unknown.
+    ``reasons`` explains why the system is reducible or why Φ is unknown.
     """
     return IIT3SystemIrreducibilityAnalysis(
         phi=phi,

@@ -65,9 +65,9 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
 
     Notes
     -----
-    A cause or effect is true in a boolean test when its φ > 0. ``<``, ``>`` and
-    ``max()`` compare φ. Two of them are equal when their analyses are; ties and
-    margins are not compared.
+    A cause or effect is true in a boolean test when its φ > 0. ``<``, ``>``,
+    and ``max()`` compare φ. Two of them are equal when their analyses are; ties
+    and margins are not compared.
     """
 
     purview_margin: float | None = field(default=None, compare=False)
@@ -97,14 +97,14 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
         Returns
         -------
         MaximallyIrreducibleCauseOrEffect
-            The cause or effect. The analyses that tie with it in state, partition
-            or purview become causes or effects too, with the same margin.
+            The cause or effect. The analyses that tie with it in state,
+            partition, or purview become causes or effects too, with the same
+            margin.
 
         Raises
         ------
         WrongDirectionError
-            If this is called for a cause and the analysis is of an effect, or the
-            other way around.
+            If called for a cause with an effect analysis, or vice versa.
         """
         names = [f.name for f in fields(RepertoireIrreducibilityAnalysis) if f.init]
         purviews = tuple(purview_ties)
@@ -146,7 +146,7 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
 
     @property
     def purview_ties(self) -> tuple[Self, ...]:
-        """This cause or effect, and one for each other purview that ties with its own.
+        """This cause or effect, and one for each other tied purview.
 
         These are the purviews that remain tied after every rule in
         ``config.purview_tie_resolution``. A purview with the same

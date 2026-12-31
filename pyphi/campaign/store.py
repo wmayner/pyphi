@@ -1,9 +1,9 @@
 """Read and write the files of a campaign directory.
 
 Every attempt at a task writes a file of its own in ``outputs/``, and
-:func:`read_outputs` puts the attempts at a task together. No file is changed or
+:func:`read_outputs` combines the attempts for a task. No file is changed or
 moved after it was written, so tasks need no lock to run at the same time, and a
-retry that fails can't hide a result.
+failed retry cannot hide an existing result.
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ def write_output(output: CampaignTaskOutput, outputs_dir: Path) -> Path:
 def checkpoint_output(output: CampaignTaskOutput, outputs_dir: Path) -> bool:
     """Write a task's output and return whether all of it succeeded.
 
-    A result that can't be saved, such as an object of an unsupported type, is
+    A result that cannot be saved, such as an object of an unsupported type, is
     recorded as an error in its place. The other results of the task are kept.
     """
     encoding_errors = (
@@ -186,7 +186,7 @@ def write_remaining(
 ) -> Path:
     """Write ``remaining.txt``, keeping memory requests that the user has edited.
 
-    Each line has the number of a task, its memory request and its input files,
+    Each line contains the task ID, its memory request, and its input files,
     separated by commas.
     """
     path = directory / "remaining.txt"

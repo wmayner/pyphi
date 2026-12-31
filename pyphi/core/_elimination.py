@@ -2,12 +2,12 @@
 """Sums and maxima of products over many units, one unit at a time.
 
 A product of tables over many units has too many joint states to list. If each table
-depends on a few units only, the units can be eliminated one after the other: multiply
-the tables that depend on a unit, sum over its states, and go on with the result as a
-table over its neighbors. The maximum is found in the same way. How large the tables get
-depends on the order of the units, and on how densely they are connected.
+depends on only a few units, the units can be eliminated sequentially: multiply the
+tables that depend on a unit, sum over its states, and continue with the result as a
+table over its neighbors. The maximum is found in the same way. How large the tables
+become depends on the elimination order and on how densely the units are connected.
 
-The numbers in a table can be very small. So a table consists of two arrays, one of
+Because table entries can be very small, each table consists of two arrays: one of
 values and one of binary exponents.
 """
 
@@ -26,19 +26,19 @@ from numpy.typing import NDArray
 type Table = tuple[NDArray[np.float64], NDArray[np.int64]]
 """Nonnegative numbers, as values and the powers of two by which they are multiplied.
 
-The second array can also be a single number for the whole table, an array without axes.
-This is faster, but then no product of entries from different tables may be too small or
-too large for a float.
+The second array can also be a single scalar for the whole table (a 0-D array). This is
+faster, provided no product of entries from different tables underflows or overflows a
+float.
 """
 
 type Factor = tuple[Table, tuple[int, ...]]
-"""A table, and the units that its axes stand for."""
+"""A table and the units that its axes represent."""
 
 MAX_TABLE_ENTRIES = 2**24
 """The largest number of entries in a table (128 MiB of floats)."""
 
 _FEW_ENTRIES = 2**18
-"""With no more entries than this, it takes longer to look for a better order than it
+"""With no more entries than this, searching for a better order takes longer than it
 saves."""
 
 _LOWEST = -(2**40)
@@ -56,7 +56,7 @@ class Order(NamedTuple):
     units : tuple of int
         The units in order.
     entries : int
-        The number of entries of all the tables together.
+        The total number of entries across all tables.
     """
 
     units: tuple[int, ...]
@@ -85,16 +85,17 @@ def elimination_order(
     Returns
     -------
     Order or None
-        ``None`` if no such order was found. There can be one anyway.
+        ``None`` if no such order was found, although one may still exist.
 
     Notes
     -----
-    To find the best order is NP-hard. Three rules are tried. The first takes the unit
-    with the smallest table next, the second the one that connects the fewest states of
-    units that weren't connected. The third goes from the ends of the network to the
-    units that are kept, which is best if the units are on a grid and have inputs from
-    the four next to them. If the first makes only small tables, the others are not
-    tried. Otherwise the order with the fewest entries is returned.
+    Finding the optimal order is NP-hard. Three heuristics are tried. The first selects
+    the unit with the smallest resulting table, and the second selects the unit that
+    connects the fewest states of previously unconnected units. The third proceeds from
+    the outer ends of the network toward the kept units, which works best on a grid
+    where each unit receives inputs from its four nearest neighbors. If the first
+    heuristic produces only small tables, the others are skipped; otherwise, the order
+    with the fewest total entries is returned.
     """
     neighbors: dict[int, set[int]] = {}
     for scope in scopes:
@@ -114,10 +115,11 @@ def elimination_order(
 def _distances(
     neighbors: Mapping[int, set[int]], keep: Collection[int]
 ) -> dict[int, float]:
-    """Return how far each unit is from those that are kept, along the network.
+    """Return how far each unit is from the kept units along the network.
 
-    The units are put in a row in which neighbors are close together (Cuthill & McKee
-    1969). If none is kept, the distance is that from the first in the row.
+    The units are arranged in a linear order in which neighbors lie close together
+    (Cuthill & McKee, 1969). If no units are kept, distance is measured from the first
+    unit in the order.
     """
 
     def degree(unit: int) -> tuple[int, int]:
@@ -147,7 +149,7 @@ def _order(
     keep: Collection[int],
     rule: str,
 ) -> Order | None:
-    """Return the order by one of the three rules, if its tables are small enough."""
+    """Return an order from one heuristic, if its tables are small enough."""
     left = {unit: set(scope) for unit, scope in neighbors.items()}
     distances = _distances(neighbors, keep) if rule == "distance" else {}
 
@@ -155,7 +157,7 @@ def _order(
         return math.prod(sizes[other] for other in left[unit])
 
     def rank(unit: int) -> tuple[float, ...]:
-        """Return what decides when a unit is eliminated. The smallest comes first."""
+        """Return the priority key for eliminating a unit; smaller values come first."""
         if rule == "distance":
             return -distances[unit], unit
         if rule == "table":
@@ -237,11 +239,11 @@ def _normalized(values: NDArray[np.float64], exponents: NDArray[np.int64]) -> Ta
 def _take_out(
     unit: int, factors: list[Factor], place: Mapping[int, int]
 ) -> tuple[Table, tuple[int, ...]]:
-    """Take the tables that depend on a unit out of a list, and multiply them.
+    """Remove the tables that depend on a unit from a list and multiply them.
 
-    The product has one axis for each unit in the returned scope, in the order of
-    elimination. So sums and maxima are always over the first axis, and large tables have
-    their last axes in common. NumPy is much faster with both.
+    The product has one axis per unit in the returned scope, in elimination order, so
+    sums and maxima always act along the first axis and large tables share their
+    trailing axes. NumPy is much faster with both.
     """
     touched = [factor for factor in factors if unit in factor[1]]
     factors[:] = [factor for factor in factors if unit not in factor[1]]
@@ -290,7 +292,7 @@ def log_probability(
 ) -> float:
     """Return the logarithm of a product at one joint state, divided by its sum.
 
-    It is minus infinity if the sum is zero.
+    It is negative infinity if the sum is zero.
 
     Parameters
     ----------
@@ -315,7 +317,7 @@ class MostProbable(NamedTuple):
         The state of each unit.
     log_probability : float
         The natural logarithm of its probability, which is the product divided by its
-        sum over all joint states. It is minus infinity if the sum is zero.
+        sum over all joint states. It is negative infinity if the sum is zero.
     second_log_probability : float
         The same for the second most probable state. The two can be equal.
     log_sum : float

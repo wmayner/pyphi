@@ -1,7 +1,7 @@
 """Exact search for the minimum partition of a mechanism or a system.
 
 The number of partitions grows faster than exponentially: six units have about
-eight thousand directed set partitions, ten have 40 million and fourteen have
+eight thousand directed set partitions, ten have 40 million, and fourteen have
 420 billion. This module finds the partitions with the least normalized φ, all of
 them if several tie, and the runner-up, without evaluating the others.
 
@@ -24,7 +24,7 @@ lead to one (:class:`MechanismPartitions` and :class:`SystemPartitions`).
 evaluated completely. The least value found bounds the minimum, and the next
 larger one bounds the runner-up. Then every partition up to the second value is
 listed, and the threshold falls whenever a better partition turns up. The
-minimum, its ties and the runner-up are read off that list.
+minimum, its ties, and the runner-up are read off that list.
 
 *Many ties.* If every connection makes the same difference, almost all partitions tie.
 Among partitions that tie, φ is the largest where its maximum is. If too many tie to
@@ -36,9 +36,9 @@ is raised by more than the sums can be off. Values that could tie, and values ne
 zero, are computed from exact fractions.
 
 *Reducible cases.* A partition over which φ is zero or negative shows that the
-mechanism or system is reducible, and the search can end there. If it shouldn't, two
-of them are enough to know that the next partition is no better, and the others
-aren't listed.
+mechanism or system is reducible, and the search can end there. If it should not, two
+of them are enough to know that the next partition is no better, and the others are not
+listed.
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ def _cheapest_divisions(
         The price of a part for each set of units. Further axes hold independent
         problems.
     entries : int, optional
-        About how many entries of the table are added up together.
+        Approximate number of table entries summed together.
 
     Notes
     -----
@@ -284,7 +284,7 @@ class MechanismPartitions:
     different nonempty sets in it are disjoint and it severs the mechanism or
     splits it (:func:`pyphi.partition.all_joint_partitions`). For effects, this
     means that no target keeps every source. For causes, it means that the targets
-    don't all keep the same nonempty set.
+    do not all keep the same nonempty set.
 
     Parameters
     ----------
@@ -531,8 +531,8 @@ class SystemPartitions:
         -----
         For a given C, the cheapest division of the units in C into parts and that of
         the other units are independent, and both are found exactly. Where they are
-        cheap enough together, the parts are chosen one after the other, and a choice
-        is followed only if it can be completed cheaply enough. If C is the whole
+        cheap enough together, the parts are chosen sequentially, and a choice is
+        followed only if it can be completed cheaply enough. If C is the whole
         system or no part keeps its inputs, all parts are cut off from each other.
         These partitions are listed once, with C as the whole system.
 
@@ -738,7 +738,7 @@ class _Evaluator:
     least : float
         The least value so far.
     following : float or None
-        The least value so far that is positive and doesn't tie with ``least``.
+        The least value so far that is positive and does not tie with ``least``.
     """
 
     def __init__(
@@ -757,7 +757,7 @@ class _Evaluator:
         Raises
         ------
         _StopError
-            If one of them doesn't exceed the floor. Without a floor, if φ isn't
+            If one of them does not exceed the floor. Without a floor, if φ is not
             positive over two of the partitions so far.
         """
         values, floor = self.values, self.floor
@@ -838,7 +838,7 @@ def minimum_partitions(
     values : PartitionPhi
         Computes φ over them.
     floor : float, optional
-        The search ends when it finds a partition whose normalized φ isn't larger. By
+        The search ends when it finds a partition whose normalized φ is not larger. By
         default, it ends at a partition over which φ is zero or negative. With
         ``None``, it ends when it has found two of these.
     lowest : bool, optional
@@ -864,10 +864,10 @@ def minimum_partitions(
 
     Notes
     -----
-    If the list isn't complete, it has:
+    If the list is not complete, it contains:
 
     - With a floor, the partition that ended the search.
-    - Without a floor, two partitions over which φ isn't positive. The first has the
+    - Without a floor, two partitions over which φ is not positive. The first has the
       lowest φ if ``lowest`` is set.
     - If ``finest`` is set or too many partitions tie, two or more of these. Those with
       the largest φ are among them, or with the smallest. The minimum is then the least
@@ -901,7 +901,7 @@ def _simple(
 def _improve(
     partitions: Partitions, evaluate: _Evaluator
 ) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
-    """Evaluate the simple partitions until the least value doesn't fall further.
+    """Evaluate the simple partitions until the least value does not fall further.
 
     Returns the last of them, with the normalized φ of each.
     """
@@ -1048,7 +1048,7 @@ def _end_with_some_ties(
         Holds the least normalized φ.
     ties : numpy.ndarray
         Some of the partitions that tie with the least. One of them is added to the
-        result, which shows that the minimum isn't unique.
+        result, showing that the minimum is not unique.
     smallest : bool
         Whether to look for the smallest φ instead.
     limit : int
@@ -1157,7 +1157,7 @@ def _lowest(
 ) -> NDArray[np.intp]:
     """Return a partition with the lowest φ relative to its maximum, up to rounding.
 
-    Lower and lower values are followed from a partition over which φ isn't positive,
+    Lower and lower values are followed from a partition over which φ is not positive,
     until none is lower by more than rounding can explain.
     """
     value = float(values.phi(row[None])[0] / values.maximum(row[None])[0])

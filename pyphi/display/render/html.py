@@ -146,8 +146,8 @@ def subscripts(text: str) -> str:
     Returns
     -------
     str
-        The text. Only the symbols of IIT change. An underscore in the label of a unit,
-        such as ``n_1``, stays as it is.
+        The text with IIT symbols subscripted. Underscores in unit labels, such
+        as ``n_1``, remain unchanged.
 
     Examples
     --------

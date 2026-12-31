@@ -28,7 +28,8 @@ from pyphi.core.tpm.marginalization import CauseMarginals
 from pyphi.core.tpm.marginalization import ExactTable
 
 type Scaled = tuple[NDArray[np.float64], NDArray[np.int64]]
-"""Numbers as mantissas and binary exponents, which can be too small for floats."""
+"""Numbers as mantissas and binary exponents, capable of representing values too small
+for floats."""
 
 # Stands for an input whose connection is cut. No unit has this index.
 _CUT = -1
@@ -62,8 +63,8 @@ class UnitTables:
     Attributes
     ----------
     derived : dict
-        What other modules find out from these tables and keep for later. It is not
-        shared.
+        Derived quantities cached by other modules for these tables. It is not shared
+        across systems.
     """
 
     __slots__ = (
@@ -94,7 +95,7 @@ class UnitTables:
         }
 
     def inputs(self, unit: int) -> frozenset[int]:
-        """Return the units that a unit's probabilities depend on, without those cut."""
+        """Return the inputs a unit depends on, excluding cut connections."""
         return frozenset(self._inputs[unit]) - {_CUT}
 
     def distribution(self, unit: int, given: Mapping[int, int]) -> NDArray[np.float64]:
@@ -134,9 +135,9 @@ class UnitTables:
 
     @property
     def roundings(self) -> int:
-        """How many rounded operations are behind a probability averaged over inputs.
+        """Upper bound on the number of rounded operations in an averaged probability.
 
-        This is an upper bound for all units and any of their inputs.
+        This bound holds across all units and any subset of their inputs.
         """
         if self._roundings is None:
             source = self._source
@@ -152,11 +153,11 @@ class UnitTables:
     def subsets(
         self, unit: int, state: int, given: Mapping[int, int]
     ) -> tuple[NDArray[np.float64], tuple[int, ...]]:
-        """Return the probability of a unit's state for every subset of some inputs.
+        """Return a unit's state probability for every subset of specified inputs.
 
-        These are its inputs in ``given``, in ascending order. They are the second
-        result. In entry ``kept`` of the table, those whose bits are set in ``kept`` are
-        in the states that ``given`` holds. All other inputs are averaged over.
+        The second return value gives the unit's inputs in ``given``, in ascending
+        order. In entry ``kept`` of the table, inputs whose bits are set in ``kept``
+        are fixed to their states in ``given``, and all other inputs are averaged over.
         """
         inputs = self._inputs[unit]
         states = tuple(map(given.get, inputs))
@@ -176,8 +177,8 @@ class UnitTables:
         """Return the probability of a unit's state given some of its inputs, exactly.
 
         The table has one axis per input in ``kept``, in ascending order. It holds
-        integers, and the second result is the number to divide them by. The other
-        inputs are averaged over.
+        integers, and the second return value is their common divisor. The other inputs
+        are averaged over.
         """
         table, divisor = self._exact_table(unit, state)
         if table.dtype != object:
@@ -225,12 +226,12 @@ class UnitTables:
     def averages(
         self, units: Sequence[int], given: Collection[int]
     ) -> list[tuple[NDArray[np.float64], tuple[int, ...]]]:
-        """Return the units' probabilities given those inputs that some of them share.
+        """Return the units' probabilities given the inputs shared by multiple units.
 
-        These are the inputs in ``given`` that at least two of the units depend on. The
-        others are averaged over. Each of those affects only one table, so this does not
-        change the average of the tables' product over all states of ``given``. See
-        :meth:`average` for the layout.
+        These are the inputs in ``given`` on which at least two of the units depend;
+        all other inputs are averaged over. Because each non-shared input affects only
+        one table, this does not change the average of the product over all states of
+        ``given``. See :meth:`average` for the layout.
         """
         inputs = [self.inputs(unit).intersection(given) for unit in units]
         uses = Counter(p for own in inputs for p in own)
@@ -242,8 +243,8 @@ class UnitTables:
     ) -> NDArray[np.float64]:
         """Return the probability of a unit's state given each state of a purview.
 
-        The table has one axis per purview unit. It has size 1 if the unit does not
-        depend on that one. The unit's inputs outside the purview are averaged over.
+        The table has one axis per purview unit, with size 1 if the unit does not
+        depend on that purview unit. Inputs outside the purview are averaged over.
         """
         key = unit, state, purview, self._inputs[unit]
         table = self._cache.get(key)
@@ -295,10 +296,10 @@ class UnitTables:
         return found
 
     def product_is_safe(self, units: Sequence[int], states: Sequence[int]) -> bool:
-        """Return whether no product of likelihoods can be too small for a float.
+        """Return whether no product of likelihoods can underflow a float.
 
         This considers any product of :meth:`likelihood` for these units in these
-        states, whatever the purview.
+        states, regardless of the purview.
         """
         return math.prod(map(self._least, units, states)) > _SAFE_PRODUCT
 

@@ -2,7 +2,7 @@
 # registry.py
 """Lookup tables from names to functions and objects.
 
-PyPhi's configuration refers to measures, partition schemes and formalisms by
+PyPhi's configuration refers to measures, partition schemes, and formalisms by
 name. Each kind has a registry, a read-only mapping whose ``register`` method adds
 an entry. ``list(registry)`` gives the available names.
 """

@@ -4,16 +4,16 @@
 A measure is an ordinary function, and its parameters determine its kind:
 
 - :class:`DistributionMeasure` takes ``(p, q)`` and compares two distributions.
-- :class:`CompositeMeasure` takes the forward, partitioned and selectivity
+- :class:`CompositeMeasure` takes the forward, partitioned, and selectivity
   repertoires, and optionally a state. IIT 4.0 defines φ and intrinsic information
   with these.
 
 Each returns a ``float`` or a :class:`~pyphi.measures.distribution.DistanceResult`.
 
-The ``satisfies_*`` functions tell which kind a function is from the names of its
+The ``satisfies_*`` functions determine which kind a function is from the names of its
 parameters, and a :class:`MeasureRegistry` checks them when a function is registered.
-``isinstance`` cannot tell the kinds apart, because it looks only for attributes such
-as ``name`` and not at the parameters.
+``isinstance`` cannot distinguish the kinds, because it checks only for attributes such
+as ``name`` and not for the parameters.
 """
 
 from __future__ import annotations
@@ -56,10 +56,10 @@ class DistributionMeasure(Protocol):
 
 @runtime_checkable
 class CompositeMeasure(Protocol):
-    """A measure that combines forward, partitioned and selectivity repertoires.
+    """A measure that combines forward, partitioned, and selectivity repertoires.
 
     PyPhi passes the repertoires as the keyword arguments ``forward_repertoire``,
-    ``partitioned_forward_repertoire`` and ``selectivity_repertoire``.
+    ``partitioned_forward_repertoire``, and ``selectivity_repertoire``.
 
     Attributes
     ----------
@@ -68,7 +68,7 @@ class CompositeMeasure(Protocol):
     applies_intrinsic_information_requirement : bool
         Whether φₛ computed with this measure is limited by the intrinsic
         information of the system's specified state, φₛ = min(φ_c, φ_e, ii(s))
-        (Mayner et al. 2026, Eq. 23). This is so for ``INTRINSIC_INFORMATION`` only.
+        (Mayner et al. 2026, Eq. 23). This is true only for ``INTRINSIC_INFORMATION``.
     partition_measure : CompositeMeasure or None
         The measure that scores each partition when this one is selected for the
         system. ``None`` means this measure itself.
@@ -126,7 +126,7 @@ def satisfies_distribution_measure(func: Callable[..., object]) -> bool:
 def satisfies_composite_measure(func: Callable[..., object]) -> bool:
     """Return whether a function's required parameters are those of a composite measure.
 
-    They are ``forward_repertoire``, ``partitioned_forward_repertoire`` and
+    They are ``forward_repertoire``, ``partitioned_forward_repertoire``, and
     ``selectivity_repertoire``.
     """
     return _required_params(func) == list(COMPOSITE_PARAMETERS)
@@ -177,7 +177,7 @@ class MeasureRegistry(Registry[Any]):
         name : str
             The name to register the measure under.
         asymmetric : bool, optional
-            Whether the measure depends on the order of the two things it compares.
+            Whether the measure depends on the order of the two inputs it compares.
         applies_intrinsic_information_requirement : bool, optional
             For a composite measure, whether φₛ computed with it is limited by the
             intrinsic information of the system's specified state (Mayner et al.

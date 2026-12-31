@@ -121,7 +121,7 @@ def mean_dynamics(
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM or array_like
+    tpm : Substrate, FactoredTPM, or array_like
         The dynamics to simulate, in any form that :func:`simulate` accepts except
         a DataFrame.
     repetitions : int, optional
@@ -135,7 +135,7 @@ def mean_dynamics(
         whether or not it runs in parallel.
     rng : numpy.random.Generator, optional
         A generator to draw from instead of using a seed. The trajectories are then
-        simulated one after the other. Without ``rng`` or ``seed``, each call gives
+        simulated sequentially. Without ``rng`` or ``seed``, each call gives
         a different sample.
     parallel : bool, optional
         Whether to use parallel processes. By default,
@@ -221,7 +221,7 @@ def simulate(
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM, array_like or pandas.DataFrame
+    tpm : Substrate, FactoredTPM, array_like, or pandas.DataFrame
         The dynamics to simulate. This is a :class:`~pyphi.substrate.Substrate`, or
         transition probabilities in one of the forms that it accepts, such as:
 
@@ -233,7 +233,7 @@ def simulate(
         - for units with any number of states, an array of the probability of each
           next state of each unit. Its shape is
           ``(*alphabet_sizes, n, max(alphabet_sizes))``, indexed by the current
-          state, the unit and its next state, as in
+          state, the unit, and its next state, as in
           :meth:`Substrate.joint_tpm <pyphi.substrate.Substrate.joint_tpm>`.
 
         It can also be a DataFrame of the probability of each next state (columns)
@@ -330,9 +330,9 @@ def _state_by_state_model(
 ) -> tuple[_State, Callable[[_State], _State], Callable[[Any], Mapping[int, int]]]:
     """Return what a simulation needs, given a state-by-state DataFrame.
 
-    This is the initial state, a function that draws the next state and one that
-    checks a clamp. The next state of all the units is drawn at once, which keeps the
-    correlations between them.
+    This is the initial state, a function that draws the next state, and a function
+    that validates a clamp. The next state of all the units is drawn at once, which
+    keeps the correlations between them.
     """
     weights = np.asarray(tpm.to_numpy(), dtype=float)
     largest = weights.max(axis=1, keepdims=True, initial=0.0)
@@ -380,7 +380,7 @@ def most_probable_next_state(tpm, state):
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM or array_like
+    tpm : Substrate, FactoredTPM, or array_like
         The dynamics, in any form that :func:`simulate` accepts except a DataFrame.
     state : sequence
         The current state, given as in :func:`simulate`.
@@ -417,7 +417,7 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
 
     Parameters
     ----------
-    tpm : Substrate, FactoredTPM or array_like
+    tpm : Substrate, FactoredTPM, or array_like
         The dynamics, in any form that :func:`simulate` accepts except a DataFrame.
     initial_state : sequence
         The state to start from, given as in :func:`simulate`.

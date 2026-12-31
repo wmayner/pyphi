@@ -9,18 +9,18 @@ the minimum partition for the same specified states, before the intrinsic-inform
 requirement. φ itself can also be smaller.
 
 *A partition* is written as one integer for each unit. Units with the same integer form
-a part. The remainder of the integer after division by three says which connections of
-the part are cut: those from the other parts, those to them, or both (Albantakis et al.
-2023, Eqs. 14-16).
+a part. The remainder of the integer after division by three indicates which connections
+of the part are cut: those from the other parts, those to them, or both (Albantakis et
+al. 2023, Eqs. 14-16).
 
 *The search* looks for low integrated cause information and for low integrated effect
-information separately, because φ is the smaller of both. It starts from many partitions,
-the best of some simple ones and random ones. It changes each of them for as long as the
-normalized value gets smaller: two parts become one, a unit goes to another part or
-forms its own, or other connections of a part are cut. In each step every such change is
-evaluated, and also some of the best ones together. This takes a table for each unit over
-its own inputs only. So sparsely connected systems of 100 units can be searched in a few
-seconds.
+information separately, because φ is the smaller of both. It starts from many
+partitions, the best of some simple ones and random ones. It modifies each of them for
+as long as the normalized value decreases: two parts merge, a unit moves to another part
+or forms its own, or different connections of a part are cut. In each step every such
+change is evaluated, along with combinations of the best ones. This requires a table for
+each unit over only its own inputs, so sparsely connected systems of 100 units can be
+searched in a few seconds.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ _TOLERANCE = 1e-12
 """Relative difference up to which two values of φ count as equal."""
 
 _MAX_COMBINED = 64
-"""How many changes are made at once at most."""
+"""Maximum number of changes combined at once."""
 
 _MAX_ENTRIES = 2**18
 """How many partitions are evaluated at a time, times the number of connections."""
@@ -107,7 +107,7 @@ def find_system_mip(
     system : pyphi.system.System
         A system of at least two units, without a partition.
     states : Mapping[Direction, tuple[int, ...]]
-        The specified cause state, effect state or both.
+        The specified cause state, effect state, or both.
 
     Returns
     -------
@@ -151,7 +151,7 @@ def _local_minima(
 
 
 def _improved(row: _Partitions, phi_of: _DirectionPhi) -> tuple[_Partitions, float]:
-    """Change a partition for as long as normalized φ gets smaller."""
+    """Modify a partition for as long as normalized φ decreases."""
     before = phi_of(row[None])
     while True:
         changed = _changed(row, phi_of.linked)
@@ -298,7 +298,7 @@ class _DirectionPhi:
 def _lost_over_inputs(
     factors: TargetFactors, target: int, selectivity: float
 ) -> tuple[NDArray[np.float64], tuple[int, ...]]:
-    """Return how much less probable a unit's state gets, for each set of kept inputs."""
+    """Return how much less probable a unit's state becomes for each set of inputs."""
     table, inputs = factors.table_over_inputs(target)
     if not selectivity:
         # An impossible state makes φ zero over every partition.
@@ -388,8 +388,9 @@ def _divided(partitions: _Partitions) -> _Partitions:
 def _changed(row: _Partitions, linked: NDArray[np.float32]) -> _Partitions:
     """Return the partitions that differ from one by a single change.
 
-    Units and parts that aren't connected are not put together. This would leave φ as it
-    is and lower its maximum. A new part has a larger integer than all others.
+    Units and parts that are not connected are not merged, because doing so would leave
+    φ unchanged while lowering its maximum. A new part receives a larger integer than
+    all others.
     """
     n_units = len(row)
     parts = np.unique(row)
@@ -408,9 +409,9 @@ def _changed(row: _Partitions, linked: NDArray[np.float32]) -> _Partitions:
 
 
 def _combined(row: _Partitions, changed: _Partitions) -> _Partitions:
-    """Return partitions with the first two, four, eight … of some changes of one.
+    """Return partitions applying the first two, four, eight, … changes of a partition.
 
-    Units that one change concerns stay as they are in the later ones.
+    Units affected by an earlier change remain unchanged in later ones.
     """
     # Two changes with a new part each make two new parts.
     number = np.arange(len(changed), dtype=row.dtype)[:, None]

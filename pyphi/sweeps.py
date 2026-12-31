@@ -1,6 +1,6 @@
-"""Run one IIT computation over many states, systems and substrates.
+"""Run one IIT computation over many states, systems, and substrates.
 
-:func:`sweep` analyzes every combination of the substrates, systems and
+:func:`sweep` analyzes every combination of the substrates, systems, and
 states it is given and returns a :class:`SweepResult`: a table with one row
 per combination, and the full result behind each row.
 
@@ -78,27 +78,27 @@ class SweepResult(
 ):
     """The table and the full results returned by :func:`pyphi.sweep`.
 
-    Indexing, iterating and ``len()`` apply to ``results``, so ``result[i]`` is
+    Indexing, iterating, and ``len()`` apply to ``results``, so ``result[i]`` is
     the full result behind row ``i`` of ``result.df``.
 
     Attributes
     ----------
     df : pandas.DataFrame
-        One row per combination of a substrate, a version of IIT, a system and a
+        One row per combination of a substrate, a version of IIT, a system, and a
         state. The state changes fastest from row to row, then the system, the
-        substrate and the version. The columns are listed under Notes.
+        substrate, and the version. The columns are listed under Notes.
     results : list
         The full result behind each row of ``df``: what :func:`pyphi.analyze`
         returns for the same ``compute``.
     skipped : list of tuple
-        The ``(substrate, formalism, subset, state)`` combinations left out of
+        The ``(substrate, formalism, subset, state)`` combinations omitted from
         ``df`` because the state cannot be reached from any state, and so cannot
         be analyzed. They are given as in the first four columns of ``df``.
     config : Settings or None
         The configuration of the analyses. If the sweep compares versions of IIT, it is
         the active configuration, to which the preset of each version is applied.
     provenance : Provenance or None
-        The software, the machine and the running time of the sweep.
+        The software, the machine, and the running time of the sweep.
 
     Notes
     -----
@@ -126,18 +126,18 @@ class SweepResult(
       integration φ_c and the effect integration φ_e, both signed, and the
       intrinsic information ii(s).
     - ``binding``: which of these three is the smallest and so determines φₛ, as
-      ``"cause"``, ``"effect"`` or ``"intrinsic_information"``. Equal terms are
+      ``"cause"``, ``"effect"``, or ``"intrinsic_information"``. Equal terms are
       joined by ``"+"``. ii(s) is included only if the intrinsic-information
       requirement applies.
     - ``partition``, ``cause_state``, ``effect_state``: the minimum partition and
       the specified states of the system.
     - ``partition_margin``, ``cause_state_margin``, ``effect_state_margin``: how
       far the next best candidate was from being selected as the minimum partition,
-      the specified cause state or the specified effect state.
+      the specified cause state, or the specified effect state.
     - ``effectively_tied``: whether one of these margins is zero at the configured
       precision.
 
-    With ``"ces"`` or ``None`` they are ``phi``, ``normalized_phi`` and:
+    With ``"ces"`` or ``None`` they are ``phi``, ``normalized_phi``, and:
 
     - ``big_phi``: Φ, the structure integrated information.
     - ``n_distinctions``: the number of distinctions.
@@ -145,7 +145,7 @@ class SweepResult(
       relations. Together they add up to Φ.
 
     With ``"distinctions"`` and ``"all_distinctions"`` they are ``n_distinctions``,
-    ``sum_phi_d`` and:
+    ``sum_phi_d``, and:
 
     - ``congruence``: ``"resolved"`` if the distinctions are those of the
       cause-effect structure. If ``"unresolved"``, they have not been compared with
@@ -156,11 +156,11 @@ class SweepResult(
     With a function, there is a ``value`` column if it returns a number or a string.
     If it returns a dictionary, there is a column for each key. The same goes for the
     columns of an object whose ``to_pandas()`` has one row. The values can be numbers,
-    strings, ``None`` and tuples of these. Anything else is only in ``results``, and so
+    strings, ``None``, and tuples of these. Anything else is only in ``results``, and so
     is a key that is one of the four names above.
 
-    The remaining columns say how the values were obtained. A value that does not
-    apply, or was not recorded, is missing.
+    The remaining columns describe how the values were obtained. A value that does
+    not apply, or was not recorded, is missing.
 
     - ``precision``: the number of decimal places used to compare φ values.
     - ``mip_search``: how the minimum partition of the system was found under IIT
@@ -174,16 +174,16 @@ class SweepResult(
     - ``null_reason``: why φₛ is zero, such as ``"NO_STRONG_CONNECTIVITY"``. It is
       missing if the minimum partition makes no difference, or if the intrinsic
       information ii(s) of the system is zero, as in a deterministic substrate. For
-      these, ``explain()`` on the item in ``results`` says which one applies.
+      these, ``explain()`` on the item in ``results`` identifies which one applies.
     - ``scope``: the restriction given by the ``scope`` argument.
     - ``big_phi_is_lower_bound``: with ``scope``, whether ``big_phi`` is proven
       to be a lower bound on the full Φ.
     - ``system_fingerprint``: a hash of the transition probabilities, connections,
-      units and state. Equal values mean the same system, whatever its labels.
+      units, and state. Equal values mean the same system, whatever its labels.
     - ``system_phi_symbol``: the symbol of the quantity in ``phi``.
     - ``state_tie_status``: how a tie between specified states of the system was
       settled.
-    - ``reading_selection``, ``reading_status`` and the ``composition_*`` columns:
+    - ``reading_selection``, ``reading_status``, and the ``composition_*`` columns:
       how ties between the causes or effects that a mechanism could specify were
       settled, and whether the choice is proven to maximize Φ.
 
@@ -264,7 +264,7 @@ def _axis_values(axis: Any, name: str) -> Any:
     """Return the states, or the sets of units, of a sweep as a list.
 
     A sequence that contains no other sequence is one state or one set of units. The
-    strings ``"all"`` and, for the sets of units, ``"full"`` are returned as they are.
+    strings ``"all"`` and, for the sets of units, ``"full"`` are returned unchanged.
     ``subsets=None`` stands for the whole substrate, as ``subset=None`` does in
     :func:`pyphi.analyze`.
     """
@@ -472,7 +472,7 @@ def _named(
 
 
 def _note(cell: tuple[Any, ...]) -> str:
-    """Say which cell an error belongs to, with the names of the table's columns."""
+    """Identify the cell an error belongs to, using the names of the table's columns."""
     given = zip(_AXIS_NAMES, cell, strict=True)
     values = (f"{name} {value!r}" for name, value in given if value is not None)
     return "This happened for " + ", ".join(values)
@@ -482,7 +482,7 @@ def _run_request(labeled: tuple[Any, AnalysisRequest], *, skip: bool) -> Any:
     """Run an analysis, given with the label of its substrate, or None for no label.
 
     When ``skip`` is true, an unreachable state gives a :class:`_Skipped` instead
-    of an error. An error gets a note that says which analysis failed.
+    of an error. An error receives a note identifying which analysis failed.
     """
     label, request = labeled
     try:
@@ -588,7 +588,7 @@ def _extract_row(result: Any, compute: Any) -> dict[str, Any]:
 
 
 def _fits_in_table(value: Any) -> bool:
-    """Whether the value is a number, a string, ``None`` or a tuple of these."""
+    """Whether the value is a number, a string, ``None``, or a tuple of these."""
     is_scalar = pd.api.types.is_scalar
     return is_scalar(value) or (isinstance(value, tuple) and all(map(is_scalar, value)))
 
@@ -597,7 +597,7 @@ def _fits_in_table(value: Any) -> bool:
 
 
 def _quantity_frame(rows: list[dict[str, Any]], compute: Any) -> pd.DataFrame:
-    """Build the result columns shared by sweeps, campaigns and trajectories.
+    """Build the result columns shared by sweeps, campaigns, and trajectories.
 
     The table of a built-in computation always has the same columns. A missing value
     is NaN in a column of numbers and None in any other.
@@ -650,13 +650,13 @@ def sweep(
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> SweepResult:
-    """Run one IIT computation for every combination of substrates, systems and states.
+    """Run one IIT computation for every combination of substrates, systems, and states.
 
     Parameters
     ----------
     substrates : Substrate, iterable of Substrate, or mapping to Substrate
         The substrates to analyze. The table labels a single substrate 0, a
-        sequence by position and a mapping by key. The keys are all strings or all
+        sequence by position, and a mapping by key. The keys are all strings or all
         numbers, such as the values of a parameter.
     states : "all", sequence, or iterable of sequences
         The states to analyze: every state of each substrate (``"all"``), one
@@ -672,8 +672,8 @@ def sweep(
     formalisms : str or iterable of str, optional
         The versions of IIT to use, such as ``"IIT_4_0_2023"`` or ``"IIT_3_0"``,
         each with its complete preset. By default, the active configuration is
-        used as it is. See :doc:`/howto/earlier-versions`.
-    compute : str, callable or None, optional
+        used unchanged. See :doc:`/howto/earlier-versions`.
+    compute : str, callable, or None, optional
         What to compute for each combination, as in :func:`pyphi.analyze`: the
         system irreducibility analysis (``"sia"``, the default and the cheapest),
         the cause-effect structure (``"ces"``), only its distinctions
@@ -686,8 +686,8 @@ def sweep(
         applies to cause-effect structures and distinctions, and is an error with
         ``"sia"`` or a function.
     on_unreachable : {"skip", "raise"}, optional
-        What to do with a state that cannot be reached from any state: leave it
-        out of the table and list it in ``skipped``, or raise an error. By default,
+        What to do with a state that cannot be reached from any state: omit it
+        from the table and list it in ``skipped``, or raise an error. By default,
         it is skipped if ``states="all"``, and is an error if you give the states.
         Under IIT 3.0, a state can be unreachable for some systems only. With
         ``subsets="all"``, these are then skipped.
@@ -701,8 +701,8 @@ def sweep(
     Returns
     -------
     SweepResult
-        The table (``df``), the full result behind each row (``results``) and the
-        combinations left out (``skipped``). :class:`SweepResult` lists the
+        The table (``df``), the full result behind each row (``results``), and the
+        omitted combinations (``skipped``). :class:`SweepResult` lists the
         columns, which depend on ``compute``.
 
     Raises
@@ -718,8 +718,8 @@ def sweep(
 
     Notes
     -----
-    If an analysis fails, its error has a note that says for which substrate, system
-    and state.
+    If an analysis fails, its error carries a note identifying the substrate,
+    system, and state.
 
     Examples
     --------

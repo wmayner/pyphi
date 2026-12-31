@@ -226,11 +226,11 @@ def all_sias(
 def _orbit(
     units: UnitIndices, symmetries: Sequence[_symmetry.Assignment]
 ) -> Iterable[UnitIndices]:
-    """Return the sets of units that the automorphisms turn one into, itself included.
+    """Return the orbit of ``units`` under ``symmetries``, including ``units`` itself.
 
-    Each system is analyzed by itself if the result can depend on how the units are
-    numbered: under IIT 3.0, which uses the first of the purviews that tie, and with the
-    heuristic search for the partition of a large system.
+    Each system is analyzed individually if the result can depend on unit numbering:
+    under IIT 3.0, which selects the first among tied purviews, or under the heuristic
+    partition search for large systems.
     """
     from pyphi.formalism.iit4 import _upper_bound_mip
 
@@ -242,7 +242,7 @@ def _orbit(
 def _first_of_each_orbit(
     subsets: Iterable[UnitIndices], symmetries: Sequence[_symmetry.Assignment]
 ) -> Iterator[UnitIndices]:
-    """Leave out the sets of units into which automorphisms turn an earlier one."""
+    """Omit unit subsets equivalent under automorphisms to an earlier subset."""
     seen: set[UnitIndices] = set()
     for units in subsets:
         if units not in seen:
@@ -265,7 +265,7 @@ def _evaluate_candidates(
     The supplied systems are needed again if ties have to be resolved, because their
     partition and background conditioning cannot be recovered from their indices. If
     ``only_positive`` is True, analyses with φₛ = 0 are discarded as soon as they are
-    computed. Of the candidates that ``symmetries`` turn into each other, only the first
+    computed. Among candidates mapped to one another by ``symmetries``, only the first
     is analyzed.
     """
     from pyphi.system import System

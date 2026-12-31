@@ -1,7 +1,7 @@
 """Comparison of substrates and cause-effect structures up to the order of units.
 
 Two substrates are isomorphic if reordering the units of one gives the other,
-with the same connectivity, transition probabilities and numbers of states. An
+with the same connectivity, transition probabilities, and numbers of states. An
 automorphism of a substrate is an order of its units that leaves all three
 unchanged. Units with the same connections but different mechanisms are therefore
 never exchanged.
@@ -18,13 +18,14 @@ unit ``perm[i]`` in the old one.
 Notes
 -----
 A substrate's transition probabilities are sorted, and neighbors that differ by at
-most 10⁻ᵖ count as equal, where p is ``config.precision``. Otherwise the
+most 10⁻ᵖ are treated as equal, where p is ``config.precision``. Otherwise the
 comparison is exact. The units are divided into classes by color refinement (the
 one-dimensional Weisfeiler-Leman algorithm for directed graphs), starting from each
-unit's connections and transition probabilities. Then one unit after another gets a
-class of its own. If many units are interchangeable, the number of automorphisms can
-grow as the factorial of their number. Only :func:`substrate_automorphisms` lists them
-all. The other functions need just a few, from which all others follow.
+unit's connections and transition probabilities. Units are then assigned individual
+classes one at a time. If many units are interchangeable, the number of automorphisms
+can grow as the factorial of their number. Only :func:`substrate_automorphisms` lists
+them all. The other functions need only a small set of generators from which all other
+automorphisms are generated.
 """
 
 from __future__ import annotations
@@ -72,7 +73,9 @@ _ORDERS = caches.ObjectCache("automorphism.orders")
 
 
 def _ranked(tpm: FactoredTPM, precision: int) -> RankedTPM:
-    """Return the transition probabilities, as equal if they differ by rounding only."""
+    """Return ranked transition probabilities, treating values differing only by
+    rounding as equal.
+    """
     return RankedTPM.of(tpm, absolute=numerics.tolerance(precision))
 
 
@@ -179,7 +182,7 @@ def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
     -------
     bool
         True if some order of the units of ``s1`` gives the connectivity, transition
-        probabilities and numbers of states of ``s2``.
+        probabilities, and numbers of states of ``s2``.
 
     Examples
     --------
@@ -203,9 +206,9 @@ def are_substrates_isomorphic(s1: Substrate, s2: Substrate) -> bool:
 def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, ...]:
     """Return a representative of all states that are equivalent to a given state.
 
-    Two states of a substrate are equivalent if one of its automorphisms turns one into
-    the other. States of two isomorphic substrates are equivalent if some reordering
-    turns one substrate and its state into the other.
+    Two states of a substrate are equivalent if an automorphism maps one to the other.
+    States of two isomorphic substrates are equivalent if some reordering maps one
+    substrate and its state to the other.
 
     Parameters
     ----------
@@ -280,10 +283,10 @@ def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StateP
     Returns
     -------
     tuple
-        Of each candidate, the units' current, cause and effect states are compared in
+        Of each candidate, the units' current, cause, and effect states are compared in
         ascending order. The smallest are chosen. If this does not decide, the
         connections and transition probabilities are compared in a canonical order. If
-        candidates still tie, symmetries of the system turn them into each other, and
+        candidates still tie, symmetries of the system map them to one another, and
         the structures they lead to are isomorphic. The first of them is returned.
     """
     if not pairs:
@@ -311,7 +314,7 @@ class CanonicalPartitionKey:
     """A sort key for partitions that does not depend on how the units are numbered.
 
     A partition is compared by the connections it cuts, after the units are put in a
-    canonical order. If symmetries turn several partitions into each other, all of them
+    canonical order. If symmetries map several partitions to one another, all of them
     have the first of their keys, and the numbering of the units decides between them.
     So it does if more than :data:`MAX_EQUIVALENT` are equivalent.
 
@@ -446,7 +449,7 @@ def _unit_states(units, state) -> _UnitStates:
 def _describe(
     mice: MaximallyIrreducibleCauseOrEffect,
 ) -> tuple[Direction, float, _UnitStates, _UnitStates]:
-    """Return the direction and φ of a cause or effect, its mechanism and its purview."""
+    """Return the direction, φ, mechanism, and purview of a cause or effect."""
     specified = mice.specified_state
     state = None if specified is None else specified.state
     mechanism = _unit_states(mice.mechanism, mice.mechanism_state)
@@ -456,9 +459,9 @@ def _describe(
 class _StructureForm:
     """The causes and effects of a structure, apart from the names of units and states.
 
-    Two are equal if renaming the units, and the states of each unit, turns one into the
+    Two are equal if renaming the units, and the states of each unit, maps one to the
     other. A unit keeps one name for each of its states in its current state, in
-    mechanisms, in causes and in effects. The φ values have to be equal to within
+    mechanisms, in causes, and in effects. The φ values have to be equal to within
     ``config.precision``.
 
     Parameters
@@ -472,11 +475,11 @@ class _StructureForm:
     Notes
     -----
     To compare two, each state of a unit gets a color. At first, all have the same. Then
-    the color comes to depend on which causes, effects and mechanisms contain the unit in
-    this state, and on the colors of the other units in them, until no more can be told
-    apart (color refinement). If several still have the same color, one of them gets a
-    color of its own, and is matched in turn with each that has this color in the other
-    structure. So the time hardly depends on how the units are numbered.
+    the color comes to depend on which causes, effects, and mechanisms contain the unit
+    in this state, and on the colors of the other units in them, until no more can be
+    distinguished (color refinement). If several still have the same color, one of them
+    gets a color of its own, and is matched in turn with each that has this color in the
+    other structure. So the time hardly depends on how the units are numbered.
     """
 
     def __init__(
@@ -685,7 +688,7 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     Notes
     -----
     The states of a unit are renamed in the same way in its current state, in the
-    states of mechanisms and in the specified cause and effect states.
+    states of mechanisms, and in the specified cause and effect states.
 
     The relations are not compared one by one, because the distinctions determine them.
     """

@@ -1,8 +1,8 @@
-"""The workers of a parallel computation: processes, threads or a Dask cluster.
+"""The workers of a parallel computation: processes, threads, or a Dask cluster.
 
-There is one class for each kind. It knows how many workers there are, how to send them
-a chunk of items and how to stop them. :func:`pyphi.parallel.map_fold` divides the items
-into chunks and combines the results.
+There is one class for each kind. It tracks how many workers are available, how to
+send them a chunk of items, and how to stop them. :func:`pyphi.parallel.map_fold`
+divides the items into chunks and combines the results.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ class Task(NamedTuple):
         update: Callable[[int], Any] | None = None,
         cancelled: threading.Event | None = None,
     ) -> tuple[int, bool]:
-        """Evaluate items one after another.
+        """Evaluate items sequentially.
 
         Returns how many were evaluated, and whether ``stop`` was true for the last.
         """
@@ -144,8 +144,8 @@ def _run_with_warnings(
 ) -> tuple[Any, list[Any]]:
     """Evaluate a chunk in another process, and also return the warnings.
 
-    The process works in the folder of the caller, which may have changed since the
-    process started.
+    The process works in the caller's working directory, which may have changed
+    since the process started.
     """
     os.chdir(folder)
     with warnings.catch_warnings(record=True) as caught:

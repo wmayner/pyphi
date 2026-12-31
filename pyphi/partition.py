@@ -54,7 +54,7 @@ def bipartition(seq: Sequence, nontrivial: bool = False) -> list[tuple[tuple, tu
     seq : Sequence
         The sequence to split.
     nontrivial : bool, optional
-        Whether to leave out the split in which one part is empty.
+        Whether to omit the split in which one part is empty.
 
     Returns
     -------
@@ -84,7 +84,7 @@ def directed_bipartition(
     seq : Sequence
         The sequence to split.
     nontrivial : bool, optional
-        Whether to leave out the two splits in which one part is empty.
+        Whether to omit the two splits in which one part is empty.
 
     Returns
     -------
@@ -103,7 +103,7 @@ def directed_bipartition(
 def directed_bipartition_of_one(seq):
     """Return every split of a sequence into one element and the others, in both orders.
 
-    Splits with an empty part are left out, so a sequence of one element has none.
+    Splits with an empty part are omitted, so a sequence of one element has none.
 
     Parameters
     ----------
@@ -132,7 +132,7 @@ def directed_bipartition_of_one(seq):
 def directed_tripartition(
     seq: Sequence,
 ) -> Generator[tuple[tuple, tuple, tuple]]:
-    """Yield every way to divide a sequence into a first, second and third part.
+    """Yield every way to divide a sequence into a first, second, and third part.
 
     Parameters
     ----------
@@ -220,7 +220,7 @@ class PartitionRegistry(Registry):
     ``config.actual_causation_partition_scheme`` accepts the
     same names.
 
-    To add a set, register a function that takes a mechanism, a purview and unit
+    To add a set, register a function that takes a mechanism, a purview, and unit
     labels, and returns or yields
     :class:`~pyphi.models.partitions.JointPartition` objects. Then set the option to
     its name. A mechanism has φ = 0 over a purview without partitions.
@@ -582,14 +582,14 @@ class SystemPartitionRegistry(Registry):
     -----
     Each partition must sever at least one connection. A system without partitions
     has φₛ = 0. This includes a single unit, unless the function yields a
-    :class:`~pyphi.models.partitions.TotalCut` for it. A system that isn't strongly
-    connected has φₛ = 0 with every set, also with one that doesn't include a
-    partition with φ = 0.
+    :class:`~pyphi.models.partitions.TotalCut` for it. A system that is not
+    strongly connected has φₛ = 0 with every set, even with one that does not
+    include a partition with φ = 0.
 
     Under IIT 4.0, the system must not be strongly connected after a partition: some
     part of it must have no outputs to the rest (Albantakis et al. 2023, Eqs.
     14-16). If your function yields partitions that do not achieve this, the search
-    leaves them out.
+    excludes them.
 
     Examples
     --------
@@ -798,7 +798,7 @@ def all_edge_cuts(
     The first partition severs all connections, including those of each unit to
     itself. The others sever one or more connections between different units.
 
-    Under IIT 4.0, the search for the minimum partition leaves out those that keep
+    Under IIT 4.0, the search for the minimum partition excludes those that keep
     the system strongly connected.
 
     Parameters
@@ -932,9 +932,10 @@ def directed_set_partitions(
 ) -> Iterable[EdgeCut]:
     """Yield every partition of a system into parts with a direction for each part.
 
-    The direction says whether the part's inputs from the other parts are severed,
-    its outputs to them, or both. This is the set that IIT 4.0 uses (Albantakis et
-    al. 2023, Eqs. 14-16). Each set of severed connections is given once.
+    The direction specifies whether the part's inputs from the other parts are
+    severed, its outputs to them, or both. This is the set that IIT 4.0 uses
+    (Albantakis et al. 2023, Eqs. 14-16). Each set of severed connections is given
+    once.
 
     Parameters
     ----------

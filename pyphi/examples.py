@@ -1,8 +1,8 @@
 # examples.py
-"""Example substrates, systems, TPMs and transitions.
+"""Example substrates, systems, TPMs, and transitions.
 
 These are the networks of the IIT papers and of PyPhi's documentation. The last word of a
-function's name says what it returns: ``basic_substrate()`` returns a
+function's name indicates what it returns: ``basic_substrate()`` returns a
 :class:`~pyphi.substrate.Substrate`, ``basic_system()`` a :class:`~pyphi.system.System`
 in a particular state, ``cond_depend_tpm()`` an array, and ``prevention_transition()`` a
 :class:`~pyphi.actual.Transition`. A name with a year and a figure number, such as
@@ -18,7 +18,7 @@ Notes
 -----
 Under the default formalism, IIT 4.0 (2026), a system whose next state is certain has
 φₛ = 0. That is so for the deterministic logic gates of ``basic``, ``xor``, ``rule110``,
-``rule154`` and most ``iit3_2014`` examples. For a φₛ above 0, start with ``grid3`` or
+``rule154``, and most ``iit3_2014`` examples. For a φₛ above 0, start with ``grid3`` or
 ``iit4_2023_fig1a``.
 """
 
@@ -136,7 +136,7 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class ExampleInfo:
-    """The name, description and builder function of one example.
+    """The name, description, and builder function of one example.
 
     :func:`catalog` and :func:`example_info` return these.
 
@@ -145,7 +145,7 @@ class ExampleInfo:
     name : str
         The name without the category, such as ``"basic"`` or ``"iit4_2023_fig1a"``.
     category : str
-        ``"substrate"``, ``"system"``, ``"tpm"`` or ``"transition"``.
+        ``"substrate"``, ``"system"``, ``"tpm"``, or ``"transition"``.
     factory : Callable[..., Any]
         The function that builds the example. It can be called without arguments.
     description : str
@@ -197,7 +197,7 @@ def catalog(category: str = "substrate") -> dict[str, ExampleInfo]:
     Parameters
     ----------
     category : str
-        ``"substrate"`` (default), ``"system"``, ``"tpm"`` or ``"transition"``.
+        ``"substrate"`` (default), ``"system"``, ``"tpm"``, or ``"transition"``.
 
     Returns
     -------
@@ -230,7 +230,7 @@ def example_info(name: str, category: str = "substrate") -> ExampleInfo:
     name : str
         The example's name without its category, such as ``"basic"``.
     category : str
-        ``"substrate"`` (default), ``"system"``, ``"tpm"`` or ``"transition"``.
+        ``"substrate"`` (default), ``"system"``, ``"tpm"``, or ``"transition"``.
 
     Returns
     -------
@@ -316,8 +316,8 @@ def _cellular_automaton(rule, n):
     """Return a ring of ``n`` units that follow an elementary cellular automaton.
 
     A unit's next state is a binary digit of the number ``rule``. The states of the
-    preceding unit, the unit itself and the following unit, read as a binary number, say
-    which one.
+    preceding unit, the unit itself, and the following unit, read as a binary number,
+    specify which digit is used.
     """
     on = [p for k, p in enumerate(product((0, 1), repeat=3)) if rule >> k & 1]
     return create_substrate(
@@ -399,10 +399,10 @@ def basic_system():
 def basic_noisy_selfloop_substrate():
     """A noisy variant of ``basic_substrate`` in which every unit also reads itself.
 
-    A is the OR of A, B and C, B is the OR of B and C, and C is ON when an odd number of
-    A, B and C are ON. Every input to a gate is flipped with probability 0.1,
+    A is the OR of A, B, and C; B is the OR of B and C; and C is ON when an odd number
+    of A, B, and C are ON. Every input to a gate is flipped with probability 0.1,
     independently of the others. The units have the default labels, ``u0`` for A, ``u1``
-    for B and ``u2`` for C.
+    for B, and ``u2`` for C.
 
     Diagram::
 
@@ -444,7 +444,7 @@ def residue_substrate():
     It shows how a pair of units can have an irreducible cause of its own when its
     members have an input in common.
 
-    Compare the causes of A, B and AB with :meth:`~pyphi.system.System.find_mip`. No
+    Compare the causes of A, B, and AB with :meth:`~pyphi.system.System.find_mip`. No
     unit has both inputs and outputs, so the network has no distinctions.
 
     Diagram::
@@ -464,7 +464,7 @@ def residue_substrate():
 
     Notes
     -----
-    C, D and E have no inputs. Each of them is ON next with probability 0.5.
+    C, D, and E have no inputs. Each of them is ON next with probability 0.5.
     """
     return _gates(
         A=("and", "CD"), B=("and", "DE"), C=_FAIR_COIN, D=_FAIR_COIN, E=_FAIR_COIN
@@ -697,8 +697,9 @@ def blackbox_substrate():
 def rule110_substrate():
     """A ring of three units that follow Rule 110, an elementary cellular automaton.
 
-    A unit's next state depends on the preceding unit, itself and the following unit, in
-    that order. It is OFF after 000, 100 and 111, and ON after the other five patterns.
+    A unit's next state depends on the preceding unit, itself, and the following unit,
+    in that order. It is OFF after 000, 100, and 111, and ON after the other five
+    patterns.
     """
     return _cellular_automaton(110, 3)
 
@@ -713,8 +714,8 @@ def rule110_system():
 def rule154_substrate():
     """A ring of five units that follow Rule 154, an elementary cellular automaton.
 
-    A unit's next state depends on the preceding unit, itself and the following unit, in
-    that order. It is ON after 001, 011, 100 and 111, and OFF after the other four
+    A unit's next state depends on the preceding unit, itself, and the following unit,
+    in that order. It is ON after 001, 011, 100, and 111, and OFF after the other four
     patterns.
     """
     return _cellular_automaton(154, 5)
@@ -729,11 +730,11 @@ def rule154_system():
 @register_example
 def iit3_2014_fig1a_substrate():
     """The six-unit network that introduces IIT 3.0 (Oizumi et al. 2014, Figs 1A and 14).
-    Its logic gates A, B and C form a complex; D, E and F are background units.
+    Its logic gates A, B, and C form a complex; D, E, and F are background units.
 
-    A = OR(B, C, D), B = AND(A, C), C = XOR(A, B) and E = COPY(B). D and F have no inputs
-    and are always OFF next. In the figure, A and E are ON and the other units are OFF:
-    state (1, 0, 0, 0, 1, 0).
+    A = OR(B, C, D), B = AND(A, C), C = XOR(A, B), and E = COPY(B). D and F have no
+    inputs and are always OFF next. In the figure, A and E are ON and the other units
+    are OFF: state (1, 0, 0, 0, 1, 0).
 
     Figure 14 gives {A, B} and {B, C} Φ = 0.5. PyPhi gives them 0 and 1, because it holds
     units outside a system in their current state when it computes causes, and the paper
@@ -752,11 +753,11 @@ def iit3_2014_fig1a_substrate():
 @register_example
 def iit3_2014_fig3a_substrate():
     """A unit whose inputs are too noisy to affect it (Oizumi et al. 2014, Fig 3A).
-    Its state says nothing about its causes: it could have followed from any state of its
-    inputs with equal probability. Compare ``iit3_2014_fig3b_substrate``.
+    Its state provides no information about its causes: it could have followed from any
+    state of its inputs with equal probability. Compare ``iit3_2014_fig3b_substrate``.
 
-    A has inputs from B, C and D, but is ON next with probability 0.5 whatever their
-    state. B, C and D have no inputs and are always OFF next.
+    A has inputs from B, C, and D, but is ON next with probability 0.5 whatever their
+    state. B, C, and D have no inputs and are always OFF next.
     """
     noise = {"floor": 0.5, "ceiling": 0.5}
     return _gates(A=("and", "BCD", noise), B=_ALWAYS_OFF, C=_ALWAYS_OFF, D=_ALWAYS_OFF)
@@ -768,7 +769,7 @@ def iit3_2014_fig3b_substrate():
     When it is ON, only one state of its inputs could have caused it. Compare
     ``iit3_2014_fig3a_substrate``, in which the inputs are noise.
 
-    A = AND(B, C, D). B, C and D have no inputs and are always OFF next.
+    A = AND(B, C, D). B, C, and D have no inputs and are always OFF next.
     """
     return _gates(A=("and", "BCD"), B=_ALWAYS_OFF, C=_ALWAYS_OFF, D=_ALWAYS_OFF)
 
@@ -776,9 +777,9 @@ def iit3_2014_fig3b_substrate():
 @register_example
 def iit3_2014_fig4_substrate():
     """The OR-AND-XOR network worked through in the IIT 3.0 paper (Oizumi et al. 2014).
-    Figures 4, 6, 8, 9 and 10 use it to demonstrate the steps of the analysis.
+    Figures 4, 6, 8, 9, and 10 use it to demonstrate the steps of the analysis.
 
-    A = OR(B, C), B = AND(A, C) and C = XOR(A, B). The figures show state (1, 0, 0), in
+    A = OR(B, C), B = AND(A, C), and C = XOR(A, B). The figures show state (1, 0, 0), in
     which the network has Φ = 1.92 under IIT 3.0 (Fig 12).
 
     Diagram::
@@ -844,7 +845,7 @@ def iit3_2014_fig5b_substrate():
     """A network whose unit A has outputs but no inputs (Oizumi et al. 2014, Fig 5B).
     A has effects but no causes within the system, so it specifies no concept.
 
-    A is always ON next, B = AND(A, C) and C = OR(A, B).
+    A is always ON next, B = AND(A, C), and C = OR(A, B).
 
     Diagram::
 
@@ -886,7 +887,7 @@ def iit3_2014_fig16_substrate():
     In the paper {A, B, C} is the major complex, and {D, E} and {F, G} are minor ones.
 
     A = OR(B, C), B = AND(A, C, D), C = XOR(A, B), D = OR(D, E), E = OR(A, D, E),
-    F = OR(F, G) and G = AND(F, G). The figure shows A, D, E and F ON: state
+    F = OR(F, G), and G = AND(F, G). The figure shows A, D, E, and F ON: state
     (1, 0, 0, 1, 1, 1, 0). It also has units H to L, which belong to no complex and are
     left out here.
 
@@ -929,7 +930,7 @@ def disjunction_conjunction_substrate():
     The question in the paper is whether A is a cause of D when A and C are ON and B is
     OFF.
 
-    A, B and C have no inputs and are always OFF next.
+    A, B, and C have no inputs and are always OFF next.
     """
     patterns = [(a, b, c) for a, b, c in product((0, 1), repeat=3) if (a and b) or c]
     return _gates(
@@ -946,7 +947,7 @@ def gomez_p53_mdm2_substrate():
     An example of an analysis with units that are not binary, from Gomez et al. (2021),
     Fig 3A.
 
-    The units are, in order, the tumor suppressor p53 (``P``, with activity levels 0, 1
+    The units are, in order, the tumor suppressor p53 (``P``, with activity levels 0, 1,
     and 2) and the cytoplasmic and nuclear forms of the protein Mdm2 (``Mc`` and ``Mn``,
     each 0 or 1). Their next states are, from Table 3 of the paper::
 
@@ -954,7 +955,7 @@ def gomez_p53_mdm2_substrate():
         Mc' = 1  if P == 2  else 0
         Mn' = 0  if (Mc == 0 and P >= 1) else 1
 
-    So nuclear Mdm2 suppresses p53, and much p53 raises cytoplasmic Mdm2. The paper
+    So nuclear Mdm2 suppresses p53, and high p53 raises cytoplasmic Mdm2. The paper
     analyzes the fixed point ``(P, Mc, Mn) = (0, 0, 1)``.
 
     References
@@ -1128,11 +1129,11 @@ def frog_substrate(species="F3"):
         Which wiring to build.
 
         - ``"F3"`` (default): three sensors (SL, SC, SR), three central neurons (CL, CC,
-          CR) and two motor neurons (ML, MR). CC detects super-bugs.
+          CR), and two motor neurons (ML, MR). CC detects super-bugs.
         - ``"F2"``: the same without CC. CL and CR detect super-bugs together.
         - ``"F1"``: two unconnected "half-frogs" side by side. The left one has sensors
-          S1 and S2, central neuron CL and motor neuron ML; the right one has S3, S4, CR
-          and MR.
+          S1 and S2, central neuron CL, and motor neuron ML; the right one has S3, S4,
+          CR, and MR.
 
     Returns
     -------
@@ -1167,7 +1168,7 @@ def frog_transition(species="F3"):
     Parameters
     ----------
     species : str, optional
-        ``"F3"`` (default), ``"F2"`` or ``"F1"``.
+        ``"F3"`` (default), ``"F2"``, or ``"F1"``.
 
     Returns
     -------
@@ -1286,8 +1287,8 @@ def differentiation_micro_1_system():
 @register_example
 def iit4_2023_fig1a_substrate():
     """The three-unit network that introduces IIT 4.0 (Albantakis et al. 2023, Fig 1A).
-    A good first example: it is small and probabilistic, and Figures 1, 2 and 4 of the
-    paper work through its complexes, distinctions and relations.
+    A good first example: it is small and probabilistic, and Figures 1, 2, and 4 of the
+    paper work through its complexes, distinctions, and relations.
 
     Each unit is ON next with probability 1/(1 + exp(−4·Σᵢ wᵢxᵢ)), where xᵢ is +1 for an
     ON input and −1 for an OFF one (Eq. 60 with k = 4). The weights are::
@@ -1340,9 +1341,9 @@ def iit4_2023_fig6a_substrate():
     It shows how degeneracy, where many states can have the same effect, keeps complexes
     small (Albantakis et al. 2023, Fig 6A).
 
-    A has strong connections (weight 0.9) to B, C, D, E and F, and each of those has a
+    A has strong connections (weight 0.9) to B, C, D, E, and F, and each of those has a
     weaker one to A and a weak one to itself. In the paper's state, only A ON, the
-    complexes are {A, B} and the single units C, D, E and F. See
+    complexes are {A, B} and the single units C, D, E, and F. See
     :func:`iit4_2023_fig1a_substrate` for how a unit responds to its inputs.
     """
     s = 0.1
@@ -1382,7 +1383,7 @@ def iit4_2023_fig6b_substrate():
     It shows how a network divides into complexes along its fault lines (Albantakis et
     al. 2023, Fig 6B).
 
-    Within {A, B}, {C, D} and {E, F} the weights are 0.6 between the units and 0.2 from
+    Within {A, B}, {C, D}, and {E, F} the weights are 0.6 between the units and 0.2 from
     each unit to itself. The few connections between the pairs have weight 0.1. In the
     paper's state, only A ON, each pair is a complex. See
     :func:`iit4_2023_fig1a_substrate` for how a unit responds to its inputs.
@@ -1407,8 +1408,8 @@ def iit4_2023_fig6b_substrate():
 def iit4_2023_fig6b_system():
     """The six units of ``iit4_2023_fig6b_substrate``, with only A ON as in the paper.
 
-    The Φ-structures in the figure are those of the complexes {A, B}, {C, D} and {E, F}.
-    Pass ``subset=`` to :class:`~pyphi.system.System` to build one of those.
+    The Φ-structures in the figure are those of the complexes {A, B}, {C, D}, and
+    {E, F}. Pass ``subset=`` to :class:`~pyphi.system.System` to build one of those.
     """
     return System(
         iit4_2023_fig6b_substrate(),
@@ -1456,7 +1457,7 @@ def iit4_2023_fig6d_substrate(k=4.0):
     The whole network is a complex with a rich Φ-structure, of 27 distinctions and more
     than 1.5 million relations (Albantakis et al. 2023, Fig 6D).
 
-    Each unit has one strong input (weight 0.7), two intermediate ones (0.12 and 0.09)
+    Each unit has one strong input (weight 0.7), two intermediate ones (0.12 and 0.09),
     and three weak ones (0.03), counting the one from itself. See
     :func:`iit4_2023_fig1a_substrate` for how a unit responds to its inputs. The paper's
     state is (1, 0, 0, 0, 0, 0).
@@ -1503,9 +1504,9 @@ def iit4_2023_fig6e_substrate():
 
     In the paper's state, only A ON, the complexes are {A, B, E, F} and {C, D}. The
     weights are those of ``iit4_2023_fig6d_substrate`` with 0.8 for the strong inputs,
-    0.08 and 0.06 for the intermediate ones and 0.02 for the weak ones, and with some of
-    the inputs to C, D and E changed. See :func:`iit4_2023_fig1a_substrate` for how a
-    unit responds to its inputs.
+    0.08 and 0.06 for the intermediate ones, and 0.02 for the weak ones, and with some
+    of the inputs to C, D, and E changed. See :func:`iit4_2023_fig1a_substrate` for how
+    a unit responds to its inputs.
     """
     s = 0.8  # strong connection
     d = (1 - s) / 10  # weak connection (0.02)
@@ -1571,7 +1572,7 @@ def iit4_2023_fig7_substrate():
 
 @register_example
 def iit4_2023_fig7_system():
-    """The five units of ``iit4_2023_fig7_substrate``, with A, B and E ON (Fig 7A).
+    """The five units of ``iit4_2023_fig7_substrate``, with A, B, and E ON (Fig 7A).
 
     For Fig 7B, in which E is OFF, use
     ``System(iit4_2023_fig7_substrate(), (1, 1, 0, 0, 0))``.
@@ -1700,13 +1701,13 @@ def marshall_2023_fig2_substrate(panel="A"):
         The panel of the figure. The paper's φₛ is that of all four units, all OFF.
 
         - ``"A"`` (default): no fault line, φₛ = 0.34. The weights are 0.4 along the
-          cycle A→B→C→D→A, 0.3 in the other direction, 0.2 from each unit to itself and
+          cycle A→B→C→D→A, 0.3 in the other direction, 0.2 from each unit to itself, and
           0.1 to the unit opposite.
         - ``"B"``: D is only weakly connected to the others, φₛ = 0.06. The weights are
-          0.3 between A, B and C, 0.2 to and from D, 0.2 from A, B and C to themselves
-          and 0.4 from D to itself.
+          0.3 between A, B, and C; 0.2 to and from D; 0.2 from A, B, and C to
+          themselves; and 0.4 from D to itself.
         - ``"C"``: {A, B} is only weakly connected to {C, D}, φₛ = 0.15. The weights are
-          0.4 within the pairs, 0.15 between them and 0.3 from each unit to itself.
+          0.4 within the pairs, 0.15 between them, and 0.3 from each unit to itself.
 
     Raises
     ------
@@ -1756,16 +1757,17 @@ def marshall_2023_fig3_substrate(moderate="forward"):
 
     Units A to E form a cluster whose strongest connections make a loop, F is connected
     mainly to itself, and G and H mainly to each other. In the state with every unit OFF
-    the complexes are {F}, {A, B, C, D, E} and {G, H}. The paper gives their φₛ as 0.49,
-    0.12 and 0.06, computed with ``background_conditioning="CONDITION_CURRENT_STATE"``.
+    the complexes are {F}, {A, B, C, D, E}, and {G, H}. The paper gives their φₛ as
+    0.49, 0.12, and 0.06, computed with
+    ``background_conditioning="CONDITION_CURRENT_STATE"``.
 
     Parameters
     ----------
     moderate : {"forward", "back"}, optional
         Which cluster unit supplies each unit's moderate input, which the paper does not
-        say. ``"forward"`` (the default) takes it from the next unit in the loop, which
-        gives the published cluster φₛ of 0.12. ``"back"`` takes it from the unit two
-        steps back, which gives 0.10.
+        specify. ``"forward"`` (the default) takes it from the next unit in the loop,
+        which gives the published cluster φₛ of 0.12. ``"back"`` takes it from the unit
+        two steps back, which gives 0.10.
 
     Raises
     ------
@@ -1777,7 +1779,7 @@ def marshall_2023_fig3_substrate(moderate="forward"):
     Each unit is ON next with probability 1/(1 + exp(−k·Σᵢ wᵢxᵢ)), where xᵢ is +1 for an
     ON input and −1 for an OFF one, and k is 2 for A to F and 0.2 for G and H (Eq. 2 with
     l = 1). A cluster unit has a strong input from the previous unit in the loop (weight
-    0.45), a moderate one (0.225), two weak ones from the rest of the cluster (0.1) and
+    0.45), a moderate one (0.225), two weak ones from the rest of the cluster (0.1), and
     one from itself (0.025). F's weight to itself and those between G and H are 0.769.
     All other weights are 0.033.
     """
@@ -1858,9 +1860,10 @@ def ac_2019_three_candidate_election_substrate():
     An example of actual causation with units that have more than two states (Albantakis
     et al. 2019, Fig 11).
 
-    Voters A to G have state 0, 1 or 2, for candidates "1", "2" and "3", and keep it. W
-    is the winner: 1, 2 or 3 for the candidate with the most votes, or 0 if two or more
-    candidates tie for the most. Three votes win if the other candidates have two each.
+    Voters A to G have state 0, 1, or 2, for candidates "1", "2", and "3", and keep it.
+    W is the winner: 1, 2, or 3 for the candidate with the most votes, or 0 if two or
+    more candidates tie for the most. Three votes win if the other candidates have two
+    each.
     The paper analyzes five votes for "1" and two for "2", which here is
     ``(0, 0, 0, 0, 0, 1, 1)`` for the voters and leads to W = 1.
     """

@@ -43,7 +43,7 @@ def guard(check: Callable[[], None] | None) -> Iterator[None]:
 def capture(system: Any) -> Iterator[list]:
     """Collect the distinctions computed to resolve a state tie of ``system``.
 
-    The list that is yielded stays empty if there is no such tie.
+    The yielded list remains empty if there is no such tie.
     """
     results = []
     token = _capture.set((system, results))

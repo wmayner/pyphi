@@ -16,7 +16,7 @@ can take, whether that is proved, the assumptions it needs, and its source.
 - The sums of φ over the distinctions and over the relations of a structure,
   and their total Φ. From the number of units:
   :func:`sum_phi_distinctions_upper_bound`,
-  :func:`sum_phi_relations_upper_bound` and :func:`big_phi_upper_bound`.
+  :func:`sum_phi_relations_upper_bound`, and :func:`big_phi_upper_bound`.
   From a computed set of distinctions:
   :func:`sum_phi_relations_measured_bound` and
   :func:`big_phi_measured_bound`.
@@ -26,7 +26,7 @@ units.
 
 Notes
 -----
-Unless its docstring says otherwise, a bound assumes:
+Unless its docstring states otherwise, a bound assumes:
 
 - a conditionally independent TPM, that is, a product of unit TPMs;
 - φ computed with the generalized intrinsic difference. A bound that depends
@@ -111,7 +111,7 @@ class UpperBound:
         The assumptions under which the bound holds.
     citation : str
         The source or derivation of the bound. A theorem, lemma, equation,
-        table or section given without authors is in Zaeemzadeh & Tononi (2024).
+        table, or section given without authors is in Zaeemzadeh & Tononi (2024).
     """
 
     value: float
@@ -618,12 +618,12 @@ def system_partition_phi_upper_bound(
     Over binary units φₛ is at most the number of connections that the
     partition severs (Marshall et al. 2023, Theorem 1). Unlike
     :func:`system_phi_upper_bound`, this holds whichever connections are
-    severed, so it also covers the total cut, edge-cut schemes and the single
+    severed, so it also covers the total cut, edge-cut schemes, and the single
     partition of a one-unit system. The bound is certified.
 
     Parameters
     ----------
-    partition : DirectedSetPartition, TotalCut or EdgeCut
+    partition : DirectedSetPartition, TotalCut, or EdgeCut
         The system partition, or any object with its ``max_possible_phi()``
         method.
     alphabet_sizes : Sequence[int], optional
@@ -708,7 +708,7 @@ def _effect_perturbation_min_sender_sum(system: Any) -> Fraction | None:
     ``min_i Σ_{j ≠ i} |p_j(1 | s) − p_j(1 | s⊕i)|``, where s⊕i is s with unit
     i flipped and the background is held in its state. For ``m == 1``
     it is ``|p(1 | 0) − p(1 | 1)|``, or 0 when the configuration gives single
-    units no φₛ. Returns ``None`` if ``system`` is partitioned, empty or
+    units no φₛ. Returns ``None`` if ``system`` is partitioned, empty, or
     non-binary, or if some unit is neither in the system nor in its background.
     """
     units = tuple(system.unit_indices)
@@ -756,7 +756,7 @@ def _effect_perturbation_min_sender_sum(system: Any) -> Fraction | None:
 def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
     """Upper bound on φₛ from how much flipping one unit changes the others.
 
-    For each unit, flip its state and add up the changes in the other units'
+    For each unit, flip its state and sum the changes in the other units'
     next-state probabilities. The smallest of these totals, times a factor that
     depends on the number of units, bounds φₛ. This reads one row of the effect
     TPM per unit plus the current row. It needs no specified state and no
@@ -796,7 +796,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
     ValueError
         If the configuration is outside the confirmed domain, which requires
         the ``DIRECTED_SET_PARTITION`` scheme; or if ``system`` is
-        partitioned, empty or non-binary, or leaves out units that are not in
+        partitioned, empty, or non-binary, or leaves out units that are not in
         its background.
 
     Notes
@@ -806,7 +806,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
     probability ``a = p_j(s'_j | s)`` with ``b = p_j(s'_j | s⊕i)``, where s'
     is the specified effect state. Because ``1 − log₂(1 + x)`` is convex on
     ``[0, 1]``, ``a · [log₂(2a / (a + b))]⁺ ≤ |a − b|``, and for a binary unit
-    ``|a − b| = |p_j(1 | s) − p_j(1 | s⊕i)|`` whatever s' is. Dividing by
+    ``|a − b| = |p_j(1 | s) − p_j(1 | s⊕i)|`` regardless of s'. Dividing by
     ``m − 1`` bounds the minimum normalized φ, and multiplying by ``K_max``
     bounds φₛ at the partition that attains it.
 
@@ -921,7 +921,7 @@ def intrinsic_information_upper_bound(
     direction must be part of ii(s): an analysis restricted to effects is not
     covered. It uses no partition. It holds for a proper subset of a
     substrate, with N taken over the subset's units, since Eqs. 10 and 11
-    average over the states of the system only. It holds for every
+    average only over the states of the system. It holds for every
     specification measure the formalism accepts: under
     ``"INTRINSIC_INFORMATION"`` the specified state maximizes the minimum of
     the two terms below, which has the same bound.
@@ -939,7 +939,7 @@ def intrinsic_information_upper_bound(
 
     **Size.** The bound grows like log₂ N, and is below it for ``N ≥ 2``.
     Values: g(1) ≈ 0.4266, g(2) ≈ 0.7468, g(3) = 1, g(4) ≈ 1.208,
-    g(6) ≈ 1.537 and g(10) = 2.
+    g(6) ≈ 1.537, and g(10) = 2.
 
     **Sharpness.** For every n some system of n binary units has
     ``ii(s) = g(n)``, and φₛ equal to it before specificity and exclusion are
@@ -1130,7 +1130,7 @@ def _by_order_bound(
 def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     """Upper bound on the sum of φ over the distinctions of ``n`` binary units.
 
-    ``"I"``, the default, ``"BY_ORDER"`` and ``"JOINT"`` are certified. For
+    ``"I"`` (the default), ``"BY_ORDER"``, and ``"JOINT"`` are certified. For
     n ≥ 3 each is tighter than the one before. The last two need the exact search
     over mechanism partitions, which is the default configuration. ``"II"`` and
     ``"III"`` are values for scenarios, which other systems can exceed.
@@ -1176,7 +1176,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     Notes
     -----
     **Assumptions of BY_ORDER and JOINT.** There is one current state, one
-    effect TPM and at most one distinction per nonempty mechanism. Inputs
+    effect TPM, and at most one distinction per nonempty mechanism. Inputs
     outside a mechanism are independent and uniform. The effect partition
     minimizes the loss per severed potential connection exactly, over a set of
     partitions that includes disconnecting a single input from every target.
@@ -1203,9 +1203,9 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     **Derivation of JOINT.** Let P be the probability of the effect state given
     the mechanism. Keep it in every loss, and write ``log₂(p/q) = t − ln p`` for
     each output, with ``t = log₂(p/q) + ln p``. Over the outputs, the terms
-    ``−P ln p`` add up to ``−P ln P ≤ 1/e`` for each of the k losses. For the
+    ``−P ln p`` sum to ``−P ln P ≤ 1/e`` for each of the k losses. For the
     terms with t, fix the other k − 1 inputs as before. For each output,
-    ``max(0, t)`` adds up to at most 1 over the s inputs that could be the k-th
+    ``max(0, t)`` sums to at most 1 over the s inputs that could be the k-th
     (see below). So the mean φ over the mechanisms of size k is at most
     ``n k / s + k / e``.
 
@@ -1362,7 +1362,7 @@ def _relation_profile(
 def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     """Upper bound on the sum of φ over the relations of ``n`` binary units.
 
-    The sum includes self-relations. ``"I"``, the default, ``"BY_ORDER"`` and
+    The sum includes self-relations. ``"I"`` (the default), ``"BY_ORDER"``, and
     ``"JOINT"`` are certified for a structure with at most one distinction per
     mechanism. For n ≥ 3 each is tighter than the one before. The last two need
     the exact search over mechanism partitions, which is the default
@@ -1388,8 +1388,8 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
             over distinctions (Table 3).
         ``"GENERAL"``
             Certified. The growth bound of Eq. 16, which is looser than
-            ``"I"`` for n ≥ 2 but needs little memory for any n. From ten
-            units on it is ``inf``.
+            ``"I"`` for n ≥ 2 but needs little memory for any n. For ten or
+            more units it is ``inf``.
         ``"BY_ORDER"``, ``"JOINT"``
             Certified. The bounds of the same names on the sum over
             distinctions, extended to relations.
@@ -1492,8 +1492,8 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
 def big_phi_upper_bound(n: int, bound: str = "I") -> UpperBound:
     """Upper bound on Φ, the structure integrated information, of ``n`` binary units.
 
-    Φ is the sum of φ over distinctions and relations. ``"I"``, the default,
-    ``"GENERAL"``, ``"BY_ORDER"`` and ``"JOINT"`` are certified for a structure
+    Φ is the sum of φ over distinctions and relations. ``"I"`` (the default),
+    ``"GENERAL"``, ``"BY_ORDER"``, and ``"JOINT"`` are certified for a structure
     with at most one distinction per mechanism.
 
     Parameters
@@ -1506,7 +1506,7 @@ def big_phi_upper_bound(n: int, bound: str = "I") -> UpperBound:
     Returns
     -------
     UpperBound
-        The bound and its assumptions. For ``"I"``, ``"II"``, ``"III"`` and
+        The bound and its assumptions. For ``"I"``, ``"II"``, ``"III"``, and
         ``"BY_ORDER"`` it is the sum of the bounds of that name on
         distinctions and on relations. ``"GENERAL"`` combines ``"I"`` for
         distinctions with ``"GENERAL"`` for relations. ``"JOINT"`` bounds the

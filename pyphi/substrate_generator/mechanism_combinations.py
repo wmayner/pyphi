@@ -2,12 +2,12 @@
 """Composite units: units that combine several mechanisms.
 
 Each mechanism of a composite unit gives a probability of being ON from the
-current state, and a combination rule turns these probabilities into one. (Given
-arrays of probabilities, with one for each of several states, the rules return an array.)
+current state, and a combination rule turns these probabilities into one. (When
+given arrays of probabilities across multiple states, each rule returns an array.)
 To define a composite unit in :func:`~pyphi.substrate_generator.create_substrate`,
 list its mechanisms under ``"composite"`` and name the rule, a key of
 :data:`MECHANISM_COMBINATIONS`, under ``"mechanism_combination"``. :func:`composite`
-builds the unit's function by itself.
+constructs the combined unit function directly.
 """
 
 import functools
@@ -29,11 +29,11 @@ from .utils import _off_and_on
 
 
 def _combines_probabilities_of_on(rule):
-    """Let a rule that combines probabilities of OFF and ON take and return those of ON.
+    """Wrap a rule over (OFF, ON) probabilities to accept and return ON probabilities.
 
-    ``rule`` takes an array with two rows, the mechanisms' probabilities of OFF and those
-    of ON, and returns the combined probabilities of both. So does the attribute
-    ``off_and_on``.
+    ``rule`` takes an array with two rows (the mechanisms' probabilities of OFF and
+    ON) and returns the combined OFF and ON probabilities. The attached
+    ``off_and_on`` attribute exposes that two-row interface.
     """
     off_and_on = _adding_up_to_one(rule)
 
@@ -124,8 +124,8 @@ def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
 
     ``p₀ + (1 − p₀) · σ(steepness · (a − offset))``,
 
-    where ``σ`` is the logistic function. Otherwise it is ``p₀``, so the result jumps
-    at 0.5.
+    where ``σ`` is the logistic function. Otherwise it is ``p₀``, so the function is
+    discontinuous at 0.5.
 
     Parameters
     ----------
@@ -148,7 +148,7 @@ def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
 
 @_combines_probabilities_of_on
 def integrator(probs, **kwargs):
-    """Return the sum of the mechanisms' probabilities, limited to at most 1.
+    """Return the sum of the mechanisms' probabilities, capped at 1.
 
     Parameters
     ----------
@@ -201,7 +201,7 @@ MECHANISM_COMBINATIONS = {
 class Composite:
     """The unit function of a unit that combines several mechanisms.
 
-    :func:`composite` makes it.
+    Constructed by :func:`composite`.
 
     Attributes
     ----------
@@ -215,20 +215,20 @@ class Composite:
     combine: Callable[..., Any]
 
     def __call__(self, element, weights, state, **_kwargs):
-        """Return the combined probability of being ON, as every unit function does."""
+        """Return the combined probability of being ON (unit-function interface)."""
         return self.combine([f(element, weights, state) for f in self.mechanisms])
 
     def off_and_on(self, element, weights, state, **_kwargs):
         """Return the combined probabilities of being OFF and ON.
 
-        Every mechanism has to be one of PyPhi's.
+        Every constituent mechanism must be a built-in PyPhi mechanism.
         """
         probs = [_off_and_on(f, element, weights, state) for f in self.mechanisms]
         return _off_and_on(self.combine, np.stack(probs, axis=1))
 
 
 def _for_each_state(combine):
-    """Let a rule that takes one probability per mechanism take arrays of them."""
+    """Adapt a single-state combination rule to operate on arrays of probabilities."""
 
     @_combines_probabilities_of_on
     def combine_arrays(probs, **kwargs):
@@ -246,7 +246,7 @@ def composite(sub_specs, combination="selective", **combination_kwargs):
     Use this to give a composite unit to
     :func:`~pyphi.substrate_generator.build_substrate`. In
     :func:`~pyphi.substrate_generator.create_substrate`, a ``"composite"``
-    specification does the same.
+    specification provides the same behavior.
 
     Parameters
     ----------

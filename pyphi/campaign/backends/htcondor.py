@@ -2,7 +2,7 @@
 
 :meth:`HTCondorBackend.stage` writes three files. ``pyphi.sub`` describes the
 jobs, ``run_task.sh`` runs one task, and ``remaining.txt`` has a line for each
-task with its number, its memory request and the files it reads, so that each
+task with its number, its memory request, and the files it reads, so that each
 job receives only what it needs.
 """
 
@@ -91,19 +91,19 @@ class HTCondorBackend:
     extra_submit : mapping or sequence of str, optional
         More commands for the submit file, such as ``{"+LongJob": "true"}``.
     retry_request_memory : str, optional
-        The memory to request when HTCondor runs a job again because it ran out
-        of memory. This is HTCondor's command of the same name.
+        The memory to request when HTCondor retries a job that ran out of
+        memory. This is HTCondor's command of the same name.
     auto_memory_retry : bool, optional
         If True, and ``retry_request_memory`` is not given, set it to twice the
         largest memory request in the campaign, and at least 8 GB. Default
         False.
     max_retries : int, optional
-        How many times HTCondor may run a job again after an error. This is
+        How many times HTCondor may retry a job after an error. This is
         HTCondor's command of the same name.
     batch_name : str, optional
         The name to show in ``condor_q``.
     python_executable : str, optional
-        The Python to use in the container. Default ``"python3"``.
+        The Python executable to use in the container. Default ``"python3"``.
 
     Raises
     ------
@@ -147,7 +147,7 @@ class HTCondorBackend:
         Returns
         -------
         list of Path
-            ``remaining.txt``, ``run_task.sh`` and ``pyphi.sub``.
+            ``remaining.txt``, ``run_task.sh``, and ``pyphi.sub``.
         """
         directory = campaign.directory
         manifest = campaign.manifest
@@ -252,7 +252,8 @@ class HTCondorBackend:
         Returns
         -------
         str
-            What ``condor_submit`` printed, or a message that no tasks remain.
+            The output of ``condor_submit``, or a message indicating that no
+            tasks remain.
 
         Raises
         ------

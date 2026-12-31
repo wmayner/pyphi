@@ -5,8 +5,8 @@ is the cause-effect structure that a complex specifies in its current state.
 A stimulus from the environment can trigger that state, and so be responsible
 for part of the structure. The quantities of the paper are:
 
-- the *triggering coefficient* t(x, m), how far a stimulus x caused the state
-  of a mechanism m (:class:`TriggeringCoefficient`);
+- the *triggering coefficient* t(x, m), the extent to which a stimulus x caused
+  the state of a mechanism m (:class:`TriggeringCoefficient`);
 - *perceptual richness* P, the sum of the φ of a structure's distinctions and
   relations, each weighted by its triggering coefficient
   (:class:`Perception`);
@@ -23,7 +23,7 @@ perception that each stimulus triggers (:meth:`.PerceptualSystem.perceptions`).
 Then combine the perceptions with a *world*, which is a dictionary of the
 probability of each stimulus in the environment, in a :class:`MatchingAnalysis`, and
 call :meth:`.MatchingAnalysis.exact_matching`. :func:`segment`, :func:`point`,
-:func:`noise`, :func:`superpose` and :func:`mixture` make worlds.
+:func:`noise`, :func:`superpose`, and :func:`mixture` make worlds.
 
 Equation and section numbers in this package refer to:
 

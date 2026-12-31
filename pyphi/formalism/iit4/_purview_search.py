@@ -3,18 +3,18 @@
 The maximally irreducible cause or effect of a mechanism is the one over the purview with
 the largest φ (Albantakis et al. 2023, Eq. 45). This module finds it in three steps:
 
-1. For each candidate purview, it finds the specified states, and a bound that φ over the
-   purview can't exceed.
+1. For each candidate purview, it finds the specified states and an upper bound on φ
+   over the purview.
 2. In the order of these bounds, it finds the minimum partition for each specified state
    (:func:`pyphi.formalism.iit4._mechanism_mip.minimum_partition`). It ends when a bound
    is below the second-largest φ, because no purview that is left can then be the winner
    or the runner-up.
 3. It evaluates in full the purviews that could win.
 
-Some purviews are left out before this search because φ over them is certain to be zero
+Some purviews are excluded before this search because φ over them is certain to be zero
 (:func:`pyphi.formalism.iit4._dependence.candidate_purviews`). A purview with units that
-aren't linked with the mechanism is left out during the search if φ over the units that
-are linked is small enough (:meth:`_Search.bound_from_linked_units`).
+are not linked with the mechanism is excluded during the search if φ over the linked
+units is small enough (:meth:`_Search.bound_from_linked_units`).
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def applies() -> bool:
     """Whether the configuration allows :func:`find_mice` to be used.
 
     Otherwise, every purview has to be evaluated in full. This depends on the version of
-    IIT, the measure of φ, the partition scheme and the rules for ties.
+    IIT, the measure of φ, the partition scheme, and the rules for ties.
     """
     return (
         _mechanism_mip.applies()
@@ -153,9 +153,9 @@ def _repertoires(
     effect_pair: _effect_purviews.EffectPair | None,
     cause_forward: _cause_purviews.ForwardCause | None,
 ) -> tuple[Any, Any | None, Any | None]:
-    """Return the repertoire, forward and unconstrained probabilities over a purview.
+    """Return the repertoire, forward, and unconstrained probabilities over a purview.
 
-    The last two are ``None`` if the specification measure doesn't compare them, or if
+    The last two are ``None`` if the specification measure does not compare them, or if
     they are too small for a float.
     """
     if composite is None:
@@ -481,7 +481,7 @@ class _Search:
         return find_mip(self.system, self.direction, self.mechanism, purview)
 
     def _unreachable(self, purview: tuple[int, ...]) -> Any:
-        """Return the result for a purview that can't lead to the mechanism's state."""
+        """Return the result for a purview that cannot lead to the mechanism's state."""
         return _null_ria(
             self.direction,
             self.mechanism,
@@ -497,7 +497,8 @@ class _Search:
         The other units multiply φ over every partition by the probability of their
         states, and their connections can only add to the maximum possible φ. So φ over
         the minimum partition is at most φ over the linked units in the same state, times
-        that probability. The result is infinite if φ over the linked units isn't known.
+        that probability. The result is infinite if φ over the linked units is not
+        known.
         """
         states = candidate.states
         if states is None or len(candidate.linked) == len(candidate.purview):
@@ -514,7 +515,7 @@ class _Search:
     def score(self, candidate: _Candidate, cutoff: float) -> Any | None:
         """Find φ over a purview for each of its specified states.
 
-        Returns ``None`` if φ doesn't exceed the cutoff in any of them.
+        Returns ``None`` if φ does not exceed the cutoff in any of them.
         """
         purview, states = candidate.purview, candidate.states
         if states is None:
@@ -616,7 +617,7 @@ def find_mice(
         φ is 0 over all of these, only one is analyzed.
     left_out : tuple of float
         The largest φ over the others that were evaluated, if there are any. φ over the
-        rest is smaller than over at least two purviews, so the purview margin doesn't
+        rest is smaller than over at least two purviews, so the purview margin does not
         depend on it.
     """
     measure = resolve_mechanism_measure(config.mechanism_phi_measure)

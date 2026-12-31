@@ -69,7 +69,7 @@ def _cluster_maxima(values: Iterable[float]) -> list[float]:
     """Group values that are equal within tolerance; return each group's maximum.
 
     Two values share a group when a chain of values joins them in which
-    neighbours are equal up to ``config.precision``. That relation is
+    neighbors are equal up to ``config.precision``. That relation is
     transitive, unlike equality within tolerance itself, so the grouping does
     not depend on the order of the values. The maxima are increasing.
     """
@@ -87,7 +87,7 @@ class _DistinctionIdentity:
     """Decide which distinctions of a set of structures are the same component.
 
     Two distinctions are the same component when they agree in mechanism,
-    mechanism state, cause and effect purviews and specified cause and effect
+    mechanism state, cause and effect purviews, and specified cause and effect
     states, and their φ_d values fall in one tolerance group (see
     :func:`_cluster_maxima`). Their repertoires are not compared.
     """
@@ -132,11 +132,12 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     Notes
     -----
-    The paper counts "every unique component" but does not say when a component
-    of one structure is the same as a component of another. The rule used here:
+    The paper counts "every unique component" but does not specify when a
+    component of one structure is the same as a component of another. The rule
+    used here:
 
-    - Two distinctions are the same when their mechanisms, purviews and specified
-      states are the same and their φ_d are equal up to
+    - Two distinctions are the same when their mechanisms, purviews, and
+      specified states are the same and their φ_d are equal up to
       ``config.precision``. Their repertoires are not compared, because
       no quantity here depends on them.
     - Two relations are the same when they bind the same distinctions.
@@ -149,7 +150,7 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
         """The components of the structures, for the closed forms.
 
         ``None`` if a structure may lack some of the relations among its
-        distinctions, so that its relations have to be listed.
+        distinctions, so that its relations must be enumerated.
         """
         if not all(
             isinstance(perception, Perception) and perception._has_every_relation
