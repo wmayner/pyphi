@@ -61,14 +61,20 @@ def sparse_time(tpm, time_scale):
         The state-by-state TPM: a square matrix whose entry ``[i, j]`` is the
         probability of going from state ``i`` to state ``j`` in one step.
     time_scale : int
-        The number of steps.
+        The number of steps. Must be a nonnegative integer.
 
     Returns
     -------
     numpy.ndarray
         The matrix of the same shape for ``time_scale`` steps.
+
+    Raises
+    ------
+    ValueError
+        If ``time_scale`` is not a nonnegative integer.
     """
-    power = matrix_power(csc_array(tpm), time_scale)
+    steps = _validate_time_scale(time_scale)
+    power = matrix_power(csc_array(tpm), steps)
     return power.toarray()  # pyright: ignore[reportAttributeAccessIssue]
 
 
@@ -81,14 +87,20 @@ def dense_time(tpm, time_scale):
         The state-by-state TPM: a square matrix whose entry ``[i, j]`` is the
         probability of going from state ``i`` to state ``j`` in one step.
     time_scale : int
-        The number of steps.
+        The number of steps. Must be a nonnegative integer.
 
     Returns
     -------
     numpy.ndarray
         The matrix of the same shape for ``time_scale`` steps.
+
+    Raises
+    ------
+    ValueError
+        If ``time_scale`` is not a nonnegative integer.
     """
-    return np.linalg.matrix_power(tpm, time_scale)
+    steps = _validate_time_scale(time_scale)
+    return np.linalg.matrix_power(tpm, steps)
 
 
 def run_tpm(tpm, time_scale):

@@ -1610,3 +1610,9 @@ def test_searches_take_states_by_name(tmp_path):
         path = tmp_path / "macro_complexes.json"
         res.save(path)
         assert ComplexesResult.load(path) == res
+
+
+@pytest.mark.parametrize("bad_cap", [-5, -1, 0])
+def test_search_bounds_rejects_nonpositive_exhaustive_cap(bad_cap):
+    with pytest.raises(ValueError, match="exhaustive_cap must be >= 1"):
+        SearchBounds(exhaustive_cap=bad_cap)

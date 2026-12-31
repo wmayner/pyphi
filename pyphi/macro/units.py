@@ -7,12 +7,12 @@ unit in the same way, for systems that have units of both kinds.
 
 from __future__ import annotations
 
-import operator
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import batched
 from itertools import chain
 from itertools import product
+from numbers import Integral
 
 import numpy as np
 from numpy.typing import NDArray
@@ -365,6 +365,15 @@ def micro_unit(index: int, background_apportionment=()) -> MacroUnit:
     )
 
 
+def _validate_positive_int(name: str, value: int) -> int:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral):
+        raise ValueError(f"{name} must be a positive integer; got {value!r}")
+    number = int(value)
+    if number < 1:
+        raise ValueError(f"{name} must be >= 1; got {number}")
+    return number
+
+
 def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
     """Make a mapping by which a unit's state depends on how many constituents are 1.
 
@@ -385,7 +394,8 @@ def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
     Raises
     ------
     ValueError
-        If a count is not between 0 and ``num_constituents``.
+        If ``num_constituents`` is not a positive integer, or if a count is not
+        an integer between 0 and ``num_constituents``.
 
     Examples
     --------
@@ -394,8 +404,16 @@ def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
     >>> coarse_grain(2, [1, 2])
     (0, 1, 1, 1)
     """
-    num_constituents = operator.index(num_constituents)
-    on_counts = frozenset(on_counts)
+    num_constituents = _validate_positive_int("num_constituents", num_constituents)
+    raw_counts = tuple(on_counts)
+    if any(
+        isinstance(count, (bool, np.bool_)) or not isinstance(count, Integral)
+        for count in raw_counts
+    ):
+        raise ValueError(
+            f"on_counts must be integers in 0..{num_constituents}; got {raw_counts}"
+        )
+    on_counts = frozenset(int(count) for count in raw_counts)
     if not on_counts <= set(range(num_constituents + 1)):
         raise ValueError(
             f"on_counts must be counts in 0..{num_constituents}; got {sorted(on_counts)}"
@@ -428,8 +446,9 @@ def blackbox(
     Raises
     ------
     ValueError
-        If ``output_constituents`` is empty, has repeats, or has a position that does
-        not exist.
+        If ``num_constituents`` or ``update_grain`` is not a positive integer, or if
+        ``output_constituents`` is empty, has repeats, contains a non-integer or
+        boolean, or has a position that does not exist.
 
     Examples
     --------
@@ -438,9 +457,19 @@ def blackbox(
     >>> blackbox(2, 1, [0])
     (0, 1, 0, 1)
     """
-    num_constituents = operator.index(num_constituents)
-    update_grain = operator.index(update_grain)
-    outputs = tuple(output_constituents)
+    num_constituents = _validate_positive_int("num_constituents", num_constituents)
+    update_grain = _validate_positive_int("update_grain", update_grain)
+    raw_outputs = tuple(output_constituents)
+    if any(isinstance(output, (bool, np.bool_)) for output in raw_outputs):
+        raise ValueError(
+            "output_constituents must be integer local indices, not bool; "
+            f"got {raw_outputs}"
+        )
+    if any(not isinstance(output, Integral) for output in raw_outputs):
+        raise ValueError(
+            f"output_constituents must be integer local indices; got {raw_outputs}"
+        )
+    outputs = tuple(int(output) for output in raw_outputs)
     if not outputs or len(set(outputs)) != len(outputs):
         raise ValueError(
             f"output_constituents must be nonempty and unique; got {outputs}"

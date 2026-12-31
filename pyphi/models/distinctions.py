@@ -920,7 +920,7 @@ class ResolvedDistinctions(Distinctions):
         if self.resolution_method == "greedy" and (
             selection or not config.allow_greedy_composition
         ):
-            raise UnresolvedCompositionError(self)
+            raise UnresolvedCompositionError(self, selection=selection)
 
     @property
     def resolution_method(self) -> str | None:

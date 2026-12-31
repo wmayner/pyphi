@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from pyphi import Direction
 from pyphi import connectivity
@@ -188,3 +189,42 @@ def test_is_strong_and_is_weak_match_scipy_connected_components():
             ):
                 expected = connected_components(sub_cm, connection=conn)[0] < 2
                 assert fn(cm, subset) is expected
+
+
+@pytest.mark.parametrize("fn", [connectivity.is_strong, connectivity.is_weak])
+@pytest.mark.parametrize(
+    "cm",
+    [
+        np.ones((2, 3), dtype=int),
+        np.ones((3, 2), dtype=int),
+        np.ones((1, 5), dtype=int),
+        np.ones(4, dtype=int),
+        np.ones((2, 2, 2), dtype=int),
+    ],
+)
+def test_connected_rejects_non_square_cm(fn, cm):
+    with pytest.raises(ValueError, match="2-D square array"):
+        fn(cm)
+
+
+@pytest.mark.parametrize("fn", [connectivity.is_strong, connectivity.is_weak])
+def test_connected_rejects_non_square_cm_with_subset(fn):
+    with pytest.raises(ValueError, match="2-D square array"):
+        fn(np.ones((2, 5), dtype=int), (0, 1))
+
+
+@pytest.mark.parametrize("fn", [connectivity.is_strong, connectivity.is_weak])
+@pytest.mark.parametrize("bad_val", [np.nan, np.inf, -np.inf])
+def test_connected_rejects_non_finite_cm(fn, bad_val):
+    cm = np.array([[bad_val, 1.0], [1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        fn(cm)
+
+    # Non-finite entry outside the selected subset and complex NaN/Inf are also rejected.
+    full = np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, bad_val]])
+    with pytest.raises(ValueError, match="finite"):
+        fn(full, (0, 1))
+
+    complex_cm = np.array([[complex(bad_val, 0.0), 1.0], [1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        fn(complex_cm)
