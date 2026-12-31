@@ -128,7 +128,15 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
 
 
 def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None:
-    """Validate that there is one unique string label for each unique node index."""
+    """Validate that there is one unique string label for each unique node index.
+
+    Raises
+    ------
+    ValueError
+        If a label is not a string, the labels and indices differ in length,
+        a label or index is repeated, a label is empty, or an index is not a
+        nonnegative integer.
+    """
     not_text = [label for label in unit_labels if not isinstance(label, str)]
     if not_text:
         raise ValueError(
@@ -140,6 +148,18 @@ def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None
 
     if len(unit_labels) != len(set(unit_labels)):
         raise ValueError(f"Labels {unit_labels} must be unique.")
+
+    bad_indices = [
+        idx
+        for idx in unit_indices
+        if isinstance(idx, bool)
+        or not isinstance(idx, (int, np.integer))
+        or int(idx) < 0
+    ]
+    if bad_indices:
+        raise ValueError(
+            f"Node indices must be non-negative integers; got {bad_indices!r}."
+        )
 
     if len(unit_indices) != len(set(unit_indices)):
         raise ValueError(f"Node indices {unit_indices} must be unique.")

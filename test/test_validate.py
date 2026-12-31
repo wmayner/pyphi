@@ -187,6 +187,22 @@ def test_validate_node_labels():
         validate.unit_labels(["A", "B"], (0, 0))
 
 
+@pytest.mark.parametrize(
+    "bad_indices",
+    [
+        (-1, 0),
+        (-2, -1),
+        (False, True),
+        (0.5, 1.5),
+        ("x", "y"),
+        (None, 1),
+    ],
+)
+def test_validate_unit_labels_rejects_invalid_indices(bad_indices):
+    with pytest.raises(ValueError, match="non-negative integers"):
+        validate.unit_labels(["A", "B"], bad_indices)
+
+
 def test_validate_relata_empty():
     with pytest.raises(ValueError):
         validate.relata([])
