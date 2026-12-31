@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import pyphi
+from pyphi.analysis import AnalysisRequest
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.settings import OPTIONS
@@ -116,3 +117,35 @@ def test_a_version_given_to_a_call_keeps_how_relations_are_computed():
             pyphi.examples.basic_substrate(), (0, 0, 0), formalism="IIT_4_0_2026"
         )
     assert isinstance(analysis.ces.relations, ConcreteRelations)
+
+
+@pytest.mark.parametrize("version", ["IIT_4_0_2023", "IIT_4_0_2026"])
+def test_formalism_warns_when_resetting_mip_search_override(version):
+    substrate = pyphi.examples.basic_substrate()
+    with (
+        config.override(mip_search="UPPER_BOUND"),
+        pytest.warns(pyphi.warnings.PyPhiWarning, match="resets mip_search"),
+    ):
+        sia = pyphi.System(substrate, (0, 0, 0)).sia(formalism=version)
+    assert sia.mip_search == "EXACT"
+
+
+def test_preset_with_mip_search_override_does_not_warn(recwarn):
+    substrate = pyphi.examples.basic_substrate()
+    with config.override(pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+        pyphi.System(substrate, (0, 0, 0)).sia()
+    assert not [w for w in recwarn if "mip_search" in str(w.message)]
+
+
+def test_analysis_request_explicit_mip_search_with_formalism_does_not_warn(recwarn):
+    substrate = pyphi.examples.basic_substrate()
+    req = AnalysisRequest(
+        substrate,
+        state=(0, 0, 0),
+        formalism="IIT_4_0_2026",
+        compute="sia",
+        mip_search="UPPER_BOUND",
+    )
+    with config.override(mip_search="UPPER_BOUND"):
+        req.run()
+    assert not [w for w in recwarn if "mip_search" in str(w.message)]
