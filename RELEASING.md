@@ -70,7 +70,6 @@ uv run --locked python scripts/check_release.py vX.Y.Z --publication
 
    ```bash
    uv run --no-project --isolated --refresh --with pyphi python -I scripts/check_install.py X.Y.Z
-   uv run --no-project --isolated --refresh --with "pyphi[mcp]==X.Y.Z" python -I scripts/check_install.py X.Y.Z
    uv run --no-project --isolated --with pip --with ipython python -I scripts/check_notebook_install.py
    ```
 

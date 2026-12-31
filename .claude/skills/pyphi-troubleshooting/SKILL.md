@@ -5,8 +5,8 @@ description: Use when hitting a specific PyPhi error or surprising behavior — 
 
 # Diagnose a PyPhi result
 
-Use [common pitfalls](../../../pyphi/mcp/content/gotchas.md) and
-[configuration](../../../pyphi/mcp/content/configuration.md). Start with a
+Use [common pitfalls](../../../pyphi/.agents/skills/pyphi/references/gotchas.md) and
+[configuration](../../../pyphi/.agents/skills/pyphi/references/configuration.md). Start with a
 small synthetic example. Record the version, formalism, precision, unit
 order, state and configuration overrides. For ambiguous interpretations
 use [tie handling](../../../docs/howto/tie-breaking.md). Preserve a

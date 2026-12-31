@@ -24,10 +24,12 @@ def smoke():
 
     if Path(pyphi.__file__).resolve().parent == BENCHMARKS.parent / "pyphi":
         raise RuntimeError("Run this check outside the editable source environment")
-    for entry in ("pyphi-campaign", "pyphi-mcp"):
-        subprocess.run(
-            [entry, "--help"], check=True, stdout=subprocess.DEVNULL, timeout=30
-        )
+    subprocess.run(
+        ["pyphi-campaign", "--help"],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        timeout=30,
+    )
     sys.path.insert(0, str(BENCHMARKS))
     for path in sorted((BENCHMARKS / "benchmarks").glob("[a-z]*.py")):
         import_module("benchmarks." + path.stem)

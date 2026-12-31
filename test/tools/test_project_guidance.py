@@ -8,13 +8,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from pyphi.mcp import install
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("folder", [".", "pyphi", "pyphi/conf", "test"])
-def test_instructions_use_portable_imports_and_valid_links(folder, tmp_path):
+def test_instructions_use_portable_imports_and_valid_links(folder):
     claude = ROOT / folder / "CLAUDE.md"
     agents = claude.with_name("AGENTS.md")
     assert not claude.is_symlink()
@@ -23,17 +21,6 @@ def test_instructions_use_portable_imports_and_valid_links(folder, tmp_path):
     for link in re.findall(r"\]\(([^)]+)\)", content):
         if not link.startswith("https://"):
             assert (agents.parent / link.split("#")[0]).is_file(), link
-    if folder == ".":
-        assert install.block() in content
-        for path, update in (
-            (claude, install.ensure_claude_import),
-            (agents, install.write_block),
-        ):
-            copy = tmp_path / path.name
-            copy.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-            assert not update(copy)
-            assert not update(copy)
-            assert copy.read_text(encoding="utf-8") == path.read_text(encoding="utf-8")
 
 
 def test_notebook_installations_match_the_quick_start():
@@ -69,7 +56,7 @@ def test_documented_extras_exist():
     sources = [
         ROOT / "README.md",
         *ROOT.glob("docs/**/*.md"),
-        *ROOT.glob("pyphi/mcp/content/*.md"),
+        *ROOT.glob("pyphi/.agents/skills/**/*.md"),
     ]
     for source in sources:
         if "_build" in source.parts:

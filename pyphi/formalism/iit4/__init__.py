@@ -35,7 +35,6 @@ from typing import Any
 import numpy as np
 
 from pyphi import _symmetry
-from pyphi import _work
 from pyphi import automorphism
 from pyphi import combinatorics
 from pyphi import conf
@@ -871,8 +870,6 @@ def _search_sia(
             partitions = tuple(partitions)
     orbits = _symmetry.orbits(by_states, symmetries, _assigned_states)
     representatives = [key for key in by_states if orbits[key].representative == key]
-    if len(representatives) > 1:
-        _work.charge("specified-state pairs", len(representatives))
     find_mip = partial(
         _find_mip,
         system,

@@ -115,11 +115,10 @@ a large analysis.
 
 ### AI assistants
 
-PyPhi includes an experimental [MCP
-server](https://pyphi.readthedocs.io/en/latest/howto/mcp-server.html) with which
-an assistant can build networks, estimate costs and run analyses. [IIT
-Expert](https://learniit.org) answers questions about the theory from its primary
-literature. [Use PyPhi with an AI
+PyPhi includes a skill that shows assistants such as Claude Code and Codex how to
+build networks, estimate costs and run analyses. In your project, `uvx
+library-skills --claude` installs it. [IIT Expert](https://learniit.org) answers
+questions about the theory from its primary literature. [Use PyPhi with an AI
 assistant](https://pyphi.readthedocs.io/en/latest/howto/ai-assistants.html)
 explains how to set up both.
 

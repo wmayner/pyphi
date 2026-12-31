@@ -15,7 +15,6 @@ brackets after `pyphi`, as in `pyphi[visualize,parquet]`.
 | `parquet` | {doc}`Saving your own tables <howto/save-load>` as parquet files | PyArrow |
 | `xarray` | {doc}`Exporting <howto/export>` probabilities as labeled arrays | xarray |
 | `cluster` | {doc}`Computing on a Dask cluster <howto/parallel>` | Dask, dask-jobqueue |
-| `mcp` | {doc}`The server for AI assistants <howto/mcp-server>` | MCP, Pydantic |
 
 Using several cores of one computer, and dividing work into
 {doc}`jobs for a cluster <howto/campaigns>`, need no extra.

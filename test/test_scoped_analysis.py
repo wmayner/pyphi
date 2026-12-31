@@ -288,9 +288,7 @@ class TestScopedAnalyzeAPI:
         assert relabeled.scope.mechanisms.within == (2, 3, 4)
         assert relabeled.distinctions.scope == relabeled.scope
 
-    def test_scope_evidence_matches_across_table_summary_and_plot(self):
-        from pyphi.mcp._summaries import result_summary
-
+    def test_the_table_and_the_plot_say_what_the_scope_leaves_out(self):
         sub, state = noisy_copy_ring(3, eps=0.02)
         scope = CESScope.up_to_order(1)
         with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
@@ -298,21 +296,11 @@ class TestScopedAnalyzeAPI:
 
         with pyphi.config.override(precision=5):
             row = result.to_pandas().iloc[0]
-            summary = result_summary(result)
-        for field in (
-            "scope",
-            "system_fingerprint",
-            "precision",
-            "mip_search",
-            "reading_status",
-            "composition_certified",
-            "big_phi_is_lower_bound",
-        ):
-            assert summary[field] == row[field]
         assert row["scope"] == scope.summary()
         assert row["big_phi_is_lower_bound"]
-        assert summary["big_phi"] == result.big_phi
-        assert summary["system_phi"] == result.phi
+        assert row["big_phi"] == result.big_phi
+        assert row["phi"] == result.phi
+        assert row["precision"] == result.config.precision
         pytest.importorskip("plotly")
         title = result.ces.plot().layout.title.text
         assert scope.summary() in title and "Φ is a lower bound" in title
@@ -463,26 +451,6 @@ class TestScopedAnalyzeAPI:
             found = system.all_distinctions(scope=scope)
         assert found.mechanisms == ((0, 1),)
         assert all(side.purview == (2,) for side in found.flat)
-
-    def test_mcp_analyze_with_scope(self):
-        pytest.importorskip("mcp")
-        from pyphi.mcp import server
-
-        server.substrates.reset()
-        server.results.reset()
-        handle = server.load_example("basic")["handle"]
-        full = server.analyze(handle, [1, 0, 0], compute="ces")
-        scoped = server.analyze(
-            handle,
-            [1, 0, 0],
-            compute="ces",
-            scope={"mechanisms": {"max_order": 1}},
-        )
-        assert scoped["result_ref"] != full["result_ref"]
-        assert scoped["summary"]["scope"] == "|M| ≤ 1"
-        assert (
-            scoped["summary"]["num_distinctions"] <= full["summary"]["num_distinctions"]
-        )
 
 
 class TestPast64UnitsPartialPhiStructure:

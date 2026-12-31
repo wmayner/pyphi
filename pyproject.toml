@@ -78,16 +78,9 @@ xarray = ["xarray>=2024.2"]
 # Parquet files, for `pyphi.provenance.save_data`. With pyarrow 25.0.0, Python
 # crashes if one thread imports it and ends, and another reads a table.
 parquet = ["pyarrow>=18.1,!=25.0.0"]
-# Model Context Protocol server exposing PyPhi to AI agents (`pyphi-mcp`).
-# Capped below 2.0, which removes the `mcp.server.fastmcp` module the server
-# is built on. mcp before 1.22 fails to import with pydantic 2.14, and before
-# 1.30 its import emits a warning under pydantic-settings 2.16. The server
-# imports pydantic directly; the floor is the one mcp 1.30 itself declares.
-mcp = ["mcp>=1.30,<2", "pydantic>=2.11"]
 
 [project.scripts]
 pyphi-campaign = "pyphi.campaign.__main__:main"
-pyphi-mcp = "pyphi.mcp:main"
 
 [dependency-groups]
 test = [
@@ -244,11 +237,8 @@ max-statements = 100
     "PLW1641", # Missing __hash__ (small classes that only test equality)
     "T201",    # Print statements (debugging)
 ]
-# Allow print statements in main init (welcome message), the install command
-# line, and scripts
+# Allow print statements in main init (welcome message) and scripts
 "pyphi/__init__.py" = ["T201"]
-"pyphi/mcp/install.py" = ["T201"]
-"pyphi/mcp/agents.py" = ["T201"]
 "scripts/**/*.py" = ["T201"]
 # Allow unused kwargs in substrate generator (interface requirement)
 "pyphi/substrate_generator/unit_functions.py" = ["ARG001"]

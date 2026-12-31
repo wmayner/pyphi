@@ -40,9 +40,9 @@
     ],
 
     // Keep installed dependencies aligned with benchmark discovery and setup.
-    // EMD, the MCP server and all six CES renderers need their own extras.
+    // EMD and all six CES renderers need their own extras.
     "install_command": [
-        "in-dir={env_dir} python -m pip install {wheel_file}[emd,mcp,visualize] --force-reinstall"
+        "in-dir={env_dir} python -m pip install {wheel_file}[emd,visualize] --force-reinstall"
     ],
 
     // the base URL to show a commit for the project.

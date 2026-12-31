@@ -11,8 +11,7 @@ al. 2023; Mayner et al. 2026), with a new API, configuration, display and file
 format. Changes are described relative to PyPhi 1.2.0.
 
 **Python 3.13 or later is required.** Start with [What's new in 2.0](docs/whats-new-in-2.0.md)
-and the [migration guide](docs/migration/migration-2.0.md). The MCP server
-also provides the `migration` topic and the `migrate_code` prompt.
+and the [migration guide](docs/migration/migration-2.0.md).
 
 ### Upgrading from rc1–rc4
 
@@ -42,8 +41,8 @@ how to read files that they saved.
 - Results have displays for notebooks and terminals, and tables with
   labels. Use `pyphi.save` and `pyphi.load` to share them as JSON or
   MessagePack.
-- The optional `mcp` extra provides `pyphi-mcp`, a server that lets AI
-  assistants use PyPhi.
+- PyPhi includes a skill that shows AI assistants how to use it.
+  `uvx library-skills` installs it in a project.
 
 1.2.0
 -----

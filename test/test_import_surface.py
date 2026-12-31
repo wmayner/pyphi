@@ -37,7 +37,7 @@ def test_all_lists_the_public_names():
     # ``warnings`` or ``types``.
     assert not names & set(sys.stdlib_module_names)
     # Nor may it need an optional package.
-    assert not names & {"visualize", "mcp"}
+    assert "visualize" not in names
     assert not names & {
         "cache",
         "combinatorics",

@@ -56,7 +56,10 @@ def test_first_example_and_figure_show_the_computed_values(page):
 @skip_if_no_emd_backend
 @pytest.mark.parametrize(
     "guide",
-    [DOCS / "migration/migration-2.0.md", ROOT / "pyphi/mcp/content/migration.md"],
+    [
+        DOCS / "migration/migration-2.0.md",
+        ROOT / "pyphi/.agents/skills/pyphi/references/migration.md",
+    ],
     ids=["site", "assistant"],
 )
 def test_1x_port_preserves_calculation(guide):

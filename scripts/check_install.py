@@ -9,7 +9,6 @@ import sys
 import tempfile
 from importlib.metadata import distribution
 from importlib.resources import files
-from importlib.util import find_spec
 from pathlib import Path
 
 import numpy as np
@@ -26,23 +25,13 @@ def main():
     if len(sys.argv) == 2:
         assert dist.version == sys.argv[1]
     assert (files("pyphi") / "py.typed").is_file()
-    skills = files("pyphi.mcp") / "skills"
-    assert (skills / "pyphi" / "SKILL.md").is_file()
-    assert not (skills / "iit").is_dir()
-    assert {
-        entry.name for entry in dist.entry_points if entry.group == "console_scripts"
-    } == {
-        "pyphi-mcp",
-        "pyphi-campaign",
-    }
-    for command in ("pyphi-mcp", "pyphi-campaign"):
-        process = subprocess.run(
-            [command, "--help"], capture_output=True, timeout=60, check=False
-        )
-        if command == "pyphi-mcp" and find_spec("mcp") is None:
-            assert process.returncode == 1 and b"pyphi[mcp]" in process.stderr
-        else:
-            process.check_returncode()
+    skill = files("pyphi") / ".agents/skills/pyphi"
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    for name in re.findall(r"references/[\w-]+\.md", text):
+        assert (skill / name).is_file(), name
+    (command,) = (e.name for e in dist.entry_points if e.group == "console_scripts")
+    assert command == "pyphi-campaign"
+    subprocess.run([command, "--help"], capture_output=True, timeout=60, check=True)
 
     # Exercise the example shipped in the wheel, including its public names.
     code = dist.read_text("METADATA").split("## Example\n", 1)[1]

@@ -53,7 +53,7 @@ _CASES: tuple[tuple[type[BaseException], tuple[object, ...]], ...] = (
     (_Underflow, (Decimal("1e-400"),)),
     (_LimitReached, ()),
     (_LimitReached, (42,)),
-    (WorkLimitExceeded, ("concrete relations", 120, 100)),
+    (WorkLimitExceeded, ("concrete relations", 120, 100, "Set max_degree.")),
     (UnresolvedCompositionError, (ResolvedDistinctions(resolution_method="greedy"),)),
 )
 

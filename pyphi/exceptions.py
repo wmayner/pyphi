@@ -352,8 +352,7 @@ class BoundViolationError(AssertionError):
 class WorkLimitExceeded(ValueError):
     """A calculation needs more work than is allowed.
 
-    It is raised before that work starts, and the message says what to do. PyPhi's MCP
-    server limits the work of each request. When PyPhi is used from Python, there is a
+    It is raised before that work starts, and the message says what to do. There is a
     limit on:
 
     - the number of combinations in a :func:`pyphi.sweep` or a
@@ -383,9 +382,7 @@ class WorkLimitExceeded(ValueError):
         axis: str,
         required: int,
         limit: int,
-        advice: str = (
-            "Pass confirm_large=true to allow this work or prepare a campaign."
-        ),
+        advice: str,
     ) -> None:
         self.axis, self.required, self.limit = axis, required, limit
         self.advice = advice

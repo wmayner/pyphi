@@ -86,18 +86,6 @@ def test_the_error_for_a_missing_package_names_the_extra(
         use()
 
 
-@pytest.mark.parametrize("package", ["mcp", "anyio"])
-def test_pyphi_mcp_without_its_dependency_says_how_to_install_it(
-    package, monkeypatch, capsys
-):
-    import pyphi.mcp
-
-    monkeypatch.delitem(sys.modules, "pyphi.mcp.server", raising=False)
-    _without(monkeypatch, package)
-    assert pyphi.mcp.main(["--help"]) == 1
-    assert "pyphi[mcp]" in capsys.readouterr().err
-
-
 def test_importing_pyphi_writes_nothing_to_the_working_directory(tmp_path):
     subprocess.run(
         [sys.executable, "-c", "import pyphi.measures.distribution"],

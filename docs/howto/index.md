@@ -99,10 +99,7 @@ haven't run an analysis yet, start with {doc}`../getting-started/index`.
 
 :::{div} pp-pages
 {doc}`ai-assistants`
-: Which tools help with the theory and which with computation.
-
-{doc}`mcp-server`
-: Let an assistant build networks and run analyses with PyPhi (experimental).
+: Let an assistant write code with PyPhi, and ask it about the theory.
 :::
 
 ## Get unstuck
@@ -143,6 +140,5 @@ tie-breaking
 earlier-versions
 extend
 ai-assistants
-mcp-server
 faq
 ```

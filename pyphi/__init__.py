@@ -94,6 +94,7 @@ import os
 import pkgutil
 import sys
 from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -270,9 +271,9 @@ __all__ += [
 ]
 
 
-# Public modules that ``from pyphi import *`` leaves out. ``visualize`` and ``mcp`` need
-# optional packages, and the others would replace common names, such as ``warnings``.
-_NOT_IN_STAR_IMPORT = ("cache", "log", "mcp", "visualize", "warnings")
+# Public modules that ``from pyphi import *`` leaves out. ``visualize`` needs optional
+# packages, and the others would replace common names, such as ``warnings``.
+_NOT_IN_STAR_IMPORT = ("cache", "log", "visualize", "warnings")
 
 
 def __dir__() -> list[str]:
@@ -281,9 +282,7 @@ def __dir__() -> list[str]:
     return sorted({*special, "__version__", *__all__, *_NOT_IN_STAR_IMPORT})
 
 
-# Written to stderr, not stdout: stdout is the MCP server's JSON-RPC channel,
-# and a banner emitted there lands in the protocol stream ahead of the first
-# message.
+# Written to stderr, because a program that uses PyPhi may write its own data to stdout.
 if not (config.welcome_off or "PYPHI_WELCOME_OFF" in os.environ):
     print(
         """\
@@ -306,22 +305,16 @@ def _running_under_agent() -> bool:
     return any(name in os.environ for name in _AGENT_ENV_VARS)
 
 
-# Printed to stderr, never stdout: stdout is the MCP server's JSON-RPC channel,
-# and anything written there corrupts the protocol stream.
+# The skill is in the folder in which tools look for the skills that come with a library
+# (https://library-skills.io).
 if (
     _running_under_agent()
     and not config.agent_note_off
     and "PYPHI_AGENT_NOTE_OFF" not in os.environ
 ):
     print(
-        """\
+        f"""\
 PyPhi — notes for AI assistants
-
-  Where the PyPhi MCP server is connected, use its tools for exploration and
-  for interpreting results: they refuse runs too large to finish and keep φ_s
-  and Φ distinct. The server holds results only in memory, so anything that
-  has to be reproducible belongs in a script — where these same facts still
-  apply.
 
   φ_s and Φ are different quantities under IIT 4.0. `analyze(...).phi` is φ_s,
   the system integrated information, which decides whether the system exists
@@ -331,11 +324,11 @@ PyPhi — notes for AI assistants
 
   States are little-endian — the first unit is the least-significant bit.
 
-  Read the bundled reference before interpreting any result: through the MCP
-  server's get_iit_reference("theory") and ("gotchas") where it is connected,
-  or directly with
+  Before you write code with PyPhi, load your skill `pyphi`. If you don't have
+  it, read this file. It shows the API of version 2.0, the usual mistakes, and
+  which file to read for which task:
 
-      python -c "from pyphi.mcp import content; print(content.load('gotchas'))"
+      {Path(__file__).parent / ".agents/skills/pyphi/SKILL.md"}
 
   Suppress this note with PYPHI_AGENT_NOTE_OFF=1, or `agent_note_off: true`
   in pyphi_config.yml.

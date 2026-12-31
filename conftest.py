@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import importlib.util
 import os
 import re
 
@@ -17,10 +16,6 @@ settings.register_profile("default", settings.get_profile("default"), deadline=N
 settings.register_profile(
     "nightly", max_examples=1000, deadline=None, derandomize=False, print_blob=True
 )
-
-# The MCP server package imports the optional ``mcp`` dependency at module
-# level, so exclude it from doctest-module collection when that extra is absent.
-collect_ignore = [] if importlib.util.find_spec("mcp") else ["pyphi/mcp"]
 
 
 # Run slow tests separately with command-line option, filter tests

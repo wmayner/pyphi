@@ -50,8 +50,6 @@ from typing import NoReturn
 
 import numpy as np
 
-from pyphi import _work
-
 from . import combinatorics
 from . import numerics
 from .conf import config
@@ -2173,12 +2171,7 @@ def concrete_relations(
     WorkLimitExceeded
         If there are more than 10 million relations, and ``max_degree`` is not given.
     """
-    relations = AnalyticalRelations(distinctions)
-    if budget := _work.current():
-        # The interactive analysis uses all degrees. Count the actual
-        # intersections after congruence and before allocating any relations.
-        budget.charge("concrete relations", relations.num_relations())
-    return relations.materialize(max_degree=max_degree)
+    return AnalyticalRelations(distinctions).materialize(max_degree=max_degree)
 
 
 @relation_computations.register("ANALYTICAL")

@@ -1,4 +1,4 @@
-"""Tests for CampaignPlan, Campaign handle, all 4 backends, CLI, and MCP tools."""
+"""Tests for CampaignPlan, Campaign handle, all 4 backends, and CLI."""
 
 from __future__ import annotations
 
@@ -390,49 +390,35 @@ def test_cli_says_what_is_wrong(tmp_path, capsys, command, message):
     assert message in capsys.readouterr().err
 
 
-def test_mcp_campaign_errors_metrics_and_multicell_scope_reports(tmp_path):
-    pytest.importorskip("mcp")
-    from pyphi.mcp import server as srv
-
-    srv.substrates.reset()
-    srv.results.reset()
-
-    handle = srv.load_example("basic")["handle"]
-    d = tmp_path / "mcp-camp"
-    srv.prepare_campaign(
-        handles=[handle],
-        states=[[1, 0, 0], [1, 1, 0]],
-        formalisms=["IIT_4_0_2026"],
-        directory=str(d),
+def test_a_campaign_reports_its_errors_and_calibration(tmp_path):
+    camp = Campaign.sweep(
+        examples.basic_substrate(),
+        states=[(1, 0, 0), (1, 1, 0)],
+        formalisms="IIT_4_0_2026",
         jobs=2,
-    )
-    Campaign.open(d).run(mode="sequential", progress=False)
+    ).write(tmp_path / "sweep")
+    camp.run(mode="sequential", progress=False)
+    assert camp.status().done == (0, 1)
+    assert not camp.errors()
+    assert len(camp.metrics()) == 2
+    assert camp.calibrate().by_kind.keys() == {"sweep_cells"}
 
-    st = srv.campaign_status(str(d), sync=True)
-    assert st["status"]["done"] == (0, 1)
-    errs = srv.campaign_errors(str(d))
-    assert errs == {"n_errors": 0, "errors": []}
-    mets = srv.campaign_metrics(str(d))
-    assert mets["n_outputs"] == 2
-    assert mets["calibration"]["by_kind"].keys() == {"sweep_cells"}
-
-    # An unknown time is null, because JSON has no NaN.
+    # PyPhi can't estimate the time of a function, so there is nothing to compare.
     unknown = Campaign.map(_score_item, [4]).write(tmp_path / "map")
     unknown.run(mode="sequential", progress=False)
-    mets = srv.campaign_metrics(str(unknown.directory))
-    assert mets["tasks"][0]["estimated_s"] is None
-    assert mets["calibration"] is None
-    json.dumps(mets, allow_nan=False)
+    with pytest.raises(ValueError, match="estimate"):
+        unknown.calibrate()
 
-    # Multi-cell CES campaign reports scope_reports in collect_campaign.
-    ces_dir = tmp_path / "mcp-ces-multi"
-    camp_ces = Campaign.ces(
+
+def test_a_campaign_of_several_structures_reports_the_scope_of_each(tmp_path):
+    camp = Campaign.ces(
         examples.basic_substrate(),
         states=[(1, 0, 0), (1, 1, 0)],
         formalisms="IIT_4_0_2026",
         seconds_per_job=3600,
-    ).write(ces_dir)
-    camp_ces.run(mode="sequential", progress=False)
-    col = srv.collect_campaign(str(ces_dir))
-    assert col["rows"] == 2
-    assert len(col["scope_reports"]) == 2
+    ).write(tmp_path / "structures")
+    camp.run(mode="sequential", progress=False)
+    assert len(camp.collect().to_pandas()) == 2
+    assert len(camp.scope_reports()) == 2
+    with pytest.raises(ValueError, match="scope_reports"):
+        camp.scope_report()

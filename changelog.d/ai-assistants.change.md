@@ -1,0 +1,1 @@
+The skill for AI assistants is part of the package, in `pyphi/.agents/skills/pyphi`, and shows how to do everything with Python code. `uvx library-skills` installs it in a project, for Claude Code with `--claude`. The server for AI assistants is removed: the module `pyphi.mcp`, the command `pyphi-mcp` and the extra `mcp`.

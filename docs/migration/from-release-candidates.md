@@ -419,8 +419,7 @@ different structures have the same Φ, and the one you get is only a representat
 ### Calls that rc1 to rc3 accepted
 
 - **Unknown arguments.** Methods that ignored an argument they didn't know now raise a
-  `TypeError`. This includes the tools of the MCP server and misspelled options of a unit
-  function in `build_substrate`.
+  `TypeError`. This includes misspelled options of a unit function in `build_substrate`.
 - **Unknown or impossible settings** raise a `ConfigurationError` when you write them, where
   rc3 raised a `KeyError` or accepted them. Examples are a wrong option name, an unregistered
   measure, and `parallel_workers = 0`.
@@ -662,7 +661,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `formalism.actual_causation.mechanism_partition_scheme` | `actual_causation_partition_scheme` |
 | `formalism.actual_causation.partitioned_repertoire_scheme` | `actual_causation_partitioned_repertoire_scheme` |
 | `infrastructure.parallel_partition_evaluation` | `parallel_system_partition_evaluation` |
-| The level `"partitions"`, as in `pyphi.analyze(..., parallel=["partitions"])` and the tools of the MCP server | `"system_partitions"` |
+| The level `"partitions"`, as in `pyphi.analyze(..., parallel=["partitions"])` | `"system_partitions"` |
 | `infrastructure.memory_ceiling_percentage`, `infrastructure.memory_ceiling_bytes` | `maximum_cache_memory_percentage`, `maximum_cache_memory_bytes` |
 | Names of options in upper case, as in `pyphi.config.PRECISION`, which gave a warning | lower case, as in `pyphi.config.precision` |
 | The options `cache_potential_purviews`, `actual_causation.version`, `background_scheme` and `alpha_aggregation` | removed, because they had no use |
@@ -701,8 +700,15 @@ different structures have the same Φ, and the one you get is only a representat
 | `System.cache_info()`; `pyphi.cache.register`, `unregister`, `ContentCache` | `pyphi.cache.info()["repertoires"]`; the others are removed. `pyphi.cache.info()` gives `hits`, `misses`, `maxsize` and `currsize` for each cache |
 | `from pyphi import *` bound internal modules, such as `cache`, `combinatorics`, `constants`, `data_structures`, `log`, `registry`, `relabel`, `serializable` and `utils` | the star import binds the public names only; import those directly (`from pyphi import utils`) (since rc4) |
 | the extra `caching`, for `pip install` | leave it out; it installed a package that PyPhi doesn't use |
-| the tools `analyze(detail=)`, `build_substrate(node_labels=)` and `prepare_ces_campaign(units_per_job=, ordering=)` of the MCP server | `inspect` gives the details; `unit_labels=`; `seconds_per_job=`, and `ordering` is removed |
-| `pyphi-mcp install`, which wrote to `.mcp.json` for everybody who works on the project | registers the server for you only. `--scope project` still writes to `.mcp.json` |
+
+### AI assistants
+
+The server for AI assistants was removed: the module `pyphi.mcp`, the command `pyphi-mcp` and
+the extra `mcp`. PyPhi's skill shows an assistant how to do the same with Python
+({doc}`/howto/ai-assistants`).
+
+If you ran `pyphi-mcp install`, run `pyphi-mcp uninstall` in the same project before you upgrade.
+It removes the server from the assistant's settings, and the earlier version of the skill.
 
 ### Other functions and classes that were removed
 
@@ -725,11 +731,10 @@ No analysis used these, or they were parts of PyPhi that now work in another way
 | `pyphi.measures` | `distribution.DistanceResult.values_array` |
 | `pyphi.models` | `SIAInterface`, `CauseEffectStructureInterface` and `AcSIAInterface` (use the classes of the results in type annotations), `cmp.numpy_aware_eq`, `distinctions.defaultdict_set`, `distinctions.distinction_table_row`, `explanation.runner_up_from_candidates`, `explanation.sia_runner_up_key`, `pandas.ToDictFromExplicitAttrsMixin`, `fmt.labels`, `fmt.state`, and the functions `fmt.fmt_...` for nodes, mechanisms, parts, partitions, purviews and transitions |
 | `pyphi.cache` | `joblib_memory`; `clear`, `info` and `size` of a `DiskCache` in `pyphi.cache.disk`, which `cache_clear()` and `cache_info()` replace |
-| `pyphi.mcp` | `content.config_reference`, and the functions of `install` that wrote to `.mcp.json`. The command `pyphi-mcp` does this |
 | `pyphi.relations` | `relations_table` |
 | `pyphi.serialize` | the modules `arrays`, `frames` and `schema`; `encode_document`, `decode_document`, `to_schema`, `from_schema`, `dataframe_to_schema`, `schema_to_dataframe`. `pyphi.save`, `load`, `serialize.dumps` and `serialize.loads` stay |
 | `pyphi.parallel` | the modules `backends`, `sampling` and `scheduler`, and `even_partition` and `iter_chunks` in `chunking` |
-| Whole modules | `pyphi.compositional_state`, `pyphi.deferred`, `pyphi.node`, `pyphi.cache.cache_utils`, `pyphi.cache.content`, `pyphi.cache.policy`, `pyphi.cache.registry`, `pyphi.core.tpm.base`, `pyphi.core.tpm.joint`, `pyphi.data_structures.array_like`, `pyphi.data_structures.deepchainmap`, `pyphi.display.provenance`, `pyphi.display.tables`, `pyphi.display.tones`, `pyphi.mcp.resources` |
+| Whole modules | `pyphi.compositional_state`, `pyphi.deferred`, `pyphi.node`, `pyphi.cache.cache_utils`, `pyphi.cache.content`, `pyphi.cache.policy`, `pyphi.cache.registry`, `pyphi.core.tpm.base`, `pyphi.core.tpm.joint`, `pyphi.data_structures.array_like`, `pyphi.data_structures.deepchainmap`, `pyphi.display.provenance`, `pyphi.display.tables`, `pyphi.display.tones` |
 
 (files-of-release-candidates)=
 ## Files

@@ -20,8 +20,8 @@ from pyphi.display.description import Description
 from pyphi.display.description import Row
 from pyphi.display.description import Section
 
-# Subpackages that need optional dependencies (plotting, the MCP server).
-_OPTIONAL = ("pyphi.visualize", "pyphi.mcp")
+# The subpackage that needs optional dependencies.
+_OPTIONAL = "pyphi.visualize"
 
 # Classes that define ``__repr__`` themselves. Each inherits from a builtin
 # whose ``__repr__`` precedes ``Displayable``'s in the method resolution

@@ -100,16 +100,16 @@ Moving to PyPhi 2.0 from earlier versions and related tools.
 :gutter: 3
 
 :::{grid-item-card} {octicon}`book` Learn IIT with an AI assistant
-:link: howto/ai-assistants
-:link-type: doc
+:link: learn-with-an-assistant
+:link-type: ref
 IIT Expert answers questions about the theory from its primary literature, with
 citations. A work in progress.
 :::
 
 :::{grid-item-card} {octicon}`dependabot` Compute with an AI assistant
-:link: howto/mcp-server
-:link-type: doc
-PyPhi's MCP server lets an assistant build substrates, size runs, and analyze
+:link: compute-with-an-assistant
+:link-type: ref
+PyPhi's skill shows an assistant how to build substrates, size runs, and analyze
 them. This site is also readable by AI agents.
 :::
 ::::

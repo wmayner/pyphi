@@ -78,7 +78,7 @@ uncertified answer for every input.
   the estimator. For example, `test/test_cost.py` counts states scored,
   even when one vectorized call scores many states. Test the limit and
   just over it, including fallback paths. Make expensive work fail if
-  reached after refusal, as in `test/mcp/test_server.py`.
+  reached after refusal, as in `test/test_sweep.py`.
 
 ## Performance regressions the φ goldens cannot see
 
@@ -142,10 +142,8 @@ cross-cutting regression gates that small-N unit tests routinely miss:
   `specified_state_certified` and `partition_score`. PyPhi searches systems of up
   to 12 units exactly even with `mip_search="UPPER_BOUND"`, so a test of the other
   search on a small system has to lower `_upper_bound_mip.MAX_EXACT_UNITS`.
-- **Estimator parity and base-install gates**: ensures `estimate_analysis`
-  accounts for congruent specified-state search, scopes, and `UPPER_BOUND`,
-  while `.github/workflows/test.yml` (`test-no-xarray`) enforces zero skips
-  across the server-free MCP test modules on a base install without `mcp`.
+- **Estimator parity**: ensures `estimate_analysis` accounts for congruent
+  specified-state search, scopes, and `UPPER_BOUND`.
 
 ## Formalism pinning (tests that assert φ values)
 

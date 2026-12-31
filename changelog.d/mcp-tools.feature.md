@@ -1,1 +1,0 @@
-The MCP server has eight new tools: `build_sparse_substrate`, `generate_substrate`, `explain`, `diff_results`, `list_results`, `forget`, `campaign_errors` and `campaign_metrics`. It computes each analysis in a process of its own, up to four at a time. It answers other requests meanwhile, and stops an analysis when the assistant cancels it.

@@ -41,7 +41,8 @@ and distinguish a deterministic representative from an intrinsic choice.
 - Describe the public behavior, mathematical reason or invariant in
   comments, docstrings and tests. Keep process history in Git.
 - Add a [changelog fragment](changelog.d/README.md) for user-facing
-  changes. Check whether a new feature also belongs in `pyphi/mcp/`.
+  changes. Check whether a new feature also belongs in
+  `pyphi/.agents/skills/pyphi/`, the skill for agents that use PyPhi.
 - Write concise commits explaining the change and its purpose.
   Get explicit approval before committing a design or plan, including
   substantive revisions. Never run unsafe Ruff fixes without permission.
@@ -49,7 +50,6 @@ and distinguish a deterministic representative from an intrinsic choice.
   tag starts the production release workflow. Require explicit authorization
   before tagging or publishing.
 
-<!-- pyphi:begin — managed by `pyphi-mcp install`; edits inside are overwritten -->
 ## PyPhi
 
 φₛ and Φ are different quantities under IIT 4.0. `analyze(...).phi` is φₛ,
@@ -63,14 +63,5 @@ Analyses are superexponential in substrate size. `pyphi.estimate_analysis`
 takes a few seconds to count the work, without computing any φ; call it before
 any run over more than a handful of units.
 
-These three are the ones that go wrong unaided; the rest of the reference is
-`get_iit_reference("theory")` and `("equations")` where the MCP server is
-connected, or
-`python -c "from pyphi.mcp import content; print(content.load('gotchas'))"`
-otherwise.
-
-Where the server is connected, use its tools for exploration and for
-interpreting results: they refuse runs too large to finish and keep φₛ and Φ
-distinct. The server holds results only in memory, so anything that has to be
-reproducible belongs in a script — where these same facts still apply.
-<!-- pyphi:end -->
+These three are the ones that go wrong most often. The skill in
+`pyphi/.agents/skills/pyphi/` has the rest.

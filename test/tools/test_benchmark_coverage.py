@@ -27,7 +27,7 @@ def test_coverage_includes_zeroes_and_excludes_failed_and_skipped_cases():
         ("py313", "render", ()),
         ("py313", "compute", ("3", "b")),
     }
-    assert {"mcp", "emd", "visualize"} <= set(wheel_extras().strip("[]").split(","))
+    assert {"emd", "visualize"} <= set(wheel_extras().strip("[]").split(","))
 
 
 def test_missing_parameter_fails_comparison():

@@ -1,8 +1,10 @@
 """The note PyPhi prints when an AI coding agent imports it."""
 
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 
 def _import_pyphi(**env_overrides):
@@ -43,7 +45,7 @@ def test_any_harness_can_opt_in():
 
 
 def test_note_never_reaches_stdout():
-    """stdout is the MCP server's JSON-RPC channel; writing there corrupts it."""
+    """A program that writes its own data there would write the note into them."""
     stdout, _ = _import_pyphi(CLAUDECODE="1")
     assert stdout == ""
 
@@ -64,20 +66,14 @@ def test_welcome_off_does_not_suppress_the_note():
     assert "notes for AI assistants" in stderr
 
 
-def test_note_points_at_the_mcp_tools_without_discouraging_scripts():
-    """Exploration and interpretation through the tools, durable work in scripts.
-
-    A researcher writing a reproducible analysis is right to script it — the
-    server holds results only in memory — so the note must not read as a
-    blanket instruction to avoid scripting.
-    """
+def test_note_gives_the_path_of_the_skill():
     _, stderr = _import_pyphi(CLAUDECODE="1")
-    assert "for exploration and" in stderr
-    assert "reproducible belongs" in stderr
+    (path,) = re.findall(r"^\s+(\S.*SKILL\.md)$", stderr, re.MULTILINE)
+    assert Path(path).read_text(encoding="utf-8").startswith("---\nname: pyphi\n")
 
 
 def test_welcome_banner_does_not_reach_stdout():
-    """The MCP server speaks JSON-RPC over stdout; a banner there corrupts it."""
+    """A program that writes its own data there would write the banner into them."""
     env = {k: v for k, v in os.environ.items() if k != "PYPHI_WELCOME_OFF"}
     result = subprocess.run(
         [sys.executable, "-c", "import pyphi"],

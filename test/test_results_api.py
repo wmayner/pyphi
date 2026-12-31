@@ -48,11 +48,8 @@ def test_iit3_analysis_reads_like_every_other_version():
 
 def test_iit3_ces_has_no_big_phi_like_the_analysis():
     """IIT 3.0 has no structure integrated information, so the structure's
-    big_phi raises the same error as the analysis's; display, the table and
-    the MCP summary still work."""
-    pytest.importorskip("mcp")
-    from pyphi.mcp._summaries import result_summary
-
+    big_phi raises the same error as the analysis's; display and the table
+    still work."""
     analysis = pyphi.analyze(examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0")
     with pytest.raises(AttributeError, match="no structure integrated"):
         _ = analysis.ces.big_phi
@@ -61,12 +58,6 @@ def test_iit3_ces_has_no_big_phi_like_the_analysis():
     assert str(analysis.ces)
     assert analysis.ces._repr_html_()
     assert len(analysis.ces.to_pandas()) == 3
-    bare = pyphi.analyze(
-        examples.xor_substrate(), (0, 0, 0), formalism="IIT_3_0", compute="ces"
-    )
-    summary = result_summary(bare)
-    assert summary["num_distinctions"] == 3
-    assert "big_phi" not in summary
 
 
 def test_iit3_ces_round_trips(tmp_path):

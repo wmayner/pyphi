@@ -109,6 +109,6 @@ network or optimize it ({doc}`howto/landscape`), and distribute the work over se
 
 ## AI assistants
 
-PyPhi includes a server for the Model Context Protocol. With it, an assistant such as Claude
-can build networks, analyze them, explain and draw the results, and look up the theory
-({doc}`howto/ai-assistants`).
+PyPhi includes a skill, a set of instructions that assistants such as Claude Code and Codex can
+read. It shows them how to build networks, analyze them, and explain and draw the results with
+the version of PyPhi that you have ({doc}`howto/ai-assistants`).

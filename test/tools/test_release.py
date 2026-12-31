@@ -102,7 +102,7 @@ def test_publication_requires_matching_release_notes_and_instructions(tmp_path):
     for path in (page, built):
         path.parent.mkdir(parents=True)
     for text in (
-        'pip install "pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git"',
+        'pip install "pyphi[emd] @ git+https://github.com/wmayner/pyphi.git"',
         "This page describes the preview of **PyPhi 2.0**.",
         "PyPhi 2.0 is a **development preview**.",
     ):
