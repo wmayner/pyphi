@@ -15,7 +15,15 @@ from numpy.typing import NDArray
 
 
 def integers(values: NDArray[np.float64]) -> tuple[NDArray[np.object_], int]:
-    """Return floats as exact integers with a common divisor, which is a power of two."""
+    """Return floats as exact integers with a common divisor, which is a power of two.
+
+    Raises
+    ------
+    ValueError
+        If any value is not finite.
+    """
+    if not np.isfinite(values).all():
+        raise ValueError("values must be finite floats")
     mantissas, exponents = np.frexp(values.reshape(-1))
     numerators = np.ldexp(mantissas, 53).astype(np.int64)
     # Divide each integer by its largest power of two, so that the divisor is the
