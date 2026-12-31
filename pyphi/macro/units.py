@@ -365,6 +365,15 @@ def micro_unit(index: int, background_apportionment=()) -> MacroUnit:
     )
 
 
+def _validate_positive_int(name: str, value: int) -> int:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a positive integer, not bool; got {value!r}")
+    value = operator.index(value)
+    if value < 1:
+        raise ValueError(f"{name} must be >= 1; got {value}")
+    return value
+
+
 def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
     """Make a mapping by which a unit's state depends on how many constituents are 1.
 
@@ -385,7 +394,8 @@ def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
     Raises
     ------
     ValueError
-        If a count is not between 0 and ``num_constituents``.
+        If ``num_constituents`` is not a positive integer, or if a count is not
+        between 0 and ``num_constituents``.
 
     Examples
     --------
@@ -394,7 +404,7 @@ def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
     >>> coarse_grain(2, [1, 2])
     (0, 1, 1, 1)
     """
-    num_constituents = operator.index(num_constituents)
+    num_constituents = _validate_positive_int("num_constituents", num_constituents)
     on_counts = frozenset(on_counts)
     if not on_counts <= set(range(num_constituents + 1)):
         raise ValueError(
@@ -428,8 +438,9 @@ def blackbox(
     Raises
     ------
     ValueError
-        If ``output_constituents`` is empty, has repeats, or has a position that does
-        not exist.
+        If ``num_constituents`` or ``update_grain`` is not a positive integer, or if
+        ``output_constituents`` is empty, has repeats, contains a boolean, or has a
+        position that does not exist.
 
     Examples
     --------
@@ -438,9 +449,13 @@ def blackbox(
     >>> blackbox(2, 1, [0])
     (0, 1, 0, 1)
     """
-    num_constituents = operator.index(num_constituents)
-    update_grain = operator.index(update_grain)
+    num_constituents = _validate_positive_int("num_constituents", num_constituents)
+    update_grain = _validate_positive_int("update_grain", update_grain)
     outputs = tuple(output_constituents)
+    if any(isinstance(output, (bool, np.bool_)) for output in outputs):
+        raise ValueError(
+            f"output_constituents must be integer local indices, not bool; got {outputs}"
+        )
     if not outputs or len(set(outputs)) != len(outputs):
         raise ValueError(
             f"output_constituents must be nonempty and unique; got {outputs}"

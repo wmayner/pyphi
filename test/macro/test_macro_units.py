@@ -216,6 +216,28 @@ class TestMappingConstructors:
         with pytest.raises(ValueError, match="output"):
             blackbox(2, update_grain=1, output_constituents=())
 
+    @pytest.mark.parametrize("bad_n", [-2, -1, 0, False, True])
+    def test_coarse_grain_nonpositive_or_bool_num_constituents_rejected(self, bad_n):
+        with pytest.raises(ValueError, match="num_constituents"):
+            coarse_grain(bad_n, on_counts=(0,))
+
+    @pytest.mark.parametrize("bad_grain", [-2, -1, 0, False, True])
+    def test_blackbox_nonpositive_or_bool_update_grain_rejected(self, bad_grain):
+        with pytest.raises(ValueError, match="update_grain"):
+            blackbox(2, update_grain=bad_grain, output_constituents=(0,))
+
+    @pytest.mark.parametrize("bad_n", [-1, 0, False, True])
+    def test_blackbox_nonpositive_or_bool_num_constituents_rejected(self, bad_n):
+        with pytest.raises(ValueError, match="num_constituents"):
+            blackbox(bad_n, update_grain=1, output_constituents=(0,))
+
+    @pytest.mark.parametrize(
+        "bad_outputs", [(False,), (True,), (0, True), (np.bool_(False),)]
+    )
+    def test_blackbox_bool_output_constituents_rejected(self, bad_outputs):
+        with pytest.raises(ValueError, match="bool"):
+            blackbox(2, update_grain=1, output_constituents=bad_outputs)
+
 
 def test_negative_background_apportionment_rejected():
     with pytest.raises(ValueError, match="negative"):
