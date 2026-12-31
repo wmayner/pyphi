@@ -2,9 +2,12 @@
 """Functions of a unit's inputs and weights, used to define unit functions."""
 
 import functools
+import math
 
 import numpy as np
 from scipy.special import expit
+
+from pyphi.core.tpm import _dyadic
 
 
 def _number_for_one_state(function):
@@ -18,33 +21,62 @@ def _number_for_one_state(function):
     return wrapper
 
 
-def _probability_of_on(function):
-    """Let a function that returns the probabilities of OFF and ON return that of ON.
+def _adding_up_to_one(function):
+    """Let the probabilities of OFF and ON that a function returns add up to exactly 1.
 
-    The function itself stays available as the attribute ``off_and_on``.
+    The smaller one stays as it is, because it would lose its digits if it were what the
+    other lacks to 1. The larger one becomes what the smaller one lacks to 1.
     """
 
     @functools.wraps(function)
-    def probability(*args, **kwargs):
-        return function(*args, **kwargs)[1]
+    def off_and_on(*args, **kwargs):
+        off, on = function(*args, **kwargs)
+        return np.where(off < on, (off, 1 - off), (1 - on, on))
 
-    on = _number_for_one_state(probability)
-    on.off_and_on = function  # pyright: ignore[reportAttributeAccessIssue]
+    return off_and_on
+
+
+def _probability_of_on(function):
+    """Let a function that returns the probabilities of OFF and ON return that of ON.
+
+    Its attribute ``off_and_on`` is a function that returns both.
+    """
+    off_and_on = _adding_up_to_one(function)
+
+    @_number_for_one_state
+    @functools.wraps(function)
+    def on(*args, **kwargs):
+        return off_and_on(*args, **kwargs)[1]
+
+    on.off_and_on = off_and_on  # pyright: ignore[reportAttributeAccessIssue]
     return on
 
 
-def _logistic(logits, floor=0.0, ceiling=1.0):
-    """Return the probabilities that a logistic unit is OFF and ON.
+def _unwrap(function):
+    """Return a function without its :func:`functools.partial`, and what that bound."""
+    if isinstance(function, functools.partial) and not function.args:
+        return function.func, function.keywords
+    return function, {}
 
-    The smaller one is computed directly, because it would lose its digits if it were
-    what the other lacks to 1.
+
+def _off_and_on(function, *args):
+    """Return the probabilities of OFF and ON that one of PyPhi's functions gives.
+
+    A function that can give very small probabilities calculates both. For the others,
+    the probability of OFF is what that of ON lacks to 1.
     """
-    smaller = expit(-np.abs(logits))
-    larger = 1 - smaller
+    base, parameters = _unwrap(function)
+    both = getattr(base, "off_and_on", None)
+    if both is not None:
+        return both(*args, **parameters)
+    on = base(*args, **parameters)
+    return 1 - on, on
+
+
+def _logistic(logits, floor=0.0, ceiling=1.0):
+    """Return the probabilities that a logistic unit is OFF and ON."""
     span = ceiling - floor
-    off = (1 - ceiling) + span * np.where(logits > 0, smaller, larger)
-    on = floor + span * np.where(logits > 0, larger, smaller)
-    return off, on
+    return (1 - ceiling) + span * expit(-logits), floor + span * expit(logits)
 
 
 def inputs(element, weights, state):
@@ -76,6 +108,38 @@ def inputs(element, weights, state):
     return weights[present], state[..., present]
 
 
+def _weighted_sum(weights, states):
+    """Return ``Σᵢ weights[i] · states[..., i]``, where the states are −1, 0 or 1.
+
+    The sum is exact and rounded once. Otherwise it would depend on the order of the
+    inputs, and units with the same rule and the same weights could differ.
+    """
+    weights = np.asarray(weights, dtype=float)
+    if not np.isfinite(weights).all():
+        raise ValueError("weights must be finite numbers")
+    with np.errstate(over="ignore"):
+        if not np.isfinite(np.abs(weights).sum()):
+            raise ValueError("the weights are too large to be added")
+    # The weights are integers divided by a common power of two.
+    integers, divisor = _dyadic.integers(weights)
+    exponent = 1 - divisor.bit_length()
+    if sum(map(abs, integers)) < 1 << 63:
+        total = states @ integers.astype(np.int64)
+        return np.ldexp(total.astype(float), exponent)
+    # Add their digits in parts, so short that floats can hold the sums.
+    bits = 53 - len(weights).bit_length()
+    integers, parts = np.abs(integers), []
+    while integers.any():
+        parts.append(np.sign(weights) * (integers % (1 << bits)).astype(float))
+        integers >>= bits
+    exponents = exponent + bits * np.arange(len(parts))
+    sums = np.ldexp(states @ np.transpose(parts), exponents)
+    if len(parts) == 2:
+        return sums.sum(axis=-1)
+    totals = [math.fsum(row) for row in sums.reshape(-1, len(parts)).tolist()]
+    return np.reshape(totals, sums.shape[:-1])
+
+
 def total_weighted_input(element, weights, state):
     """Return the unit's weighted input, ``Σᵢ weights[i, element] · state[i]``.
 
@@ -90,7 +154,7 @@ def total_weighted_input(element, weights, state):
         Current state of every unit in the substrate, 0 or 1 (or −1 and +1), or an array
         of states with the units on its last axis.
     """
-    return np.dot(state, weights[:, element])
+    return _weighted_sum(weights[:, element], np.asarray(state))
 
 
 def input_weights(element, weights):

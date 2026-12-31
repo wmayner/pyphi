@@ -38,6 +38,7 @@ from collections import Counter
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Iterator
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
@@ -78,6 +79,14 @@ _set = object.__setattr__
 
 _CUT_MARK = "✕"
 _NO_CUT_MARK = "·"
+
+type _NewIndices = Mapping[int, int] | Sequence[int]
+"""The new index of each unit, by its current index."""
+
+
+def _renumbered(units: Iterable[int], mapping: _NewIndices) -> tuple[int, ...]:
+    """Return the new indices of some units, in ascending order."""
+    return tuple(sorted([mapping[unit] for unit in units]))
 
 
 def _cut_grid(partition: _PartitionBase) -> Table:
@@ -215,9 +224,9 @@ def _ascending_order(unit_indices: tuple[int, ...]) -> list[int] | None:
 class _PartitionBase(Frozen, ToPandasMixin):
     """The methods shared by all partitions.
 
-    Subclasses implement :attr:`indices` and :meth:`removed_edges`, from which the
-    other methods are derived. Partitions are immutable: assigning to an
-    attribute of one raises :class:`dataclasses.FrozenInstanceError`.
+    Subclasses implement :attr:`indices`, :meth:`removed_edges` and ``_relabel()``,
+    from which the other methods are derived. Partitions are immutable: assigning to
+    an attribute of one raises :class:`dataclasses.FrozenInstanceError`.
     """
 
     unit_labels: UnitLabels | None
@@ -327,6 +336,40 @@ class _PartitionBase(Frozen, ToPandasMixin):
             sources, targets = zip(*edges, strict=True)
             matrix[sources, targets] = 1
         return matrix
+
+    def relabel(
+        self, mapping: _NewIndices, unit_labels: UnitLabels | None = None
+    ) -> Self:
+        """Return this partition with its units renumbered.
+
+        Parameters
+        ----------
+        mapping : Mapping[int, int] or Sequence[int]
+            The new index of each unit, keyed by its current index, or a permutation
+            whose entry ``i`` is the new index of unit ``i``. Other units may be
+            included, and are ignored.
+        unit_labels : UnitLabels, optional
+            The labels to use with the new indices. By default the current labels are
+            kept, so that a unit takes the label of its new index.
+
+        Returns
+        -------
+        JointPartition, DirectedSetPartition or other partition
+            A partition of the same class, which cuts the same connections between the
+            renumbered units.
+
+        Raises
+        ------
+        LookupError
+            If a unit has no new index.
+        """
+        return self._relabel(
+            mapping, self.unit_labels if unit_labels is None else unit_labels
+        )
+
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        """Renumber the units. Each subclass has its own fields."""
+        raise NotImplementedError
 
     @property
     def is_null(self) -> bool:
@@ -582,6 +625,9 @@ class NullCut(Displayable, _PartitionBase):
         """Return an empty set, since nothing is cut."""
         return frozenset()
 
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        return type(self)(_renumbered(self.indices, mapping), unit_labels)
+
     def _concise(self) -> str:
         return f"NullCut({fmt.fmt_units(self.indices, self.unit_labels)})"
 
@@ -642,6 +688,14 @@ class DirectedBipartition(Displayable, _PartitionBase):
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         """Return the set of connections from ``from_units`` to ``to_units``."""
         return frozenset(product(self.from_units, self.to_units))
+
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        return type(self)(
+            self.direction,
+            _renumbered(self.from_units, mapping),
+            _renumbered(self.to_units, mapping),
+            unit_labels,
+        )
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -729,6 +783,10 @@ class DirectedJointPartition(Displayable, _PartitionBase):
             edges.update((f, e) for f in from_ for e in external)
         return frozenset(edges)
 
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        partition = self.partition.relabel(mapping, unit_labels)
+        return type(self)(self.direction, partition, unit_labels)
+
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
         # ``cmp.sametype`` guarantees that ``other`` has this class.
@@ -794,46 +852,9 @@ class EdgeCut(Displayable, _PartitionBase):
         self._cut_matrix.flags.writeable = False
         _set(self, "_hash", None)
 
-    def relabel(
-        self,
-        unit_indices: tuple[int, ...],
-        unit_labels: UnitLabels | None = None,
-    ) -> EdgeCut:
-        """Return this partition with its units renumbered.
-
-        Parameters
-        ----------
-        unit_indices : tuple[int, ...]
-            The new index of each unit, in the order of the ``unit_indices`` of
-            this partition.
-        unit_labels : UnitLabels, optional
-            The labels to use with the new indices. By default the current ones
-            are kept.
-
-        Returns
-        -------
-        EdgeCut
-            A partition that cuts the same connections between the renumbered
-            units.
-
-        Raises
-        ------
-        ValueError
-            If ``unit_indices`` does not have one entry for each unit.
-        """
-        return EdgeCut(
-            self._relabeled_indices(unit_indices),
-            self._cut_matrix,
-            unit_labels=self.unit_labels if unit_labels is None else unit_labels,
-        )
-
-    def _relabeled_indices(self, unit_indices: tuple[int, ...]) -> tuple[int, ...]:
-        if len(unit_indices) != len(self.unit_indices):
-            raise ValueError(
-                f"expected one new index for each of the {len(self.unit_indices)} "
-                f"units, got {len(unit_indices)}"
-            )
-        return tuple(unit_indices)
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        units = tuple([mapping[unit] for unit in self.unit_indices])
+        return type(self)(units, self._cut_matrix, unit_labels)
 
     @property
     def indices(self) -> tuple[int, ...]:
@@ -913,31 +934,8 @@ class TotalCut(EdgeCut):
         _set(self, "_cut_matrix", matrix)
         _set(self, "_hash", None)
 
-    def relabel(
-        self,
-        unit_indices: tuple[int, ...],
-        unit_labels: UnitLabels | None = None,
-    ) -> TotalCut:
-        """Return the total partition of the renumbered units.
-
-        Parameters
-        ----------
-        unit_indices : tuple[int, ...]
-            The new index of each unit, in the order of the ``unit_indices`` of
-            this partition.
-        unit_labels : UnitLabels, optional
-            The labels to use with the new indices. By default the current ones
-            are kept.
-
-        Returns
-        -------
-        TotalCut
-            The partition that cuts every connection among those units.
-        """
-        return TotalCut(
-            self._relabeled_indices(unit_indices),
-            unit_labels=self.unit_labels if unit_labels is None else unit_labels,
-        )
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        return type(self)(_renumbered(self.unit_indices, mapping), unit_labels)
 
     def _concise(self) -> str:
         return "Total"
@@ -1007,33 +1005,9 @@ class DirectedSetPartition(EdgeCut):
         parts = fmt.fmt_groups(self.parts, self.unit_labels)
         return f"{self.num_parts} parts: {parts}; cut {self._severed()}"
 
-    def relabel(
-        self,
-        unit_indices: tuple[int, ...],
-        unit_labels: UnitLabels | None = None,
-    ) -> DirectedSetPartition:
-        """Return this partition with its units renumbered.
-
-        Parameters
-        ----------
-        unit_indices : tuple[int, ...]
-            The new index of each unit, in the order of the ``unit_indices`` of
-            this partition.
-        unit_labels : UnitLabels, optional
-            The labels to use with the new indices. By default the current ones
-            are kept.
-
-        Returns
-        -------
-        DirectedSetPartition
-            A partition with the same parts and cuts among the renumbered units.
-        """
-        return DirectedSetPartition(
-            self._relabeled_indices(unit_indices),
-            self._cut_matrix,
-            set_partition=self.set_partition,
-            unit_labels=self.unit_labels if unit_labels is None else unit_labels,
-        )
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        units = tuple([mapping[unit] for unit in self.unit_indices])
+        return type(self)(units, self._cut_matrix, self.set_partition, unit_labels)
 
 
 @dataclass(order=True, frozen=True)
@@ -1205,6 +1179,20 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
             outside = purview - set(part.purview)
             edges.update((m, o) for m in part.mechanism for o in outside)
         return frozenset(edges)
+
+    def _relabel(self, mapping: _NewIndices, unit_labels: UnitLabels | None) -> Self:
+        parts = [
+            Part(
+                _renumbered(part.mechanism, mapping),
+                _renumbered(part.purview, mapping),
+                unit_labels,
+            )
+            for part in self
+        ]
+        if type(self) is JointPartition:
+            # The order of `pyphi.partition.all_joint_partitions`.
+            parts.sort(key=lambda part: (not part.mechanism, part.mechanism[-1:]))
+        return type(self)(*parts, unit_labels=unit_labels)
 
     def _severed_sources(self, direction: Direction | None) -> Iterable[tuple[int, int]]:
         # ``removed_edges`` lists each severed connection as (mechanism unit,

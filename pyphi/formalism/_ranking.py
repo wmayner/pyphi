@@ -46,18 +46,8 @@ from pyphi.models.explanation import RunnerUp
 RELATIVE_TOLERANCE = 1e-14
 """Relative difference up to which two values tie."""
 
-STORAGE_TOLERANCE = 5e-16
-"""Difference up to which two values tie, for a selectivity and probabilities near one.
-
-:func:`storage_error` gives it for others.
-"""
-
 WEAK_TOLERANCE = 1e-6
 """Largest relative difference that is put down to the storage of the probabilities."""
-
-type Rule = str | Callable[[Any], float]
-"""The name of a strategy in :mod:`pyphi.resolve_ties`, or a function of an analysis. A
-function returns a kind of φ that has no name there."""
 
 
 # ---- how partitions are compared ----
@@ -77,7 +67,8 @@ def storage_error(selectivity: float, smallest: float) -> float:
     smallest : float
         The smallest probability of a unit's state from which φ is computed.
     """
-    return STORAGE_TOLERANCE * selectivity / max(smallest, numerics.SMALLEST_NORMAL)
+    smallest = max(smallest, numerics.SMALLEST_NORMAL)
+    return numerics.STORAGE_TOLERANCE * selectivity / smallest
 
 
 def tie_width(least: float, error: float) -> float:
@@ -120,10 +111,10 @@ class Criterion:
 
     Attributes
     ----------
-    rules : tuple of Rule
-        The first makes the main choice, and prefers small values of some kind of φ.
-        Each of the others decides between the partitions that tie under the rules
-        before it.
+    rules : tuple of str
+        Names of strategies in :mod:`pyphi.resolve_ties`. The first makes the main
+        choice, and prefers small values of some kind of φ. Each of the others decides
+        between the partitions that tie under the rules before it.
     tied : Callable
         A function of an array of values of φ and the least one, which returns the
         values that tie with it.
@@ -131,14 +122,14 @@ class Criterion:
         A function of a partition that returns its place in the order used by
         ``PARTITION_LEX``. By default, this is the partition's own order, which depends
         on how the units are numbered.
-    margin_rule : Rule or None
+    margin_rule : str or None
         The kind of φ in which the margin is measured, if there is one.
     """
 
-    rules: tuple[Rule, ...]
+    rules: tuple[str, ...]
     tied: Callable[[NDArray[np.float64], float], NDArray[np.bool_]]
     lex_key: Callable[[Any], Any] = methodcaller("lex_key")
-    margin_rule: Rule | None = "NORMALIZED_PHI"
+    margin_rule: str | None = "NORMALIZED_PHI"
 
 
 def _criterion(
@@ -218,11 +209,6 @@ def system_criterion(
 # ---- partitions in order ----
 
 
-def _compares_phi(rule: Rule) -> bool:
-    """Whether a rule compares some kind of φ, and not something else."""
-    return not isinstance(rule, str) or rule in resolve_ties.PHI_STRATEGIES
-
-
 class Ranking(ABC):
     """Partitions that are compared by φ. They are numbered from 0.
 
@@ -238,7 +224,7 @@ class Ranking(ABC):
     def __init__(self, criterion: Criterion, *, complete: bool = True) -> None:
         self.criterion = criterion
         self.complete = complete
-        self._known: dict[Rule, NDArray[np.intp]] = {}
+        self._known: dict[str, NDArray[np.intp]] = {}
 
     @abstractmethod
     def __len__(self) -> int:
@@ -249,10 +235,10 @@ class Ranking(ABC):
         """Return one of the partitions."""
 
     @abstractmethod
-    def _scores(self, rule: Rule) -> NDArray[np.float64]:
+    def _scores(self, rule: str) -> NDArray[np.float64]:
         """Return the values that a rule about φ makes as small as possible."""
 
-    def _keys(self, rule: Rule, rows: NDArray[np.intp]) -> list[Any]:
+    def _keys(self, rule: str, rows: NDArray[np.intp]) -> list[Any]:
         """Return the values that any other rule makes as small as possible."""
         assert rule == "PARTITION_LEX"
         return [self.criterion.lex_key(self._partition(row)) for row in rows.tolist()]
@@ -261,16 +247,16 @@ class Ranking(ABC):
         """Whether φ over one of the partitions is zero."""
         return bool(self.criterion.tied(self._scores("PHI")[[row]], 0.0)[0])
 
-    def _contenders(self, rule: Rule, rows: NDArray[np.intp]) -> NDArray[np.intp]:  # noqa: ARG002
+    def _contenders(self, rule: str, rows: NDArray[np.intp]) -> NDArray[np.intp]:  # noqa: ARG002
         """Return those of some partitions that could have the least score.
 
         If there are several, their scores must be exact from then on.
         """
         return rows
 
-    def _least(self, rule: Rule, rows: NDArray[np.intp]) -> NDArray[np.intp]:
+    def _least(self, rule: str, rows: NDArray[np.intp]) -> NDArray[np.intp]:
         """Return which of some partitions tie for the least value of a rule."""
-        if not _compares_phi(rule):
+        if rule not in resolve_ties.PHI_STRATEGIES:
             keys = self._keys(rule, rows)
             tied = resolve_ties._tied_with_extremum(rows.tolist(), keys, min(keys))
             return np.array(tied, dtype=np.intp)
@@ -278,13 +264,13 @@ class Ranking(ABC):
         scores = self._scores(rule)[rows]
         return rows[self.criterion.tied(scores, float(scores.min()))]
 
-    def least(self, rule: Rule) -> NDArray[np.intp]:
+    def least(self, rule: str) -> NDArray[np.intp]:
         """Return which partitions tie for the least value of a rule."""
         if rule not in self._known:
             self._known[rule] = self._least(rule, np.arange(len(self)))
         return self._known[rule]
 
-    def _next_least(self, rule: Rule) -> NDArray[np.intp]:
+    def _next_least(self, rule: str) -> NDArray[np.intp]:
         """Return which partitions tie for the least value apart from :meth:`least`."""
         others = np.ones(len(self), dtype=bool)
         others[self.least(rule)] = False
@@ -340,7 +326,7 @@ class Ranking(ABC):
         row = min(rows.tolist(), key=lambda row: self._partition(row).lex_key())
         scores, phi = self._scores(rule), self._scores("PHI")
         normalized = None
-        if isinstance(rule, str) and "NORMALIZED" in rule:
+        if "NORMALIZED" in rule:
             normalized = float(self._scores("NORMALIZED_PHI")[row])
         return RunnerUp(
             self._partition(row),
@@ -373,21 +359,19 @@ class Evaluated(Ranking):
     def _partition(self, row: int) -> Any:
         return self.analyses[row].partition
 
-    def _scores(self, rule: Rule) -> NDArray[np.float64]:
-        if isinstance(rule, str):
-            rule = resolve_ties.phi_object_tie_resolution_strategies[rule]
-        return np.array([rule(analysis) for analysis in self.analyses], dtype=float)
+    def _scores(self, rule: str) -> NDArray[np.float64]:
+        score = resolve_ties.phi_object_tie_resolution_strategies[rule]
+        return np.array([score(analysis) for analysis in self.analyses], dtype=float)
 
-    def _keys(self, rule: Rule, rows: NDArray[np.intp]) -> list[Any]:
+    def _keys(self, rule: str, rows: NDArray[np.intp]) -> list[Any]:
         if rule == "PARTITION_LEX":
             return super()._keys(rule, rows)
-        assert isinstance(rule, str)
         key = resolve_ties.phi_object_tie_resolution_strategies[rule]
         return [key(self.analyses[row]) for row in rows.tolist()]
 
-    def _values(self, rule: Rule, rows: NDArray[np.intp]) -> list[Any]:
+    def _values(self, rule: str, rows: NDArray[np.intp]) -> list[Any]:
         """Return what a rule compares for some of the partitions."""
-        if _compares_phi(rule):
+        if rule in resolve_ties.PHI_STRATEGIES:
             return self._scores(rule)[rows].tolist()
         return self._keys(rule, rows)
 
@@ -429,12 +413,10 @@ class Evaluated(Ranking):
 
 __all__ = [
     "RELATIVE_TOLERANCE",
-    "STORAGE_TOLERANCE",
     "WEAK_TOLERANCE",
     "Criterion",
     "Evaluated",
     "Ranking",
-    "Rule",
     "mechanism_criterion",
     "storage_error",
     "system_criterion",

@@ -1,3 +1,0 @@
-family,formalism,stage,n,n_trials,seconds_median,seconds_min,seconds_max,n_distinctions,n_relations
-sparse,IIT_4_0_2026,ces,7,12,15.214913889416493,8.814686663914472,34.797075842972845,21,19762
-sparse,IIT_4_0_2026,ces,8,12,80.88271052506752,43.681629171129316,801.9712971560657,24,2100770

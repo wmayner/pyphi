@@ -68,7 +68,7 @@ def logical_and_function(element, weights, state, **kwargs):
     return utils.total_weighted_input(element, weights, state) >= n_positive
 
 
-@utils._number_for_one_state
+@utils._probability_of_on
 def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs):
     """Return the Naka-Rushton response to the unit's weighted input.
 
@@ -108,9 +108,10 @@ def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs)
             f"non-integer exponent {exponent}"
         )
     response = x**exponent
-    if np.any(response + threshold == 0):
+    total = response + threshold
+    if np.any(total == 0):
         raise ValueError("naka_rushton denominator x**exponent + threshold is 0")
-    return response / (response + threshold)
+    return threshold / total, response / total
 
 
 @utils._number_for_one_state
@@ -216,4 +217,6 @@ def gaussian(
         If ``sigma`` is 0.
     """
     x = utils.total_weighted_input(element, weights, utils.binary2spin(state))
+    # The probability of OFF isn't calculated as well. If a rounding error keeps the sum
+    # from being μ, it would be positive, although the unit is certainly ON.
     return gauss(x, mu, sigma)

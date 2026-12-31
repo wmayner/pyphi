@@ -53,7 +53,9 @@ system = PerceptualSystem(
 
 A stimulus is a state of X and Y. PyPhi holds them in that state for `tau_clamp` steps,
 and takes the most probable state of A and B after `tau` steps as the response. In the
-paper, the stimulus is held the whole time, so the two numbers are the same.
+paper, the stimulus is held the whole time, so the two numbers are the same. The structure
+of A and B is then unfolded in this response, with X and Y still held at the stimulus. So it
+doesn't matter how X and Y would change by themselves.
 
 ```{code-cell} python
 perceptions = system.perceptions(tau=2, tau_clamp=2)
@@ -157,7 +159,8 @@ for stimulus, perception in perceptions.items():
 ```
 
 In all four states, the complex with the highest $\varphi_s$ consists of units 2 and 3, which
-are A and B.
+are A and B. The search doesn't hold X and Y at a stimulus. It treats them like any other
+units outside the system, so its $\varphi_s$ differs from that of the perceptions.
 
 ## Before you interpret a result
 

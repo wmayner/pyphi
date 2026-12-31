@@ -146,8 +146,8 @@ def _check_first_rule(version: PhiFormalism, option: str, value: Any) -> None:
         raise ConfigurationError(
             f"formalism.iit.{option}={value!r} is not compatible with "
             f"formalism.iit.version={version.name!r}. The first rule has to be one of "
-            f"{list(_FIRST_RULES)}, because the minimum partition is the one with the "
-            "smallest φ or normalized φ."
+            f"{list(_FIRST_RULES)} that this version accepts, because the minimum "
+            "partition is the one with the smallest φ or normalized φ."
         )
 
 
@@ -195,8 +195,7 @@ def check_config_constraints(config: Any) -> None:
         message = incompatibility(version, option, getattr(iit, option))
         if message is not None:
             raise ConfigurationError(message)
-    _check_first_rule(version, "mip_tie_resolution", iit.mip_tie_resolution)
+    for option in ("mip_tie_resolution", "sia_tie_resolution"):
+        _check_first_rule(version, option, getattr(iit, option))
     if version.uses_system_phi_measure:
-        # IIT 3.0 looks for the smallest size of Φ before it applies the rules.
-        _check_first_rule(version, "sia_tie_resolution", iit.sia_tie_resolution)
         _check_requirement(version, iit.system_phi_measure)

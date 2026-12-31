@@ -102,7 +102,7 @@ class TestPermutationSymmetry:
             assert cause.state == sia.cause.specified_state.state
             assert sia.system_state.effect.state == sia.effect.specified_state.state
         # AND off and XOR on is followed by the same state, with certainty.
-        assert ax.system_state.cause.state == (1, 0)
+        assert ax.system_state.cause.state == (0, 1)
         assert ax.system_state.effect.state == (0, 1)
         assert ax.phi == 0
 

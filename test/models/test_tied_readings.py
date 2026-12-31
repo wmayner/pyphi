@@ -1,5 +1,6 @@
 """Which of the tied causes and effects of its mechanisms a structure contains."""
 
+import dataclasses
 import itertools
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
+from pyphi.automorphism import are_structures_isomorphic
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.exceptions import UnresolvedCompositionError
@@ -172,6 +174,37 @@ def test_every_best_combination_is_recorded(mechanisms, status):
         assert (record.distinct_witness is not None) == (status == "indeterminate")
 
 
+def test_the_current_states_of_all_units_tell_readings_apart():
+    """The cause of C is C with either A, which is ON now, or B, which is OFF now.
+
+    A and B are in no mechanism, so the distinctions alone don't show their states.
+    """
+    thirds = [(2, 0, 4), (3, 2, 3), (0, 6, 3), (6, 4, 2)]
+    thirds += [(2, 3, 4), (2, 4, 2), (4, 0, 4), (4, 6, 6)]
+    system = System(Substrate([[p / 6 for p in row] for row in thirds]), (1, 0, 0))
+    with config.override(**presets.iit4_2023):
+        ces = system.ces()
+        (distinction,) = ces.distinctions
+        assert distinction.mechanism == (2,)
+        structures = []
+        for cause in distinction.cause.purview_ties:
+            if cause.is_congruent(ces.sia.system_state.cause):
+                other = ResolvedDistinctions(
+                    [dataclasses.replace(distinction, cause=cause)]
+                )
+                structures.append(
+                    dataclasses.replace(
+                        ces, distinctions=other, relations=AnalyticalRelations(other)
+                    )
+                )
+    with_a, with_b = structures
+    assert with_a.distinctions[0].cause.purview == (0, 2)
+    assert with_b.distinctions[0].cause.purview == (1, 2)
+    assert with_a.big_phi == with_b.big_phi == ces.big_phi
+    assert not are_structures_isomorphic(with_a, with_b)
+    assert ces.reading_status == "indeterminate"
+
+
 @pytest.mark.parametrize("bound", [4096, 1])
 def test_combinations_tie_with_the_largest_sum(monkeypatch, bound):
     """Equality up to a tolerance is not transitive.
@@ -180,19 +213,20 @@ def test_combinations_tie_with_the_largest_sum(monkeypatch, bound):
     first.
     """
     monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", bound)
-    # The tolerance is 0.1. The φ_r of the relation of a distinction with itself is
-    # half of the φ of the effect for the pair, and a third for the triple.
+    # The tolerance is 0.1. The φ_r of the relation of a distinction with itself is a
+    # third of the φ of the effect for the pair, and a quarter for the triple.
     with IIT_4_CONFIG, config.override(precision=1):
         pair = [
-            _distinction((0,), {0, 1}, {(0,): 0.66, (1,): 0.50}),
-            _distinction((1,), {2, 3}, {(2,): 0.50, (3,): 0.66}),
+            _distinction((0,), {0, 1}, {(0, 4): 0.99, (1, 5): 0.75}),
+            _distinction((1,), {2, 3}, {(2, 6): 0.75, (3, 7): 0.99}),
         ]
         # The sums are 0.58, 0.66, 0.50 and 0.58.
         for listing in (pair, pair[::-1]):
-            assert _effects(_resolve(*listing)) == [(0,), (2,)]
+            assert _effects(_resolve(*listing)) == [(0, 4), (2, 6)]
         # The sums are 0.50, 0.58 and 0.66.
-        triple = _distinction((0,), {0, 1, 2}, {(0,): 1.50, (1,): 1.74, (2,): 1.98})
-        assert _effects(_resolve(triple)) == [(1,)]
+        effects = {(0, 3): 2.00, (1, 4): 2.32, (2, 5): 2.64}
+        triple = _distinction((0,), {0, 1, 2}, effects)
+        assert _effects(_resolve(triple)) == [(1, 4)]
 
 
 def test_the_choice_maximizes_the_sum_over_the_relations():

@@ -76,13 +76,6 @@ the code. `test/reference/iit4.py` computes each equation of IIT 4.0 by plain
 enumeration in exact arithmetic, and `test/integration/test_iit4_reference.py`
 compares PyPhi with it on small networks.
 
-For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
-then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review
-the relationships manually before using `extract` to update the index.
-Run `uv run --no-sync python scripts/graphify_bridge.py check` to verify
-file paths and symbols. For a method, set `symbol` to `Class.method`
-on the endpoint. Source lines are derived from the current Python files.
-
 ## Tests
 
 Run `uv run --no-sync pytest` without a path so the default suite includes package
@@ -113,8 +106,8 @@ paper, pin the formalism the paper used, build the substrate from the
 paper's weights, and check that a perturbation of the fixture changes the
 value, so the test is not vacuous.
 
-For targeted mutation checks and the rotating package survey, see the
-[mutation testing guide](mutation-testing.md).
+To check that the tests notice errors in the code, see
+[mutation testing](mutation-testing.md).
 
 ## Changelog fragments
 
@@ -196,6 +189,6 @@ Open a pull request to `main` with the behavior, tests and any effect on
 scientific results or runtime. Include an independent numerical check
 for a new formula or optimization. The same standards apply to changes
 written with assistants. CI checks style, supported platforms, dependency
-floors, installed packages and focused mutations. Documentation changes
-also run the executed site build. See [platforms](platforms.md) for
-the scope of each check.
+floors, installed packages and whether the tests notice planted errors.
+Documentation changes also run the executed site build. See
+[platforms](platforms.md) for the scope of each check.

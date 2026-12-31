@@ -84,9 +84,10 @@ $f$ and $c$
 | `"logical_and"` | 1 if $\sum_i w_i s_i \ge$ the number of positive weights, otherwise 0 | |
 
 `"sigmoid"` with `determinism` $= 1/T$ and `threshold` $= h$ is the same as `"ising"`. The
-larger `determinism` is, the closer the unit is to a deterministic threshold. If all weights
-are 1, `"logical_or"` and `"logical_and"` are the gates `"or"` and `"and"` below. Only
-`"sigmoid"` and `"weighted_mean"` are available in `create_substrate`.
+larger `determinism` is, the closer the unit is to a deterministic threshold. Both of its
+states stay possible, unless one has a probability below about 10⁻³⁰⁸, which becomes 0. If
+all weights are 1, `"logical_or"` and `"logical_and"` are the gates `"or"` and `"and"` below.
+Only `"sigmoid"` and `"weighted_mean"` are available in `create_substrate`.
 
 ## Logic gates
 

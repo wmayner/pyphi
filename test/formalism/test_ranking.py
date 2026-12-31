@@ -11,6 +11,7 @@ from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
+from pyphi import numerics
 from pyphi.formalism._ranking import Criterion
 from pyphi.formalism._ranking import storage_error
 from pyphi.formalism._ranking import ties
@@ -277,14 +278,32 @@ ROW = np.array([[0]])
 """The partition that severs the only connection."""
 
 
-def test_exact_value_decides_zero():
-    """A change that a float can't show still makes φ positive or negative."""
-    table = np.zeros((1, 2))
-    for numerator, sign in [(2**80 + 1, 1), (2**80, 0), (2**80 - 1, -1)]:
-        terms = PhiTerms(table, 1.0, 1e-15, lambda *_, n=numerator: (n, 2**80))
-        phi = PartitionPhi([terms], np.array([1.0, 0.0]))
-        found = _minimum_partition(phi, ROW, RULES[0]).signed_phi
-        assert math.copysign(bool(found), found) == sign
+@pytest.mark.parametrize(
+    ("smallest", "exponent", "counts"),
+    [
+        (1.0, 51, True),
+        (1.0, 52, False),
+        (1.0, 80, False),
+        # The logarithm of a small probability is less exact,
+        (0.01, 44, True),
+        (0.01, 45, False),
+        # but a change of more than 1e-13 always counts.
+        (1e-9, 43, True),
+        (1e-9, 44, False),
+    ],
+)
+@pytest.mark.parametrize("sign", [1, -1])
+def test_exact_value_decides_zero(smallest, exponent, counts, sign):
+    """A change counts if it is larger than storing the probabilities can explain.
+
+    The logarithm changes by 1.4 times 2 to the power of minus the exponent. The rounded
+    value is always 0.
+    """
+    ratio = 2**exponent + sign, 2**exponent
+    terms = PhiTerms(np.zeros((1, 2)), 1.0, 1e-12, lambda *_: ratio, smallest)
+    phi = PartitionPhi([terms], np.array([1.0, 0.0]))
+    found = _minimum_partition(phi, ROW, RULES[0]).signed_phi
+    assert np.sign(found) == (sign if counts else 0)
 
 
 def test_exact_phi_of_large_ratios():
@@ -298,11 +317,8 @@ def test_exact_phi_of_large_ratios():
 
 
 def test_tiny_phi_is_not_zero():
-    """φ keeps its sign when it is too small for a float."""
-    for numerator, sign in [(2**1070 + 1, 1), (2**1070 - 1, -1)]:
-        terms = PhiTerms(
-            np.zeros((1, 2)), 1e-300, 0.0, lambda *_, n=numerator: (n, 2**1070)
-        )
-        (phi,) = terms.exact_phi(ROW)
-        assert phi
-        assert math.copysign(1, phi) == sign
+    """φ of a very improbable state can be too small for a float, but keeps its sign."""
+    for sign in (1, -1):
+        ratio = 2**40 + sign, 2**40
+        terms = PhiTerms(np.zeros((1, 2)), 1e-300, 0.0, lambda *_, r=ratio: r)
+        assert terms.exact_phi(ROW) == [sign * numerics.SMALLEST_NORMAL]

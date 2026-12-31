@@ -57,7 +57,7 @@ so small that sending them to other processes usually takes longer than doing th
 
 Each setting is a dictionary with the keys `parallel`, `sequential_threshold` (with fewer items,
 one core does everything), `chunksize` (how many items a process gets at a time, at most) and
-`progress`. Keys that you leave out keep their values.
+`progress`. Keys that you leave out get their defaults.
 
 ## Your own functions
 

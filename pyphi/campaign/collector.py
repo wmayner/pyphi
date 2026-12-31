@@ -48,9 +48,7 @@ from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
 from pyphi.formalism._partition_search import combine_ranges
-from pyphi.formalism.iit3 import ces as iit3_ces
 from pyphi.formalism.iit4 import bounds
-from pyphi.formalism.iit4 import diagnostic_system_state
 from pyphi.formalism.iit4 import resolve_intrinsic_congruence
 from pyphi.formalism.iit4 import system_intrinsic_specification
 from pyphi.labels import UnitLabels
@@ -64,7 +62,6 @@ from pyphi.models.explanation import NullResultReason
 from pyphi.models.sia import NullSystemIrreducibilityAnalysis
 from pyphi.provenance import _pyphi_version
 from pyphi.relations import NullRelations
-from pyphi.relations import relations as compute_relations
 from pyphi.scope import AxisScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import SweepResult
@@ -141,52 +138,39 @@ def _warn_missing_resolution_state(system: Any) -> None:
         )
 
 
-def _specification_measure() -> Any:
-    return resolve_mechanism_measure(config.formalism.iit.specification_measure)
-
-
 def _intrinsic_specification(system: Any) -> Any:
     _warn_missing_resolution_state(system)
     return system_intrinsic_specification(
         system,
-        specification_measure=_specification_measure(),
-    )
-
-
-def _diagnostic_resolution_state(system: Any) -> Any:
-    """Find the specified state when neither the caller nor an SIA supplies it."""
-    _warn_missing_resolution_state(system)
-    return diagnostic_system_state(
-        system,
-        specification_measure=_specification_measure(),
+        specification_measure=resolve_mechanism_measure(
+            config.formalism.iit.specification_measure
+        ),
     )
 
 
 def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any) -> Any:
-    """Build a structure from a specified state. Its φₛ is NaN, for not computed."""
+    """Build a structure whose φₛ is NaN, for not computed.
+
+    If ``resolution_state`` is ``None``, the states that the system specifies are found
+    and compared as for a system with φₛ = 0.
+    """
     not_computed: dict[str, Any] = {
         "phi": math.nan,
         "reasons": [NullResultReason.NOT_COMPUTED],
     }
     if config.formalism.iit.version == "IIT_3_0":
-        return iit3_ces(
-            system, sia=_null_sia(system, **not_computed), distinctions=distinctions
-        )
-
-    if resolution_state is None:
-        resolution_state = _diagnostic_resolution_state(system)
-    resolved = distinctions.resolve_congruence(resolution_state)
-    return CauseEffectStructure(
-        sia=NullSystemIrreducibilityAnalysis(
+        sia = _null_sia(system, **not_computed)
+    else:
+        if resolution_state is None:
+            _warn_missing_resolution_state(system)
+        sia = NullSystemIrreducibilityAnalysis(
             system_state=resolution_state,
             current_state=system.proper_state,
             unit_indices=system.unit_indices,
             unit_labels=system.unit_labels,
             **not_computed,
-        ),
-        distinctions=resolved,
-        relations=compute_relations(resolved),
-    )
+        )
+    return system.ces(sia=sia, distinctions=distinctions, allow_unverified=True)
 
 
 def _build_scope_report(
@@ -418,12 +402,16 @@ def _merge_cell(
         if config.formalism.iit.version == "IIT_3_0":
             result = ResolvedDistinctions(distinctions, scope=effective_scope)
         elif resolution_state is not None:
-            result = distinctions.resolve_congruence(resolution_state)
+            result = distinctions.resolve_congruence(
+                resolution_state, system.proper_state
+            )
         elif sia is not None and sia.system_state is not None:
-            result = distinctions.resolve_congruence(sia.system_state)
+            result = distinctions.resolve_congruence(
+                sia.system_state, system.proper_state
+            )
         else:
             result = resolve_intrinsic_congruence(
-                distinctions, _intrinsic_specification(system)
+                distinctions, _intrinsic_specification(system), system.proper_state
             )
     else:
         result = (

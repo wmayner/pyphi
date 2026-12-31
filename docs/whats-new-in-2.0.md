@@ -57,7 +57,26 @@ To use an earlier version of the theory, add `formalism="IIT_4_0_2023"` or
 
 On one processor core and within a few minutes, PyPhi finds the exact $\varphi_s$ of a system
 with about 18 units, the complete structure of one with about 8, and all the complexes in a
-network of about 12 ({doc}`theory/computational-complexity`).
+network of about 12 ({doc}`theory/computational-complexity`). It can do more if units are alike
+and in the same state ({ref}`symmetric-networks`). For example, it finds all the complexes in a
+ring of 17 majority gates that are all ON in 15 seconds.
+
+```{image} _static/computing-time-light.svg
+:class: only-light
+:alt: Two line charts of computing time on a logarithmic scale. For φₛ of 10 units, 2.0.0rc4 would take 3 days and PyPhi 2.0 takes 0.1 seconds. For the Φ-structure of 7 units, it is 3 days and 8 seconds.
+```
+
+```{image} _static/computing-time-dark.svg
+:class: only-dark
+:alt: Two line charts of computing time on a logarithmic scale. For φₛ of 10 units, 2.0.0rc4 would take 3 days and PyPhi 2.0 takes 0.1 seconds. For the Φ-structure of 7 units, it is 3 days and 8 seconds.
+```
+
+The chart is for rings in which all units are ON and each is a noisy majority of itself and
+its two neighbors, with connections of random strength, on one core of an Intel Xeon Gold
+6138. PyPhi 2.0 found $\varphi_s$ of 8 units in 0.1 seconds and the structure of 6 units in 2
+seconds. The last release candidate, 2.0.0rc4, took 46 minutes and 1.6 hours. The dots show
+three networks for each size, and the open circles are estimates.
+
 {func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` tells you beforehand how
 long an analysis will take. Beyond these sizes, you can compute a part of the structure, or
 search for $\varphi_s$ with a faster method that isn't exact ({doc}`howto/large-systems`).

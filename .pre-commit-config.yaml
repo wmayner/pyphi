@@ -14,7 +14,7 @@ repos:
     hooks:
       - id: check-added-large-files
         # docs/_static/fonts holds two vendored FiraCode Nerd Font faces, 1.1 MB each.
-        exclude: ^(papers/|graphify-out/|docs/_static/fonts/)
+        exclude: ^(papers/|docs/_static/fonts/)
       - id: debug-statements
       # Generated images, test data and stored results keep their whitespace.
       - id: end-of-file-fixer

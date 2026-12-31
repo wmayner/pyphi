@@ -55,9 +55,11 @@ class MaximallyIrreducibleCauseOrEffect(RepertoireIrreducibilityAnalysis):
         decided between them, as under IIT 3.0, which prefers the larger purview.
         ``None`` when there was no other candidate.
 
-        By default, a purview with a unit that has no connection with the mechanism
-        is not a candidate, because φ is at least as large without this unit. Its φ
-        can still be larger than that of the nearest competing candidate.
+        :meth:`System.potential_purviews()
+        <pyphi.system.System.potential_purviews>` returns the candidates. By default,
+        a purview with a unit that has no connection with the mechanism is not one of
+        them, because φ is at least as large without this unit. Its φ can still be
+        larger than that of the nearest competing candidate.
         :meth:`System.find_mip() <pyphi.system.System.find_mip>` computes φ for any
         purview.
 

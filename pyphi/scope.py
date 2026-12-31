@@ -147,6 +147,12 @@ class AxisScope:
             and self.within is None
         )
 
+    @property
+    def names_units(self) -> bool:
+        """Whether it depends on which units are in a set, and not only on how many."""
+        limits = (self.explicit, self.containing, self.within)
+        return any(limit is not None for limit in limits)
+
     def admits(self, units: tuple[int, ...]) -> bool:
         """Whether a set of units is allowed.
 

@@ -648,6 +648,9 @@ def test_intrinsic_differentiation_of_a_certain_or_impossible_state():
     values = distribution.intrinsic_differentiation(p)
     assert np.array_equal(values, [0, 0, 0, 2, 0])
     assert distribution.intrinsic_differentiation(p, 1) == 0
+    # A larger difference counts.
+    almost_certain = distribution.intrinsic_differentiation(1 - 2.0**-50)
+    assert almost_certain == pytest.approx(2.0**-50 / np.log(2), rel=1e-12, abs=0)
 
 
 def test_pointwise_mutual_information_vector_undefined_ratios_are_zero():

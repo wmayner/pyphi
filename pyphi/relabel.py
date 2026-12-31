@@ -10,8 +10,8 @@ units in another order.
 :meth:`CauseEffectStructure.relabel()
 <pyphi.models.ces.CauseEffectStructure.relabel>` renumbers a whole structure.
 
-Ties are not carried over: each renumbered specified state, cause, effect or
-partition is recorded as if nothing tied with it. The margins are kept.
+Everything that ties with a result is renumbered, too, and listed in the order in
+which an analysis with the new indices would list it.
 """
 
 from __future__ import annotations
@@ -27,12 +27,11 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import StructureView
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
-from pyphi.models.partitions import JointPartition
-from pyphi.models.partitions import NullCut
-from pyphi.models.partitions import Part
+from pyphi.models.frozen import set_fields
 from pyphi.models.sia import NullSystemIrreducibilityAnalysis
 from pyphi.models.sia import SystemIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
+from pyphi.partition import joint_partition_place
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
 from pyphi.relations import NullRelations
@@ -90,6 +89,249 @@ def _transpose(array, purview_order, mapping):
     )
 
 
+def _state_order(specification):
+    """Return a key that orders the states of a purview as an analysis does."""
+    return specification.state[::-1]
+
+
+def _partition_order(ria):
+    """Return a key that orders the partitions of a mechanism as an analysis does."""
+    position = {unit: 1 << i for i, unit in enumerate(ria.purview)}
+    kept = {
+        unit: sum(position[other] for other in part.purview)
+        for part in ria.partition
+        for unit in part.mechanism
+    }
+    return joint_partition_place([kept[u] for u in ria.mechanism], len(ria.purview))
+
+
+def _pair_order(sia):
+    """Return a key that orders tied states of a system as an analysis does."""
+    state = sia.system_state
+    specified = () if state is None else (state.cause, state.effect)
+    return [_state_order(spec) for spec in specified if spec is not None]
+
+
+class _Renumbering:
+    """The new index of each unit of a system, and the labels of these indices.
+
+    The methods give a result and what ties with it the new indices. An object that
+    several parts of a result have in common is renumbered only once.
+    """
+
+    def __init__(self, mapping, unit_labels):
+        self.mapping = mapping
+        self.unit_labels = unit_labels
+        self._specifications = {}
+
+    @classmethod
+    def of(cls, part, mapping, unit_labels=None):
+        """By default, each new index has the label that ``part`` has for it."""
+        if unit_labels is None:
+            unit_labels = _new_labels(mapping, part.unit_labels)
+        return cls(mapping, unit_labels)
+
+    def units(self, units):
+        return tuple(sorted([self.mapping[unit] for unit in units]))
+
+    # ---- specified states ----
+
+    def specification(self, spec):
+        if spec is None:
+            return None
+        if id(spec) not in self._specifications:
+            ties = spec._ties or ()
+            new = {id(tie): self._specification(tie) for tie in (spec, *ties)}
+            tied = tuple(sorted((new[id(tie)] for tie in ties), key=_state_order))
+            for each in new.values():
+                # It is None if there are no ties, and empty if that isn't known.
+                set_fields(each, _ties=tied if ties else spec._ties)
+            self._specifications |= new
+        return self._specifications[id(spec)]
+
+    def _specification(self, spec):
+        purview, order = _argsorted_map(spec.purview, self.mapping)
+        return StateSpecification(
+            direction=spec.direction,
+            purview=purview,
+            state=_reorder(spec.state, order),  # pyright: ignore[reportArgumentType]  # None only if input state is None
+            intrinsic_specification=spec.intrinsic_specification,
+            repertoire=_transpose(spec.repertoire, order, self.mapping),  # pyright: ignore[reportArgumentType]  # None only if input is None
+            unconstrained_repertoire=_transpose(  # pyright: ignore[reportArgumentType]  # None only if input is None
+                spec.unconstrained_repertoire, order, self.mapping
+            ),
+            runner_up_state=_reorder(spec.runner_up_state, order),
+            runner_up_intrinsic_specification=spec.runner_up_intrinsic_specification,
+            unit_labels=self.unit_labels,
+        )
+
+    def system_state(self, system_state):
+        if system_state is None:
+            return None
+        return dataclasses.replace(
+            system_state,
+            cause=self.specification(system_state.cause),
+            effect=self.specification(system_state.effect),
+        )
+
+    # ---- partitions ----
+
+    def partition(self, partition):
+        """Renumber a partition of a system, or of a mechanism and purview."""
+        if partition is None:
+            return None
+        return partition.relabel(self.mapping, self.unit_labels)
+
+    # ---- mechanisms ----
+
+    def analysis(self, ria):
+        """Renumber an analysis, or a maximally irreducible cause or effect."""
+        new = {}
+        # The analyses that tie, by purview, then by state, then by partition.
+        purviews = []
+        for tied_purview in getattr(ria, "purview_ties", (ria,)):
+            states = []
+            for tied_state in tied_purview.state_ties:
+                partitions = {
+                    id(tie): self._analysis(tie) for tie in tied_state.partition_ties
+                }
+                new |= partitions
+                states.append(_in_order(partitions.values(), _partition_order))
+            purviews.append(
+                _in_order(states, lambda tied: _state_order(tied[0].specified_state))
+            )
+        purviews = _in_order(
+            purviews, lambda tied: (len(tied[0][0].purview), tied[0][0].purview)
+        )
+        # A search chooses the first of each.
+        purview_ties = {"_purview_ties": _ties(tied[0][0] for tied in purviews)}
+        if not hasattr(ria, "purview_ties"):
+            purview_ties = {}
+        for states in purviews:
+            state_ties = _ties(partitions[0] for partitions in states)
+            for partitions in states:
+                partition_ties = _ties(partitions)
+                for each in partitions:
+                    set_fields(
+                        each,
+                        _state_ties=state_ties,
+                        _partition_ties=partition_ties,
+                        **purview_ties,
+                    )
+        return new[id(ria)]
+
+    def _analysis(self, ria):
+        mechanism, mechanism_order = _argsorted_map(ria.mechanism, self.mapping)
+        purview, purview_order = _argsorted_map(ria.purview, self.mapping)
+        return dataclasses.replace(
+            ria,
+            mechanism=mechanism,
+            purview=purview,
+            partition=self.partition(ria.partition),
+            repertoire=_transpose(ria.repertoire, purview_order, self.mapping),
+            partitioned_repertoire=_transpose(
+                ria.partitioned_repertoire, purview_order, self.mapping
+            ),
+            specified_state=self.specification(ria.specified_state),
+            mechanism_state=_reorder(ria.mechanism_state, mechanism_order),
+            current_state=_reorder(ria.current_state, purview_order),
+            unit_labels=self.unit_labels,
+        )
+
+    def distinction(self, distinction):
+        return Distinction(
+            mechanism=self.units(distinction.mechanism),
+            cause=self.analysis(distinction.cause),
+            effect=self.analysis(distinction.effect),
+        )
+
+    # ---- systems ----
+
+    def system_analysis(self, sia):
+        ties = getattr(sia, "_ties", ())
+        new = {id(tie): self._system_analysis(tie) for tie in (sia, *ties)}
+        tied = tuple(_in_order((new[id(tie)] for tie in ties), _pair_order))
+        for each in new.values():
+            each.set_ties(tied)
+        return new[id(sia)]
+
+    def _system_analysis(self, sia):
+        unit_indices, order = _argsorted_map(sia.unit_indices, self.mapping)
+        renumbered = {
+            "state_tie": _relabel_state_tie(sia.state_tie, order),
+            "system_state": self.system_state(sia.system_state),
+            "system_fingerprint": sia.system_fingerprint
+            if all(i == j for i, j in self.mapping.items())
+            else None,
+            "search_domain": sia.search_domain,
+            "current_state": _reorder(sia.current_state, order),
+            "unit_indices": unit_indices,
+            "unit_labels": self.unit_labels,
+        }
+        if isinstance(sia, NullSystemIrreducibilityAnalysis):
+            # The null constructor supplies its own cut and empty directions.
+            return NullSystemIrreducibilityAnalysis(
+                **renumbered,
+                phi=sia.phi,
+                reasons=sia.reasons,
+                specified_state_certified=sia.specified_state_certified,
+                pre_specificity_phi=sia.pre_specificity_phi,
+                config=sia.config,
+                provenance=sia.provenance,
+            )
+        runner_up = sia.runner_up
+        if runner_up is not None:
+            runner_up = dataclasses.replace(
+                runner_up, partition=self.partition(runner_up.partition)
+            )
+        return dataclasses.replace(
+            sia,
+            phi=sia.signed_phi,
+            normalized_phi=sia.signed_normalized_phi,
+            signed_phi=sia.signed_phi,
+            signed_normalized_phi=sia.signed_normalized_phi,
+            partition=self.partition(sia.partition),
+            cause=None if sia.cause is None else self.analysis(sia.cause),
+            effect=None if sia.effect is None else self.analysis(sia.effect),
+            runner_up=runner_up,
+            **renumbered,
+        )
+
+
+def _in_order(ties, key):
+    """Return a list of the ties in order. Only several of them need the key."""
+    ties = list(ties)
+    return sorted(ties, key=key) if len(ties) > 1 else ties
+
+
+def _ties(ties):
+    """Return the ties as an analysis records them: ``None`` if there is only one."""
+    ties = tuple(ties)
+    return ties if len(ties) > 1 else None
+
+
+def _relabel_state_tie(tie, order):
+    """Return the record of a tie between states of a system, in the new order."""
+    if tie is None:
+        return None
+
+    def moved(pair):
+        return _reorder(pair[0], order), _reorder(pair[1], order)
+
+    def in_order(pairs):
+        def key(pair):
+            return [state[::-1] for state in pair if state is not None]
+
+        return tuple(sorted(map(moved, pairs), key=key))
+
+    return dataclasses.replace(
+        tie,
+        alternatives=in_order(tie.alternatives),
+        maximizers=in_order(tie.maximizers),
+        selected=moved(tie.selected) if tie.selected is not None else None,
+    )
+
+
 def relabel_state_specification(spec, mapping, unit_labels=None):
     """Return a specified state with its units renumbered.
 
@@ -110,22 +352,7 @@ def relabel_state_specification(spec, mapping, unit_labels=None):
     """
     if spec is None:
         return None
-    if unit_labels is None:
-        unit_labels = _new_labels(mapping, spec.unit_labels)
-    purview, order = _argsorted_map(spec.purview, mapping)
-    return StateSpecification(
-        direction=spec.direction,
-        purview=purview,
-        state=_reorder(spec.state, order),  # pyright: ignore[reportArgumentType]  # None only if input state is None
-        intrinsic_specification=spec.intrinsic_specification,
-        repertoire=_transpose(spec.repertoire, order, mapping),  # pyright: ignore[reportArgumentType]  # None only if input is None
-        unconstrained_repertoire=_transpose(  # pyright: ignore[reportArgumentType]  # None only if input is None
-            spec.unconstrained_repertoire, order, mapping
-        ),
-        runner_up_state=_reorder(spec.runner_up_state, order),
-        runner_up_intrinsic_specification=spec.runner_up_intrinsic_specification,
-        unit_labels=unit_labels,
-    )
+    return _Renumbering.of(spec, mapping, unit_labels).specification(spec)
 
 
 def relabel_system_state(system_state, mapping, unit_labels=None):
@@ -149,57 +376,8 @@ def relabel_system_state(system_state, mapping, unit_labels=None):
     """
     if system_state is None:
         return None
-    return dataclasses.replace(
-        system_state,
-        cause=relabel_state_specification(system_state.cause, mapping, unit_labels),
-        effect=relabel_state_specification(system_state.effect, mapping, unit_labels),
-    )
-
-
-def relabel_joint_partition(partition, mapping, unit_labels=None):
-    """Return a partition of a mechanism and purview with its units renumbered.
-
-    Parameters
-    ----------
-    partition : JointPartition or None
-        The partition.
-    mapping : Mapping[int, int]
-        The new index of each unit in it, keyed by its current index.
-    unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the current labels are
-        kept, so that a unit takes the label of its new index.
-
-    Returns
-    -------
-    JointPartition or None
-        The renumbered partition, of the same class, or ``None`` if ``partition``
-        is ``None``.
-    """
-    if partition is None:
-        return None
-    if unit_labels is None:
-        unit_labels = _new_labels(mapping, partition.unit_labels)
-    parts = tuple(
-        Part(
-            mechanism=tuple(sorted(mapping[i] for i in part.mechanism)),
-            purview=tuple(sorted(mapping[i] for i in part.purview)),
-            unit_labels=unit_labels,
-        )
-        for part in partition
-    )
-    return type(partition)(*parts, unit_labels=unit_labels)
-
-
-def _relabel_partition(partition, mapping, unit_labels=None):
-    """Return a partition with its units renumbered.
-
-    It can be a partition of a mechanism and purview or a partition of a system.
-    """
-    if partition is None:
-        return None
-    if isinstance(partition, JointPartition):
-        return relabel_joint_partition(partition, mapping, unit_labels)
-    return _relabel_system_partition(partition, mapping, unit_labels)
+    specified = system_state.cause or system_state.effect
+    return _Renumbering.of(specified, mapping, unit_labels).system_state(system_state)
 
 
 def relabel_ria(ria, mapping, unit_labels=None):
@@ -220,26 +398,7 @@ def relabel_ria(ria, mapping, unit_labels=None):
     RepertoireIrreducibilityAnalysis
         The renumbered analysis, of the same type and with the same φ.
     """
-    if unit_labels is None:
-        unit_labels = _new_labels(mapping, ria.unit_labels)
-    mechanism, mechanism_order = _argsorted_map(ria.mechanism, mapping)
-    purview, purview_order = _argsorted_map(ria.purview, mapping)
-    return dataclasses.replace(
-        ria,
-        mechanism=mechanism,
-        purview=purview,
-        partition=_relabel_partition(ria.partition, mapping, unit_labels),
-        repertoire=_transpose(ria.repertoire, purview_order, mapping),
-        partitioned_repertoire=_transpose(
-            ria.partitioned_repertoire, purview_order, mapping
-        ),
-        specified_state=relabel_state_specification(
-            ria.specified_state, mapping, unit_labels
-        ),
-        mechanism_state=_reorder(ria.mechanism_state, mechanism_order),
-        current_state=_reorder(ria.current_state, purview_order),
-        unit_labels=unit_labels,
-    )
+    return _Renumbering.of(ria, mapping, unit_labels).analysis(ria)
 
 
 def relabel_distinction(distinction, mapping, unit_labels=None):
@@ -260,11 +419,7 @@ def relabel_distinction(distinction, mapping, unit_labels=None):
     Distinction
         The renumbered distinction, with the same φ_d.
     """
-    return Distinction(
-        mechanism=tuple(sorted(mapping[i] for i in distinction.mechanism)),
-        cause=relabel_ria(distinction.cause, mapping, unit_labels),
-        effect=relabel_ria(distinction.effect, mapping, unit_labels),
-    )
+    return _Renumbering.of(distinction, mapping, unit_labels).distinction(distinction)
 
 
 def _relabel_relations(relations, new_by_old, distinctions):
@@ -277,33 +432,6 @@ def _relabel_relations(relations, new_by_old, distinctions):
     if isinstance(relations, AnalyticalRelations):
         return AnalyticalRelations(distinctions)
     raise TypeError(f"cannot relabel relations of type {type(relations).__name__}")
-
-
-def _relabel_system_partition(partition, mapping, unit_labels=None):
-    if partition is None:
-        return None
-    if isinstance(partition, NullCut):
-        return NullCut(tuple(sorted(mapping[i] for i in partition.indices)), unit_labels)
-    if hasattr(partition, "relabel"):
-        return partition.relabel(
-            tuple(mapping[i] for i in partition.unit_indices), unit_labels
-        )
-    raise NotImplementedError(
-        f"cannot relabel a system partition of type {type(partition).__name__}"
-    )
-
-
-def _relabel_runner_up(runner_up, mapping, unit_labels=None):
-    """Return the partition that came second, with its units renumbered.
-
-    Its φ and gap are unchanged.
-    """
-    if runner_up is None:
-        return None
-    return dataclasses.replace(
-        runner_up,
-        partition=_relabel_system_partition(runner_up.partition, mapping, unit_labels),
-    )
 
 
 def _coerce_mapping(mapping):
@@ -397,57 +525,7 @@ def relabel_sia(sia, mapping, unit_labels=None):
     unit_labels = _new_labels(
         mapping, sia.unit_labels if unit_labels is None else unit_labels
     )
-    unit_indices, order = _argsorted_map(sia.unit_indices, mapping)
-    tie = sia.state_tie
-    if tie is not None:
-
-        def remap(pair):
-            return _reorder(pair[0], order), _reorder(pair[1], order)
-
-        tie = dataclasses.replace(
-            tie,
-            alternatives=tuple(map(remap, tie.alternatives)),
-            maximizers=tuple(map(remap, tie.maximizers)),
-            selected=remap(tie.selected) if tie.selected is not None else None,
-        )
-    frame = {
-        "state_tie": tie,
-        "system_state": relabel_system_state(sia.system_state, mapping, unit_labels),
-        "system_fingerprint": sia.system_fingerprint
-        if all(i == j for i, j in mapping.items())
-        else None,
-        "search_domain": sia.search_domain,
-        "current_state": _reorder(sia.current_state, order),
-        "unit_indices": unit_indices,
-        "unit_labels": unit_labels,
-    }
-    if isinstance(sia, NullSystemIrreducibilityAnalysis):
-        # The null constructor supplies its own cut and empty directions.
-        return NullSystemIrreducibilityAnalysis(
-            **frame,
-            phi=sia.phi,
-            reasons=sia.reasons,
-            specified_state_certified=sia.specified_state_certified,
-            pre_specificity_phi=sia.pre_specificity_phi,
-            config=sia.config,
-            provenance=sia.provenance,
-        )
-    return dataclasses.replace(
-        sia,
-        phi=sia.signed_phi,
-        normalized_phi=sia.signed_normalized_phi,
-        signed_phi=sia.signed_phi,
-        signed_normalized_phi=sia.signed_normalized_phi,
-        partition=_relabel_system_partition(sia.partition, mapping, unit_labels),
-        cause=(
-            None if sia.cause is None else relabel_ria(sia.cause, mapping, unit_labels)
-        ),
-        effect=(
-            None if sia.effect is None else relabel_ria(sia.effect, mapping, unit_labels)
-        ),
-        runner_up=_relabel_runner_up(sia.runner_up, mapping, unit_labels),
-        **frame,
-    )
+    return _Renumbering(mapping, unit_labels).system_analysis(sia)
 
 
 def _relabel_axis_scope(axis, mapping):
@@ -614,7 +692,8 @@ def relabel_ces(
 
     mapping = _validate_mapping(mapping, indices)
     unit_labels = _new_labels(mapping, unit_labels)
-    new_by_old = {d: relabel_distinction(d, mapping, unit_labels) for d in source}
+    renumbering = _Renumbering(mapping, unit_labels)
+    new_by_old = {d: renumbering.distinction(d) for d in source}
     state = source.resolution_state
     if state is not None:
         state = tuple(sorted((mapping[i], cause, effect) for i, cause, effect in state))

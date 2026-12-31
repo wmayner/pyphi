@@ -8,11 +8,14 @@ Use these functions from :mod:`pyphi.substrate`, or as methods of
 from __future__ import annotations
 
 import contextlib
+import functools
 from collections.abc import Iterable
 from collections.abc import Iterator
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import Any
 
+from pyphi import _symmetry
 from pyphi import conf
 from pyphi import exceptions
 from pyphi.conf import config
@@ -67,21 +70,44 @@ def reachable_systems(
     System
         A system. The largest come first.
     """
-    from pyphi.system import System
-
     validate.is_substrate(substrate)
     indices = (
         substrate.unit_indices
         if subset is None
         else substrate.unit_labels.coerce_to_indices(subset)
     )
-    # Return systems largest to smallest to optimize parallel resource usage.
-    coerced = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
+    return _reachable(
+        substrate, _coerced(substrate, state), _subsets(indices), **system_options
+    )
+
+
+def _coerced(substrate: Substrate, state: tuple[Any, ...]) -> tuple[int, ...]:
+    """Return a state of the substrate as the index of each unit's state."""
+    return validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
         state, substrate.state_space
     )
-    for units in utils.powerset(indices, nonempty=True, reverse=True):
+
+
+def _subsets(units: Iterable[int]) -> Iterator[UnitIndices]:
+    """Yield the sets of units, the largest first, so that parallel workers finish at
+    about the same time.
+    """
+    for subset in utils.powerset(units, nonempty=True, reverse=True):
+        yield subset[::-1]
+
+
+def _reachable(
+    substrate: Substrate,
+    state: tuple[int, ...],
+    subsets: Iterable[UnitIndices],
+    **system_options: Any,
+) -> Iterator[System]:
+    """Yield the system of each set of units, if its state is reachable."""
+    from pyphi.system import System
+
+    for units in subsets:
         with contextlib.suppress(exceptions.StateUnreachableError):
-            yield System(substrate, coerced, subset=units, **system_options)
+            yield System(substrate, state, subset=units, **system_options)
 
 
 def possible_complexes(
@@ -124,15 +150,10 @@ def _resolved_sia() -> tuple[Any, dict[str, Any]]:
     return formalism.evaluate_system, {"progress": False}
 
 
-def _candidate_systems(
-    substrate: Substrate, state: tuple[Any, ...], candidates: Iterable[Any]
-) -> dict[UnitIndices, System]:
-    """Return the systems that ``candidates`` describes, by their unit indices.
+def _listed(candidates: Iterable[Any]) -> list[Any]:
+    """Return the candidates as a list of systems and of sets of units.
 
-    Each is given as a set of units or as a :class:`~pyphi.system.System` of
-    ``substrate`` in ``state``. Candidates with the same units are kept once, at the
-    first occurrence, because two copies would tie and exclude each other. A flat
-    sequence of indices or labels, such as ``(0, 1)`` or ``("A", "B")``, is one
+    A flat sequence of indices or labels, such as ``(0, 1)`` or ``("A", "B")``, is one
     candidate, as in :func:`pyphi.sweep`.
     """
     from pyphi.system import System
@@ -142,16 +163,26 @@ def _candidate_systems(
             "candidates is a collection of subsets, such as [(0, 1), ('A', 'C')]; "
             f"got the string {candidates!r}"
         )
-    candidate_list: list[Any] = list(candidates)
-    if candidate_list and not any(
-        isinstance(c, System) or is_sequence(c) for c in candidate_list
-    ):
-        candidate_list = [candidate_list]
-    coerced = validate._coerce_state(  # pyright: ignore[reportPrivateUsage]
-        state, substrate.state_space
-    )
+    listed = list(candidates)
+    if listed and not any(isinstance(c, System) or is_sequence(c) for c in listed):
+        return [listed]
+    return listed
+
+
+def _candidate_systems(
+    substrate: Substrate, state: tuple[Any, ...], candidates: Iterable[Any]
+) -> dict[UnitIndices, System]:
+    """Return the systems that ``candidates`` describes, by their unit indices.
+
+    Each is given as a set of units or as a :class:`~pyphi.system.System` of
+    ``substrate`` in ``state``. Candidates with the same units are kept once, at the
+    first occurrence, because two copies would tie and exclude each other.
+    """
+    from pyphi.system import System
+
+    coerced = _coerced(substrate, state)
     found: dict[UnitIndices, System] = {}
-    for candidate in candidate_list:
+    for candidate in _listed(candidates):
         if isinstance(candidate, System):
             if candidate.state != coerced or (
                 candidate.substrate is not substrate and candidate.substrate != substrate
@@ -192,6 +223,33 @@ def all_sias(
         return results
 
 
+def _orbit(
+    units: UnitIndices, symmetries: Sequence[_symmetry.Assignment]
+) -> Iterable[UnitIndices]:
+    """Return the sets of units that the automorphisms turn one into, itself included.
+
+    Each system is analyzed by itself if the result can depend on how the units are
+    numbered: under IIT 3.0, which uses the first of the purviews that tie, and with the
+    heuristic search for the partition of a large system.
+    """
+    from pyphi.formalism.iit4 import _upper_bound_mip
+
+    if config.formalism.iit.version == "IIT_3_0" or _upper_bound_mip.applies(len(units)):
+        return (units,)
+    return _symmetry.orbit(units, symmetries, _symmetry.assigned_units)
+
+
+def _first_of_each_orbit(
+    subsets: Iterable[UnitIndices], symmetries: Sequence[_symmetry.Assignment]
+) -> Iterator[UnitIndices]:
+    """Leave out the sets of units into which automorphisms turn an earlier one."""
+    seen: set[UnitIndices] = set()
+    for units in subsets:
+        if units not in seen:
+            seen.update(_orbit(units, symmetries))
+            yield units
+
+
 def _evaluate_candidates(
     substrate: Substrate,
     state: tuple[Any, ...],
@@ -200,28 +258,38 @@ def _evaluate_candidates(
     parallel: bool | None,
     progress: bool | None,
     only_positive: bool = False,
+    symmetries: Sequence[_symmetry.Assignment] = (),
 ) -> tuple[list[Any], dict[UnitIndices, System]]:
     """Return the analyses of the candidates, and the systems that the caller supplied.
 
     The supplied systems are needed again if ties have to be resolved, because their
     partition and background conditioning cannot be recovered from their indices. If
     ``only_positive`` is True, analyses with φₛ = 0 are discarded as soon as they are
-    computed.
+    computed. Of the candidates that ``symmetries`` turn into each other, only the first
+    is analyzed.
     """
     from pyphi.system import System
 
-    explicit: dict[UnitIndices, System] = (
-        {} if candidates is None else _candidate_systems(substrate, state, candidates)
-    )
+    explicit: dict[UnitIndices, System] = {}
     if candidates is None:
         # If nothing leads to the state, this raises an error. Without it, every
         # candidate would be skipped, as if none were irreducible.
         System(substrate, state)
-        iterable: Iterable[System] = possible_complexes(substrate, state)
-        total = 2 ** len(substrate.causally_significant_units) - 1
+        units = substrate.causally_significant_units
+        subsets: Iterable[UnitIndices] = _subsets(units)
+        total = 2 ** len(units) - 1
     else:
-        iterable = explicit.values()
+        explicit = _candidate_systems(substrate, state, candidates)
+        subsets = explicit
         total = len(explicit)
+    if symmetries:
+        subsets = list(_first_of_each_orbit(subsets, symmetries))
+        total = len(subsets)
+    iterable: Iterable[System] = (
+        _reachable(substrate, _coerced(substrate, state), subsets)
+        if candidates is None
+        else [explicit[units] for units in subsets]
+    )
     sia_fn, map_kwargs = _resolved_sia()
     overrides: dict[str, Any] = {
         name: value
@@ -288,7 +356,13 @@ def complexes(
     """See :meth:`~pyphi.substrate.Substrate.complexes`."""
     from pyphi.system import System
 
+    if candidates is not None:
+        candidates = _listed(candidates)
     with presets.use(formalism):
+        symmetries: tuple[_symmetry.Assignment, ...] = ()
+        # A system that the caller supplies can have a partition of its own.
+        if not any(isinstance(candidate, System) for candidate in candidates or ()):
+            symmetries = _symmetry.of_substrate(substrate, _coerced(substrate, state))
         analyses, explicit = _evaluate_candidates(
             substrate,
             state,
@@ -296,30 +370,48 @@ def complexes(
             parallel=parallel,
             progress=progress,
             only_positive=True,
+            symmetries=symmetries,
         )
+        evaluate, options = _resolved_sia()
 
-        def _as_candidate(sia: Any) -> Candidate:
-            indices = tuple(sia.unit_indices or ())
-            supplied = explicit.get(indices)
+        def _as_candidate(units: UnitIndices, known: Any) -> Candidate:
+            """Describe a candidate, given the analysis of the first in its orbit."""
+            supplied = explicit.get(units)
+            first = tuple(known.unit_indices or ())
 
             def system() -> System:
                 if supplied is not None:
                     return supplied
-                return System(substrate, state, subset=indices)
+                return System(substrate, state, subset=units)
+
+            @functools.cache
+            def analysis() -> Any:
+                return known if units == first else evaluate(system(), **options)
 
             return Candidate(
-                footprint=frozenset(indices),
-                phi=float(sia.phi),
-                sia_provider=lambda: sia,
+                footprint=frozenset(units),
+                phi=float(known.phi),
+                sia_provider=analysis,
                 system_provider=system,
                 compute_big_phi=lambda candidate: composition_score(
-                    candidate.ces(sia=sia)
+                    candidate.ces(sia=analysis())
                 ),
+                orbit=first,
             )
 
-        irreducible = [_as_candidate(sia) for sia in analyses]
+        known_by_units = {
+            units: sia
+            for sia in analyses
+            for units in _orbit(tuple(sia.unit_indices or ()), symmetries)
+        }
+        subsets = explicit or _subsets(substrate.causally_significant_units)
+        irreducible = [
+            _as_candidate(units, known_by_units[units])
+            for units in subsets
+            if units in known_by_units
+        ]
         # Release reducible systems and SIAs before building any structures.
-        del analyses
+        del analyses, known_by_units
         explicit.clear()
         found, ties = find_complexes(substrate, irreducible)
         return Complexes(

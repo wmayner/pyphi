@@ -249,8 +249,7 @@ class Complex(
     def __bool__(self) -> bool:
         """Return whether φₛ is positive, at the precision of the analysis.
 
-        It is false for the result of a search that found no complex. Under IIT
-        3.0 with ``ces_measure="SUM_SMALL_PHI"``, a negative Φ is false too.
+        It is false for the result of a search that found no complex.
         """
         return bool(self.sia)
 

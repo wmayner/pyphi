@@ -31,12 +31,12 @@ Keep a deterministic regression for each confirmed counterexample.
 
 ## Mutation testing
 
-Run `just mutation` when changing numerical comparisons or the functions
-and witnesses in `scripts/mutation.py`. If an edit survives, look for
-a valid input that distinguishes it and add that case to the tests selected
-in `[tool.mutmut]`. Use `just mutation-survey --base main --per-file 5` to
-sample edits elsewhere in a branch. See `docs/mutation-testing.md` for the
-review procedure.
+Run `just mutation` when changing a rule of the calculation or its tests. It
+makes the errors listed in `test/data/planted-errors.txt` one at a time and
+checks that a test notices each. For a new rule, add an error to the list. Run
+`just mutation --sample 100 --since main` for random edits in the lines that a
+branch changed, and look for a missing test behind each edit that no test
+notices. See `docs/mutation-testing.md`.
 
 ## Regression checks for scientific results
 

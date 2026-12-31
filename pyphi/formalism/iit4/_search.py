@@ -326,30 +326,34 @@ class MechanismPartitions:
         most one source.
         """
         price, _ = self._prices(terms, threshold)
-        # The division into every source and none comes last. It offers fewer choices.
-        first = np.roll(np.arange((self.full + 1) // 2), -1)
-        kept = np.stack([np.zeros_like(first), first, self.full - first])
-        options = price[:, kept]
-        order = np.argsort(options, axis=1, kind="stable")
-        best = np.take_along_axis(options, order[:, :1], 1)[:, 0]
-        change = np.take_along_axis(options, order[:, 1:2], 1)[:, 0] - best
-        total = best.sum(axis=0)
-        pick = order[:, 0]
-        unsplit = np.zeros(len(first), dtype=bool)
+        # A column for each division into a set without the last source, and the rest.
+        half = (self.full + 1) // 2
+        one, other, none = price[:, :half], price[:, : half - 1 : -1], price[:, :1]
+        # The cheapest choice without one of the sets.
+        but_one, but_other = np.minimum(other, none), np.minimum(one, none)
+        least = np.minimum(one, but_one)
+        total = least.sum(axis=0)
         if self.cause:
-            column = np.arange(len(first))
-            unsplit = (pick == pick[0]).all(axis=0) & (kept[pick[0], column] != 0)
-            total = total + np.where(unsplit, change.min(axis=0), 0.0)
-        top = np.argsort(total, kind="stable")[:count]
-        rows = kept[pick[:, top], top].T
-        for k in np.flatnonzero(unsplit[top]):
-            i = int(change[:, top[k]].argmin())
-            rows[k, i] = kept[order[i, 1, top[k]], top[k]]
+            # The targets can't all keep the same set, so one may have to change.
+            total += (but_one - least).min(axis=0) + (but_other - least).min(axis=0)
+        # The division into none and every source comes last. It offers fewer choices.
+        first = np.arange(1, half + 1)
+        first[-1] = 0
+        first = first[total[first].argsort(kind="stable")[:count]]
+        kept = np.zeros((3, len(first)), dtype=np.intp)
+        kept[1], kept[2] = first, self.full - first
+        options = price.take(kept, axis=1)  # targets, sets, divisions
+        order = options.argsort(axis=1, kind="stable")[:, :2]
+        rows, second = kept[order, np.arange(len(first))].transpose(1, 2, 0)
+        if self.cause:
+            options.sort(axis=1)
+            target = (options[:, 1] - options[:, 0]).argmin(axis=0)
+            unsplit = np.flatnonzero(~self._splits_mechanism(rows))
+            rows[unsplit, target[unsplit]] = second[unsplit, target[unsplit]]
         # The best row with one target changed nearly always gives a second value.
-        near = np.repeat(rows[:1], self.n_targets, axis=0)
-        i = np.arange(self.n_targets)
-        near[i, i] = kept[order[i, 1, top[0]], top[0]]
-        single = np.append(0, 1 << np.arange(self.n_sources))
+        near = rows[:1].repeat(self.n_targets, axis=0)
+        np.fill_diagonal(near, second[0])
+        single = np.array([0, *(1 << i for i in range(self.n_sources))])
         alone = single[price[:, single].argmin(axis=1)][None]
         rows = np.concatenate([rows, near, alone])
         return rows[self._splits_mechanism(rows)]
@@ -788,9 +792,9 @@ class _Evaluator:
         seen = np.concatenate([self._seen, normalized])
         if not len(seen):
             return
-        reducible = np.unique(rows[seen <= 0], axis=0)
-        if len(reducible) > 1:
-            raise _StopError(reducible[:2])
+        reducible = rows[seen <= 0]
+        if len(reducible) > 1 and len(both := np.unique(reducible, axis=0)[:2]) > 1:
+            raise _StopError(both)
         self._seen, first = np.unique(seen, return_index=True)
         self._rows = rows[first]
         self.least = float(self._seen[0])

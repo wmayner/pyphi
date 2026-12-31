@@ -86,9 +86,9 @@ jobs:
       - name: Rehearse installation in an empty IPython session
         run: uv run --no-project --isolated --python 3.13 --with pip --with ipython python -I scripts/check_notebook_install.py dist/*.whl
 
-      - name: Recheck focused scientific mutations for the release
+      - name: Check again that the tests notice each planted error
         if: env.RELEASE_TAG != ''
-        run: uv run --locked --python 3.13 --group mutation python -m scripts.mutation
+        run: uv run --locked --python 3.13 --all-extras python -m scripts.mutation
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

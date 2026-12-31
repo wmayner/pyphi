@@ -7,10 +7,6 @@
 
 import math
 
-import numpy as np
-
-from pyphi.core.tpm import _dyadic
-
 from . import utils
 
 
@@ -30,24 +26,8 @@ def energy(element, weights, state):
     state : array_like
         Current state of every unit in the substrate, as −1 or +1, or an array of states
         with the units on its last axis.
-
-    Notes
-    -----
-    The sum is exact and rounded once. Otherwise, the order of inputs with equal weights
-    could change it, and with it a minimum partition.
     """
-    state = np.asarray(state)
-    inputs = np.flatnonzero(weights[:, element])
-    if not len(inputs):
-        return np.zeros(state.shape[:-1])
-    # The weights are integers divided by a common power of two.
-    integers, divisor = _dyadic.integers(weights[inputs, element])
-    if sum(map(abs, integers)) >= 1 << 63:
-        return np.asarray(state[..., inputs] @ integers / divisor, dtype=float)
-    coefficients = np.zeros(len(weights), dtype=np.int64)
-    coefficients[inputs] = integers
-    total = state @ coefficients
-    return np.ldexp(total.astype(float), 1 - divisor.bit_length())
+    return utils.total_weighted_input(element, weights, state)
 
 
 @utils._probability_of_on

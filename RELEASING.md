@@ -48,10 +48,11 @@ gh workflow run build.yml --ref main -f rehearsal_tag=vX.Y.Z
 ```
 
 This creates a tag only in the disposable runner, checks both archive
-versions, runs focused mutations, installs the wheel on all supported
-platforms and the sdist on Linux, and executes the demo installer against
-the wheel. It skips the production metadata gate so a preview can also
-be rehearsed. Before tagging, verify the release metadata separately.
+versions, checks that the tests notice planted errors, installs the wheel
+on all supported platforms and the sdist on Linux, and executes the demo
+installer against the wheel. It skips the production metadata gate so a
+preview can also be rehearsed. Before tagging, verify the release metadata
+separately.
 
 ```bash
 uv run --locked python scripts/check_release.py vX.Y.Z --publication
@@ -92,8 +93,8 @@ Coordinate yanking an affected version with the PyPI maintainer.
 
 The repository administrator checks scheduled failures and unresolved
 scientific issues weekly. Link a reproducible failure and the last good
-run in a single issue per problem. Check mutation history transfer between
-scheduled surveys. Verify recovery access with GitHub, PyPI and Read the
-Docs owners before changing maintainers. Keep recovery codes private.
-Update the trusted publisher, environment reviewers and release rules
-together when access changes.
+run in a single issue per problem. Look through the edits that no test
+noticed in the weekly [survey](docs/mutation-testing.md). Verify recovery
+access with GitHub, PyPI and Read the Docs owners before changing
+maintainers. Keep recovery codes private. Update the trusted publisher,
+environment reviewers and release rules together when access changes.

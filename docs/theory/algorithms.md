@@ -44,7 +44,9 @@ its effect counts. The error is large relative to a small $q$ if a unit is OFF a
 nearly always ON, because $q$ is then calculated as 1 − P(ON) and has the error of P(ON), about
 $10^{-16}$.
 
-Zero ties only with zero, and a negative value only with a negative one. This rule is for the
+Zero ties only with zero, and a negative value only with a negative one. $\varphi$ is zero if
+the partition changes the logarithm of the probability by at most $5 \times 10^{-16}/q$. If $q$ is
+below 0.005, the limit is $10^{-13}$. Any larger change counts. These rules are for the
 partitions of IIT 4.0. All other values are compared to `config.numerics.precision` decimal
 places ({doc}`ties`).
 
@@ -161,6 +163,7 @@ every pair of a mechanism and a purview, though, and the numbers of partitions a
 All partitions of small pairs, such as four and five units, are evaluated at once. The search
 finds the minimum for larger pairs, with up to 16 units in the mechanism and in the purview.
 
+(skipped-purviews)=
 ## Purviews that can be skipped
 
 Every mechanism has up to $2^n - 1$ purviews in each direction. PyPhi skips a purview if one
@@ -178,13 +181,16 @@ of these arguments applies:
 - **Units that add nothing.** Adding a unit to the purview that isn't connected with the
   mechanism, or doesn't depend on it, can't increase $\varphi$.
 
-The last argument shows that such a purview can't win, but its $\varphi$ can be positive and
-even equal to the best one. PyPhi leaves out purviews with unconnected units before it
-compares the others, so they don't count as ties, and `purview_margin` doesn't take them into
-account ({ref}`missing-margins`). In a system that isn't strongly connected, one of these
-purviews could give a larger $\Phi$, although `ces.reading_status` is `"unique"`. PyPhi finds
-the connections in the probabilities, so {ref}`whether you declare them
-<substrate-connections>` makes no difference.
+PyPhi leaves out purviews with unconnected units before it compares the others, so
+`purview_margin` doesn't take them into account ({ref}`missing-margins`). PyPhi finds the
+connections in the probabilities, so {ref}`whether you declare them <substrate-connections>`
+makes no difference.
+
+There is one case in which such a purview ties with the best one: the unconnected unit is
+always in the same state. PyPhi then uses the purview without the unit, and
+`ces.reading_status` can be `"unique"`, although the larger purview may have more relations
+and give a larger $\Phi$. $\varphi_s$ is zero in this case, because nothing affects this unit, so
+the system isn't a complex.
 
 (tie-early-stop)=
 ## When a partition counts as zero
@@ -199,9 +205,9 @@ The option also gives you the margins of mechanisms with $\varphi = 0$. But any 
 partitions with a value of zero or less can be reported there. To get the one with the lowest
 value, add `SIGNED_NORMALIZED_PHI` to `mip_tie_resolution`, after `NORMALIZED_PHI`.
 
-When PyPhi looks for the minimum, a positive value never counts as zero, however small. In
-this example one partition makes no difference at all, and the next best one costs about
-$10^{-13}$:
+When PyPhi looks for the minimum, a value counts as zero only if the way in which the
+probabilities are stored can explain it ({ref}`above <exact-comparison>`). In this example one
+partition makes no difference at all, and the next best one costs about $10^{-13}$:
 
 ```{code-cell} python
 a, b, e = 0.25, 0.875, 3 * 2.0**-44
@@ -267,10 +273,67 @@ two options each, there are a million combinations. PyPhi compares up to 4,096
 directly and otherwise uses a branch-and-bound search. It divides the combinations into
 groups, for example by whether a certain unit is in the cause or effect of every mechanism
 that can have it there. It drops a group as soon as an upper bound on its $\Phi$ is below
-the best one found. The search has a limit, which takes about half a minute to reach. PyPhi
-then raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
+the best one found. The search has a limit. When it is reached, which can take a few minutes,
+PyPhi raises an {class}`~pyphi.exceptions.UnresolvedCompositionError`
 ({doc}`/reference/errors`). This happens in large systems with a lot of symmetry, such as a
 ring of ten identical units.
+
+(symmetric-networks)=
+## Units that are alike
+
+Take a ring of equal units that are all in the same state. If you turn it by one unit, only
+the names of the units change. So a mechanism has the same $\varphi_d$ as those that it becomes
+if you turn the ring or look at its mirror image, and its cause and effect move along. PyPhi
+finds the cause and effect of only one of these mechanisms, and renumbers the units in the
+result to get the others. It does the same for the systems of a network when it looks for
+complexes, and for the states that a system specifies equally well.
+
+Under IIT 3.0, it does this only for mechanisms, and analyzes every system. If purviews of the
+same size tie there, PyPhi uses the first in the order of the units, and $\Phi$ can depend on
+this order ({doc}`/reference/papers`).
+
+In this ring of eight units, many mechanisms are equivalent to another one if all units are
+OFF. If one unit is ON, only the mirror image is left:
+
+```{code-cell} python
+from pyphi.substrate_generator import build_substrate
+
+ring = np.eye(8) + np.roll(np.eye(8), 1, axis=1) + np.roll(np.eye(8), -1, axis=1)
+network = build_substrate("sigmoid", ring)
+
+for state in [(0, 0, 0, 0, 0, 0, 0, 0), (1, 0, 0, 0, 0, 0, 0, 0)]:
+    estimate = pyphi.estimate_analysis(network, state)
+    print(estimate.equivalent_mechanisms, "of", estimate.mechanisms)
+```
+
+A *symmetry* assigns each unit to one that is in the same state, so that all connections and
+transition probabilities stay the same. Probabilities count as the same if they differ by at
+most $10^{-15}$ of their size, which allows for rounding. If yours were computed with larger
+errors, round them first, for example with `numpy.round(tpm, 12)`: otherwise PyPhi computes
+each unit separately, and the errors can decide whether a $\varphi$ is above 0. If all of $n$
+units are alike, there are $n!$ symmetries. PyPhi finds at most $n - 1$ of them, from which the
+others follow by applying one after the other.
+
+To find them, PyPhi sorts the units into classes. At first, units are in the same class if
+their states are the same, and so are the probabilities of their next states. Then it compares
+how the units are connected with those of each class, divides the classes accordingly, and
+repeats this until nothing changes. This is called color refinement. Now it assigns a unit to
+another one of its class, gives both a class of their own, and divides the classes again, until
+each unit has been assigned. Finally, it compares all probabilities. The same steps give an
+order of the units that doesn't depend on how they are numbered, as in programs that compare
+graphs ([McKay & Piperno, 2014](https://doi.org/10.1016/j.jsc.2013.09.003)). PyPhi uses this order
+to choose among partitions or states that tie.
+
+All values of $\varphi$ and $\Phi$ are the same as without this shortcut. If several partitions
+have the same $\varphi$, another one of them can be shown.
+
+If you use {doc}`your own functions </howto/extend>` for the measure, the partitions or the
+ties, PyPhi computes everything, because such a function may treat units differently. It does
+the same with two settings that depend on how the units are numbered: the partitions of
+`"DIRECTED_BIPARTITION_SEQUENTIAL"`, and `"PARTITION_LEX"` as a rule for tied states or purviews
+of a mechanism. Symmetries that exchange the states of a unit, such as ON and OFF, are not used
+either. To see all symmetries of a network, whatever its state is, use
+{func}`~pyphi.automorphism.substrate_automorphisms`.
 
 (faster-search)=
 ## Very large systems

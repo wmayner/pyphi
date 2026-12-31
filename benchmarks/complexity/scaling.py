@@ -31,8 +31,8 @@ Results are written to ``benchmarks/complexity/results/``. The timings in
         --family FAMILY --formalisms IIT_4_0_2026 --stages STAGE \
         --n-max 20 --max-seconds 120 --run-label 2.0_STAGE
 
-With ``complexes``, the largest size was 16. In the ring of 17 units, 17 overlapping
-systems of 14 units tie, and comparing their structures never ends. These options were
+The runs of the ring with the labels ``2.0_ces`` and ``2.0_complexes`` are from before PyPhi
+made use of symmetries. Those with ``2.0_symmetric_STAGE`` are later. These options were
 used for further runs, with IIT 4.0 (2026) unless it says otherwise:
 
 - structures of more sparse networks: ``--family sparse --stages ces --n-min 7 --n-max 9

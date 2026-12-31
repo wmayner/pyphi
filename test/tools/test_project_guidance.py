@@ -9,7 +9,6 @@ import pytest
 import yaml
 
 from pyphi.mcp import install
-from scripts import graphify_bridge as bridge
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -79,32 +78,6 @@ def test_documented_extras_exist():
             r"pyphi\[([\w,-]+)\]", source.read_text(encoding="utf-8")
         ):
             assert set(selection.split(",")) <= extras, (source, selection)
-
-
-def test_bridge_reads_current_definitions():
-    bridge.check()
-
-
-def test_bridge_detects_ambiguous_or_missing_names(tmp_path):
-    source = tmp_path / "example.py"
-    node = {
-        "file_type": "code",
-        "label": ".f()",
-        "source_file": source.name,
-        "id": "test",
-        "symbol": "A.f",
-    }
-    data = {"nodes": [node], "edges": []}
-    source.write_text("class A:\n    def f(self): pass\nclass B:\n    def f(self): pass")
-    bridge.resolve(data, tmp_path)
-    assert node["source_location"] == "L2"
-    for text in (
-        "class A: pass",
-        "class A:\n    def f(self): pass\n    def f(self): pass",
-    ):
-        source.write_text(text)
-        with pytest.raises(ValueError, match="Missing or ambiguous"):
-            bridge.resolve(data, tmp_path)
 
 
 def test_development_hooks_match_locked_versions():

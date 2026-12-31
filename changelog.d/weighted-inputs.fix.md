@@ -1,0 +1,1 @@
+Units with the same rule and the same input weights have exactly the same probabilities, whatever the order of their inputs. The rounding error of the weighted sum used to depend on this order. For example, a `"logical_or"` unit with the weights 0.1, 0.2 and 0.7 was ON or OFF when all its inputs were ON, depending on the numbers of the units.

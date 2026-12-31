@@ -35,8 +35,8 @@ In the first column, `sia` is `analysis.sia` and `ces` is `analysis.ces`.
 | `sia.tied_selections` contains `"cause_state"` or `"effect_state"` | Several states have the same intrinsic specification. If `sia.state_tie` is `None`, $\varphi_s$ decided between them. Otherwise, one of the next four rows applies. | $\varphi_s$, and the state that it decided for |
 | `sia.state_tie.status` is `"resolved"` | One of the states gives the largest $\Phi$. | $\varphi_s$, $\Phi$, the state, and that $\Phi$ decided |
 | … `"extrinsic"` | The states give structures that are identical except for the names of units and states. | $\varphi_s$ and $\Phi$. If you show the state or the structure, say that it has an identical counterpart. |
-| … `"nonunique"` | The states give different structures with the same $\Phi$, so the system isn't a complex. $\varphi_s$ is 0, and `sia.reasons` contains `NONUNIQUE_SYSTEM_STATE`. | $\varphi_s = 0$, the reason, and `sia.pre_specificity_phi`, the value that the states have in common |
-| … `"inapplicable"` | $\varphi_s$ is 0 for all of the states, so nothing decides between them. $\Phi$ belongs to the one that PyPhi uses. | $\varphi_s = 0$. If you give $\Phi$ too, say that other states tied with this one. |
+| … `"nonunique"` | The states give different structures with the same $\Phi$, so the system isn't a complex. $\varphi_s$ is 0. If it was positive for each of the states, `sia.reasons` contains `NONUNIQUE_SYSTEM_STATE`. | $\varphi_s = 0$, the reason, and `sia.pre_specificity_phi`, the value that the states have in common. If you show the structure, say that it is one of several. |
+| … `"inapplicable"` | $\varphi_s$ is 0 for all of the states, and $\Phi$ wasn't compared, as with `compute="sia"`. | $\varphi_s = 0$ |
 | `ces.reading_status` is `"unique"` | Only one combination of causes and effects gives the largest $\Phi$. | $\Phi$, distinctions and relations |
 | … `"tied"` | Several combinations do. PyPhi found no difference between their structures, but this doesn't prove that there is none. | $\Phi$. The cause, effect and relations of a single distinction can be one choice among several. |
 | … `"unknown"` | This combination gives the largest $\Phi$. PyPhi couldn't tell whether others do too. | The same as for `"tied"` |
@@ -196,10 +196,12 @@ doesn't look for the other one, unless you set `shortcircuit_distinctions=False`
 faster search for very large systems, `mip_search="UPPER_BOUND"`, gives no margin for the
 partitions of the system.
 
-`purview_margin` compares only purviews whose units are all connected with the mechanism, and
-is `None` if there is only one. A purview with an unconnected unit is never better than the
-same purview without this unit, but it can be the second best. To compare with such a
-purview, compute its $\varphi$ with {meth}`System.find_mip <pyphi.system.System.find_mip>`.
+`purview_margin` compares only the purviews that {meth}`System.potential_purviews
+<pyphi.system.System.potential_purviews>` returns, and is `None` if there is only one. The
+others are those for which missing connections make $\varphi$ zero, and those with a unit
+that has no connection with the mechanism ({ref}`skipped-purviews`). Such a unit never
+increases $\varphi$, but a purview with it can be the second best. To compare with it, compute
+its $\varphi$ with {meth}`System.find_mip <pyphi.system.System.find_mip>`.
 PyPhi finds the connections in the probabilities, so it makes no difference whether you gave
 them with `cm=`.
 

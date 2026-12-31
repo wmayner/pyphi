@@ -27,6 +27,7 @@ from typing import cast
 
 import numpy as np
 
+from pyphi import _symmetry
 from pyphi import connectivity
 from pyphi import partition
 from pyphi import utils
@@ -373,6 +374,13 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     mechanisms : int or None
         The number of candidate mechanisms: 2ⁿ − 1 for n units, unless a ``scope``
         restricts them.
+    equivalent_mechanisms : int or None
+        The number of these that need no search, because a symmetry of the system turns
+        another one into them. In a ring of equal units that are all in the same state,
+        for example, one mechanism stands for all its rotations and reflections. The
+        other counts include them, but not the time. A mechanism that needs no search
+        anyway, because its connections make φ zero, is not included. This is 0 if no
+        ``state`` was given, because it depends on the state.
     purview_evaluations : int or None
         The number of combinations of a mechanism, a purview and a direction to
         evaluate. Combinations that the connections alone rule out are left out.
@@ -437,6 +445,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     system_partitions: int | None
     specified_state_evaluations: int | None
     mechanisms: int | None
+    equivalent_mechanisms: int | None
     purview_evaluations: int | None
     mechanism_partition_sweeps: int | None
     relations_closed_form: bool | None
@@ -487,6 +496,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "mechanism_solver": self.mechanism_solver,
             "specified_state_evaluations": self.specified_state_evaluations,
             "mechanisms": self.mechanisms,
+            "equivalent_mechanisms": self.equivalent_mechanisms,
             "purview_evaluations": self.purview_evaluations,
             "mechanism_partition_sweeps": self.mechanism_partition_sweeps,
             "relations_closed_form": self.relations_closed_form,
@@ -529,6 +539,9 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             )
         if self.mechanisms is not None:
             rows.append(Row("Mechanisms", format_count(self.mechanisms)))
+        if self.equivalent_mechanisms:
+            equivalent = format_count(self.equivalent_mechanisms)
+            rows.append(Row("Equivalent to others", f"{equivalent} (not searched)"))
         if self.purview_evaluations is not None:
             rows.append(
                 Row(
@@ -595,7 +608,10 @@ def estimate_analysis(
     substrate : Substrate
         The substrate to analyze.
     state : sequence, optional
-        The state. It is checked, but the counts do not depend on it.
+        The state. If the system has symmetries in this state, the time takes into
+        account that some of its mechanisms are equivalent
+        (:attr:`AnalysisEstimate.equivalent_mechanisms`). The other counts do not depend
+        on it.
     subset : sequence of int or str, optional
         The units of the system, as indices or labels. By default, the whole
         substrate.
@@ -817,16 +833,53 @@ def _linked_groups(
                 untried |= bit
 
 
+def _equivalent_mechanisms(
+    request: AnalysisRequest, limit: int
+) -> tuple[int, dict[int, float]]:
+    """Count the mechanisms of a system that symmetries make it unnecessary to search.
+
+    Returns their number and, for each size, the share of the mechanisms of this size
+    that remain. If counting takes more than ``limit`` steps, none are left out.
+    """
+    scope = request.scope or CESScope()
+    if request.state is None or any(
+        axis.names_units for axis in (scope.cause_purviews, scope.effect_purviews)
+    ):
+        return 0, {}
+    substrate, indices = request.substrate, request.subset
+    symmetries = _symmetry.of_substrate(substrate, request.state, indices)
+    if not symmetries:
+        return 0, {}
+    counter = _Counter(limit)
+    known: set[tuple[int, ...]] = set()
+    every: Counter[int] = Counter()
+    remaining: Counter[int] = Counter()
+    try:
+        for mechanism in _iter_scoped_mechanisms(
+            substrate.cm, indices, scope, on_step=lambda: counter.charge(1)
+        ):
+            every[len(mechanism)] += 1
+            if mechanism not in known:
+                remaining[len(mechanism)] += 1
+                orbit = _symmetry.orbit(mechanism, symmetries, _symmetry.assigned_units)
+                counter.charge(len(orbit) * len(symmetries))
+                known.update(orbit)
+    except _LimitReached:
+        return 0, {}
+    shares = {size: remaining[size] / count for size, count in every.items()}
+    return every.total() - remaining.total(), shares
+
+
 def _count_distinctions(
     substrate: Substrate,
     indices: tuple[int, ...],
     scope: CESScope | None,
     counter: _Counter,
-) -> tuple[int, int, float, bool]:
+) -> tuple[int, int, dict[int, float], bool]:
     """Count the work of evaluating the mechanisms of a system.
 
     Returns the number of purview evaluations, the number of mechanism partitions, the
-    time, and whether counting stopped at the limit.
+    time for all mechanisms of each size, and whether counting stopped at the limit.
     """
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
@@ -859,13 +912,14 @@ def _count_distinctions(
             m, p = inputs, outputs
             evaluations[m, Direction.EFFECT, p, formula(m, p)] += count
             evaluations[p, Direction.CAUSE, m, formula(p, m)] += count
+    seconds: dict[int, float] = {}
+    for (m, direction, p, partitions), count in evaluations.items():
+        each = _pair_seconds(m, p, direction, partitions)
+        seconds[m] = seconds.get(m, 0.0) + _seconds(count, each)
     return (
         evaluations.total(),
         sum(count * partitions for (_, _, _, partitions), count in evaluations.items()),
-        math.fsum(
-            _seconds(count, _pair_seconds(m, p, direction, partitions))
-            for (m, direction, p, partitions), count in evaluations.items()
-        ),
+        seconds,
         capped,
     )
 
@@ -918,16 +972,21 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
             walk_capped = True
             system_partitions = reached.lower_bound
 
-    mechanisms = purview_evaluations = sweeps = None
+    mechanisms = equivalent = purview_evaluations = sweeps = None
     distinction_seconds: float | None = None
+    by_size: dict[int, float] | None = None
     if counts_distinctions and not walk_capped:
         mechanisms = (
             (1 << m) - 1
             if request.scope is None
             else scoped_mechanism_count(indices, request.scope.mechanisms)
         )
-        purview_evaluations, sweeps, distinction_seconds, walk_capped = (
-            _count_distinctions(substrate, indices, request.scope, counter)
+        purview_evaluations, sweeps, by_size, walk_capped = _count_distinctions(
+            substrate, indices, request.scope, counter
+        )
+        equivalent, shares = _equivalent_mechanisms(request, limit)
+        distinction_seconds = math.fsum(
+            seconds * shares.get(size, 1.0) for size, seconds in by_size.items()
         )
 
     partition_seconds = 0.0 if request.needs_system_search else None
@@ -935,14 +994,18 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         # Every partition is compared by all distinctions of the system, also if a scope
         # restricts those in the result. They take about half as long as those of the
         # unpartitioned system: some causes and effects don't change, and the others have
-        # fewer purviews with a connection to the mechanism.
-        every = distinction_seconds if request.scope is None else None
-        if every is None and not walk_capped:
-            _, _, every, walk_capped = _count_distinctions(
+        # fewer purviews with a connection to the mechanism. Most partitions leave no
+        # symmetries.
+        if (by_size is None or request.scope is not None) and not walk_capped:
+            _, _, by_size, walk_capped = _count_distinctions(
                 substrate, indices, None, counter
             )
+        elif request.scope is not None:
+            by_size = None
         partition_seconds = (
-            None if every is None else _seconds(system_partitions or 0, every / 2)
+            None
+            if by_size is None
+            else _seconds(system_partitions or 0, math.fsum(by_size.values()) / 2)
         )
     elif system_solver is not None:
         partition_seconds = _system_search_seconds(
@@ -976,6 +1039,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         system_partitions=system_partitions,
         specified_state_evaluations=states,
         mechanisms=mechanisms,
+        equivalent_mechanisms=equivalent,
         purview_evaluations=purview_evaluations,
         mechanism_partition_sweeps=sweeps,
         relations_closed_form=relations_closed_form,

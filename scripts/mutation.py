@@ -1,236 +1,351 @@
-"""Run the focused mutmut campaign and check each outcome against review."""
+"""Make small changes to PyPhi and see whether a test notices.
 
+Without options, this plants each error of ``test/data/planted-errors.txt`` and runs the
+test that has to notice it. With ``--sample N``, it makes N random edits and lists those
+that no test notices. See ``docs/mutation-testing.md``.
+"""
+
+import argparse
+import ast
 import os
+import random
+import re
+import shutil
 import subprocess
 import sys
+from collections import Counter
+from collections import defaultdict
+from collections.abc import Collection
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from difflib import unified_diff
-from fnmatch import fnmatchcase
+from functools import lru_cache
+from itertools import accumulate
+from itertools import chain
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
-from pytest import ExitCode
-
-from scripts.mutation_survey import evaluate
-
-FUNCTIONS = {
-    "pyphi.core.tpm._unit_ops": ("subset_table",),
-    "pyphi.formalism._ranking": ("tie_width", "ties"),
-    "pyphi.formalism.iit4._minimum": ("deciding_rule",),
-    "pyphi.formalism.iit4._phi_terms": ("_distinct_rows",),
-    "pyphi.formalism.iit4._search": (
-        "_subset_minima",
-        "_superset_minima",
-        "_renumbered",
-        "_cheapest_divisions",
-    ),
-    "pyphi.distribution": ("normalize", "marginal", "flatten"),
-    "pyphi.relations": ("_max_phi_from_bitmasks",),
-    "pyphi.resolve_ties": ("_is_inexact", "_tied_with_extremum"),
-}
-TARGETS = (
-    "pyphi.numerics.*",
-    *(f"{mod}.x_{name}__mutmut_*" for mod, names in FUNCTIONS.items() for name in names),
-)
-REVIEW = Path("test/data/mutation-equivalents.txt")
+PLANTED = Path("test/data/planted-errors.txt")
+RECORD = Path(".tests-by-line")
+TESTS_PER_EDIT = 150
+TIME_LIMIT = 300  # For the tests of one edit, in seconds.
+PYTEST = [sys.executable, "-m", "pytest", "--hypothesis-profile=ci", "--color=no", "-q"]
 
 
-class Fault(NamedTuple):
-    """One plausible scientific error and the test that must distinguish it."""
-
-    file: str
-    before: str
-    after: str
-    witness: str
-
-    def apply(self, source: str) -> str:
-        if self.before == self.after or source.count(self.before) != 1:
-            raise ValueError(f"Expected one distinct edit in {self.file}: {self.before}")
-        return source.replace(self.before, self.after)
+def git(*args: str) -> str:
+    return subprocess.check_output(["git", *args], text=True, encoding="utf-8")
 
 
-SCIENCE = "test/formalism/test_scientific_mutations.py::"
-PHI_TERMS = "formalism/iit4/_phi_terms.py"
-SEARCH = "formalism/iit4/_search.py"
-UPPER_BOUND = "formalism/iit4/_upper_bound_mip.py"
-FAULTS = {
-    "normalize ternary cuts as bits": Fault(
-        UPPER_BOUND,
-        "np.log2([sizes[unit] for unit in units])",
-        "np.log2([2 for unit in units])",
-        "test/formalism/test_upper_bound_mip.py::"
-        "test_a_unit_with_three_states_counts_log2_of_3_bits",
-    ),
-    "leave out what the least probable effect states could have": Fault(
-        "formalism/iit4/_large_systems.py",
-        "max(limit, second.specification if second else 0.0)",
-        "second.specification if second else 0.0",
-        "test/formalism/test_large_systems.py::"
-        "test_a_noisy_system_has_too_many_states_to_evaluate",
-    ),
-    "rank nearly tied partitions by rounded values": Fault(
-        "formalism/iit4/_minimum.py",
-        "self._refine(uncertain)",
-        "pass",
-        "test/formalism/test_selection_margins.py::"
-        "test_partitions_that_differ_by_less_than_rounding_are_ranked",
-    ),
-    "normalize by peak": Fault(
-        "distribution.py",
-        "sum_a = a.sum()",
-        "sum_a = a.max()",
-        SCIENCE + "test_normalize_by_total_mass",
-    ),
-    "reverse repertoire axes": Fault(
-        "distribution.py",
-        "repertoire.squeeze().ravel(order=order)",
-        'repertoire.squeeze().ravel(order="C")',
-        SCIENCE + "test_first_unit_varies_fastest",
-    ),
-    "reverse state bits": Fault(
-        "convert.py",
-        "index |= int(unit_state) << shift",
-        "index |= int(unit_state) << (len(state) - shift - 1)",
-        SCIENCE + "test_first_unit_varies_fastest",
-    ),
-    "reverse the sign of φ": Fault(
-        PHI_TERMS,
-        "np.log2(factors[:, -1:] / factors)",
-        "np.log2(factors / factors[:, -1:])",
-        "test/formalism/test_phi_terms.py::test_mechanisms[binary4]",
-    ),
-    "round a very small φ to zero": Fault(
-        PHI_TERMS,
-        "size = max(size, numerics.SMALLEST_NORMAL)",
-        "pass",
-        "test/formalism/test_ranking.py::test_tiny_phi_is_not_zero",
-    ),
-    "exclude a float tie at integer zero": Fault(
-        "resolve_ties.py",
-        "if _is_inexact(extremum) or any(_is_inexact(k) for k in keys):",
-        "if _is_inexact(extremum):",
-        "test/test_resolve_ties.py::TestTiedKeys::test_which_objects_tie",
-    ),
-    "compare rounded values of possible ties": Fault(
-        SEARCH,
-        "near = normalized <= least + rounding + self.tie_width(least)",
-        "near = normalized <= least",
-        "test/formalism/test_search.py::"
-        "test_ties_that_rounding_would_break[cause-3x3-121]",
-    ),
-    "admit an unsplit cause": Fault(
-        SEARCH,
-        "(rows[:, 0] == 0) | (rows != rows[:, :1]).any(axis=1)",
-        "(rows[:, 0] == 0) | rows.any(axis=1)",
-        "test/formalism/test_search.py::test_lists_every_partition_once[cause-3x3-121]",
-    ),
-    "use the larger relation density": Fault(
-        "relations.py",
-        "overlap.bit_count() * (di if di < dj else dj)",
-        "overlap.bit_count() * max(di, dj)",
-        SCIENCE + "test_relation_maximum_from_intersections",
-    ),
-}
+def project_files() -> list[Path]:
+    """List the files of the project that Git doesn't ignore, without the papers."""
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    paths = [Path(name) for name in listed.split("\0") if not name.startswith("papers/")]
+    return [path for path in paths if path.is_file()]
 
 
-def detect(fault: Fault) -> bool:
-    path = Path("pyphi") / fault.file
-    modified = fault.apply(path.read_text(encoding="utf-8"))
-    status, detail = evaluate(path, modified, [fault.witness])
-    if status == "killed" and detail.startswith(("assert ", "AssertionError")):
-        return True
-    print(
-        f"{fault.witness} did not detect {fault.before!r} "
-        f"by assertion ({status}) {detail}"
-    )
-    return False
+class Edit(NamedTuple):
+    """Replace the bytes from ``start`` to ``end`` of a file by ``text``."""
+
+    path: Path
+    start: int
+    end: int
+    text: str
+
+    @property
+    def lines(self) -> range:
+        """The numbers of the lines that change."""
+        source = self.path.read_bytes()
+        first = source.count(b"\n", 0, self.start) + 1
+        return range(first, first + source.count(b"\n", self.start, self.end) + 1)
+
+    def __str__(self) -> str:
+        """Return the edit as it is written in the list of planted errors."""
+        source = self.path.read_bytes()
+        before = source[: self.start].rpartition(b"\n")[2].decode().lstrip()
+        old = re.sub(r"\s*\n\s*", " ", source[self.start : self.end].decode())
+        after = source[self.end :].partition(b"\n")[0].decode().rstrip()
+        return f"{self.path.as_posix()}: {before}«{old} → {self.text}»{after}"
+
+    @classmethod
+    def parse(cls, line: str) -> "Edit":
+        """Read an edit from the list of planted errors."""
+        name, _, code = line.partition(": ")
+        before, old, new, after = re.split("«| → |»", code)
+        head, *tail = Path(name).read_bytes().split((before + old + after).encode())
+        if len(tail) != 1:
+            raise ValueError(f"This is in the code {len(tail)} times, not once: {line}")
+        start = len(head + before.encode())
+        return cls(Path(name), start, start + len(old.encode()), new)
 
 
-def check_science(workers: int) -> bool:
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = list(pool.map(detect, FAULTS.values()))
-    for name, passed in zip(FAULTS, results, strict=True):
-        print(f"{'Detected' if passed else 'Review'}: {name}")
-    return all(results)
+def planted_errors() -> list[tuple[str, Edit, str]]:
+    """Read what is wrong, the edit, and the test that has to notice it."""
+    blocks = PLANTED.read_text("utf-8").strip().split("\n\n")
+    rows = [block.split("\n") for block in blocks if not block.startswith("#")]
+    return [(what, Edit.parse(edit), test) for what, edit, test in rows]
 
 
-def edit(key: str, path: Path) -> str:
-    """Identify a survivor by function and edit, independent of numbering."""
-    from mutmut.mutation.diff_apply import get_diff_for_mutant
+# ---- Random edits ----
 
-    function = key.rsplit("__mutmut_", 1)[0].replace(".x_", ".")
-    diff = get_diff_for_mutant(key, path=path).splitlines()[2:]
-    changes = [line for line in diff if line.startswith(("-", "+"))]
-    if not changes:
-        raise ValueError(f"No source change found for {key}")
-    return "\n".join([function, *changes])
+OPERATORS = {
+    "<": "<=", "<=": "<", ">": ">=", ">=": ">", "==": "!=", "!=": "==",
+    "is": "is not", "is not": "is", "in": "not in", "not in": "in",
+    "+": "-", "-": "+", "*": "/", "/": "*", "//": "/", "%": "//", "**": "*",
+    "&": "|", "|": "&", "^": "|", "<<": ">>", ">>": "<<", "and": "or", "or": "and",
+}  # fmt: skip
+NAMES = {
+    "min": "max", "minimum": "maximum", "argmin": "argmax", "any": "all",
+    "CAUSE": "EFFECT", "floor": "ceil", "union": "intersection",
+}  # fmt: skip
+NAMES |= {after: before for before, after in NAMES.items()}
 
 
-def check_results(results) -> bool:
-    # mutmut exits successfully even with survivors. Its headline counts also
-    # include unselected functions and can count pytest internal errors as kills.
-    missing = [
-        target
-        for target in TARGETS
-        if not any(fnmatchcase(key, target) for _, key, _ in results)
-    ]
-    for target in missing:
-        print(f"No mutations generated for {target}")
+def changes(node: ast.AST, source: bytes, span) -> Iterator[tuple[int, int, str]]:
+    """Yield the start and end of what to replace in a part of the code, and by what."""
+    match node:
+        case ast.If(test=ast.Name("TYPE_CHECKING")):
+            return
+        case (
+            ast.BinOp(left=left, right=right)
+            | ast.Compare(left=left, comparators=[right])
+            | ast.BoolOp(values=[left, right, *_])
+        ):
+            start, stop = span(left)[1], span(right)[0]
+            between = source[start:stop].decode()
+            sign = re.search(r"is not|not in|\b(is|in|and|or)\b|[^\s\w()#\\]+", between)
+            if sign and sign[0] in OPERATORS:
+                yield start + sign.start(), start + sign.end(), OPERATORS[sign[0]]
+        case ast.UnaryOp(op=ast.Not() | ast.USub(), operand=operand):
+            yield span(node)[0], span(operand)[0], ""
+        case ast.If(test=test) | ast.IfExp(test=test):
+            yield *span(test), "True"
+            yield *span(test), "False"
+        case ast.comprehension(ifs=[test, *_]):
+            yield *span(test), "True"
+        case ast.Constant(value=bool(value)):
+            yield *span(node), str(not value)
+        case ast.Constant(value=int(value) | float(value)):
+            yield *span(node), str(value + 1)
+        case ast.Call(keywords=keywords):
+            for keyword in keywords:
+                start, stop = span(keyword)
+                if keyword.arg:
+                    yield start, re.compile(rb"\s*,?").match(source, stop).end(), ""
+        case ast.Name(id=name) | ast.Attribute(attr=name) if name in NAMES:
+            yield span(node)[1] - len(name), span(node)[1], NAMES[name]
+        case ast.Assign(value=value) | ast.AnnAssign(value=ast.expr() as value):
+            yield *span(value), "None"
+        case ast.Expr(value=ast.Call()):
+            yield *span(node), "pass"
 
-    survivors = {}
-    killed = 0
-    for source, key, code in results:
-        if code == ExitCode.TESTS_FAILED:
-            killed += 1
-        elif code == ExitCode.OK:
-            survivors[key] = edit(key, source.path)
-        else:
-            print(f"Incomplete mutation {key} (exit code {code})")
 
-    expected = [
-        line
-        for line in REVIEW.read_text(encoding="utf-8").splitlines()
-        if line and not line.startswith("#")
-    ]
-    actual = "\n".join(sorted(survivors.values())).splitlines()
-    incomplete = len(results) - killed - len(survivors)
-    print(
-        f"{len(results)} selected, {killed} killed, {len(survivors)} survived, "
-        f"{incomplete} incomplete."
-    )
-    if expected != actual:
-        print(
-            "\n".join(
-                unified_diff(expected, actual, str(REVIEW), "observed", lineterm="")
-            )
+def random_edits(path: Path) -> list[Edit]:
+    """List the edits of a file. Each changes one expression or statement."""
+    source = path.read_bytes()
+    starts = [0, *accumulate(map(len, source.splitlines(keepends=True)))]
+    found = []
+
+    def span(node):
+        return (
+            starts[node.lineno - 1] + node.col_offset,
+            starts[node.end_lineno - 1] + node.end_col_offset,
         )
-        for key in survivors:
-            print(f"Survived: {key}")
-        return False
-    return not missing and not incomplete
+
+    def visit(node):
+        if isinstance(node, ast.Raise | ast.Assert):
+            return  # No result can change.
+        for start, stop, text in changes(node, source, span):
+            if source[start:stop] != text.encode():
+                found.append(Edit(path, start, stop, text))
+        types = getattr(node, "annotation", None), getattr(node, "returns", None)
+        for child in ast.iter_child_nodes(node):
+            if child not in types:
+                visit(child)
+
+    visit(ast.parse(source))
+    return found
+
+
+def changed_lines(commit: str) -> dict[Path, set[int]]:
+    """Return the lines of each file of the package that a commit doesn't have."""
+    changed = defaultdict(set)
+    diff = git("diff", "--unified=0", "--no-ext-diff", "--dst-prefix=", commit, "pyphi")
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            lines = changed[Path(line[4:])]
+        elif hunk := re.match(r"@@ .* \+(\d+)(?:,(\d+))? @@", line):
+            lines.update(range(int(hunk[1]), int(hunk[1]) + int(hunk[2] or 1)))
+    return changed
+
+
+# ---- Tests ----
+
+
+def record_tests(workers: int) -> None:
+    """Run all tests and record which lines each of them runs, unless this is known."""
+    newest = max(path.stat().st_mtime for path in project_files())
+    if RECORD.exists() and RECORD.stat().st_mtime > newest:
+        return
+    new = RECORD.with_suffix(".new").resolve()
+    env = {**os.environ, "COVERAGE_FILE": str(new), "COVERAGE_CORE": "ctrace"}
+    options = ["--cov=pyphi", "--cov-context=test", "--cov-report="]
+    # The project's settings also record branches, which takes far too long to read.
+    settings = f"--cov-config={os.devnull}"
+    subprocess.run([*PYTEST, f"-n{workers}", *options, settings], env=env, check=True)
+    new.replace(RECORD)
+
+
+@lru_cache(maxsize=8)  # They can take 30 MB for each file.
+def recorded_tests(path: Path) -> tuple[dict, dict, Counter[str]]:
+    """Return the tests that run each line of a file, the tests that need a fixture
+    that runs it, and how many lines each test runs.
+    """
+    from coverage import CoverageData  # Only random edits need this package.
+
+    data = CoverageData(str(RECORD))
+    data.read()
+    # A context is the name of a test and "run", "setup" or "teardown". What one test
+    # sets up can be there for every test in its file.
+    in_file = defaultdict(set)
+    for context in data.measured_contexts():
+        test = context.rpartition("|")[0]
+        in_file[test.partition("::")[0]].add(test)
+    running, prepared = {}, {}
+    for line, contexts in data.contexts_by_lineno(str(path.resolve())).items():
+        running[line] = {name[:-4] for name in contexts if name.endswith("|run")}
+        files = {name.partition("::")[0] for name in contexts if name.endswith("|setup")}
+        prepared[line] = set().union(*(in_file[file] for file in files))
+    return running, prepared, Counter(chain.from_iterable(running.values()))
+
+
+def choose_tests(edit: Edit) -> list[str]:
+    """Choose tests for an edit, the most promising ones first.
+
+    These are tests that run the edited lines, then tests that need a fixture that does,
+    or if there are none, tests that run any line of the file. Those whose file has a
+    similar name come first, and then those that run the fewest lines. They take turns
+    with the first cases of all the tests, because a parametrized test can have hundreds
+    of cases.
+    """
+    running, prepared, count = recorded_tests(edit.path)
+    own = set().union(*(running.get(line, ()) for line in edit.lines))
+    others = set().union(*(prepared.get(line, ()) for line in edit.lines))
+
+    def words(name):
+        return set(re.findall(r"[a-z0-9]+", name)) - {"pyphi", "test", "py"}
+
+    def rank(test):
+        shared = words(edit.path.as_posix()) & words(test.partition("::")[0])
+        return test not in own, -len(shared), count[test], test
+
+    ordered = sorted(own | others or count, key=rank)
+    first = {test.partition("[")[0]: test for test in reversed(ordered)}
+    cases = sorted(ordered, key=lambda test: first[test.partition("[")[0]] != test)
+    both = chain.from_iterable(zip(cases, ordered, strict=True))
+    return list(dict.fromkeys(both))[:TESTS_PER_EDIT]
+
+
+def failure(tests: Collection[str], edit: Edit | None = None) -> str:
+    """Run tests in a copy of the project, with an edit, until one fails.
+
+    Return its name and the reason, or an empty text if all of them pass.
+    """
+    if not tests:
+        return ""
+    with TemporaryDirectory() as folder:
+        for path in project_files():
+            copy = folder / path
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, copy)
+        if edit:
+            source = edit.path.read_bytes()
+            edited = source[: edit.start] + edit.text.encode() + source[edit.end :]
+            (folder / edit.path).write_bytes(edited)
+        try:
+            result = subprocess.run(
+                [*PYTEST, "-x", "-rfE", *tests],
+                cwd=folder,
+                env={**os.environ, "PYTHONPATH": folder, "COLUMNS": "500"},
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=TIME_LIMIT if edit else None,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return f"no result after {TIME_LIMIT} seconds"
+    if result.returncode == 0:
+        return ""
+    found = re.search(r"^(?:FAILED|ERROR) (.+)", result.stdout, re.MULTILINE)
+    return found[1] if found else (result.stdout + result.stderr)[-2000:] or "no output"
+
+
+# ---- The two checks ----
+
+
+def check_planted(pool: ThreadPoolExecutor, files: list[Path]) -> bool:
+    """Plant each error, and return whether its test notices every one."""
+    errors = [error for error in planted_errors() if error[1].path in files]
+    # The tests have to pass without the errors.
+    unedited = pool.submit(failure, sorted({test for _, _, test in errors}))
+    reasons = pool.map(lambda error: failure([error[2]], error[1]), errors)
+    missed = 0
+    for (what, _, test), reason in zip(errors, reasons, strict=True):
+        # A crash wouldn't show that the test checks the value.
+        if not re.search(r" - (assert|AssertionError|Failed)", reason):
+            missed += 1
+            print(f"Not noticed: {what}\n  {test}: {reason or 'passes'}", flush=True)
+    print(f"{len(errors) - missed} of {len(errors)} planted errors were noticed.")
+    if unedited.result():
+        print(f"Fails without any error: {unedited.result()}")
+    return not missed and not unedited.result()
+
+
+def check_sample(pool: ThreadPoolExecutor, sample: list[Edit]) -> bool:
+    """Make each edit, list those that no test notices, and return if this worked."""
+
+    def attempt(edit):
+        tests = choose_tests(edit)
+        reason = failure(tests, edit)
+        return reason, {test for test in tests if reason.startswith(test)}
+
+    unnoticed = 0
+    noticed_by = set()
+    for edit, (reason, tests) in zip(sample, pool.map(attempt, sample), strict=True):
+        noticed_by |= tests
+        if not reason:
+            unnoticed += 1
+            place = f"file={edit.path.as_posix()},line={edit.lines[0]}"
+            mark = f"::warning {place}::" if "GITHUB_ACTIONS" in os.environ else ""
+            print(f"{mark}{edit}", flush=True)
+    print(f"{unnoticed} of {len(sample)} edits were not noticed.")
+    unedited = failure(sorted(noticed_by))
+    if unedited:
+        print(f"The result is not valid, because a test fails without edits: {unedited}")
+    return not unedited
 
 
 def main() -> None:
-    from mutmut.__main__ import collect_source_file_mutation_data
-
-    # Explicit selectors rerun even previously killed mutants.
-    workers = min(4, os.process_cpu_count() or 1)
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "mutmut",
-            "run",
-            "--max-children",
-            str(workers),
-            *TARGETS,
-        ],
-        check=True,
-    )
-    results, _ = collect_source_file_mutation_data(mutant_names=TARGETS)
-    reviewed = check_results(results)
-    if not check_science(workers) or not reviewed:
-        sys.exit("Mutation review required. See docs/contributing.md.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sample", type=int, metavar="N", help="make N random edits")
+    parser.add_argument("--seed", type=int, default=0, help="which random edits to make")
+    parser.add_argument("--since", metavar="COMMIT", help="edit only changed lines")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("files", nargs="*", type=Path, help="edit only these files")
+    args = parser.parse_args()
+    files = args.files or sorted(Path("pyphi").rglob("*.py"))
+    with ThreadPoolExecutor(args.workers) as pool:
+        if args.sample is None:
+            sys.exit(not check_planted(pool, files))
+        found = [edit for path in files for edit in random_edits(path)]
+        if args.since:
+            changed = changed_lines(args.since)
+            found = [edit for edit in found if changed[edit.path] & {*edit.lines}]
+        sample = random.Random(args.seed).sample(found, min(args.sample, len(found)))
+        print(f"{len(sample)} of {len(found)} possible edits, with seed {args.seed}:")
+        if sample:
+            record_tests(args.workers)
+        sys.exit(not check_sample(pool, sorted(sample)))
 
 
 if __name__ == "__main__":

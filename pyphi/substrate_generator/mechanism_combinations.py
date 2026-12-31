@@ -10,22 +10,53 @@ list its mechanisms under ``"composite"`` and name the rule, a key of
 builds the unit's function by itself.
 """
 
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
 import numpy as np
-from scipy.special import expit
 
 from pyphi import numerics
 
 from .mechanisms import MECHANISMS
 from .mechanisms import look_up
+from .utils import _adding_up_to_one
+from .utils import _logistic
 from .utils import _number_for_one_state
+from .utils import _off_and_on
 
 
-@_number_for_one_state
+def _combines_probabilities_of_on(rule):
+    """Let a rule that combines probabilities of OFF and ON take and return those of ON.
+
+    ``rule`` takes an array with two rows, the mechanisms' probabilities of OFF and those
+    of ON, and returns the combined probabilities of both. So does the attribute
+    ``off_and_on``.
+    """
+    off_and_on = _adding_up_to_one(rule)
+
+    @_number_for_one_state
+    @functools.wraps(rule)
+    def combine(probs, **kwargs):
+        on = np.asarray(probs, dtype=float)
+        return off_and_on(np.stack((1 - on, on)), **kwargs)[1]
+
+    combine.off_and_on = off_and_on  # pyright: ignore[reportAttributeAccessIssue]
+    return combine
+
+
+def _none_and_any(probs):
+    """Return the probabilities that no mechanism is ON, and that at least one is."""
+    none, any_on = 1.0, 0.0
+    for off, on in np.swapaxes(probs, 0, 1):
+        any_on = any_on + none * on
+        none = none * off
+    return none, any_on
+
+
+@_combines_probabilities_of_on
 def selective(probs, **kwargs):
     """Return the probability that is farthest from 0.5.
 
@@ -45,15 +76,14 @@ def selective(probs, **kwargs):
     -----
     This is the rule for lattice units in Mayner, Juel & Tononi (2024), Eq. 26.
     """
-    probs = np.asarray(probs, dtype=float)
-    distances = np.abs(probs - 0.5)
+    distances = np.abs(probs[1] - 0.5)
     farthest = distances.max(axis=0)
     first = np.argmax(farthest - distances <= numerics.tolerance(), axis=0)
-    selected = np.take_along_axis(probs, np.expand_dims(first, 0), axis=0)[0]
+    selected = np.take_along_axis(probs, np.expand_dims(first, (0, 1)), axis=1)[:, 0]
     return np.where(np.isnan(farthest), np.nan, selected)
 
 
-@_number_for_one_state
+@_combines_probabilities_of_on
 def average(probs, **kwargs):
     """Return the mean of the mechanisms' probabilities.
 
@@ -65,10 +95,10 @@ def average(probs, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    return np.mean(probs, axis=0)
+    return np.mean(probs, axis=1)
 
 
-@_number_for_one_state
+@_combines_probabilities_of_on
 def maximal(probs, **kwargs):
     """Return the largest of the mechanisms' probabilities.
 
@@ -80,10 +110,11 @@ def maximal(probs, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    return np.max(probs, axis=0)
+    off, on = probs
+    return off.min(axis=0), on.max(axis=0)
 
 
-@_number_for_one_state
+@_combines_probabilities_of_on
 def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
     """Return the first probability, raised by the others if it is above 0.5.
 
@@ -109,12 +140,13 @@ def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    first, *others = np.asarray(probs, dtype=float)
-    increase = (1 - first) * expit(steepness * (serial(others) - offset))
-    return np.where(first > 0.5, first + increase, first)
+    off, on = probs[:, 0]
+    _, any_other = _none_and_any(probs[:, 1:])
+    kept, moved = _logistic(steepness * (any_other - offset))
+    return np.where(on > 0.5, (off * kept, on + off * moved), (off, on))
 
 
-@_number_for_one_state
+@_combines_probabilities_of_on
 def integrator(probs, **kwargs):
     """Return the sum of the mechanisms' probabilities, limited to at most 1.
 
@@ -126,10 +158,13 @@ def integrator(probs, **kwargs):
     **kwargs : Any
         Ignored.
     """
-    return np.clip(np.sum(probs, axis=0), 0.0, 1.0)
+    # The unit is certainly ON if the probabilities add up to 1. If a rounding error
+    # keeps them from doing so, a direct calculation would make OFF possible.
+    on = np.clip(np.sum(probs[1], axis=0), 0.0, 1.0)
+    return 1 - on, on
 
 
-@_number_for_one_state
+@_combines_probabilities_of_on
 def serial(probs, **kwargs):
     """Return the probability that at least one mechanism is ON, ``1 − Πᵢ (1 − pᵢ)``.
 
@@ -148,7 +183,7 @@ def serial(probs, **kwargs):
     This is the rule for configuration detectors in Mayner, Juel & Tononi (2024),
     Eq. 29.
     """
-    return 1 - np.prod(1 - np.asarray(probs, dtype=float), axis=0)
+    return _none_and_any(probs)
 
 
 MECHANISM_COMBINATIONS = {
@@ -183,15 +218,24 @@ class Composite:
         """Return the combined probability of being ON, as every unit function does."""
         return self.combine([f(element, weights, state) for f in self.mechanisms])
 
+    def off_and_on(self, element, weights, state, **_kwargs):
+        """Return the combined probabilities of being OFF and ON.
+
+        Every mechanism has to be one of PyPhi's.
+        """
+        probs = [_off_and_on(f, element, weights, state) for f in self.mechanisms]
+        return _off_and_on(self.combine, np.stack(probs, axis=1))
+
 
 def _for_each_state(combine):
     """Let a rule that takes one probability per mechanism take arrays of them."""
 
-    @_number_for_one_state
+    @_combines_probabilities_of_on
     def combine_arrays(probs, **kwargs):
-        return np.apply_along_axis(
-            lambda p: float(combine(p.tolist(), **kwargs)), 0, np.asarray(probs)
+        on = np.apply_along_axis(
+            lambda p: float(combine(p.tolist(), **kwargs)), 0, probs[1]
         )
+        return 1 - on, on
 
     return combine_arrays
 

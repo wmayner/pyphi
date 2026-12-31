@@ -6,8 +6,8 @@ before and after its minimum information partition. The option
 
 - ``EMD`` (:func:`emd`) is the extended earth mover's distance of Oizumi et al.
   (2014).
-- ``SUM_SMALL_PHI`` (:func:`sum_small_phi`) is the difference between the summed φ
-  of the two structures.
+- ``SUM_SMALL_PHI`` (:func:`sum_small_phi`) is the absolute difference between the
+  summed φ of the two structures, as in Gomez et al. (2021).
 
 :func:`ces_distance` evaluates either of them. IIT 4.0 does not use these measures.
 """
@@ -143,16 +143,15 @@ def emd(
     return distribution.EMD.compute(phis[0], phis[1], cost)
 
 
-@measures.register("SUM_SMALL_PHI", asymmetric=True)
+@measures.register("SUM_SMALL_PHI")
 def sum_small_phi(
     C1: Distinctions | Sequence[Distinction],
     C2: Distinctions | Sequence[Distinction],
     system: System | None = None,  # noqa: ARG001
 ) -> float:
-    """Return the difference between the summed φ of two structures, Σφ(C1) − Σφ(C2).
+    """Return the absolute difference between the summed φ of two structures.
 
-    It has a sign, so it is not a distance: it is negative when ``C2`` has the larger
-    sum.
+    It compares only the sums, so it can be 0 for two structures that differ.
 
     Parameters
     ----------
@@ -165,9 +164,22 @@ def sum_small_phi(
     Returns
     -------
     float
-        The difference.
+        The absolute difference.
+
+    Notes
+    -----
+    Gomez et al. (2021, Section 5.2) evaluate Φ "based on the absolute sum of ϕ lost
+    from the CES under the system's minimum information partition". A partition can also
+    add φ. This counts in the same way, because Φ is a distance between the structures
+    before and after the partition (Oizumi et al. 2014, Eq. 11).
+
+    The code of Gomez et al., in the branch ``nonbinary`` of PyPhi's repository, also
+    takes the partition with the smallest absolute difference. But its Φ keeps the sign
+    of the difference, and a system with a negative Φ is not a complex there. For an
+    analysis ``sia``, the difference with its sign is
+    ``sia.distinctions.sum_phi() - sia.partitioned_distinctions.sum_phi()``.
     """
-    return math.fsum(_phis(C1)) - math.fsum(_phis(C2))
+    return abs(math.fsum(_phis(C1)) - math.fsum(_phis(C2)))
 
 
 def _phis(distinctions: Distinctions | Sequence[Distinction]) -> tuple[float, ...]:
@@ -198,7 +210,7 @@ def ces_distance(
 
     Only the distinctions of the structures are compared, not their relations. Under
     IIT 3.0, a system's Φ is this value for its distinctions before and after its
-    minimum information partition, in that order.
+    minimum information partition.
 
     Parameters
     ----------
@@ -214,10 +226,9 @@ def ces_distance(
     Returns
     -------
     float
-        The value of the measure. ``"EMD"`` is a distance: it is 0 for equal
-        structures, positive otherwise, and does not depend on their order.
-        ``"SUM_SMALL_PHI"`` has a sign: it is positive when the first structure has
-        the larger summed φ.
+        The value of the measure. ``"EMD"`` and ``"SUM_SMALL_PHI"`` are never negative
+        and do not depend on the order of the structures. ``"SUM_SMALL_PHI"`` can be 0
+        for structures that differ.
 
     Raises
     ------

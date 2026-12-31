@@ -20,6 +20,7 @@ from pyphi.formalism import _distinctions
 from pyphi.mcp import _guard
 from pyphi.mcp import server as srv
 from pyphi.scope import CESScope
+from pyphi.substrate_generator import build_substrate
 from test.example_substrates import dense_substrate
 from test.example_substrates import majority_ring_substrate
 from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
@@ -76,17 +77,23 @@ def test_a_large_system_with_few_connections_is_analyzed():
     assert analyze(unconnected)["summary"]["big_phi"] == 0
 
 
+def fully_connected(n):
+    """Sigmoid units with random weights, so that no two are alike."""
+    weights = np.random.default_rng(0).random((n, n))
+    return build_substrate("sigmoid", weights)
+
+
 @pytest.mark.parametrize(
     "substrate, arguments, duration, shorter",
     [
-        (dense_substrate(9), {}, "16 minutes", ["compute='sia'"]),
+        (fully_connected(9), {}, "16 minutes", ["compute='sia'"]),
         (
             majority_ring_substrate(21),
             {"compute": "sia"},
             "8.7e+08 years",
             ["mip_search='UPPER_BOUND'"],
         ),
-        (dense_substrate(6), IIT_3_0, "60 minutes", ["compute='distinctions'"]),
+        (dense_substrate(6), IIT_3_0, "58 minutes", ["compute='distinctions'"]),
     ],
 )
 def test_a_refusal_comes_at_once_and_lists_what_takes_less_time(
@@ -138,7 +145,7 @@ def test_a_tie_is_not_resolved_by_a_structure_that_takes_too_long(
     """Only the Φ of the complete structure can decide between tied specified states."""
     odd = np.bitwise_count(np.arange(2**5)) % 2
     substrate = pyphi.Substrate(np.broadcast_to((0.1 + 0.8 * odd)[:, None], (32, 5)))
-    monkeypatch.setattr(_guard, "LIMIT_SECONDS", 0.5)
+    monkeypatch.setattr(_guard, "LIMIT_SECONDS", 0.25)
 
     def no_distinctions(*args, **kwargs):
         pytest.fail("began with the structure before a confirmation")

@@ -1489,7 +1489,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         Notes
         -----
         Only the distinctions that agree with the state specified by the system are part
-        of the structure.
+        of the structure. If several states tie in φₛ, it is the one that gives the
+        structure with the largest Φ, also if φₛ is 0.
 
         Under IIT 3.0, the structure has no relations and no Φ in this sense.
         """

@@ -1,11 +1,10 @@
 {
   "fixture_name": "basic_iit3_emd_tri",
   "schema_version": 1,
-  "generated_from_commit": "3a357325e2f3ca8b1d5cbc7004f7c32fc3898814",
+  "generated_from_commit": "a642357beaabf30fb047c487b6efc631e80c1e5c",
   "description": "Evaluate the basic substrate under IIT 3.0 with Earth Mover's Distance and wedge tripartitions.",
   "config_overrides": {
     "actual_causation": {
-      "version": "AC_2019",
       "alpha_measure": "PMI",
       "mechanism_partition_scheme": "JOINT_PARTITION_ALL",
       "partitioned_repertoire_scheme": "PRODUCT"
@@ -1104,9 +1103,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.3333333333333333,
-      "normalized_phi": 0.3333333333333333,
-      "signed_normalized_phi": 0.3333333333333333,
+      "phi": 0.33333333333333326,
+      "normalized_phi": 0.33333333333333326,
+      "signed_normalized_phi": 0.33333333333333326,
       "partition": [
         [
           [],
@@ -2402,15 +2401,15 @@
           [
             0
           ],
-          [
-            2
-          ]
+          []
         ],
         [
           [
             1
           ],
-          []
+          [
+            2
+          ]
         ]
       ],
       "specified_states": [],
@@ -2555,16 +2554,15 @@
           [
             0
           ],
-          [
-            2
-          ]
+          []
         ],
         [
           [
             1
           ],
           [
-            0
+            0,
+            2
           ]
         ]
       ],
@@ -2633,16 +2631,16 @@
           [
             0
           ],
-          [
-            1,
-            2
-          ]
+          []
         ],
         [
           [
             1
           ],
-          []
+          [
+            1,
+            2
+          ]
         ]
       ],
       "specified_states": [],
@@ -2660,9 +2658,9 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.3333333333333333,
-      "normalized_phi": 0.3333333333333333,
-      "signed_normalized_phi": 0.3333333333333333,
+      "phi": 0.33333333333333337,
+      "normalized_phi": 0.33333333333333337,
+      "signed_normalized_phi": 0.33333333333333337,
       "partition": [
         [
           [],
@@ -2673,7 +2671,6 @@
             0
           ],
           [
-            0,
             1
           ]
         ],
@@ -2682,6 +2679,7 @@
             1
           ],
           [
+            0,
             2
           ]
         ]
@@ -2713,17 +2711,16 @@
           [
             0
           ],
-          [
-            1,
-            2
-          ]
+          []
         ],
         [
           [
             1
           ],
           [
-            0
+            0,
+            1,
+            2
           ]
         ]
       ],
@@ -2955,9 +2952,9 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.3333333333333333,
-      "normalized_phi": 0.3333333333333333,
-      "signed_normalized_phi": 0.3333333333333333,
+      "phi": 0.33333333333333326,
+      "normalized_phi": 0.33333333333333326,
+      "signed_normalized_phi": 0.33333333333333326,
       "partition": [
         [
           [],
@@ -4151,19 +4148,19 @@
         ],
         [
           [
-            0,
-            1
+            0
+          ],
+          []
+        ],
+        [
+          [
+            1,
+            2
           ],
           [
             0,
             2
           ]
-        ],
-        [
-          [
-            2
-          ],
-          []
         ]
       ],
       "specified_states": [],
@@ -4315,20 +4312,19 @@
         ],
         [
           [
-            0,
-            1
+            0
           ],
-          [
-            0,
-            2
-          ]
+          []
         ],
         [
           [
+            1,
             2
           ],
           [
-            1
+            0,
+            1,
+            2
           ]
         ]
       ],

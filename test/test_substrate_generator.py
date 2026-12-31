@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from fractions import Fraction
 from functools import partial
 
 import numpy as np
@@ -73,6 +74,57 @@ def test_unit_functions_take_one_state_or_an_array_of_states(name):
     assert together.ravel().tolist() == pytest.approx(one_by_one, abs=1e-15)
 
 
+# Rules for one or two inputs, or with a parameter that depends on their order.
+SPECIAL = {
+    "boolean",
+    "copy",
+    "gabor",
+    "mismatch_corrector",
+    "mismatch_pattern_detector",
+    "sor",
+    "xor",
+}
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("name", sorted(UNIT_FUNCTIONS.keys() - SPECIAL))
+def test_the_order_of_the_inputs_makes_no_difference(name, sign):
+    """Units with the same rule and the same weights have the same probabilities.
+
+    In floating-point numbers, (0.1 + 0.2) + 0.7 is 1, but 0.1 + (0.2 + 0.7) is less. So
+    an OR unit with these weights could be ON or OFF when all its inputs are ON.
+    """
+    parameters = dict(PARAMETERS.get(name, {}))
+    if "modulation" in parameters:
+        parameters["modulation"] = {**parameters["modulation"], "modulator": (0,)}
+    states = np.array(list(itertools.product((0, 1), repeat=4)))
+    results = set()
+    for order in itertools.permutations((1, 2, 3)):
+        weights = np.zeros((4, 4))
+        weights[order, 0] = 0.1 * sign, 0.2 * sign, 0.7 * sign
+        renumbered = states.copy()
+        renumbered[:, order] = states[:, 1:]
+        if "input_weights" in parameters:
+            parameters["inputs"] = 1, 2, 3, 0
+            bias = (2.0,) if name == "biased_sigmoid" else ()
+            parameters["input_weights"] = (*weights[1:, 0], *bias)
+        results.add(tuple(UNIT_FUNCTIONS[name](0, weights, renumbered, **parameters)))
+    assert len(results) == 1
+
+
+@pytest.mark.parametrize("name", MECHANISMS)
+def test_the_probabilities_of_off_and_on_add_up_to_exactly_one(name):
+    """So no rounding error enters where they are added."""
+    parameters = {"floor": 0.03, "ceiling": 0.9, **PARAMETERS.get(name, {})}
+    inputs = parameters.pop("inputs", (1, 2))
+    if name in ("sigmoid", "resonator", "weighted_mean"):
+        parameters["input_weights"] = (0.7, 0.4)
+    unit = {"mechanism": name, "inputs": inputs, "params": parameters}
+    gate = {"mechanism": "or", "inputs": (0,)}
+    table = create_substrate([unit, gate, gate]).tpm.factor(0)
+    assert np.all(table.sum(axis=-1) == 1)
+
+
 @pytest.mark.parametrize("gate", GATES)
 @pytest.mark.parametrize("n", [0, 1, 2, 3])
 def test_gates_read_only_the_states_of_their_inputs(gate, n):
@@ -91,6 +143,19 @@ def test_gates_read_only_the_states_of_their_inputs(gate, n):
         create_substrate([spec] * 4),
     ):
         assert np.array_equal(substrate.joint_tpm()[..., 1], expected)
+
+
+@pytest.mark.parametrize("spread", [0, 20, 60, 300, 1000])
+def test_the_weighted_input_is_rounded_once(spread):
+    """Its digits don't get lost if the weights have very different sizes or cancel."""
+    rng = np.random.default_rng(spread)
+    weights = rng.normal(size=8) * 2.0 ** rng.integers(-spread, spread + 1, 8)
+    weights[-1] = -weights[0]
+    states = np.array(list(itertools.product((0, 1), repeat=8)))
+    for rows in (states, ising.utils.binary2spin(states)):
+        found = ising.energy(0, weights[:, np.newaxis], rows)
+        exact = rows.astype(object) @ list(map(Fraction, weights))
+        assert found.tolist() == list(map(float, exact))
 
 
 def test_threshold_gates_compare_the_weighted_input():
@@ -191,6 +256,9 @@ def test_builders_take_nested_lists_of_finite_weights():
         for weight in (np.nan, np.inf):
             with pytest.raises(ValueError, match="finite"):
                 build("ising", [[0.0, weight], [1.0, 0.0]])
+        with pytest.raises(ValueError, match="too large"):
+            build("ising", np.full((2, 2), 1e308))
+        assert build("ising", np.full((2, 2), 8e307)) is not None
 
 
 @pytest.mark.parametrize("build", [build_tpm, build_substrate])
@@ -274,6 +342,15 @@ def test_normalize_inputs_and_outputs():
     W = np.array([[1.0, 3.0], [1.0, 1.0]])
     assert np.allclose(weights.normalize_inputs(W), [[0.5, 0.75], [0.5, 0.25]])
     assert np.allclose(weights.normalize_outputs(W), [[0.25, 0.75], [0.5, 0.5]])
+
+
+def test_normalized_weights_do_not_depend_on_their_order():
+    """In floating-point numbers, (0.1 + 0.2) + 0.7 and 0.1 + (0.2 + 0.7) differ."""
+    from pyphi.substrate_generator import weights
+
+    orders = itertools.permutations((0.1, 0.2, 0.7))
+    columns = weights.normalize_inputs(np.transpose(list(orders))).T
+    assert len({tuple(sorted(column)) for column in columns}) == 1
 
 
 def test_normalize_keeps_an_all_zero_line_at_zero_without_warning():
