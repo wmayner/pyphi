@@ -593,6 +593,7 @@ def estimate_analysis(
     grains: Any = None,
     limit: int = 1_000_000,
     scope: Any | None = None,
+    mip_search: str | None = None,
 ) -> Any:
     """Count the work of an analysis without running it.
 
@@ -631,6 +632,9 @@ def estimate_analysis(
         no effect.
     scope : CESScope, optional
         The mechanisms and purviews to evaluate. By default, all of them.
+    mip_search : {"EXACT", "UPPER_BOUND"}, optional
+        How to search for the minimum partition of the system under IIT 4.0, as in
+        :func:`pyphi.analyze`. By default, the active configuration decides.
 
     Returns
     -------
@@ -679,6 +683,7 @@ def estimate_analysis(
         compute=compute,
         scope=scope,
         grains=grains,
+        mip_search=mip_search,
     ).estimate(limit)
 
 

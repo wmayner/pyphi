@@ -49,10 +49,18 @@ def analysis_context(
         to.
     mip_search : str or None
         How to search for minimum partitions. ``None`` keeps the option.
+
+    Notes
+    -----
+    If ``formalism`` selects an IIT 4.0 preset and ``mip_search`` is not given
+    in the call, the preset sets ``mip_search``. When that replaces a different
+    value already set on ``config``, PyPhi emits a warning that names the
+    override form that keeps the requested search.
     """
     name = presets.canonical(formalism)
     preset = {} if name is None else presets.by_name[name]
     version = preset.get("iit_version", config.iit_version)
+    presets._warn_if_mip_search_reset(name, mip_search=mip_search)
     given: dict[str, Any] = {
         "background_conditioning": background_conditioning,
         "mip_search": mip_search,

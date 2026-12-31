@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import pyphi
+from pyphi.analysis import AnalysisRequest
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.settings import OPTIONS
@@ -116,3 +117,112 @@ def test_a_version_given_to_a_call_keeps_how_relations_are_computed():
             pyphi.examples.basic_substrate(), (0, 0, 0), formalism="IIT_4_0_2026"
         )
     assert isinstance(analysis.ces.relations, ConcreteRelations)
+
+
+@pytest.mark.parametrize("version", ["IIT_4_0_2023", "IIT_4_0_2026", pyphi.iit4_2023])
+def test_formalism_warns_when_resetting_mip_search_override(version):
+    substrate = pyphi.examples.basic_substrate()
+    with (
+        config.override(mip_search="UPPER_BOUND"),
+        pytest.warns(pyphi.warnings.PyPhiWarning, match="resets mip_search") as record,
+    ):
+        sia = pyphi.System(substrate, (0, 0, 0)).sia(formalism=version)
+    assert sia.mip_search == "EXACT"
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert "\n" not in str(record[0].message)
+
+
+def test_formalism_warns_across_analyze_substrate_and_batch():
+    from pyphi._workflow import run_batch
+
+    substrate = pyphi.examples.basic_substrate()
+    state = (0, 0, 0)
+    with config.override(mip_search="UPPER_BOUND", parallel=False, progress_bars=False):
+        with pytest.warns(
+            pyphi.warnings.PyPhiWarning, match="resets mip_search"
+        ) as rec_analyze:
+            pyphi.analyze(substrate, state, formalism="IIT_4_0_2023", compute="sia")
+        assert rec_analyze[0].filename == __file__
+
+        with pytest.warns(
+            pyphi.warnings.PyPhiWarning, match="resets mip_search"
+        ) as rec_sub_sia:
+            substrate.sia(state, formalism="IIT_4_0_2023")
+        assert rec_sub_sia[0].filename == __file__
+
+        with pytest.warns(
+            pyphi.warnings.PyPhiWarning, match="resets mip_search"
+        ) as rec_all_sias:
+            substrate.all_sias(state, candidates=[(0, 1)], formalism="IIT_4_0_2023")
+        assert rec_all_sias[0].filename == __file__
+
+        with pytest.warns(
+            pyphi.warnings.PyPhiWarning, match="resets mip_search"
+        ) as rec_batch:
+            run_batch(lambda x: x, [1], formalism="IIT_4_0_2023", parallel=False)
+        assert rec_batch[0].filename == __file__
+
+
+def test_preset_with_mip_search_override_does_not_warn(recwarn):
+    substrate = pyphi.examples.basic_substrate()
+    with config.override(pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+        pyphi.System(substrate, (0, 0, 0)).sia()
+    assert not [w for w in recwarn if "mip_search" in str(w.message)]
+
+
+def test_analyze_and_estimate_accept_mip_search_with_formalism(recwarn):
+    from test.example_substrates import noisy_copy_ring
+
+    substrate, state = noisy_copy_ring(13)
+    with config.override(mip_search="UPPER_BOUND", progress_bars=False):
+        estimate = pyphi.estimate_analysis(
+            substrate,
+            state,
+            formalism="IIT_4_0_2023",
+            compute="sia",
+            mip_search="UPPER_BOUND",
+        )
+        sia = pyphi.analyze(
+            substrate,
+            state,
+            formalism="IIT_4_0_2023",
+            compute="sia",
+            mip_search="UPPER_BOUND",
+        )
+    assert estimate.system_solver == "upper_bound"
+    assert sia.config.iit_version == "IIT_4_0_2023"
+    assert sia.mip_search == "UPPER_BOUND"
+    assert not [w for w in recwarn if "mip_search" in str(w.message)]
+
+
+def test_analysis_request_and_batch_explicit_mip_search_do_not_warn(recwarn):
+    from pyphi._workflow import run_batch
+
+    substrate = pyphi.examples.basic_substrate()
+    req = AnalysisRequest(
+        substrate,
+        state=(0, 0, 0),
+        formalism="IIT_4_0_2026",
+        compute="sia",
+        mip_search="UPPER_BOUND",
+    )
+    with config.override(mip_search="UPPER_BOUND"):
+        req.run()
+        run_batch(
+            lambda x: x,
+            [1],
+            formalism="IIT_4_0_2026",
+            extra_overrides={"mip_search": "UPPER_BOUND"},
+            parallel=False,
+        )
+    assert not [w for w in recwarn if "mip_search" in str(w.message)]
+
+
+def test_iit3_formalism_does_not_warn_about_mip_search(recwarn):
+    substrate = pyphi.examples.basic_substrate()
+    with config.override(mip_search="UPPER_BOUND"):
+        pyphi.estimate_analysis(substrate, (0, 0, 0), formalism="IIT_3_0")
+        with presets.use("IIT_3_0"):
+            assert config.mip_search == "EXACT"
+    assert not [w for w in recwarn if "mip_search" in str(w.message)]
