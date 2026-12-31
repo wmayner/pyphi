@@ -93,6 +93,7 @@ import logging
 import os
 import pkgutil
 import sys
+from contextlib import suppress
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -165,14 +166,8 @@ _EXPORT_MODULES = {
 
 # Apply the configuration file in the working directory. `pyphi.conf` does not do it,
 # because checking the options imports modules that import `pyphi.conf`.
-try:
-    config.load_yaml(conf.PYPHI_USER_CONFIG_PATH)
-except FileNotFoundError:
-    pass
-except conf.ConfigurationError as error:
-    raise conf.ConfigurationError(
-        f"{conf.PYPHI_USER_CONFIG_PATH.resolve()} is not a valid configuration: {error}"
-    ) from None
+with suppress(FileNotFoundError):
+    config.load_yaml(conf.PYPHI_USER_CONFIG_PATH.resolve())
 
 # Silent by default: a library attaches only a NullHandler to its own logger
 # and leaves real handlers to the application (or pyphi.enable_logging).
@@ -322,14 +317,14 @@ def __dir__() -> list[str]:
 # Written to stderr, not stdout: stdout is the MCP server's JSON-RPC channel,
 # and a banner emitted there lands in the protocol stream ahead of the first
 # message.
-if not (config.infrastructure.welcome_off or "PYPHI_WELCOME_OFF" in os.environ):
+if not (config.welcome_off or "PYPHI_WELCOME_OFF" in os.environ):
     print(
         """\
 PyPhi: if you use it in your research, please cite Mayner et al. (2018),
   https://doi.org/10.1371/journal.pcbi.1006343
 Documentation: https://pyphi.readthedocs.io
-Hide this message with PYPHI_WELCOME_OFF=1, or `welcome_off: true` under
-  `infrastructure:` in pyphi_config.yml.
+Hide this message with PYPHI_WELCOME_OFF=1, or `welcome_off: true` in
+  pyphi_config.yml.
 """,
         file=sys.stderr,
     )
@@ -348,7 +343,7 @@ def _running_under_agent() -> bool:
 # and anything written there corrupts the protocol stream.
 if (
     _running_under_agent()
-    and not config.infrastructure.agent_note_off
+    and not config.agent_note_off
     and "PYPHI_AGENT_NOTE_OFF" not in os.environ
 ):
     print(
@@ -376,7 +371,7 @@ PyPhi — notes for AI assistants
       python -c "from pyphi.mcp import content; print(content.load('gotchas'))"
 
   Suppress this note with PYPHI_AGENT_NOTE_OFF=1, or `agent_note_off: true`
-  under `infrastructure:` in pyphi_config.yml.
+  in pyphi_config.yml.
 """,
         file=sys.stderr,
     )

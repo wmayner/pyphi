@@ -5,7 +5,7 @@
 To analyze a system under this version, call :func:`pyphi.analyze` with
 ``formalism="IIT_3_0"``. The functions here compute the steps of that analysis.
 Before you call them, select the version and its settings with
-``pyphi.config.override(**pyphi.iit3)``.
+``pyphi.config.override(pyphi.iit3)``.
 
 A mechanism specifies a *concept* if its cause and effect are both irreducible
 (φ > 0). The concepts of a system are its cause-effect structure; IIT 3.0 has no
@@ -75,15 +75,15 @@ def _check_active_version(system: System) -> None:
     another one selected the results would mix two versions of IIT. The system must
     condition on its background units as IIT 3.0 does.
     """
-    version = config.formalism.iit.version
+    version = config.iit_version
     if version != "IIT_3_0":
         raise conf.ConfigurationError(
             f"The functions of pyphi.formalism.iit3 need the settings of IIT 3.0, but "
             f"the selected version is {version!r}. Call them inside "
-            f"`with pyphi.config.override(**pyphi.iit3):`."
+            f"`with pyphi.config.override(pyphi.iit3):`."
         )
     pinned = system.background_conditioning
-    if pinned is not None and config.infrastructure.validate_config:
+    if pinned is not None and config.validate_config:
         message = incompatibility(
             FORMALISM_REGISTRY[version],
             "background_conditioning",
@@ -125,7 +125,7 @@ def concept(
         The purviews to consider for the effect, in place of ``purviews``.
     **kwargs
         ``parallel``, ``progress`` and the other keys of
-        ``config.infrastructure.parallel_purview_evaluation`` override that
+        ``config.parallel_purview_evaluation`` override that
         option. Any other name raises a TypeError.
 
     Returns
@@ -222,7 +222,7 @@ def conceptual_info(system: System, **kwargs: Any) -> float:
     """Return the conceptual information of a system.
 
     This is the distance between its concepts and a structure without concepts,
-    as measured by ``config.formalism.iit.ces_measure``.
+    as measured by ``config.ces_measure``.
 
     Parameters
     ----------
@@ -285,7 +285,7 @@ def _compute_partitioned_distinctions(
         )
         items.append((m, reused_cause, reused_effect))
     parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
+        dict(config.parallel_distinction_evaluation), **kwargs
     )
     concepts: Any = map_fold(
         _compute_partitioned_concept,
@@ -309,7 +309,7 @@ def evaluate_partition(
     """Return the irreducibility analysis of a system for one partition.
 
     Its ``phi`` is the distance between the concepts of the system before and after
-    the partition, as measured by ``config.formalism.iit.ces_measure``. :func:`sia`
+    the partition, as measured by ``config.ces_measure``. :func:`sia`
     finds the partition that makes the least difference.
 
     Parameters
@@ -322,7 +322,7 @@ def evaluate_partition(
         Its concepts.
     **kwargs
         ``parallel``, ``progress`` and the other keys of
-        ``config.infrastructure.parallel_distinction_evaluation`` override that
+        ``config.parallel_distinction_evaluation`` override that
         option.
 
     Returns
@@ -342,7 +342,7 @@ def evaluate_partition(
     partitioned_system = unpartitioned_system.apply_partition(partition)
 
     unpart_mechs = unpartitioned_ces.mechanisms
-    if config.formalism.iit.assume_partitions_cannot_create_new_concepts:
+    if config.assume_partitions_cannot_create_new_concepts:
         mechanisms: list[Mechanism] = list(unpart_mechs)
     else:
         # Mechanisms can only produce concepts if they were concepts in the
@@ -383,7 +383,7 @@ def sia_partitions(
     """Return the partitions of a system that are evaluated to find its Φ.
 
     Each severs the connections from one part of the units to the others, in one
-    direction. ``config.formalism.iit.system_partition_scheme`` determines which
+    direction. ``config.system_partition_scheme`` determines which
     are included.
 
     Parameters
@@ -398,7 +398,7 @@ def sia_partitions(
     list[DirectedBipartition]
         The partitions.
     """
-    scheme_fn: Any = system_partition_types[config.formalism.iit.system_partition_scheme]
+    scheme_fn: Any = system_partition_types[config.system_partition_scheme]
     return list(scheme_fn(units, unit_labels=unit_labels))
 
 
@@ -411,7 +411,7 @@ def _sia_map_reduce(
     """Return the analysis for the minimum information partition of a system.
 
     This is the partition with the smallest Φ. If several tie,
-    ``config.formalism.iit.sia_tie_resolution`` decides.
+    ``config.system_partition_tie_resolution`` decides.
 
     Parameters
     ----------
@@ -423,7 +423,7 @@ def _sia_map_reduce(
         Its concepts.
     **kwargs
         Options of :func:`~pyphi.parallel.map_reduce`, which take the place of
-        those in ``config.infrastructure.parallel_partition_evaluation``.
+        those in ``config.parallel_system_partition_evaluation``.
 
     Returns
     -------
@@ -435,9 +435,7 @@ def _sia_map_reduce(
     -----
     The search stops at the first partition with Φ = 0, because Φ is never negative.
     """
-    options = conf.parallel_kwargs(
-        config.infrastructure.parallel_partition_evaluation, **kwargs
-    )
+    options = conf.parallel_kwargs(config.parallel_system_partition_evaluation, **kwargs)
     # The concepts are computed again for every partition, so one partition is
     # enough work for a process, and a few of them are worth distributing.
     options["chunksize"] = 1
@@ -480,7 +478,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     """Return the irreducibility analysis of a system, with its Φ.
 
     Φ is the distance between the concepts of the system before and after its minimum
-    information partition, as measured by ``config.formalism.iit.ces_measure``.
+    information partition, as measured by ``config.ces_measure``.
 
     Parameters
     ----------
@@ -488,7 +486,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
         The system.
     **kwargs
         ``parallel``, ``progress`` and the other keys of
-        ``config.infrastructure.parallel_partition_evaluation`` override that
+        ``config.parallel_system_partition_evaluation`` override that
         option.
 
     Returns
@@ -509,7 +507,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     Φ is 0, and no partition is evaluated, if the system is empty, is not strongly
     connected or has no concepts. The same holds for a single unit that has no
     connection to itself. If it has one, Φ is also defined as 0 unless
-    ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` is True. The
+    ``config.single_micro_units_with_selfloops_have_phi`` is True. The
     ``reasons`` of the analysis say which of these applies.
     """
     return record_search(system, _search_sia(system, **kwargs))
@@ -519,7 +517,7 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
     """Return what :func:`sia` returns, without the record of the system it describes."""
     conf.reject_unknown_kwargs("sia", kwargs)
     _check_active_version(system)
-    if config.formalism.iit.ces_measure == "EMD":
+    if config.ces_measure == "EMD":
         # Raise an error now, not after the concepts have been computed.
         _ground_distance()
 

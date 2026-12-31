@@ -657,7 +657,7 @@ def directed_set_partition_count(n: int, *, include_total: bool = False) -> int:
     include_total : bool, optional
         Whether to count the partition that severs every connection, including those of
         units to themselves. The default is to count it only for a single unit. In an
-        analysis, ``config.formalism.iit.system_partition_include_total`` has this role.
+        analysis, ``config.system_partition_include_total`` has this role.
 
     Returns
     -------

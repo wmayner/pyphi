@@ -29,7 +29,7 @@ def test_same_letter_different_futures(preset):
     # The AND of the two ORs is 1 from exactly the last two origins.
     # Uniform formal histories give endpoint counts (4,1,1,1) for 0
     # and (0,3,3,3) for 1. Actual transition paths have no role here.
-    with config.override(**preset):
+    with config.override(preset):
         for f in _factors(substrate, (unit,), ((0, 0), (1, 0))):
             np.testing.assert_allclose(
                 f, [[5 / 7, 2 / 7], [1 / 3, 2 / 3]], rtol=0, atol=2e-16
@@ -43,7 +43,7 @@ def test_child_order_history_order_and_cache_isolation(tau):
     history = ((1, 0, 1, 0, 0), (0, 1, 1, 0, 1), (0, 0, 0, 1, 0))[-tau:]
     gate = tuple(int((7 * i + 2) % 11 < 5) for i in range(4**tau))
     off = []
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for mapping in ((0, 1, 0, 0), (1, 1, 0, 1)):
             child = MacroUnit((2, 0), 1, mapping)
             unit = MacroUnit((3, child), tau, gate, (1,))
@@ -66,7 +66,7 @@ def test_a_unit_with_too_many_sequences_to_list():
     substrate = Substrate(np.full((2**n, n), 0.5))
     child = MacroUnit(tuple(range(n)), 1, (0,) + (1,) * (2**n - 1))
     unit = MacroUnit((child,), tau, (0,) + (1,) * (2**tau - 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for f in _factors(substrate, (unit,), ((0,) * n,) * tau):
             np.testing.assert_array_equal(f[:, 0], [2.0**-72, 2.0**-72])
 
@@ -87,7 +87,7 @@ def test_final_letter_still_needs_every_transition_and_the_right_cache(reverse):
     cases = [(last, np.eye(2)), (first, np.full((2, 2), 0.5))]
     if reverse:
         cases.reverse()
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for child, expected in cases:
             outer = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
             for f in _factors(substrate, (outer,), history):
@@ -102,7 +102,7 @@ def test_ten_levels_of_units(dtype):
     assert unit.micro_grain == 1024
     history = ((0, 0), (0, 1), (1, 1), (1, 0)) * 256
 
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for f in _factors(_cycle(), (unit,), history):
             np.testing.assert_array_equal(f, np.eye(2))
 
@@ -116,7 +116,7 @@ def test_rare_switches_add_up_over_many_updates():
     for _ in range(9):
         unit = MacroUnit((unit,), 2, (0, 0, 1, 1))
     on = -math.expm1(512 * math.log1p(-p))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for f in _factors(substrate, (unit,), ((0,),) * 512):
             np.testing.assert_allclose(f, [[1 - on, on], [0, 1]], rtol=1e-13, atol=0)
 
@@ -135,7 +135,7 @@ def test_hidden_coin_toss_keeps_rare_return_reachable(p):
     child = MacroUnit((0, 1, 2), 1, (1,) + (0,) * 7)
     # Both maps require a final zero. The second also requires that the
     # first two states be nonzero. From zero, the first two states are 1 and 2.
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for gate in ((0, 0, 0, 0, 1, 1, 1, 1), (0, 0, 0, 0, 1, 0, 0, 0)):
             unit = MacroUnit((child,), 3, gate, (3,))
             for f in _factors(sub, (unit,), history):
@@ -151,7 +151,7 @@ def test_rare_paths_add_before_rounding_over_columns_and_inputs(background):
     tiny = 2.0**-1074
     child = MacroUnit((0, 1, 2), 1, (0, 1) * 4)
     history = ((1,) * (3 + int(background)),) * 2
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for k in (1, 3, 5):
             for gate, after in (
                 ((0, 0, 1, 1), [1, 0.5, 1]),  # final A
@@ -191,7 +191,7 @@ def test_unreachable_letters_cannot_make_a_coin_relevant(tau):
     )
     child = MacroUnit(tuple(range(5)), 1, mapping)
     gate = child if tau == 1 else MacroUnit((child,), 2, (0, 0, 1, 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for f in _factors(sub, (gate,), ((1,) * 5,) * tau):
             np.testing.assert_array_equal(f[:, 1], [0.0, 0.0])
 
@@ -210,7 +210,7 @@ def test_joint_exterior_decides_a_temporal_midpoint():
     child = MacroUnit(tuple(range(6)), 1, (0,) * 63 + (1,))
     gate = MacroUnit((child,), 5, (0,) * 31 + (1,))
     history = ((1,) * 6 + (1, 0),) * 5
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         cause, effect = _factors(Substrate(np.array(rows)), (gate,), history)
         np.testing.assert_array_equal(cause[:, 1], [2.0**-1074, 0])
         np.testing.assert_array_equal(effect[:, 1], [0, 0])
@@ -231,7 +231,7 @@ def test_a_constituent_that_the_mapping_ignores_with_its_own_input():
         [(4,), (), (3,), (3,), (4,)],
     )
     gate = MacroUnit((0, 1, 2), 1, (0, 0, 0, 1) * 2)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for f in _factors(sub, (gate,), ((0, 1, 1, 0, 1),)):
             np.testing.assert_array_equal(f[:, 1], [0.0, 0.0])
 
@@ -243,7 +243,7 @@ def test_three_readings_of_a_majority_on_a_noisy_ring():
     majority = tuple(int(x.bit_count() >= 3) for x in range(32))
     child = MacroUnit(tuple(range(5)), 1, majority)
     unit = MacroUnit((child,), 3, (0, 1, 0, 0, 1, 0, 1, 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         cause, effect = _factors(substrate, (unit,), ((0,) * 6, (0,) * 6, (1,) * 6))
     # Sums over paths in integers. The sixth unit is in the background: its past state
     # has weights 3/4 and 1/4, and its present state is known. Half of the 2**15

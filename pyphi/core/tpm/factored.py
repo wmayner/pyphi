@@ -89,7 +89,7 @@ def probability_tolerance() -> float:
     Returns
     -------
     float
-        ``10 ** -config.numerics.precision``, but at least 1e-15.
+        ``10 ** -config.precision``, but at least 1e-15.
     """
     return max(numerics.tolerance(), 1e-15)
 

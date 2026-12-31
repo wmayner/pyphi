@@ -37,7 +37,7 @@ from test.campaign.helpers import requires_slurm_shell
 @pytest.fixture(autouse=True)
 def pin_config():
     with config.override(
-        **presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
+        presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
     ):
         yield
 

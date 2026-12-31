@@ -81,7 +81,7 @@ def test_twins_are_distinct_systems_with_the_same_tpms():
     assert first != second
     assert first._fingerprint == second._fingerprint
     assert first._fingerprint != other._fingerprint
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         phi_twins, phi_other = float(first.sia().phi), float(other.sia().phi)
     # A φₛ taken from the wrong system would show.
     assert phi_twins > 0
@@ -98,7 +98,7 @@ def _new_search():
 class TestEvaluate:
     def test_systems_with_the_same_tpms_are_analyzed_once(self, analyzed):
         first, second, other = _twins()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             reference = [float(s.sia().phi) for s in (first, second, other)]
             analyzed.clear()
             search = _new_search()
@@ -113,13 +113,13 @@ class TestEvaluate:
 
     def test_phi_is_reused_across_batches(self, analyzed):
         first, second, _other = _twins()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             search = _new_search()
             assert search.evaluate([first]) == search.evaluate([second])
         assert analyzed == [first]
 
     def test_a_system_in_an_unreachable_state_has_no_phi(self, analyzed):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             assert _new_search().evaluate([None, None]) == [0.0, 0.0]
         assert not analyzed
 
@@ -136,12 +136,12 @@ class TestEvaluate:
         settings = []
 
         def recording(self, **_kwargs):
-            settings.append(config.infrastructure.parallel)
+            settings.append(config.parallel)
             return type("Result", (), {"phi": 1.25})()
 
         monkeypatch.setattr(MacroSystem, "sia", recording)
         with config.override(
-            **presets.iit4_2023,
+            presets.iit4_2023,
             parallel=True,
             parallel_backend="thread",
             parallel_workers=2,
@@ -166,7 +166,7 @@ class TestEvaluate:
             return map_reduce(function, items, **kwargs)
 
         monkeypatch.setattr(search, "map_reduce", recording)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             reference = [float(s.sia().phi) for s in systems]
             with config.override(
                 parallel=True,
@@ -178,7 +178,7 @@ class TestEvaluate:
                 },
             ):
                 assert _new_search().evaluate(systems) == reference
-                assert config.infrastructure.parallel is True
+                assert config.parallel is True
         first, _second, other = systems
         assert dispatched == [[first, other]]
 
@@ -193,7 +193,7 @@ class TestEvaluate:
 
         monkeypatch.setattr(search, step, recording)
         with config.override(
-            **presets.iit4_2026,
+            presets.iit4_2026,
             parallel=True,
             parallel_backend="thread",
             parallel_workers=2,
@@ -224,7 +224,7 @@ SEARCHES = {
 @pytest.mark.parametrize("name", ["exchangeable pair", "dancing couples", "example 1"])
 def test_search_analyzes_systems_with_the_same_tpms_once(name, analyzed):
     factory, history, bounds = SEARCHES[name]
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = complexes(factory(), history, bounds=bounds)
     evaluated = [record.system for record in result.records]
     different = {system._fingerprint for system in evaluated}
@@ -283,7 +283,7 @@ def test_results_identical_with_and_without_sharing(name, preset, monkeypatch):
     factory, history, bounds = SEARCHES[name]
 
     def run():
-        with config.override(**getattr(presets, preset)):
+        with config.override(getattr(presets, preset)):
             return (
                 _complexes_record(complexes(factory(), history, bounds=bounds)),
                 _units_record(intrinsic_units(factory(), history, bounds=bounds)),

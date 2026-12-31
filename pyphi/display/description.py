@@ -25,7 +25,7 @@ def system_phi_label(config: Any, sia: Any = None) -> str:
 
     Parameters
     ----------
-    config : ConfigSnapshot or None
+    config : Settings or None
         The settings recorded in the result.
     sia : SystemIrreducibilityAnalysis or IIT3SystemIrreducibilityAnalysis, optional
         The system analysis, which shows the formalism if ``config`` is ``None``.
@@ -35,9 +35,7 @@ def system_phi_label(config: Any, sia: Any = None) -> str:
     str
         ``"Φ"`` under IIT 3.0 and ``"φ_s"`` otherwise.
     """
-    version = getattr(
-        getattr(getattr(config, "formalism", None), "iit", None), "version", None
-    )
+    version = getattr(config, "iit_version", None)
     if version is None:
         version = getattr(sia, "_formalism_family", None)
     return "Φ" if version == "IIT_3_0" else "φ_s"
@@ -182,7 +180,7 @@ def capped_table(
 ) -> Table:
     """Return a table of the first items of a collection.
 
-    It has at most ``config.infrastructure.repr_max_table_rows`` rows. Only the items
+    It has at most ``config.repr_max_table_rows`` rows. Only the items
     that are shown are read, so this is fast even for millions of relations.
 
     Parameters
@@ -205,7 +203,7 @@ def capped_table(
     Table
         The table, with the number of items left out in ``overflow``.
     """
-    shown = list(islice(items, _config.infrastructure.repr_max_table_rows))
+    shown = list(islice(items, _config.repr_max_table_rows))
     return Table(
         headers=headers,
         rows=tuple(row(item) for item in shown),

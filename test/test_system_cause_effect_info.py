@@ -62,7 +62,7 @@ def test_info_queries_reject_an_unknown_keyword(s, query):
 @pytest.mark.parametrize("query", ["cause_info", "effect_info", "cause_effect_info"])
 def test_info_queries_name_the_iit4_quantities_outside_iit3(s, query):
     with (
-        pyphi.config.override(**pyphi.iit4_2026),
+        pyphi.config.override(pyphi.iit4_2026),
         pytest.raises(TypeError, match=r"IIT 3\.0 quantity.*System\.mic\(\)"),
     ):
         getattr(s, query)((0, 1), (0, 2))
@@ -72,7 +72,7 @@ def test_info_queries_name_the_iit4_quantities_outside_iit3(s, query):
 @skip_if_no_emd_backend
 @pytest.mark.parametrize("query", ["cause_info", "effect_info", "cause_effect_info"])
 def test_info_queries_run_under_iit3(s, query):
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         value = getattr(s, query)((0, 1), (0, 2))
     assert value >= 0
 
@@ -84,7 +84,7 @@ def test_info_queries_take_an_explicit_measure_under_iit4(s, query):
     from pyphi.core import repertoire_algebra as ra
     from pyphi.measures.distribution import resolve_mechanism_measure
 
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         kld = resolve_mechanism_measure("KLD")
         by_name = getattr(s, query)((0, 1), (0, 2), repertoire_distance="KLD")
         by_measure = getattr(s, query)((0, 1), (0, 2), repertoire_distance=kld)

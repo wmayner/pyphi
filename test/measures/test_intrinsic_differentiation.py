@@ -17,7 +17,7 @@ def test_intrinsic_specification():
             mechanism,
             mechanism,
             specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
+                config.specification_measure
             ),
         )
         assert result.state == (1, 1)
@@ -130,7 +130,7 @@ def test_public_intrinsic_specification_purview_rank_and_value():
     from pyphi.core.repertoire_algebra import forward_repertoire
     from pyphi.core.repertoire_algebra import unconstrained_forward_repertoire
 
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = examples.basic_system()
         mechanism, purview = (0,), (1,)
         measure = resolve_mechanism_measure("INTRINSIC_INFORMATION")
@@ -170,8 +170,8 @@ def test_composite_specification_measure_distinction_does_not_crash():
     from pyphi.conf import presets
 
     with config.override(
-        **presets.iit4_2023,
-        **{"iit.specification_measure": "INTRINSIC_INFORMATION"},
+        presets.iit4_2023,
+        **{"specification_measure": "INTRINSIC_INFORMATION"},
     ):
         system = examples.basic_system()
         distinction = system.distinction((0,))

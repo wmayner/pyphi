@@ -155,10 +155,18 @@ unit has few inputs. Systems of up to 12 units are searched exactly anyway, beca
 takes no longer.
 
 ```{code-cell} python
-with pyphi.config.override(mip_search="UPPER_BOUND"):
-    sia = pyphi.analyze(network, state, compute="sia")
+sia = pyphi.analyze(network, state, compute="sia", mip_search="UPPER_BOUND")
 
 sia.phi
+```
+
+To apply `mip_search="UPPER_BOUND"` across several calls, or to combine it with an earlier
+version of IIT, pass both arguments to `pyphi.analyze` or apply `mip_search` after the preset
+(passing `formalism=` applies the complete preset, which resets `mip_search` to `"EXACT"`):
+
+```python
+with pyphi.config.override(pyphi.iit4_2023, mip_search="UPPER_BOUND"):
+    sia = pyphi.analyze(network, state, compute="sia")
 ```
 
 ```{warning}

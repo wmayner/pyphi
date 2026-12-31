@@ -30,9 +30,9 @@ def ac_2019():
         IIT_4_CONFIG,
         config.override(
             {
-                "actual_causation.alpha_measure": "PMI",
-                "actual_causation.mechanism_partition_scheme": "JOINT_PARTITION_ALL",
-                "actual_causation.partitioned_repertoire_scheme": "PRODUCT",
+                "actual_causation_measure": "PMI",
+                "actual_causation_partition_scheme": "JOINT_PARTITION_ALL",
+                "actual_causation_partitioned_repertoire_scheme": "PRODUCT",
                 "precision": 13,
                 "parallel": False,
             }
@@ -197,7 +197,7 @@ def test_weighted_ratio_uses_the_intact_weight_before_rounding(signed):
         assert compute.probability_distance(0.0, q, measure="PMI", signed=signed) == (
             -np.inf if signed else 0
         )
-    with config.override({"actual_causation.alpha_measure": "WPMI"}):
+    with config.override(actual_causation_measure="WPMI"):
         t = actual.Transition(_rare(1e-200), OFF, ON, U, U)
         assert t.find_mip(Direction.EFFECT, U, U, allow_neg=signed).alpha == 0
         assert t.effect_ratio(U, U) == 4

@@ -44,7 +44,7 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
     factors = [np.stack((a, 1 - a), axis=-1).reshape((2, 2, 2), order="F") for a in p.T]
     sub = Substrate(FactoredTPM.from_factors(factors, parents=[(0, 1)] * 2))
     current = (0, 0)
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         identity_units = (
             MacroUnit((0,), 1, (0, 1)),
             MacroUnit((1,), 1, (0, 1)),
@@ -248,7 +248,7 @@ def _det_table(images: list[int], n_units: int) -> np.ndarray:
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
 def test_monad_and_three_unit_complement_swap(preset):
     """Pin 2023 vs 2026 scalar rules on the monad COPY and 3-unit swap."""
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         for p in (1.0, 0.9):
             monad = examples.mayner_2026_monad_substrate(p=p)
             pre = p * math.log2(2.0 * p)
@@ -269,7 +269,7 @@ def test_state_tie_cap_flips_winner_through_composition(preset, relation_computa
     sub = Substrate(tpm)
     off = (0, 0)
     with config.override(
-        **preset,
+        preset,
         relation_computation=relation_computation,
         parallel=False,
         progress_bars=False,
@@ -301,7 +301,7 @@ def test_marginalized_background_reachability_positive_control():
     sub = Substrate(np.array(rows))
     state = (1, 1, 0)
 
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         candidates = [s.unit_indices for s in possible_complexes(sub, state)]
         assert (0, 1) in candidates
         found = list(sub.complexes(state))
@@ -310,7 +310,7 @@ def test_marginalized_background_reachability_positive_control():
         assert float(found[0].phi) == pytest.approx(-math.log2(7 / 8), abs=1e-13)
 
     with config.override(
-        **presets.iit4_2026,
+        presets.iit4_2026,
         background_conditioning="CONDITION_CURRENT_STATE",
         parallel=False,
         progress_bars=False,
@@ -365,7 +365,7 @@ def test_bound_iii_three_unit_pair_counterexamples(
     """The raw effect and distinction can both beat the q = 0 construction."""
     sub = Substrate(1.0 - _pair_off_table(q))
     pair = (0, 1)
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         system = System(sub, (0, 0, 0))
         dist = system.distinction(pair)
         # At q = 3/8 each target gives 3/4 retaining itself and
@@ -373,7 +373,9 @@ def test_bound_iii_three_unit_pair_counterexamples(
         # dropping both inputs of just one receiver also tie.
         assert _pair_minima(system, Direction.EFFECT, dist.effect) == effect_counts
         assert _pair_minima(system, Direction.CAUSE, dist.cause) == cause_counts
-        with config.override(mip_tie_resolution=["NORMALIZED_PHI", "PHI"]):
+        with config.override(
+            mechanism_partition_tie_resolution=["NORMALIZED_PHI", "PHI"]
+        ):
             other = System(sub, (0, 0, 0)).distinction(pair)
 
     expected_effect = -math.log2(prob)
@@ -404,7 +406,7 @@ def test_bound_iii_strict_pair_winner(preset):
     off = _pair_off_table(0.0)
     off[[3, 7], 0] = 1.0
     off[5, 1] = 1 / 4
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         system = System(Substrate(1.0 - off), (0, 0, 0))
         dist = system.distinction((0, 1))
         for direction, side in (
@@ -424,7 +426,7 @@ def test_bound_iii_pair_with_external_cause(preset):
     off = _pair_off_table(0.0)
     off[:5, :2] = 1.0
     off[5:, :2] = 0.0
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         system = System(Substrate(1.0 - off), (0, 0, 0))
         dist = system.distinction((0, 1))
         # Observing AB OFF gives likelihoods 1 and (1/4)^2 for C.
@@ -441,7 +443,7 @@ def test_all_off_detector_two_units(relation_computation):
     """Two-unit all-OFF detector attains S=5, R=7, Φ=12 in both relation modes."""
     sub = Substrate(_det_table([0, 3, 3, 3], 2))
     with config.override(
-        **presets.iit4_2023,
+        presets.iit4_2023,
         relation_computation=relation_computation,
         parallel=False,
         progress_bars=False,
@@ -458,7 +460,7 @@ def test_all_off_detector_four_units_exceeds_bound_ii():
     sub = Substrate(_det_table([0, *([15] * 15)], 4))
     state = (0, 0, 0, 0)
     with config.override(
-        **presets.iit4_2023,
+        presets.iit4_2023,
         relation_computation="ANALYTICAL",
         parallel=False,
         progress_bars=False,
@@ -482,7 +484,7 @@ def test_two_step_cross_copy_and_background_apportionment_controls():
     unit's two-step dynamics without changing the owner's own row."""
     # Cross-COPY: A' = B, B' = A
     cross = Substrate(_det_table([0, 2, 1, 3], 2))
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         with pytest.raises(exceptions.TransitionUnreachableError):
             validate.transition_states(cross, (0, 0), (1, 0))
         units = (
@@ -504,7 +506,7 @@ def test_two_step_cross_copy_and_background_apportionment_controls():
     unit_b = MacroUnit((1,), 2, (0, 0, 1, 1))
     unit_a_plain = MacroUnit((0,), 1, (0, 1))
     unit_a_with_c = MacroUnit((0,), 1, (0, 1), (2,))
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         _, eff_plain = macro_tpms(chain, (unit_a_plain, unit_b), history)
         _, eff_apportioned = macro_tpms(chain, (unit_a_with_c, unit_b), history)
         # Unit A's own effect factor is unchanged: P(A'=1 | A=a) == a.
@@ -550,9 +552,9 @@ def test_six_unit_copy_cycle_regressions(
     sub = _six_unit_copy_cycle_substrate(variant)
     state = (0,) * 6
     with config.override(
-        **presets.iit4_2023,
+        presets.iit4_2023,
         mip_search="EXACT",
-        shortcircuit_sia=False,
+        shortcircuit_partitions=False,
         parallel=False,
         progress_bars=False,
     ):
@@ -568,9 +570,9 @@ def test_six_unit_copy_cycle_regressions(
     assert float(exact.partition_score) == pytest.approx(2.0 / expected_k, abs=1e-13)
 
     with config.override(
-        **presets.iit4_2023,
+        presets.iit4_2023,
         mip_search="UPPER_BOUND",
-        shortcircuit_sia=False,
+        shortcircuit_partitions=False,
         parallel=False,
         progress_bars=False,
     ):
@@ -583,7 +585,7 @@ def test_six_unit_copy_cycle_regressions(
 
     # Under 2026 the deterministic intrinsic-information cap sets phi to 0.
     with config.override(
-        **presets.iit4_2026,
+        presets.iit4_2026,
         mip_search="EXACT",
         parallel=False,
         progress_bars=False,
@@ -597,7 +599,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
     """Bayesian elimination and macro reachability survive extreme probabilities
     that would underflow plain float64 joint products."""
     with config.override(
-        **preset,
+        preset,
         parallel=False,
         progress_bars=False,
     ):
@@ -826,7 +828,7 @@ def test_background_average_straddles_last_binary64_midpoint(preset):
     on = t * np.eye(2)
     observed = np.stack((1.0 - on, on), axis=-1)
 
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         for pair in ((a, b), (b, a), (b, b), (0.5, b)):
             g = np.array(pair)
             tpm = FactoredTPM.from_factors(
@@ -865,7 +867,7 @@ def test_macro_midpoint_is_independent_of_unused_or_units(preset):
         MacroUnit((1, 2), 1, (0, 1, 1, 1)),
         MacroUnit((3, 4), 1, (0, 1, 1, 1)),
     )
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         state = (0,) * 5 + (1,)
         cause, _ = macro_tpms(Substrate(tpm), units, (state,))
         np.testing.assert_array_equal(cause.factor(0)[..., 1], t)

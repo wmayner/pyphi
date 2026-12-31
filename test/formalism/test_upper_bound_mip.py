@@ -51,7 +51,7 @@ def _search(substrate, state, preset="iit4_2023", *, early_stop=True, **options)
 
 class TestMipSearchConfig:
     def test_default_is_exact(self):
-        assert config.formalism.iit.mip_search == "EXACT"
+        assert config.mip_search == "EXACT"
         assert config.mip_search == "EXACT"
 
     @pytest.mark.parametrize("value", ["BOGUS", 123])
@@ -61,21 +61,21 @@ class TestMipSearchConfig:
             config.override(mip_search=value),
         ):
             pass
-        assert config.formalism.iit.mip_search == "EXACT"
+        assert config.mip_search == "EXACT"
 
     def test_rejected_under_iit3_and_restores_state(self):
         with (
             pytest.raises(ConfigurationError, match=r"accepts \['EXACT'\]"),
-            config.override(**presets.iit3, mip_search="UPPER_BOUND"),
+            config.override(presets.iit3, mip_search="UPPER_BOUND"),
         ):
             pass
-        assert config.formalism.iit.mip_search == "EXACT"
+        assert config.mip_search == "EXACT"
 
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_presets_reset_mip_search_to_exact(self, preset):
         with config.override(mip_search="UPPER_BOUND"):
             assert config.mip_search == "UPPER_BOUND"
-            with config.override(**preset):
+            with config.override(preset):
                 assert config.mip_search == "EXACT"
 
 
@@ -482,9 +482,7 @@ def test_values_of_many_partitions(substrate, preset):
                 _upper_bound_mip._partition(system, row),
                 system,
                 states,
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
+                system_measure=resolve_system_measure(config.system_phi_measure),
             )
             for (phi, normalized), side in zip(
                 values, (expected.cause, expected.effect), strict=True
@@ -503,3 +501,120 @@ def test_an_impossible_state_makes_no_difference_over_any_partition():
     system = System(substrate, (1, 1, 1))
     phi_c = _upper_bound_mip._DirectionPhi(system, Direction.CAUSE, (0, 1, 1))
     assert not phi_c(_all_partitions(3)).any()
+
+
+@pytest.mark.usefixtures("small_systems_too")
+def test_upper_bound_matches_exact_on_four_unit_random_substrate():
+    """UPPER_BOUND finds the 3-part minimum partition on this 4-unit substrate."""
+    tpm = np.array(
+        [
+            [
+                0.024323937221957585,
+                0.9137480355871757,
+                0.06363123568351937,
+                0.7661718003748521,
+            ],
+            [
+                0.5381623083305348,
+                0.16465246809946277,
+                0.7352595751503999,
+                0.7662945022211992,
+            ],
+            [
+                0.2248014817486533,
+                0.6215707225906824,
+                0.9753675475515292,
+                0.10740203778462053,
+            ],
+            [
+                0.7672544305197706,
+                0.35760909092253274,
+                0.8604051298495788,
+                0.9683113121314937,
+            ],
+            [
+                0.548922923239779,
+                0.9314107725268886,
+                0.34344859740396505,
+                0.050402248095785,
+            ],
+            [
+                0.3681688901909977,
+                0.31110256955884835,
+                0.45620965069553976,
+                0.09437016945331653,
+            ],
+            [
+                0.4029448396465677,
+                0.23585535550990328,
+                0.6303335729048674,
+                0.6331658725520836,
+            ],
+            [
+                0.5119322898600849,
+                0.642351238686257,
+                0.24770541947058736,
+                0.8673646741468559,
+            ],
+            [
+                0.6264845303618974,
+                0.856113707683027,
+                0.3008137152752314,
+                0.6989679413637804,
+            ],
+            [
+                0.7965490104599112,
+                0.4185758948551891,
+                0.8390882459419395,
+                0.40027086460341843,
+            ],
+            [
+                0.9347906787968501,
+                0.1304278647148592,
+                0.1255539918668291,
+                0.8182368475279143,
+            ],
+            [
+                0.6552690271230656,
+                0.18087155360163482,
+                0.5188531200467053,
+                0.402481269246968,
+            ],
+            [
+                0.3445721344078981,
+                0.3937004252838326,
+                0.3610907282719779,
+                0.6742265785136803,
+            ],
+            [
+                0.9133075476308901,
+                0.8261512111972268,
+                0.332336914670032,
+                0.2733967775609345,
+            ],
+            [
+                0.47240476784934027,
+                0.828645393144016,
+                0.8262876987603235,
+                0.7082353498412937,
+            ],
+            [
+                0.056365854673276844,
+                0.08000182136225728,
+                0.5233891955416223,
+                0.7905111497684868,
+            ],
+        ],
+        dtype=float,
+    )
+    substrate = Substrate(tpm)
+    exact, found = _search(substrate, (0, 1, 1, 0), preset="iit4_2023")
+    assert exact.mip_search == "EXACT"
+    assert found.mip_search == "UPPER_BOUND"
+    assert exact.partition.num_connections_cut() == 7
+    assert float(found.phi) == pytest.approx(float(exact.phi), abs=1e-12)
+    assert float(found.normalized_phi) == pytest.approx(
+        float(exact.normalized_phi), abs=1e-12
+    )
+    assert float(found.phi) == pytest.approx(0.03020541, abs=1e-7)
+    assert float(found.normalized_phi) == pytest.approx(0.00431506, abs=1e-7)

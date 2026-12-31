@@ -90,11 +90,11 @@ class CESMeasures:
 
     def setup(self) -> None:
         self.system = examples.basic_system()
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             ces_obj = iit3.ces(self.system)
             self.unpartitioned = ces_obj.distinctions
             self.partitioned = ces_obj.sia.partitioned_distinctions
 
     def time_ces_emd_basic_iit3(self) -> None:
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             ces.ces_distance(self.unpartitioned, self.partitioned, system=self.system)

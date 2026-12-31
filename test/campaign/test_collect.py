@@ -136,7 +136,6 @@ def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):
 
     The fixture has power: under IIT_3_0 the customized ces_measure changes
     Phi from 2.3125 (preset) to 1.0833."""
-    from dataclasses import replace
 
     from pyphi.conf import config
     from pyphi.conf import presets
@@ -146,15 +145,11 @@ def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):
     substrate = examples.basic_substrate()
     state = (1, 0, 0)
     preset = presets.by_name["IIT_3_0"]
-    custom_iit = replace(preset["iit"], ces_measure="SUM_SMALL_PHI")
     with config.override(
-        **{k: v for k, v in preset.items() if k != "iit"},
-        iit=custom_iit,
-        parallel=False,
-        progress_bars=False,
+        preset, ces_measure="SUM_SMALL_PHI", parallel=False, progress_bars=False
     ):
         direct = float(System(substrate, state).sia().phi)
-        with config.override(iit=preset["iit"]):
+        with config.override(preset):
             preset_value = float(System(substrate, state).sia().phi)
         assert direct != preset_value  # the customization has an effect
         Campaign.sweep(

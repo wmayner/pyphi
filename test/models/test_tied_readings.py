@@ -182,7 +182,7 @@ def test_the_current_states_of_all_units_tell_readings_apart():
     thirds = [(2, 0, 4), (3, 2, 3), (0, 6, 3), (6, 4, 2)]
     thirds += [(2, 3, 4), (2, 4, 2), (4, 0, 4), (4, 6, 6)]
     system = System(Substrate([[p / 6 for p in row] for row in thirds]), (1, 0, 0))
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         ces = system.ces()
         (distinction,) = ces.distinctions
         assert distinction.mechanism == (2,)
@@ -231,7 +231,7 @@ def test_combinations_tie_with_the_largest_sum(monkeypatch, bound):
 
 def test_the_choice_maximizes_the_sum_over_the_relations():
     system = System(majority_ring_substrate(3, beta=0.3), (0, 0, 0))
-    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         state = system.sia().system_state
         some = UnresolvedDistinctions(list(system.all_distinctions())[-3:])
         sums = [

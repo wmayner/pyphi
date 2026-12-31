@@ -81,7 +81,7 @@ def compute_distinctions(
         The mechanisms and purviews to consider. By default, all of them.
     **kwargs
         ``parallel``, ``progress`` and the other keys of
-        ``config.infrastructure.parallel_distinction_evaluation`` override that
+        ``config.parallel_distinction_evaluation`` override that
         option.
 
     Returns
@@ -117,9 +117,7 @@ def compute_distinctions(
         # Larger mechanisms span larger cause/effect repertoires; a cheap
         # directional proxy for per-mechanism cost.
         size_func=_mech_cost,
-        **conf.parallel_kwargs(
-            config.infrastructure.parallel_distinction_evaluation, **kwargs
-        ),
+        **conf.parallel_kwargs(config.parallel_distinction_evaluation, **kwargs),
     )
     by_mechanism = {distinction.mechanism: distinction for distinction in found}
     concepts = [

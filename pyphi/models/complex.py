@@ -12,7 +12,7 @@ from typing import Any
 from typing import Self
 
 from pyphi import numerics
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import Settings
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -368,7 +368,7 @@ class Complexes(Displayable, ToPandasMixin, Serializable, tuple[Complex, ...]):
             phi_label = system_phi_label(self[0].sia.config, self[0].sia)
             rows.extend(_rows_about_equals(self, phi_label))
             formalism = _recorded_formalism(self[0].sia)
-            if formalism != IITConfig.version:
+            if formalism != Settings.iit_version:
                 rows.append(Row("Formalism", formalism))
 
         sections = [Section(rows=tuple(rows))]

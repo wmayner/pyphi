@@ -101,7 +101,7 @@ class DisplayRendering:
     def setup(self) -> None:
         sub = examples.grid3_substrate()
         sys = pyphi.System(sub, (0, 1, 0))
-        with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
             self.ces = sys.ces()
         self.col100 = [i * 0.123456 for i in range(100)]
 

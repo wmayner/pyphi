@@ -18,7 +18,7 @@ class SubstrateAndSystemSpine:
     def setup(self) -> None:
         self.basic = examples.basic_substrate()
         self.fig1a = examples.iit4_2023_fig1a_substrate()
-        with config.override(**presets.iit4_2026, progress_bars=False):
+        with config.override(presets.iit4_2026, progress_bars=False):
             self.sys_basic = System(self.basic, (1, 1, 0))
             self.sys_sub = System(self.fig1a, (0, 1, 1), subset=(0, 1))
         self.part = DirectedBipartition(Direction.CAUSE, (0,), (1, 2))
@@ -56,15 +56,15 @@ class IIT3FormalismHotPaths:
 
     def setup(self) -> None:
         self.basic = examples.basic_substrate()
-        with config.override(**presets.iit3, progress_bars=False):
+        with config.override(presets.iit3, progress_bars=False):
             self.sys = System(self.basic, (1, 1, 0))
             self.unpart = iit3._compute_distinctions(self.sys)
             self.part = DirectedBipartition(Direction.CAUSE, (0,), (1, 2))
 
     def time_iit3_evaluate_partition(self) -> None:
-        with config.override(**presets.iit3, progress_bars=False):
+        with config.override(presets.iit3, progress_bars=False):
             iit3.evaluate_partition(self.part, self.sys, self.unpart)
 
     def time_iit3_sia_basic(self) -> None:
-        with config.override(**presets.iit3, progress_bars=False):
+        with config.override(presets.iit3, progress_bars=False):
             iit3.sia(self.sys)

@@ -21,7 +21,7 @@ def substrate():
 @pytest.fixture(scope="module")
 def cards(substrate):
     """The cards of the results for one state, by name."""
-    with pyphi.config.override(**pyphi.iit4_2023):
+    with pyphi.config.override(pyphi.iit4_2023):
         analysis = pyphi.analyze(substrate, (0, 1, 1))
         distinction = analysis.ces.distinctions[(0, 1)]
         (relation,) = analysis.ces.relations.strongest(1)
@@ -90,7 +90,7 @@ def test_cards_of_actual_causation_write_units_in_the_same_way():
         examples.actual_causation_substrate(), (1, 0), (1, 0), ("OR", "AND"), ("OR",)
     )
     assert repr(transition) == "Transition(OR,AND ━━▶ OR)"
-    with pyphi.config.override(**pyphi.iit4_2023):
+    with pyphi.config.override(pyphi.iit4_2023):
         link = transition.find_actual_cause(("OR",))
     assert _value(repr(link), "Mechanism") == "OR"
     assert _value(repr(link.ria), "Purview") == link.purview_label

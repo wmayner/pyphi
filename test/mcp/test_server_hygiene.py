@@ -414,7 +414,7 @@ def test_inspect_shows_the_system_as_the_analysis_treated_it(fresh_server_state)
     card = srv.inspect(ref, "system")["card"]
     system = _state.get_result(ref).system
     assert card != str(system)
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         assert card == str(system)
     # With C held ON, as in the current state, B turns ON with this probability after
     # both A and B were OFF.
@@ -473,9 +473,9 @@ def test_inspect_lists_the_parts_that_it_can_read(full_ref, path):
 
 
 def test_inspect_names_a_long_part_by_its_type(full_ref):
-    assert srv.inspect(full_ref, "sia")["parts"]["config"] == "ConfigSnapshot"
+    assert srv.inspect(full_ref, "sia")["parts"]["config"] == "Settings"
     config = srv.inspect(full_ref, "sia.config")["value"]
-    assert config["formalism"]["iit"]["version"] == "IIT_4_0_2023"
+    assert config["iit_version"] == "IIT_4_0_2023"
 
 
 def test_inspect_refuses_a_value_that_is_too_long(full_ref, monkeypatch):
@@ -597,16 +597,16 @@ def test_plot_repertoires_draws_under_the_results_own_configuration(
     real = visualize.plot_repertoires
 
     def spy(system, sia, **kwargs):
-        seen.append(sia.config.formalism.iit.version)
+        seen.append(sia.config.iit_version)
         return real(system, sia, **kwargs)
 
     monkeypatch.setattr(visualize, "plot_repertoires", spy)
     ref = srv.analyze(basic_handle, BASIC_STATE, formalism="IIT_4_0_2026")["result_ref"]
-    assert pyphi.config.formalism.iit.version == "IIT_4_0_2023"
+    assert pyphi.config.iit_version == "IIT_4_0_2023"
     out = srv.plot(ref, kind="repertoires")
     assert ".png" in out[0]
     assert seen == ["IIT_4_0_2026"]
-    assert pyphi.config.formalism.iit.version == "IIT_4_0_2023"
+    assert pyphi.config.iit_version == "IIT_4_0_2023"
 
 
 @needs_viz

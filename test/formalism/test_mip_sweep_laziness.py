@@ -27,7 +27,7 @@ def _iit4():
     # The properties pinned here are those of the general sweep, which the
     # table search of ``pyphi.formalism.iit4._mechanism_mip`` replaces where
     # it applies; that search builds no partition objects but the selected.
-    with config.override(**presets.iit4_2023, progress_bars=False), _tables.disabled():
+    with config.override(presets.iit4_2023, progress_bars=False), _tables.disabled():
         yield
 
 
@@ -60,7 +60,7 @@ def test_a_truncated_sweep_builds_only_what_it_evaluates(_iit4, monkeypatch):
     mechanism = (0, 1, 2)
     purview = (0, 1, 2)
 
-    with config.override(shortcircuit_sia=True):
+    with config.override(shortcircuit_partitions=True):
         mip = system.find_mip(Direction.CAUSE, mechanism, purview)
 
     assert float(mip.phi) == 0.0, "the fixture must be one the sweep truncates"
@@ -83,7 +83,7 @@ def test_a_complete_sweep_builds_every_partition(_iit4, monkeypatch):
     mechanism = (0, 1)
     purview = (0, 1, 2)
 
-    with config.override(shortcircuit_sia=False):
+    with config.override(shortcircuit_partitions=False):
         system.find_mip(Direction.CAUSE, mechanism, purview)
 
     total = partition_sweep_count(len(mechanism), len(purview))
@@ -100,7 +100,7 @@ def test_the_margin_is_reported_for_a_complete_sweep(_iit4):
     list.
     """
     system = _system()
-    with config.override(shortcircuit_sia=False):
+    with config.override(shortcircuit_partitions=False):
         mip = system.find_mip(Direction.EFFECT, (0, 1, 2), (0, 1, 2))
     assert mip.partition_margin is not None
 

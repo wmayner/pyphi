@@ -47,7 +47,7 @@ from pyphi.conf import config
 from pyphi.conf import parallel_kwargs
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf.settings import Settings
 from pyphi.core.tpm._support import has_predecessor
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -137,7 +137,7 @@ class SearchBounds:
         more. A unit with n constituents and an update grain of τ′ has N = 2^(n·τ′)
         sequences and 2^(N−1) − 1 mappings, not counting those that only exchange its
         two states. The default, 8, is enough for three constituents with an update
-        grain of 1.
+        grain of 1. Must be at least 1.
     apportionment : {"NONE", "ENUMERATE"}
         Whether to try macro units with a background apportionment (see
         :class:`~pyphi.macro.units.MacroUnit`). ``"NONE"``, the default, tries none.
@@ -206,6 +206,8 @@ class SearchBounds:
             )
         if self.max_depth < 0:
             raise ValueError(f"max_depth must be >= 0; got {self.max_depth}")
+        if self.exhaustive_cap < 1:
+            raise ValueError(f"exhaustive_cap must be >= 1; got {self.exhaustive_cap}")
         if self.mappings not in _MAPPING_POLICIES:
             raise ValueError(
                 f"unknown mappings policy {self.mappings!r}; "
@@ -689,7 +691,7 @@ class _Search:
         if not items:
             return []
         options = parallel_kwargs(
-            config.infrastructure.parallel_macro_system_evaluation, **self.options
+            config.parallel_macro_system_evaluation, **self.options
         )
         return map_reduce(function, items, desc=description, **options)
 
@@ -1330,7 +1332,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         if self.complexes:
             rows.extend(_rows_about_equals(self.complexes, "φ_s"))
             formalism = _recorded_formalism(self.complexes[0].sia)
-            if formalism != IITConfig.version:
+            if formalism != Settings.iit_version:
                 rows.append(Row("Formalism", formalism))
         sections = [Section(rows=tuple(rows))]
         if self.complexes:
@@ -1411,7 +1413,7 @@ def complexes(
         those made of up to four micro units, over a single update.
     parallel : bool, optional
         Whether to evaluate the candidate systems in parallel. By default,
-        ``config.infrastructure.parallel_macro_system_evaluation`` decides.
+        ``config.parallel_macro_system_evaluation`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default, the configuration decides.
 

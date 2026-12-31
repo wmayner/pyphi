@@ -102,7 +102,7 @@ def triggering_coefficient(triggered_tpm, mechanism, state, stimulus):
     this implementation:
 
     - p counts as greater than q only when their relative difference exceeds
-      ``10**-config.numerics.precision``. Otherwise rounding error could give a
+      ``10**-config.precision``. Otherwise rounding error could give a
       positive coefficient to a mechanism that the stimulus cannot influence.
     - When q = 1 the state is certain and the equation reads 0 / 0. The
       coefficient is then 0.

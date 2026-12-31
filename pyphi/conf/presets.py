@@ -7,123 +7,113 @@
 
 They are also available as ``pyphi.iit3`` and so on::
 
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         analysis = pyphi.analyze(substrate, state)
 
-A preset sets every option that affects results: those of
-``pyphi.config.formalism``, except ``relation_computation``, and ``precision``.
-``print(pyphi.iit3["iit"])`` shows the values.
+A preset is a dictionary that cannot be changed. It contains every option that affects
+results, except ``relation_computation``, which chooses how relations are computed and
+not their values. ``print(pyphi.iit3)`` shows them.
 
-A preset cannot be changed. To compute with one option of a version changed,
-write the option after the preset::
+To compute with one option of a version changed, write the option after the preset::
 
-    pyphi.config.override(**pyphi.iit4_2023, shortcircuit_sia=False)
-
-``precision`` is a key of the preset itself. To replace it, leave out the
-asterisks::
-
-    pyphi.config.override(pyphi.iit3, precision=8)
+    pyphi.config.override(pyphi.iit4_2023, shortcircuit_partitions=False)
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import contextlib
+import os
+import warnings
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from contextlib import nullcontext
-from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
-from pyphi.conf.formalism import ActualCausationConfig
-from pyphi.conf.formalism import IITConfig
+from pyphi.conf._former_names import advice
+from pyphi.conf._io import as_yaml
+from pyphi.conf.settings import OPTIONS
+from pyphi.conf.settings import Settings
+from pyphi.data_structures import FrozenMap
+from pyphi.warnings import PyPhiWarning
+
+_PACKAGE_PREFIX = f"{Path(__file__).parents[1]}{os.sep}"
+# CPython's C _warnings implementation treats skip_file_prefixes as strict prefixes,
+# so stripping ".py" lets contextlib's @contextmanager frames be skipped cleanly.
+_CONTEXTLIB_PREFIX = (
+    contextlib.__file__.removesuffix(".py") if contextlib.__file__ else None
+)
+_SKIP_PREFIXES = tuple(
+    dict.fromkeys(
+        prefix
+        for prefix in (
+            _PACKAGE_PREFIX,
+            os.path.realpath(_PACKAGE_PREFIX) + os.sep,
+            _CONTEXTLIB_PREFIX,
+            contextlib.contextmanager.__code__.co_filename.removesuffix(".py"),
+        )
+        if prefix
+    )
+)
 
 
-class _ReadOnlyMapping(Mapping[str, Any]):
-    """A mapping that cannot be changed.
+class _Preset(FrozenMap[str, Any]):
+    """The options of a version of IIT, with their values."""
 
-    Unlike :class:`types.MappingProxyType`, it can be copied and pickled.
-    """
+    __slots__ = ()
 
-    __slots__ = ("_data",)
-
-    def __init__(self, data: Mapping[str, Any]) -> None:
-        self._data = dict(data)
-
-    def __getitem__(self, key: str) -> Any:
-        return self._data[key]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._data)
-
-    def __len__(self) -> int:
-        return len(self._data)
+    def __getitem__(self, name: str) -> Any:
+        if name in self._dict or name in OPTIONS:
+            return self._dict[name]
+        raise KeyError(f"{name!r}. {advice(str(name), OPTIONS)}")
 
     def __repr__(self) -> str:
-        return repr(self._data)
-
-    def __reduce__(self) -> tuple[Any, ...]:
-        return (type(self), (self._data,))
+        return as_yaml(self)
 
 
-# IIT 3.0 (Oizumi, Albantakis & Tononi 2014).
-#
-# Ties: ``mip_tie_resolution`` decides between the partitions of a mechanism and a
-# purview, ``purview_tie_resolution`` between purviews, and ``sia_tie_resolution``
-# between the partitions of a system. No option decides between overlapping
-# systems with the same Φ, and then none of them is a complex.
-#
-# These options have no effect on the results: ``system_phi_measure``,
+def _preset(**options: Any) -> _Preset:
+    """Return a preset with these options, and the default of each other one."""
+    values = Settings(**options).affecting_results()
+    # It chooses how relations are computed, not their values, so a preset leaves it as
+    # it is.
+    del values["relation_computation"]
+    return _Preset(values)
+
+
+# These options have no effect on the results of IIT 3.0: ``system_phi_measure``,
 # ``specification_measure``, ``system_partition_include_total``,
-# ``relation_computation`` and ``state_tie_resolution``.
+# ``relation_computation`` and ``purview_state_tie_resolution``.
 # ``distinction_phi_normalization`` only determines ``normalized_phi``, which IIT 3.0
-# does not use, so ``"NONE"`` saves its computation. ``shortcircuit_sia`` applies to
-# the partitions of mechanisms. The search over the partitions of a system always
+# does not use, so ``"NONE"`` saves its computation. ``shortcircuit_partitions`` applies
+# to the partitions of mechanisms. The search over the partitions of a system always
 # stops at Φ = 0.
-iit3: Mapping[str, Any] = _ReadOnlyMapping(
-    {
-        "iit": IITConfig(
-            version="IIT_3_0",
-            # Distribution-distance measures used at the mechanism and CES
-            # levels.
-            mechanism_phi_measure="EMD",
-            ces_measure="EMD",
-            # IIT 3.0's system Φ is the CES-distance, not a 4.0 system
-            # measure; pin GID explicitly so the default's
-            # ``INTRINSIC_INFORMATION`` requirement is never inherited here.
-            system_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            # IIT 3.0 partition schemes.
-            mechanism_partition_scheme="JOINT_BIPARTITION",
-            system_partition_scheme="DIRECTED_BIPARTITION",
-            # Paper-faithful: a single node with a self-loop does not generate
-            # phi by itself.
-            single_micro_units_with_selfloops_have_phi=False,
-            # Two-step purview tie resolution: prefer larger phi, break
-            # remaining ties by larger purview. Matches PyPhi 1.x's
-            # ``pyphi_config_3.0.yml`` default.
-            purview_tie_resolution=["PHI", "PURVIEW_SIZE"],
-            mip_tie_resolution=["PHI", "PARTITION_LEX"],
-            sia_tie_resolution=["PHI", "PARTITION_LEX"],
-            # Paper-faithful: a cut can introduce a new concept; PyPhi does
-            # not optimize this away.
-            assume_partitions_cannot_create_new_concepts=False,
-            distinction_phi_normalization="NONE",
-            # Background units are fixed at their observed current state on the
-            # cause side (the PyPhi 1.x / post-2014-literature convention), so
-            # proper-subset analyses reproduce PyPhi 1.x results. Oizumi et al.
-            # (2014) itself fixed them at their actual past state for causes
-            # (IIT 4.0, S2 Text). The global default is IIT 4.0 Eq. 4 causal
-            # marginalization.
-            background_conditioning="CONDITION_CURRENT_STATE",
-        ),
-        "actual_causation": ActualCausationConfig(
-            # PMI is the paper-canonical alpha measure for IIT 3.0 actual
-            # causation (Albantakis et al. 2019).
-            alpha_measure="PMI",
-        ),
-        # IIT 3.0 uses precision 6, the tolerance at which its published values
-        # were computed.
-        "precision": 6,
-    }
+#
+# Ties: ``mechanism_partition_tie_resolution`` decides between the partitions of a
+# mechanism and a purview, ``purview_tie_resolution`` between purviews, and
+# ``system_partition_tie_resolution`` between the partitions of a system. No option
+# decides between overlapping systems with the same Φ, and then none of them is a
+# complex.
+iit3 = _preset(
+    iit_version="IIT_3_0",
+    mechanism_phi_measure="EMD",
+    ces_measure="EMD",
+    # Φ is the distance between cause-effect structures, not a measure for systems. The
+    # default would name the requirement of the 2026 version.
+    system_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+    mechanism_partition_scheme="JOINT_BIPARTITION",
+    system_partition_scheme="DIRECTED_BIPARTITION",
+    single_micro_units_with_selfloops_have_phi=False,
+    # Of the purviews with the largest φ, the largest, as in PyPhi 1.x.
+    purview_tie_resolution=["PHI", "PURVIEW_SIZE"],
+    mechanism_partition_tie_resolution=["PHI", "PARTITION_LEX"],
+    system_partition_tie_resolution=["PHI", "PARTITION_LEX"],
+    distinction_phi_normalization="NONE",
+    # In cause repertoires, background units are fixed in their current state. This is
+    # the convention of PyPhi 1.x and of the literature after 2014. Oizumi et al. (2014)
+    # themselves fixed them in their actual past state (Albantakis et al. 2023, S2 Text).
+    background_conditioning="CONDITION_CURRENT_STATE",
+    # The tolerance at which the published values of IIT 3.0 were computed.
+    precision=6,
 )
 """The settings of IIT 3.0 (Oizumi et al. 2014).
 
@@ -132,32 +122,25 @@ Its measure is the earth mover's distance, which needs the ``emd`` extra.
 
 :meta hide-value:"""
 
-# The measure fields are set explicitly, not left to the ``IITConfig`` dataclass
-# defaults: those defaults encode the *default* formalism (IIT 4.0 2026, whose
-# ``system_phi_measure`` is ``INTRINSIC_INFORMATION``), so a non-default
-# preset that omitted a measure would silently inherit the requirement. A preset is an
-# absolute formalism, independent of what the current default happens to be.
-iit4_2023: Mapping[str, Any] = _ReadOnlyMapping(
-    {
-        "iit": IITConfig(
-            version="IIT_4_0_2023",
-            # IIT 4.0 system φ without the requirement: GID at every level.
-            mechanism_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            system_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            # System MIP: smallest normalized φ; among partitions whose
-            # clamped normalized φ is zero, the most negative unclamped
-            # value; then largest raw φ; then lexicographic order.
-            sia_tie_resolution=(
-                "NORMALIZED_PHI",
-                "SIGNED_NORMALIZED_PHI",
-                "NEGATIVE_PHI",
-                "PARTITION_LEX",
-            ),
-        ),
-        "actual_causation": ActualCausationConfig(),
-        "precision": 13,
-    }
+# What defines a version is written out, also where it is the default, so that it does
+# not change with the default version.
+_iit4 = {
+    "mechanism_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+    "specification_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+    # The smallest normalized φ. Among partitions where that is zero, the most negative
+    # value before clamping. Then the largest φ, and then lexicographic order.
+    "system_partition_tie_resolution": (
+        "NORMALIZED_PHI",
+        "SIGNED_NORMALIZED_PHI",
+        "NEGATIVE_PHI",
+        "PARTITION_LEX",
+    ),
+}
+
+iit4_2023 = _preset(
+    iit_version="IIT_4_0_2023",
+    system_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+    **_iit4,
 )
 """The settings of IIT 4.0 (Albantakis et al. 2023).
 
@@ -165,27 +148,8 @@ iit4_2023: Mapping[str, Any] = _ReadOnlyMapping(
 
 :meta hide-value:"""
 
-iit4_2026: Mapping[str, Any] = _ReadOnlyMapping(
-    {
-        "iit": IITConfig(
-            version="IIT_4_0_2026",
-            mechanism_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            # System φ applies the intrinsic-information requirement, Eq. 23.
-            system_phi_measure="INTRINSIC_INFORMATION",
-            specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            # System MIP: smallest normalized φ; among partitions whose
-            # clamped normalized φ is zero, the most negative unclamped
-            # value; then largest raw φ; then lexicographic order.
-            sia_tie_resolution=(
-                "NORMALIZED_PHI",
-                "SIGNED_NORMALIZED_PHI",
-                "NEGATIVE_PHI",
-                "PARTITION_LEX",
-            ),
-        ),
-        "actual_causation": ActualCausationConfig(),
-        "precision": 13,
-    }
+iit4_2026 = _preset(
+    iit_version="IIT_4_0_2026", system_phi_measure="INTRINSIC_INFORMATION", **_iit4
 )
 """The settings of IIT 4.0 with the intrinsic-information requirement.
 
@@ -194,39 +158,57 @@ defaults.
 
 :meta hide-value:"""
 
-# Map a formalism version-name string (as stored in
-# ``config.formalism.iit.version``) to its preset dict, for callers that select
-# a formalism by name (e.g. ``pyphi.sweep``, ``pyphi.analyze``).
-by_name: Mapping[str, Mapping[str, Any]] = _ReadOnlyMapping(
-    {
-        "IIT_3_0": iit3,
-        "IIT_4_0_2023": iit4_2023,
-        "IIT_4_0_2026": iit4_2026,
-    }
+by_name: FrozenMap[str, _Preset] = FrozenMap(
+    {preset["iit_version"]: preset for preset in (iit3, iit4_2023, iit4_2026)}
 )
 """The presets by version, which is ``"IIT_3_0"``, ``"IIT_4_0_2023"`` or
 ``"IIT_4_0_2026"``.
 
 :meta hide-value:"""
 
-# Options that choose how a quantity is computed, not its value. Applying a
-# preset keeps their current values, so a preset never undoes them.
-_STRATEGY_FIELDS = ("relation_computation",)
-
-# Mark each preset's IITConfig so that applying it can be told apart from an
-# explicit IITConfig that happens to equal it. The mark is an instance
-# attribute outside the dataclass fields: copy, deepcopy and pickle keep it,
-# dataclasses.replace() drops it, and equality ignores it.
-_PRESET_MARK = "_pyphi_preset"
-for _preset in (iit3, iit4_2023, iit4_2026):
-    object.__setattr__(_preset["iit"], _PRESET_MARK, True)
-
-# The same presets under the names they are exported by (``pyphi.iit3`` ...).
-_ALIASES: dict[str, str] = {
+_VERSIONS = {
     "iit3": "IIT_3_0",
     "iit4_2023": "IIT_4_0_2023",
     "iit4_2026": "IIT_4_0_2026",
 }
+"""The version of IIT that each preset selects, by the name of the preset."""
+
+_PRESET_ATTR_BY_VERSION = {version: attr for attr, version in _VERSIONS.items()}
+_IIT4_VERSIONS = frozenset({"IIT_4_0_2023", "IIT_4_0_2026"})
+
+
+def _warn_if_mip_search_reset(
+    name: str | None, *, mip_search: str | None = None
+) -> None:
+    """Warn if applying an IIT 4.0 preset resets an active ``mip_search`` override.
+
+    Parameters
+    ----------
+    name : str or None
+        The canonical version name from :func:`canonical`.
+    mip_search : str or None, optional
+        An explicit ``mip_search`` passed alongside ``formalism``. When given,
+        the call overrides the preset and no warning is emitted.
+    """
+    if name is None or mip_search is not None or name not in _IIT4_VERSIONS:
+        return
+    from pyphi.conf import config
+
+    preset_value = by_name[name]["mip_search"]
+    if config.mip_search == preset_value:
+        return
+    preset_attr = _PRESET_ATTR_BY_VERSION[name]
+    warnings.warn(
+        f"formalism={name!r} applies the complete {name} preset, which "
+        f"resets mip_search from {config.mip_search!r} to {preset_value!r}. "
+        f"To combine a version preset with mip_search={config.mip_search!r}, "
+        f"pass mip_search={config.mip_search!r} to pyphi.analyze(), or apply "
+        f"the option after the preset "
+        f"(pyphi.config.override(pyphi.{preset_attr}, "
+        f"mip_search={config.mip_search!r})) and leave formalism unset.",
+        PyPhiWarning,
+        skip_file_prefixes=_SKIP_PREFIXES,
+    )
 
 
 def canonical(formalism: Any) -> str | None:
@@ -259,43 +241,21 @@ def canonical(formalism: Any) -> str | None:
     if formalism is None:
         return None
     if isinstance(formalism, Mapping):
-        name = getattr(formalism.get("iit"), "version", None)
+        name = formalism.get("iit_version")
     else:
-        name = _ALIASES.get(str(formalism).lower(), str(formalism).upper())
+        name = _VERSIONS.get(str(formalism).lower(), str(formalism).upper())
     preset = by_name.get(name) if isinstance(name, str) else None
     if preset is None:
         valid = ", ".join(sorted(by_name))
         raise ValueError(f"unknown formalism {formalism!r}; expected one of: {valid}")
-    if isinstance(formalism, Mapping) and dict(formalism) != dict(preset):
+    if isinstance(formalism, Mapping) and formalism != preset:
         raise ValueError(
             f"formalism= selects a published version of IIT by its preset, but "
             f"this mapping differs from the {name} preset. To compute with "
-            "modified settings, apply them with pyphi.config.override(**settings) "
+            "modified settings, apply them with pyphi.config.override(settings) "
             "and leave formalism unset."
         )
     return name
-
-
-def _keep_strategy(iit: Any, current: Any) -> Any:
-    """Return the settings to apply for ``iit``, keeping ``relation_computation``.
-
-    Parameters
-    ----------
-    iit : IITConfig
-        The settings that are about to be applied.
-    current : IITConfig
-        The settings that are in effect.
-
-    Returns
-    -------
-    IITConfig
-        If ``iit`` belongs to a preset, or to a copy of one, it is returned with
-        the current value of ``relation_computation``. Any other ``IITConfig``
-        is returned unchanged, even if its values equal those of a preset.
-    """
-    if not getattr(iit, _PRESET_MARK, False):
-        return iit
-    return replace(iit, **{name: getattr(current, name) for name in _STRATEGY_FIELDS})
 
 
 def use(formalism: Any) -> AbstractContextManager[Any]:
@@ -319,9 +279,10 @@ def use(formalism: Any) -> AbstractContextManager[Any]:
     name = canonical(formalism)
     if name is None:
         return nullcontext()
+    _warn_if_mip_search_reset(name)
     from pyphi.conf import config
 
-    return config.override(**by_name[name])
+    return config.override(by_name[name])
 
 
 __all__ = [

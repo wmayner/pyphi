@@ -59,7 +59,7 @@ class PartitionedRepertoireSchemeRegistry(Registry):
     """The rules for the repertoire of a partitioned occurrence, by name.
 
     :data:`partitioned_repertoire_schemes` holds the names that
-    ``config.formalism.actual_causation.partitioned_repertoire_scheme`` accepts. The
+    ``config.actual_causation_partitioned_repertoire_scheme`` accepts. The
     built-in one is ``"PRODUCT"``, the definition of the paper: the product of the
     repertoires of the parts (Albantakis et al. 2019, Eq. 8 for effects and Eq. 10
     for causes).
@@ -86,7 +86,8 @@ class PartitionedRepertoireSchemeRegistry(Registry):
     >>> substrate = pyphi.examples.actual_causation_substrate()
     >>> gates = ("OR", "AND")
     >>> transition = pyphi.actual.Transition(substrate, (1, 0), (1, 0), gates, gates)
-    >>> with pyphi.config.override(partitioned_repertoire_scheme="UNIFORM"):
+    >>> settings = {"actual_causation_partitioned_repertoire_scheme": "UNIFORM"}
+    >>> with pyphi.config.override(settings):
     ...     transition.find_mip(Direction.EFFECT, gates, gates).alpha
     2.0
 
@@ -101,12 +102,12 @@ class PartitionedRepertoireSchemeRegistry(Registry):
 partitioned_repertoire_schemes = PartitionedRepertoireSchemeRegistry()
 """The rules for the repertoire of a partitioned occurrence, by name.
 
-The option ``config.formalism.actual_causation.partitioned_repertoire_scheme``
+The option ``config.actual_causation_partitioned_repertoire_scheme``
 selects one."""
 
 
 def _configured_repertoire_scheme():
-    name = config.formalism.actual_causation.partitioned_repertoire_scheme
+    name = config.actual_causation_partitioned_repertoire_scheme
     return partitioned_repertoire_schemes[name]
 
 
@@ -146,7 +147,7 @@ def probability_distance(
     measure : str or callable, optional
         The measure, as a function or by its name in
         :data:`pyphi.measures.distribution.actual_causation_measures`. Defaults to
-        ``config.formalism.actual_causation.alpha_measure``.
+        ``config.actual_causation_measure``.
     signed : bool, optional
         What PMI and WPMI return if one of the probabilities is zero. By default,
         this is 0. If True, it is +∞ for ``q`` = 0, and for ``p`` = 0 it is −∞ with
@@ -172,7 +173,7 @@ def probability_distance(
     0.5
     """
     if measure is None:
-        measure = config.formalism.actual_causation.alpha_measure
+        measure = config.actual_causation_measure
     if isinstance(measure, str):
         measure = measures[measure]
     weighted = measure is weighted_pointwise_mutual_information
@@ -221,7 +222,7 @@ def _configured_partition_scheme():
     (2019), Eqs. 7 and 9 and Fig. 3. For a mechanism of one unit, that is only the
     partition that separates it from the whole purview.
     """
-    return partition_types[config.formalism.actual_causation.mechanism_partition_scheme]
+    return partition_types[config.actual_causation_partition_scheme]
 
 
 def _find_mip(transition: Transition, direction, mechanism, purview, allow_neg=False):
@@ -267,7 +268,7 @@ def _find_mip(transition: Transition, direction, mechanism, purview, allow_neg=F
     probability = _probability.for_ratio(
         transition.probability, direction, mechanism, purview
     )
-    measure = measures[config.formalism.actual_causation.alpha_measure]
+    measure = measures[config.actual_causation_measure]
     repertoire_scheme = _configured_repertoire_scheme()
     partitions = _configured_partition_scheme()(
         mechanism, purview, transition.unit_labels
@@ -423,7 +424,7 @@ def _directed_account(
             m for m in dict.fromkeys(mechanisms) if available.issuperset(m)
         )
     parallel_kwargs = conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_distinction_evaluation),
+        dict(config.parallel_distinction_evaluation),
         **options,
     )
     links = map_reduce(
@@ -544,8 +545,9 @@ def _sia(transition, direction, **options):
     𝒜 is the smallest value of :func:`account_distance` over the partitions, between
     the accounts before and after the partition. It is 0, and no partition is
     evaluated, if the transition is empty or has no causal links, and for both
-    directions together also if it is not weakly connected. With ``shortcircuit_sia``,
-    the search stops at the first partition with a value of 0 or less.
+    directions together also if it is not weakly connected. With
+    ``shortcircuit_partitions``, the search stops at the first partition with a value of
+    0 or less.
 
     Parameters
     ----------
@@ -602,7 +604,7 @@ def _sia(transition, direction, **options):
         )
 
     options = conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_partition_evaluation),
+        dict(config.parallel_system_partition_evaluation),
         **options,
     )
     ties = map_fold(
@@ -615,9 +617,7 @@ def _sia(transition, direction, **options):
             "unpartitioned_account": unpartitioned_account,
         },
         # One partition without a loss of α is enough to show that 𝒜 isn't positive.
-        shortcircuit_func=(
-            utils.is_falsy if config.formalism.iit.shortcircuit_sia else None
-        ),
+        shortcircuit_func=(utils.is_falsy if config.shortcircuit_partitions else None),
         desc="Evaluating transition partitions",
         **options,
     )

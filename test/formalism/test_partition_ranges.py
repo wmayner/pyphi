@@ -52,8 +52,8 @@ def _example(name, state):
 def test_mechanism(
     version, name, state, mechanism, direction, purview, starts, shortcircuit
 ):
-    settings = {**PIN, "shortcircuit_sia": shortcircuit}
-    with config.override(**presets.by_name[version], **settings), _tables.disabled():
+    settings = {**PIN, "shortcircuit_partitions": shortcircuit}
+    with config.override(presets.by_name[version], **settings), _tables.disabled():
         query = partial(
             _queries.find_mip, _example(name, state), direction, mechanism, purview
         )
@@ -75,10 +75,10 @@ def test_mechanism(
     ],
 )
 def test_system(name, state, scheme, starts, shortcircuit):
-    settings = {**PIN, "shortcircuit_sia": shortcircuit}
+    settings = {**PIN, "shortcircuit_partitions": shortcircuit}
     with (
         config.override(
-            **presets.by_name["IIT_4_0_2026"], system_partition_scheme=scheme, **settings
+            presets.by_name["IIT_4_0_2026"], system_partition_scheme=scheme, **settings
         ),
         _tables.disabled(),
     ):
@@ -96,12 +96,12 @@ def test_system(name, state, scheme, starts, shortcircuit):
     shortcircuit=st.booleans(),
 )
 def test_generated_systems(data, version, ties, shortcircuit):
-    settings = {**PIN, "shortcircuit_sia": shortcircuit}
+    settings = {**PIN, "shortcircuit_partitions": shortcircuit}
     if ties is not None:
-        settings["mip_tie_resolution"] = ties
+        settings["mechanism_partition_tie_resolution"] = ties
         if version != "IIT_3_0":
-            settings["sia_tie_resolution"] = ties
-    with config.override(**presets.by_name[version], **settings), _tables.disabled():
+            settings["system_partition_tie_resolution"] = ties
+    with config.override(presets.by_name[version], **settings), _tables.disabled():
         system = data.draw(small_system(levels=POSITIVE_LEVELS))
         starts = data.draw(st.lists(st.integers(0, 25), max_size=4))
         mechanism, purview = data.draw(mechanism_purview_pair(system))
@@ -116,9 +116,9 @@ def test_generated_systems(data, version, ties, shortcircuit):
 
 
 def test_tied_partitions_keep_their_order():
-    settings = {**PIN, "mip_tie_resolution": ("NORMALIZED_PHI",)}
+    settings = {**PIN, "mechanism_partition_tie_resolution": ("NORMALIZED_PHI",)}
     with (
-        config.override(**presets.by_name["IIT_4_0_2026"], **settings),
+        config.override(presets.by_name["IIT_4_0_2026"], **settings),
         _tables.disabled(),
     ):
         system = _example("basic", (1, 0, 0))
@@ -136,7 +136,7 @@ def test_tied_partitions_keep_their_order():
 def test_search_that_ends_where_a_range_ends():
     """After a partition with φ = 0, the later ranges don't count."""
     with (
-        config.override(**presets.by_name["IIT_4_0_2026"], **PIN),
+        config.override(presets.by_name["IIT_4_0_2026"], **PIN),
         _tables.disabled(),
     ):
         system = _example("basic", (0, 0, 0))
@@ -167,7 +167,7 @@ def test_search_that_ends_where_a_range_ends():
 def test_few_partitions_are_evaluated_twice(monkeypatch):
     with (
         config.override(
-            **presets.by_name["IIT_4_0_2026"], **PIN, shortcircuit_sia=False
+            presets.by_name["IIT_4_0_2026"], **PIN, shortcircuit_partitions=False
         ),
         _tables.disabled(),
     ):
@@ -194,7 +194,7 @@ def test_tied_states_are_searched_in_the_same_process():
     """Otherwise each range would evaluate all the partitions for these states."""
     with (
         config.override(
-            **presets.by_name["IIT_4_0_2026"],
+            presets.by_name["IIT_4_0_2026"],
             progress_bars=False,
             parallel=True,
             parallel_backend="local",
@@ -225,10 +225,10 @@ def test_only_the_edge_cuts_in_the_range_are_checked(monkeypatch):
 
     monkeypatch.setattr(connectivity, "is_strong", record)
     with config.override(
-        **presets.by_name["IIT_4_0_2026"],
+        presets.by_name["IIT_4_0_2026"],
         **PIN,
         system_partition_scheme="EDGE_CUT_ALL",
-        shortcircuit_sia=False,
+        shortcircuit_partitions=False,
     ):
         system = _example("basic", (1, 0, 0))
         evaluate_range(partial(_queries.sia, system), "system", (20, 30))
@@ -237,7 +237,7 @@ def test_only_the_edge_cuts_in_the_range_are_checked(monkeypatch):
 
 
 def test_search_by_a_faster_method_is_not_divided():
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         query = partial(_queries.sia, _example("basic", (1, 0, 0)))
         assert evaluate_range(query, "system", (0, 5)) == []
         assert_same_sia(divided(query, "system", 0, 5), query())

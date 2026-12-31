@@ -95,7 +95,7 @@ def test_nested_campaign_values_preserve_types_and_missing_results(fmt):
 
 def test_campaign_task_output_roundtrip_with_embedded_result(tmp_path):
     with config.override(
-        **presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
+        presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
     ):
         sia = System(examples.basic_substrate(), (1, 0, 0)).sia()
     out = CampaignTaskOutput(

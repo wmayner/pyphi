@@ -262,7 +262,7 @@ def test_an_excluded_candidate_cannot_connect_two_others():
 def test_only_candidates_with_positive_phi_are_complexes(preset, num_complexes):
     """Under IIT 4.0 every value above 0 is positive, however small."""
     candidates = [_candidate({0, 1}, 0.0), _candidate({2}, 1e-16)]
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         outcome = exclusion_cascade(candidates)
     assert outcome.accepted == tuple(candidates[1:])[:num_complexes]
     assert outcome.ties == ()
@@ -273,7 +273,7 @@ class TestIIT3:
 
     @pytest.fixture(autouse=True)
     def _iit3(self):
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             yield
 
     def test_overlapping_candidates_with_the_same_phi_are_not_complexes(self):

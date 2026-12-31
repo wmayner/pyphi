@@ -398,7 +398,7 @@ def test_averaging_cannot_give_a_reducible_effect_positive_phi():
     p[(1,) + (0,) * 13] += (-1 / 16, 1 / 16)
     factors = [p] + [np.array([0.0, 1.0])] * (n - 1)
     substrate = Substrate.from_factors(factors, parents=[inputs] + [()] * (n - 1))
-    with IIT_4_CONFIG, config.override(precision=13, shortcircuit_sia=True):
+    with IIT_4_CONFIG, config.override(precision=13, shortcircuit_partitions=True):
         system = System(substrate, (1,) * n, subset=inputs)
         np.testing.assert_array_equal(ra.effect_repertoire(system, (), (0,)), [0.1, 0.9])
         result = system.find_mip(Direction.EFFECT, inputs, (0,))

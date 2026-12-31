@@ -69,7 +69,7 @@ def _cluster_maxima(values: Iterable[float]) -> list[float]:
     """Group values that are equal within tolerance; return each group's maximum.
 
     Two values share a group when a chain of values joins them in which
-    neighbours are equal up to ``config.numerics.precision``. That relation is
+    neighbours are equal up to ``config.precision``. That relation is
     transitive, unlike equality within tolerance itself, so the grouping does
     not depend on the order of the values. The maxima are increasing.
     """
@@ -137,7 +137,7 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
 
     - Two distinctions are the same when their mechanisms, purviews and specified
       states are the same and their φ_d are equal up to
-      ``config.numerics.precision``. Their repertoires are not compared, because
+      ``config.precision``. Their repertoires are not compared, because
       no quantity here depends on them.
     - Two relations are the same when they bind the same distinctions.
     """
@@ -306,7 +306,7 @@ class Differentiation(Displayable, ToPandasMixin, Serializable):
         sum obtained by giving each distinction its largest triggering coefficient
         among the structures. Both have closed forms.
 
-        The bounds hold up to ``config.numerics.precision``. If the number of
+        The bounds hold up to ``config.precision``. If the number of
         relations exceeds the floating-point range, they are the largest richness and
         the total richness of the structures.
         """

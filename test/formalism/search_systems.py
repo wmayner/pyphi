@@ -102,7 +102,7 @@ def settings(preset, shortcircuit, **more):
     """Return the options of a formalism, run without workers or progress bars."""
     return {
         **getattr(presets, preset),
-        "shortcircuit_sia": shortcircuit,
+        "shortcircuit_partitions": shortcircuit,
         "progress_bars": False,
         "parallel": False,
         **more,
@@ -153,7 +153,7 @@ def _exact_marginals(system, direction, after):
         fractions = np.vectorize(Fraction, otypes=[object])(factor.astype(object))
         return np.broadcast_to(fractions, sizes)
 
-    conditioning = config.formalism.iit.background_conditioning
+    conditioning = config.background_conditioning
     if direction == Direction.CAUSE and conditioning == "CAUSAL_MARGINALIZATION":
         # How likely each previous state of the background is, given the current state.
         weight = math.prod(probability(u, x) for u, x in enumerate(system.state))

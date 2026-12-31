@@ -85,7 +85,7 @@ Then select both:
 standard = system.distinctions().to_pandas()
 
 changed = {
-    "iit.version": "IIT_4_0_LOG_RATIO",
+    "iit_version": "IIT_4_0_LOG_RATIO",
     "mechanism_phi_measure": "LOG_RATIO",
 }
 with pyphi.config.override(changed):
@@ -110,7 +110,7 @@ So far, only the $\varphi$ of mechanisms uses the measure. To use it for $\varph
 To start from IIT 4.0 (2023), derive your class from
 {class}`~pyphi.formalism.iit4.formalism.IIT4_2023Formalism` and leave out the first step. Select
 it together with the other settings of that version:
-`{**pyphi.iit4_2023, "iit.version": "…"}`. The argument `formalism=` accepts only the versions
+`{**pyphi.iit4_2023, "iit_version": "…"}`. The argument `formalism=` accepts only the versions
 that come with PyPhi.
 
 {class}`~pyphi.formalism.iit4.formalism.IIT4_2026Formalism` has other methods that you can

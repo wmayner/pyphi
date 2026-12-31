@@ -475,7 +475,7 @@ def _self_relations(distinctions):
 
     A self-relation exists if its φ_r is positive, however small, as for relations
     among more distinctions. The comparison is therefore exact and does not use
-    ``config.numerics.precision``.
+    ``config.precision``.
     """
     for distinction in distinctions:
         relation = Relation([distinction])
@@ -501,7 +501,7 @@ def _atom_groups(distinctions, atoms=None):
 
 def _cluster_histogram(raw: Mapping[float, int]) -> dict[float, int]:
     """Merge the buckets of ``{value: count}`` whose values are equal up to
-    ``config.numerics.precision``.
+    ``config.precision``.
 
     The values are sorted, and each maximal run in which every value equals
     its predecessor up to precision (:func:`pyphi.numerics.eq`) becomes one
@@ -873,7 +873,7 @@ class Relations(Frozen, Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         dict[float, int]
-            ``{φ_r: count}``. Values that are equal at ``config.numerics.precision``
+            ``{φ_r: count}``. Values that are equal at ``config.precision``
             are counted together; the key is the smallest of them, rounded to that
             precision. The counts add up to :meth:`num_relations`.
         """
@@ -1115,7 +1115,7 @@ class ConcreteRelations(frozenset, Relations):
     """The relations of a cause-effect structure as a set of :class:`Relation` objects.
 
     :meth:`Relations.materialize` returns one, and ``ces.relations`` is one when
-    ``config.formalism.iit.relation_computation`` is ``"CONCRETE"``. It is a
+    ``config.relation_computation`` is ``"CONCRETE"``. It is a
     frozenset with the methods of :class:`Relations`. ``to_pandas()`` gives one row
     per relation, with its mechanisms, φ_r, degree and purview.
 
@@ -1130,7 +1130,7 @@ class ConcreteRelations(frozenset, Relations):
             return ()
         # numerics: exact — the order in which the strongest relations are shown.
         strongest = sorted(
-            self.strongest(config.infrastructure.repr_max_table_rows),
+            self.strongest(config.repr_max_table_rows),
             key=lambda r: (-r.phi, len(r), [d.mechanism for d in r._ordered_relata]),
         )
         table = capped_table(
@@ -2090,7 +2090,7 @@ def relations(
         ``"ANALYTICAL"`` for totals without a list of relations, ``"CONCRETE"``
         for a set of relations, or a name registered in
         :data:`relation_computations`. Defaults to
-        ``config.formalism.iit.relation_computation``.
+        ``config.relation_computation``.
     **kwargs
         Options for the computation. ``"CONCRETE"`` takes ``max_degree``, the
         largest number of distinctions in a relation. ``"ANALYTICAL"`` takes none.
@@ -2117,7 +2117,7 @@ def relations(
             "distinctions.resolve_congruence(system.sia().system_state) first"
         )
     return relation_computations[
-        fallback(relation_computation, config.formalism.iit.relation_computation)
+        fallback(relation_computation, config.relation_computation)
     ](distinctions, **kwargs)
 
 
@@ -2125,7 +2125,7 @@ class RelationComputationsRegistry(Registry):
     """The available ways of computing relations, by name.
 
     :data:`relation_computations` holds the names that
-    ``config.formalism.iit.relation_computation`` accepts: ``"ANALYTICAL"`` for
+    ``config.relation_computation`` accepts: ``"ANALYTICAL"`` for
     :class:`AnalyticalRelations` and ``"CONCRETE"`` for
     :class:`ConcreteRelations`. To add one, register a function that takes the
     distinctions and returns a :class:`Relations`, then set

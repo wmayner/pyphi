@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import pyphi
 import pyphi.exceptions
 import pyphi.warnings
 from pyphi.cost import _LimitReached
@@ -148,3 +149,28 @@ def test_every_loaded_custom_init_exception_is_tested():
     }
     tested = {cls for cls, _ in _CASES}
     assert custom_init <= tested
+
+
+def test_unresolved_composition_error_selection_message():
+    """selection=True must not tell the user to set allow_greedy_composition=True."""
+    distinctions = ResolvedDistinctions(resolution_method="greedy")
+    with (
+        pyphi.config.override(allow_greedy_composition=True),
+        pytest.raises(UnresolvedCompositionError) as exc_info,
+    ):
+        distinctions.check_composition(selection=True)
+    exc = exc_info.value
+    assert exc.selection is True
+    assert "does not apply" in str(exc)
+    restored = pickle.loads(pickle.dumps(exc))
+    assert restored.selection is True
+    assert str(restored) == str(exc)
+
+    with (
+        pyphi.config.override(allow_greedy_composition=False),
+        pytest.raises(UnresolvedCompositionError) as exc_info_report,
+    ):
+        distinctions.check_composition(selection=False)
+    assert exc_info_report.value.selection is False
+    assert "allow_greedy_composition=True" in str(exc_info_report.value)
+    assert "does not apply" not in str(exc_info_report.value)

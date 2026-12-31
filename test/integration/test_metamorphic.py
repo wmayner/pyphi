@@ -56,7 +56,7 @@ def _tied(margin):
 
 
 def _pin(formalism):
-    return config.override(**presets.by_name[formalism])
+    return config.override(presets.by_name[formalism])
 
 
 def _analyze(substrate, state, subset=None, **kwargs):
@@ -413,7 +413,7 @@ def test_system_queries_are_invariant_under_unit_permutation(formalism, name):
     identity = _identity(substrate.size)
     nontrivial = 0
     with _pin(formalism):
-        measure = config.formalism.iit.specification_measure
+        measure = config.specification_measure
         a = pyphi.System(substrate, state, subset=subset)
         b = pyphi.System(permuted, pstate, subset=psubset)
         units = a.unit_indices

@@ -47,7 +47,7 @@ $10^{-16}$.
 Zero ties only with zero, and a negative value only with a negative one. $\varphi$ is zero if
 the partition changes the logarithm of the probability by at most $5 \times 10^{-16}/q$. If $q$ is
 below 0.005, the limit is $10^{-13}$. Any larger change counts. These rules are for the
-partitions of IIT 4.0. All other values are compared to `config.numerics.precision` decimal
+partitions of IIT 4.0. All other values are compared to `config.precision` decimal
 places ({doc}`ties`).
 
 In this example, two units copy each other's state with 30% noise. Cutting one of the two
@@ -198,12 +198,12 @@ the system isn't a complex.
 If one partition makes no difference to the system, $\varphi_s$ is zero, whatever the others
 do. By default, PyPhi therefore stops at the first partition with a value of zero or less.
 $\varphi_s$ is the same, but there is no margin, and the partition that is reported need not be
-the one with the lowest value. With `shortcircuit_sia=False`, PyPhi finds that partition and
+the one with the lowest value. With `shortcircuit_partitions=False`, PyPhi finds that partition and
 the margin as well.
 
 The option also gives you the margins of mechanisms with $\varphi = 0$. But any of the
 partitions with a value of zero or less can be reported there. To get the one with the lowest
-value, add `SIGNED_NORMALIZED_PHI` to `mip_tie_resolution`, after `NORMALIZED_PHI`.
+value, add `SIGNED_NORMALIZED_PHI` to `mechanism_partition_tie_resolution`, after `NORMALIZED_PHI`.
 
 When PyPhi looks for the minimum, a value counts as zero only if the way in which the
 probabilities are stored can explain it ({ref}`above <exact-comparison>`). In this example one
@@ -222,7 +222,7 @@ tpm = np.array([
     [b + e, b, b],
 ])
 
-with pyphi.config.override(shortcircuit_sia=False):
+with pyphi.config.override(shortcircuit_partitions=False):
     sia = pyphi.analyze(pyphi.Substrate(tpm), (0, 0, 0), compute="sia")
 
 print("φ_s:", sia.phi)

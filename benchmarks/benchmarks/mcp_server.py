@@ -50,7 +50,7 @@ class MCPSummariesAndContent:
             [t] * 65, [((i - 1) % 65,) for i in range(65)]
         )
         basic = pyphi.examples.basic_substrate()
-        with pyphi.config.override(**pyphi.iit4_2023, progress_bars=False):
+        with pyphi.config.override(pyphi.iit4_2023, progress_bars=False):
             self.analysis = pyphi.analyze(basic, (1, 1, 0))
             other = pyphi.analyze(basic, (1, 0, 0))
         self.refs = [_state.results.add(r, "") for r in (self.analysis, other)]

@@ -67,7 +67,7 @@ def _pin():
     fixture) and each test's own computation run under the same complete
     preset.
     """
-    return config.override(**presets.iit4_2026)
+    return config.override(presets.iit4_2026)
 
 
 @pytest.fixture(scope="module")

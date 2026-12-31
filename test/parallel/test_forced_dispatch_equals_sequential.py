@@ -27,7 +27,7 @@ BACKENDS = ["local", "thread"]
 
 ALL_LEVELS = (
     "parallel_complex_evaluation",
-    "parallel_partition_evaluation",
+    "parallel_system_partition_evaluation",
     "parallel_distinction_evaluation",
     "parallel_purview_evaluation",
     "parallel_mechanism_partition_evaluation",
@@ -38,13 +38,12 @@ def _forced(backend: str, levels=ALL_LEVELS, threshold: int = 2) -> dict:
     """Config override that sends every level in ``levels`` to ``backend``
     with two workers, one item per chunk and a sequential threshold low
     enough that a level with two or more items dispatches."""
-    c = config.infrastructure
     forced = {"parallel": True, "sequential_threshold": threshold, "chunksize": 1}
     return {
         "parallel": True,
         "parallel_backend": backend,
         "parallel_workers": 2,
-        **{k: {**getattr(c, k), **forced} for k in levels},
+        **{k: {**getattr(config, k), **forced} for k in levels},
     }
 
 
@@ -70,7 +69,7 @@ def test_2026_ces_with_relations(name, relations, backend):
     kwargs, state = CES_CASES[name]
     substrate = random_substrate(**kwargs)
     identity = tuple(range(substrate.size))
-    with config.override(**presets.iit4_2026, relation_computation=relations):
+    with config.override(presets.iit4_2026, relation_computation=relations):
         seq = pyphi.analyze(substrate, state, parallel=False, progress=False)
         with config.override(**_forced(backend)):
             par = pyphi.analyze(substrate, state, progress=False)
@@ -96,7 +95,7 @@ def test_complexes(formalism, kwargs, state, backend):
     """Substrate.complexes gives the same complexes, in the same order, with
     the candidate systems dispatched to workers."""
     substrate = random_substrate(**kwargs)
-    with config.override(**presets.by_name[formalism]):
+    with config.override(presets.by_name[formalism]):
         seq = substrate.complexes(state, parallel=False, progress=False)
         with config.override(
             **_forced(backend, levels=("parallel_complex_evaluation",))
@@ -113,7 +112,7 @@ def test_complexes(formalism, kwargs, state, backend):
 def test_explicit_candidates_keep_individual_background_settings(backend):
     substrate = random_substrate(seed=52, n=3)
     state = (0, 0, 1)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         candidates = [
             pyphi.System(
                 substrate,
@@ -130,9 +129,7 @@ def test_explicit_candidates_keep_individual_background_settings(backend):
             actual = substrate.all_sias(
                 state, candidates=iter(candidates), parallel=True, progress=False
             )
-    assert [
-        result.config.formalism.iit.background_conditioning for result in actual
-    ] == [
+    assert [result.config.background_conditioning for result in actual] == [
         "CONDITION_CURRENT_STATE",
         "CAUSAL_MARGINALIZATION",
     ]
@@ -163,7 +160,7 @@ def _account_form(account):
 def test_actual_causation(seed, alphabet, backend):
     """The transition's α, its partition and the account's links are the same
     with dispatch forced."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         t = _transition(seed, alphabet)
         seq = actual.sia(t, parallel=False, progress=False)
         seq_account = _account_form(actual.account(t))
@@ -187,7 +184,7 @@ def test_actual_zero_partition_ties_and_ordered_account_dispatch(backend):
         [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
     )
     t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
-    with config.override(**presets.iit4_2026, shortcircuit_sia=False):
+    with config.override(presets.iit4_2026, shortcircuit_partitions=False):
         seq = actual.sia(t, parallel=False, progress=False)
         expected = actual.account(t, mechanisms=[1, 0], parallel=False)
         with config.override(**_forced(backend)):
@@ -219,7 +216,7 @@ def test_forced_configuration_dispatches_to_workers(backend, monkeypatch):
     kwargs, state = CES_CASES["binary-52"]
     substrate = random_substrate(**kwargs)
     counts = {}
-    with config.override(**presets.iit4_2026, relation_computation="CONCRETE"):
+    with config.override(presets.iit4_2026, relation_computation="CONCRETE"):
         with config.override(**_forced(backend)):
             pyphi.analyze(substrate, state, progress=False)
         counts["ces"] = len(dispatched)

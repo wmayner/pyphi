@@ -113,7 +113,7 @@ def system_quality(sia: Any) -> SystemQuality:
         state_tie_status=getattr(getattr(sia, "state_tie", None), "status", None),
         system_fingerprint=getattr(sia, "system_fingerprint", None),
         search_domain=getattr(sia, "search_domain", None),
-        precision=snapshot.numerics.precision if snapshot is not None else None,
+        precision=snapshot.precision if snapshot is not None else None,
         mip_search=getattr(sia, "mip_search", None),
         system_phi_symbol="Φ"
         if getattr(sia, "_formalism_family", None) == "IIT_3_0"

@@ -8,7 +8,6 @@ Preferring larger purviews among equal φ values can change system Φ.
 
 from __future__ import annotations
 
-import dataclasses
 from typing import Any
 
 import numpy as np
@@ -105,13 +104,10 @@ def _value_diffs(diffs: list[str]) -> list[str]:
     return out
 
 
-def _override_iit(fixture: GoldenFixture, **fields: Any):
-    """Recompute the fixture with specific ``IITConfig`` fields replaced,
-    leaving every other 3.0 setting intact."""
-    with fixture.config_context():
-        new_iit = dataclasses.replace(config.formalism.iit, **fields)
-        with config.override(iit=new_iit):
-            return compute_all_layers(fixture)
+def _override_iit(fixture: GoldenFixture, **options: Any):
+    """Recompute the fixture with some options changed, and its others as they are."""
+    with fixture.config_context(), config.override(**options):
+        return compute_all_layers(fixture)
 
 
 @pytest.mark.parametrize("fixture", IIT3_FIXTURES, ids=lambda f: f.name)
@@ -185,7 +181,9 @@ def test_mip_and_sia_lex_tiebreak_preserve_all_phi_values(
     not a value-bearing decision."""
     base = _baseline(fixture)
     perturbed = _override_iit(
-        fixture, mip_tie_resolution=["PHI"], sia_tie_resolution=["PHI"]
+        fixture,
+        mechanism_partition_tie_resolution=["PHI"],
+        system_partition_tie_resolution=["PHI"],
     )
     value_diffs = _value_diffs(_diff(base[0], base[1], perturbed[0], perturbed[1]))
     assert not value_diffs, (

@@ -59,7 +59,7 @@ from .partitions import JointPartition
 from .partitions import concise_partition
 
 if TYPE_CHECKING:
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
     from pyphi.labels import UnitLabels
 
 
@@ -82,7 +82,7 @@ class AcRepertoireIrreducibilityAnalysis(
     alpha : float
         α, in bits. By default it is the logarithm (base 2) of the ratio of
         ``probability`` to ``partitioned_probability``; see
-        ``config.formalism.actual_causation.alpha_measure``.
+        ``config.actual_causation_measure``.
     state : tuple[int, ...]
         The state of the substrate at the time of the mechanism: after the
         transition for a cause, and before it for an effect.
@@ -1027,7 +1027,7 @@ class AcSystemIrreducibilityAnalysis(
         The labels of the units.
     reasons : list[NullResultReason]
         Why 𝒜 is 0, if no partition was evaluated.
-    config : ConfigSnapshot
+    config : Settings
         The settings used for the computation.
     provenance : Provenance
         The versions, time and duration of the computation.
@@ -1046,7 +1046,7 @@ class AcSystemIrreducibilityAnalysis(
     effect_indices: tuple[int, ...] | None
     unit_labels: UnitLabels | None
     reasons: list[NullResultReason]
-    config: ConfigSnapshot | None
+    config: Settings | None
     _partition_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None
     _nexus_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None
 

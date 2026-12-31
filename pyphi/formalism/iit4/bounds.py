@@ -307,8 +307,8 @@ def _require_valid_domain() -> None:
     """Raise ``ValueError`` unless the mechanism-level bounds are confirmed for
     the active version and mechanism measure.
     """
-    version = config.formalism.iit.version
-    measure = config.formalism.iit.mechanism_phi_measure
+    version = config.iit_version
+    measure = config.mechanism_phi_measure
     if (version, measure) not in MECHANISM_MEASURE_DOMAIN:
         raise ValueError(
             f"the mechanism-level bounds are not confirmed for "
@@ -322,8 +322,8 @@ def _require_valid_system_measure_domain() -> None:
     """Raise ``ValueError`` unless the system-level bounds are confirmed for the
     active version and system measure.
     """
-    version = config.formalism.iit.version
-    measure = config.formalism.iit.system_phi_measure
+    version = config.iit_version
+    measure = config.system_phi_measure
     if (version, measure) not in SYSTEM_MEASURE_DOMAIN:
         raise ValueError(
             f"the system-level bound is not confirmed for "
@@ -339,7 +339,7 @@ def _require_valid_system_domain() -> None:
     severs a self-connection.
     """
     _require_valid_system_measure_domain()
-    scheme = config.formalism.iit.system_partition_scheme
+    scheme = config.system_partition_scheme
     if scheme not in SYSTEM_PARTITION_SCHEME_DOMAIN:
         raise ValueError(
             f"the system-level bound assumes a partition scheme that does "
@@ -667,7 +667,7 @@ def _effect_perturbation_singleton_variation(
     ftpm: Any, u: int, full_state: tuple[int, ...]
 ) -> Fraction:
     """Return ``|p(1 | 0) − p(1 | 1)|`` for a system of one binary unit ``u``."""
-    if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
+    if not config.single_micro_units_with_selfloops_have_phi:
         return Fraction(0)
     parents = ftpm.parents(u)
     if u not in parents:
@@ -787,7 +787,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
         with ``system_partition_include_total``.
 
         The factor in front is 1 when the minimum partition is selected on
-        raw φ (``sia_tie_resolution`` starting with ``"PHI"``). For one unit
+        raw φ (``system_partition_tie_resolution`` starting with ``"PHI"``). For one unit
         the bound is ``|p(1 | 0) − p(1 | 1)|``, or 0 when
         ``single_micro_units_with_selfloops_have_phi`` is false.
 
@@ -815,8 +815,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
     errors in a computed one.
     """
     _require_valid_system_domain()
-    iit = config.formalism.iit
-    normalized = resolve_ties.rules(iit.sia_tie_resolution)[0] != "PHI"
+    normalized = resolve_ties.rules(config.system_partition_tie_resolution)[0] != "PHI"
     min_sum = _effect_perturbation_min_sender_sum(system)
     if min_sum is None:
         raise ValueError(
@@ -824,7 +823,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
             "nonempty system of binary units, with all other units in its background"
         )
     m = len(system.unit_indices)
-    include_total = bool(iit.system_partition_include_total)
+    include_total = bool(config.system_partition_include_total)
     if m == 1 or not normalized:
         exact_bound = min_sum
     else:
@@ -1048,11 +1047,10 @@ def _by_order_available() -> bool:
     """Whether the active configuration finds the exact minimum over mechanism
     partitions of effect loss per severed connection.
     """
-    iit = config.formalism.iit
     return (
-        iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
-        and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
-        and resolve_ties.rules(iit.mip_tie_resolution)[0] != "PHI"
+        config.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
+        and config.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
+        and resolve_ties.rules(config.mechanism_partition_tie_resolution)[0] != "PHI"
     )
 
 
@@ -1094,7 +1092,7 @@ def _by_order_bound(
     if not _by_order_available():
         raise ValueError(
             f"{bound} requires JOINT_PARTITION_ALL, NUM_CONNECTIONS_CUT, "
-            "EXACT search and normalized φ first in mip_tie_resolution"
+            "EXACT search and normalized φ first in mechanism_partition_tie_resolution"
         )
 
     joint = bound == "JOINT"
@@ -1173,7 +1171,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
         outside the confirmed domain. ``"BY_ORDER"`` and ``"JOINT"`` also
         require the ``JOINT_PARTITION_ALL`` scheme, the
         ``NUM_CONNECTIONS_CUT`` normalization, and normalized φ first in
-        ``mip_tie_resolution``.
+        ``mechanism_partition_tie_resolution``.
 
     Notes
     -----
@@ -1776,7 +1774,7 @@ def check_phi_bound(
 ) -> None:
     """Raise :class:`BoundViolationError` if a value exceeds its upper bound.
 
-    Does nothing unless ``config.infrastructure.validate_phi_bounds`` is set.
+    Does nothing unless ``config.validate_phi_bounds`` is set.
     It also returns without checking when no certified bound applies: for a
     system with a non-binary unit, a macro system, a configuration outside the
     confirmed domain, or a bound that is not certified.
@@ -1798,9 +1796,9 @@ def check_phi_bound(
     ------
     BoundViolationError
         If ``value`` exceeds the bound by more than
-        ``10**-config.numerics.precision``.
+        ``10**-config.precision``.
     """
-    if not config.infrastructure.validate_phi_bounds:
+    if not config.validate_phi_bounds:
         return
     if not _bounds_apply_to(system):
         return

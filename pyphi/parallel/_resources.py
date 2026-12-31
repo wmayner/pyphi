@@ -240,14 +240,13 @@ because those are recorded with results.
 def memory_ceiling() -> int:
     """Return the memory that the process may use before its caches stop growing.
 
-    This is ``pyphi.config.memory_ceiling_bytes`` if that is set. Otherwise it is
-    ``pyphi.config.memory_ceiling_percentage`` of :func:`memory_limit`, or the share
-    of a worker process if that is less.
+    This is ``pyphi.config.maximum_cache_memory_bytes`` if that is set. Otherwise it is
+    ``pyphi.config.maximum_cache_memory_percentage`` of
+    :func:`memory_limit`, or the share of a worker process if that is less.
     """
-    settings = config.infrastructure
-    if settings.memory_ceiling_bytes is not None:
-        return settings.memory_ceiling_bytes
-    ceiling = memory_limit() * settings.memory_ceiling_percentage // 100
+    if config.maximum_cache_memory_bytes is not None:
+        return config.maximum_cache_memory_bytes
+    ceiling = memory_limit() * config.maximum_cache_memory_percentage // 100
     share = worker_share.get()
     return ceiling if share is None else min(share, ceiling)
 
@@ -261,9 +260,10 @@ def share_memory(workers: int) -> int | None:
     """Return :data:`worker_share` for each of several worker processes.
 
     They share what this process leaves of the memory. It is ``None`` if
-    ``pyphi.config.memory_ceiling_bytes`` is set, because that applies to each process.
+    ``pyphi.config.maximum_cache_memory_bytes`` is set, because that applies to each
+    process.
     """
-    if config.infrastructure.memory_ceiling_bytes is not None:
+    if config.maximum_cache_memory_bytes is not None:
         return None
     return max(0, memory_ceiling() - memory_in_use()) // workers
 
@@ -289,7 +289,7 @@ def get_num_processes() -> int:
         If ``parallel_workers`` is negative and leaves no cores.
     """
     available = cpu_budget()
-    requested = config.infrastructure.parallel_workers
+    requested = config.parallel_workers
     count = available + requested + 1 if requested < 0 else requested
     if count <= 0:
         raise ValueError(

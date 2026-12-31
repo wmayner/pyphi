@@ -29,7 +29,6 @@ from pyphi import System
 from pyphi import actual
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.conf.formalism import IITConfig
 from pyphi.direction import Direction
 from pyphi.formalism import iit3
 from pyphi.formalism.actual_causation.compute import probability_distance
@@ -46,13 +45,13 @@ _ORACLE_PATH = Path(__file__).parent.parent / "data" / "iit4_2023_byte_match_ora
 
 def _iit4_phi(substrate: Substrate, state: tuple[int, ...], preset: dict) -> float:
     """System phi via the active IIT 4.0 formalism (``System.sia``)."""
-    with config.override(**preset):
+    with config.override(preset):
         return float(System(substrate, state).sia().phi)
 
 
 def _iit3_phi(substrate: Substrate, state: tuple[int, ...]) -> float:
     """System phi via the genuine IIT 3.0 SIA (``System.sia`` is 4.0-only)."""
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         return float(iit3.sia(System(substrate, state)).phi)
 
 
@@ -175,18 +174,12 @@ def _load_oracle() -> dict:
 def _iit4_2023_dbi_sia(tpm: list, cm: list, state: tuple[int, ...]):
     """Evaluate the directed bipartitions used by the 2023 reference."""
     substrate = Substrate(np.array(tpm), cm=np.array(cm))
-    override = {
+    with config.override(
+        presets.iit4_2023,
         # DIRECTED_BI in the reference corpus means DIRECTED_BIPARTITION.
-        "iit": IITConfig(
-            version="IIT_4_0_2023",
-            mechanism_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            system_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
-            system_partition_scheme="DIRECTED_BIPARTITION",
-        ),
-        "validate_system_states": False,
-    }
-    with config.override(**override):
+        system_partition_scheme="DIRECTED_BIPARTITION",
+        validate_system_states=False,
+    ):
         return System(substrate, tuple(state)).sia()
 
 

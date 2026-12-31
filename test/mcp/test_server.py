@@ -256,7 +256,7 @@ def test_parallelization_topic_covers_the_gates():
     for name in (
         "sequential_threshold",
         "parallel_distinction_evaluation",
-        "parallel_partition_evaluation",
+        "parallel_system_partition_evaluation",
         "override",
         "loky",
         "configure_parallel",
@@ -272,7 +272,7 @@ def test_analyze_parallel_matches_sequential(basic_handle, forced_dispatch):
     # enable parallelism inside the override and restore it on return.
     with forced_dispatch("parallel_distinction_evaluation", via_argument=True):
         result = srv.analyze(basic_handle, BASIC_STATE, parallel=True, workers=2)
-        assert pyphi.config.infrastructure.parallel is False
+        assert pyphi.config.parallel is False
     assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
     assert result["summary"]["big_phi"] == pytest.approx(BASIC_BIG_PHI)
 
@@ -374,10 +374,12 @@ def test_configure_parallel_roundtrip():
         assert state["parallel"] is False
         assert state["workers"] == -1
 
-        state = srv.configure_parallel(enable=True, levels=["partitions"], workers=2)
+        state = srv.configure_parallel(
+            enable=True, levels=["system_partitions"], workers=2
+        )
         assert state["parallel"] is True
         assert state["workers"] == 2
-        assert state["levels"]["partitions"]["parallel"] is True
+        assert state["levels"]["system_partitions"]["parallel"] is True
         assert state["levels"]["purviews"]["parallel"] is False
         # A subsequent read agrees with what was set.
         assert srv.configure_parallel() == state
@@ -386,7 +388,7 @@ def test_configure_parallel_roundtrip():
         assert state["parallel"] is False
         assert state["workers"] == -1
         for name in (
-            "partitions",
+            "system_partitions",
             "purviews",
             "distinctions",
             "complexes",
@@ -401,7 +403,7 @@ def test_analyze_parallel_false_overrides_server_config(basic_handle):
     result = srv.analyze(basic_handle, BASIC_STATE, compute="sia", parallel=False)
     assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
     # The per-call setting is scoped; the server configuration persists.
-    assert pyphi.config.infrastructure.parallel is True
+    assert pyphi.config.parallel is True
 
 
 @pytest.mark.skipif(not HAS_EMD, reason="IIT 3.0 needs the emd extra")
@@ -937,7 +939,7 @@ def test_analyze_reuses_cache_when_default_formalism_passed_explicitly(basic_han
         basic_handle,
         BASIC_STATE,
         compute="sia",
-        formalism=pyphi.config.formalism.iit.version,
+        formalism=pyphi.config.iit_version,
     )
     assert explicit["reused"] is True
     assert explicit["result_ref"] == first["result_ref"]

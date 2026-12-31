@@ -262,7 +262,8 @@ def test_exchanging_units_exchanges_the_partitions_of_tied_states():
     # Each unit is 1 if both had the same state, so 0, 0 follows from 1, 0 and from 0, 1.
     system = System(Substrate([[1, 1], [0, 0], [0, 0], [1, 1]]), (0, 0))
     with config.override(
-        **presets.iit4_2023, mip_tie_resolution=("NORMALIZED_PHI", "PARTITION_LEX")
+        presets.iit4_2023,
+        mechanism_partition_tie_resolution=("NORMALIZED_PHI", "PARTITION_LEX"),
     ):
         mip = system.find_mip(Direction.CAUSE, (0, 1), (0, 1))
     cuts = {
@@ -371,7 +372,7 @@ def test_isomorphism_is_reflexive():
 
 def test_isomorphism_rounding_follows_config_precision():
     """Substrate isomorphism compares TPM entries rounded to
-    config.numerics.precision decimals, not a hardcoded 12: a 1e-13
+    config.precision decimals, not a hardcoded 12: a 1e-13
     perturbation is invisible at precision 12 and visible at precision 14."""
     import numpy as np
 
@@ -440,7 +441,7 @@ def test_boundary_values_round_apart_but_are_within_tolerance():
     # The premise of the tests below.
     from pyphi import numerics
 
-    precision = config.numerics.precision
+    precision = config.precision
     assert round(_BELOW, precision) != round(_ABOVE, precision)
     assert numerics.eq(_BELOW, _ABOVE)
 
@@ -572,7 +573,7 @@ def test_structures_whose_relations_are_listed_or_not_are_compared():
     """A structure is the same whether its relations are listed or only summed."""
     from pyphi import examples
 
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = examples.basic_system()
         summed = system.ces()
         with config.override(relation_computation="CONCRETE"):

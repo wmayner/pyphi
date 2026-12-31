@@ -2,7 +2,8 @@
 
 The minimum partition is the one with the least normalized φ (Albantakis et al.
 2023, Eqs. 24 and 44). If several partitions tie, the rules in the configuration
-(``mip_tie_resolution`` and ``sia_tie_resolution``) are applied one after the other.
+(``mechanism_partition_tie_resolution`` and ``system_partition_tie_resolution``) are
+applied one after the other.
 
 *When two values tie.* φ is a real number, but it is computed from transition
 probabilities that are stored as floats. Partitions with the same φ in theory can then
@@ -10,7 +11,7 @@ have slightly different values. For example, 0.3 and 1 - 0.7 are stored differen
 in IIT 4.0 two values tie if they differ by no more than the storage of the
 probabilities can explain (:func:`ties`). Zero ties only with zero: a partition that
 changes nothing shows that a mechanism or system is reducible, and one that changes very
-little doesn't. In IIT 3.0, values tie up to ``config.numerics.precision``.
+little doesn't. In IIT 3.0, values tie up to ``config.precision``.
 
 *What is reported.* All the minimum partitions are reported, with their margin, which is
 how far the closest other partition is, and the runner-up, which is the closest one that
@@ -172,7 +173,7 @@ def mechanism_criterion(
         How much storing the probabilities can change normalized φ, in IIT 4.0.
     """
     return _criterion(
-        config.formalism.iit.mip_tie_resolution,
+        config.mechanism_partition_tie_resolution,
         error,
         system=system,
         mechanism=mechanism,
@@ -199,7 +200,7 @@ def system_criterion(
     """
     states = states or {}
     return _criterion(
-        config.formalism.iit.sia_tie_resolution,
+        config.system_partition_tie_resolution,
         error,
         system=system,
         state_pair=(states.get(Direction.CAUSE), states.get(Direction.EFFECT)),

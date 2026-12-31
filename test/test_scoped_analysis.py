@@ -168,7 +168,7 @@ class TestScopedAnalyzeAPI:
         sub = pyphi.examples.iit4_2023_fig1a_substrate()
         state = (0, 1, 1)
         with pyphi.config.override(
-            **pyphi.conf.presets.iit4_2026,
+            pyphi.conf.presets.iit4_2026,
             relation_computation=mode,
             progress_bars=False,
         ):
@@ -195,7 +195,7 @@ class TestScopedAnalyzeAPI:
                 sub, scope=CESScope(mechanisms=axis, cause_purviews=axis)
             )
 
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026):
             assert estimate("A") == estimate(0)
             by_name = CESScope(mechanisms=AxisScope(explicit=(("A",), (0,))))
             assert set(pyphi.cost.mechanism_workloads(sub, scope=by_name)) == {(0,)}
@@ -213,7 +213,7 @@ class TestScopedAnalyzeAPI:
         )
         # Allow two mechanisms and up to five purviews per direction each.
         # Walking every nonempty subset would require 31 mechanisms alone.
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026):
             plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=22)
             assert tuple(plan) == ((0,), whole)
             assert plan[(0,)].seconds > 0
@@ -233,7 +233,7 @@ class TestScopedAnalyzeAPI:
             cause_purviews=axis,
             effect_purviews=axis,
         )
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026):
             estimate = pyphi.estimate_analysis(
                 sub, scope=scope, compute="distinctions", limit=6
             )
@@ -245,7 +245,7 @@ class TestScopedAnalyzeAPI:
 
     def test_scoped_iit4_exact_subset_and_lower_bound(self):
         sub, state = noisy_copy_ring(5, eps=0.02)
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
             full = pyphi.analyze(sub, state)
             scope = CESScope.up_to_order(2)
             scoped = pyphi.analyze(sub, state, scope=scope)
@@ -267,7 +267,7 @@ class TestScopedAnalyzeAPI:
         assert dict(findings["scope"].detail)["certified_lower_bound"] is True
 
         # Congruent distinctions shortcut matches ces distinctions
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
             dists = pyphi.analyze(sub, state, compute="distinctions", scope=scope)
         assert dists == scoped.distinctions
 
@@ -281,7 +281,7 @@ class TestScopedAnalyzeAPI:
 
         # Relabeling preserves remapped scope
         label_scope = CESScope(mechanisms=AxisScope(within=(0, 1, 2), max_order=2))
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
             within_ces = pyphi.analyze(sub, state, compute="ces", scope=label_scope)
         perm = {0: 4, 1: 3, 2: 2, 3: 1, 4: 0}
         relabeled = within_ces.relabel(perm)
@@ -293,7 +293,7 @@ class TestScopedAnalyzeAPI:
 
         sub, state = noisy_copy_ring(3, eps=0.02)
         scope = CESScope.up_to_order(1)
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
             result = pyphi.analyze(sub, state, scope=scope)
 
         with pyphi.config.override(precision=5):
@@ -323,7 +323,7 @@ class TestScopedAnalyzeAPI:
 
         sub = pyphi.examples.basic_substrate()
         scope = CESScope.up_to_order(1, max_purview_order=1)
-        with pyphi.config.override(**getattr(pyphi.conf.presets, preset)):
+        with pyphi.config.override(getattr(pyphi.conf.presets, preset)):
             system = pyphi.System(sub, (1, 1, 0))
             direct = system.ces(scope=scope)
             for bag in (
@@ -345,7 +345,7 @@ class TestScopedAnalyzeAPI:
     def test_reuse_cannot_certify_a_different_substrate(self):
         scope = CESScope.up_to_order(1)
         state = (1, 1, 0)
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026):
             source = pyphi.System(pyphi.examples.basic_substrate(), state)
             # Same units, state and readings. Adding noise decreases full Φ.
             tpm = source.substrate.tpm
@@ -382,7 +382,7 @@ class TestScopedAnalyzeAPI:
                     assert loaded.big_phi_is_lower_bound == ces.big_phi_is_lower_bound
 
     def test_filter_preserves_purview_limits_and_narrows_mechanisms(self):
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026):
             system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
             axis = AxisScope(max_order=1)
             scope = CESScope(cause_purviews=axis)
@@ -397,7 +397,7 @@ class TestScopedAnalyzeAPI:
             assert system.all_distinctions(scope=CESScope()).scope is None
 
     def test_view_members_retain_their_selection_on_reuse(self):
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026):
             system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
             ces = system.ces(scope=CESScope(cause_purviews=AxisScope(max_order=2)))
             assert len(ces) > 2
@@ -416,7 +416,7 @@ class TestScopedAnalyzeAPI:
             mechanisms=AxisScope(max_order=2),
             max_purview_order_by_mechanism_order=((1, 1), (2, 2)),
         )
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
             ces = pyphi.analyze(sub, state, compute="ces", scope=scope)
         assert ces.scope == scope
         assert all(len(d.mechanism) <= 2 for d in ces.distinctions)
@@ -433,7 +433,7 @@ class TestScopedAnalyzeAPI:
         sub = pyphi.examples.basic_substrate()
         state = (1, 0, 0)
         scope = CESScope.up_to_order(1)
-        with pyphi.config.override(**pyphi.conf.presets.iit3, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit3, progress_bars=False):
             ces = pyphi.analyze(sub, state, compute="ces", scope=scope)
         assert ces.scope == scope
         assert all(len(d.mechanism) == 1 for d in ces.distinctions)
@@ -502,7 +502,7 @@ class TestPast64UnitsPartialPhiStructure:
         )
         sub, state = noisy_copy_ring(70)
         with pyphi.config.override(
-            **pyphi.conf.presets.iit4_2026, parallel=False, progress_bars=False
+            pyphi.conf.presets.iit4_2026, parallel=False, progress_bars=False
         ):
             short = pyphi.analyze(*noisy_copy_ring(8), scope=short_scope)
             distinctions = pyphi.analyze(sub, state, compute="distinctions", scope=scope)
@@ -530,7 +530,7 @@ class TestPast64UnitsPartialPhiStructure:
             units = (last - n - 1, last - n, last - 1, last)
             scope = CESScope(mechanisms=AxisScope(max_order=2, within=units))
             with pyphi.config.override(
-                **pyphi.conf.presets.iit4_2026, parallel=False, progress_bars=False
+                pyphi.conf.presets.iit4_2026, parallel=False, progress_bars=False
             ):
                 return units, pyphi.System(sub, state).all_distinctions(scope=scope)
 
@@ -545,7 +545,7 @@ class TestPast64UnitsPartialPhiStructure:
     def test_direct_find_mip_and_small_parallel_scope_past_64_units(self):
         sub, state = noisy_copy_ring(70)
         sys_obj = pyphi.System(sub, state)
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
             ria = sys_obj.find_mip(Direction.CAUSE, (0, 1), (0, 1))
             assert ria.phi > 0
             # Fewer mechanisms than parallel_distinction_evaluation threshold
@@ -577,7 +577,7 @@ class TestPast64UnitsPartialPhiStructure:
         for bg_conv in ("CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"):
             for mip_mode in ("EXACT", "UPPER_BOUND"):
                 with pyphi.config.override(
-                    **pyphi.conf.presets.iit4_2026,
+                    pyphi.conf.presets.iit4_2026,
                     background_conditioning=bg_conv,
                     mip_search=mip_mode,
                     progress_bars=False,
@@ -590,7 +590,7 @@ class TestPast64UnitsPartialPhiStructure:
 
         # Indices > 63 (e.g. (65, 66, 67)) on a 70u ring match (0, 1, 2).
         ring70, ring_state = noisy_copy_ring(70, eps=0.05)
-        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+        with pyphi.config.override(pyphi.conf.presets.iit4_2026, progress_bars=False):
             r_low = pyphi.analyze(ring70, ring_state, subset=(0, 1, 2))
             r_high = pyphi.analyze(ring70, ring_state, subset=(65, 66, 67))
         assert abs(r_low.phi - r_high.phi) < 1e-12
@@ -614,7 +614,7 @@ def _tied_structure_and_scope():
 def test_exact_resolution_alone_does_not_certify_a_scoped_lower_bound():
     sub, scope = _tied_structure_and_scope()
     with pyphi.config.override(
-        **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
+        pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
     ):
         full = pyphi.analyze(sub, (0,) * 4)
         part = pyphi.analyze(sub, (0,) * 4, scope=scope)
@@ -646,7 +646,7 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
     sub, scope = _tied_structure_and_scope()
     monkeypatch.setattr(_composition, "_MAX_WORK", 0)
     with pyphi.config.override(
-        **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
+        pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
     ):
         from pyphi.condensation import composition_score
         from pyphi.exceptions import UnresolvedCompositionError
@@ -695,7 +695,7 @@ def test_analyze_all_distinctions_of_a_high_treewidth_grid(monkeypatch):
     grid, state = noisy_copy_grid(12)
     patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(explicit=((0,), (0, 1))))
 
-    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+    with pyphi.config.override(pyphi.iit4_2026, progress_bars=False):
         expected = pyphi.System(grid, state).all_distinctions(scope=patch_scope)
         got = pyphi.analyze(grid, state, compute="all_distinctions", scope=patch_scope)
         assert isinstance(got, UnresolvedDistinctions)

@@ -635,15 +635,14 @@ def _evaluation_context(
     ``ConfigurationError`` under IIT 3.0, and ``ValueError`` if a measure is not the
     one registered under its name.
     """
-    iit = config.formalism.iit
-    if iit.version == "IIT_3_0":
+    if config.iit_version == "IIT_3_0":
         raise conf.ConfigurationError(
             "IIT 4.0 analysis requires an active IIT 4.0 formalism. "
-            "Select a version with config.override(**pyphi.iit4_2026)."
+            "Select a version with config.override(pyphi.iit4_2026)."
         )
     # A snapshot stores names. A different callable with the same name
     # would produce a result the snapshot cannot reproduce.
-    if config.infrastructure.validate_config:
+    if config.validate_config:
         for argument, measure, resolve in (
             ("system_measure", system_measure, resolve_system_measure),
             ("specification_measure", specification_measure, resolve_mechanism_measure),
@@ -658,10 +657,10 @@ def _evaluation_context(
                 )
     # Preserve a selected alias when both names identify the same measure.
     spec = specification_measure.name
-    if iit.specification_measure == "INTRINSIC_SPECIFICATION" and (
-        resolve_mechanism_measure(iit.specification_measure) is specification_measure
+    if config.specification_measure == "INTRINSIC_SPECIFICATION" and (
+        resolve_mechanism_measure(config.specification_measure) is specification_measure
     ):
-        spec = iit.specification_measure
+        spec = config.specification_measure
     return system._analysis_context(
         system_measure=system_measure.name if system_measure is not None else None,
         specification_measure=spec,
@@ -702,7 +701,7 @@ def sia(
         The directions to evaluate. Defaults to both.
     partition_scheme : str, optional
         The system partition scheme. Defaults to
-        ``config.formalism.iit.system_partition_scheme``.
+        ``config.system_partition_scheme``.
     partitions : Iterable, optional
         The partitions to evaluate, in place of those of the scheme. They are
         evaluated one at a time, also if the system isn't strongly connected, but not
@@ -774,7 +773,7 @@ def _sia(system: System, **kwargs) -> SystemIrreducibilityAnalysis:
         restrictions.append("custom_partitions")
     elif kwargs.get("partition_scheme") not in (
         None,
-        config.formalism.iit.system_partition_scheme,
+        config.system_partition_scheme,
     ):
         restrictions.append(f"scheme={kwargs['partition_scheme']}")
     if kwargs.get("system_state") is not None:
@@ -806,7 +805,7 @@ def _search_sia(
     is the value under the requirement (Eq. 23). Each pair has its own ii(s).
     """
     if partition_scheme is None:
-        partition_scheme = config.formalism.iit.system_partition_scheme
+        partition_scheme = config.system_partition_scheme
     if system_state is not None:
         system_state = prepare_system_state(system, system_state, directions)
 
@@ -835,7 +834,7 @@ def _search_sia(
     )
 
     def finish(found: SystemIrreducibilityAnalysis) -> SystemIrreducibilityAnalysis:
-        if config.infrastructure.validate_phi_bounds:
+        if config.validate_phi_bounds:
             _check_system_phi_bounds(
                 system, found, requirement_applied=applies_requirement
             )
@@ -884,7 +883,7 @@ def _search_sia(
         upper_bound=upper_bound,
         no_partitions=null_sia([NullResultReason.NO_VALID_PARTITIONS]),
         parallel_kwargs=conf.parallel_kwargs(
-            dict(config.infrastructure.parallel_partition_evaluation), **kwargs
+            dict(config.parallel_system_partition_evaluation), **kwargs
         ),
     )
 
@@ -1196,7 +1195,7 @@ def _choose_state_at_zero(
     ``distinctions`` can be a part of those of the system, if the mechanisms or purviews
     are limited. If they were already filtered for one of the states, it is this one, and
     Φ is not compared. Neither is it if the largest Φ cannot be found for certain and
-    ``config.infrastructure.allow_greedy_composition`` is on.
+    ``config.allow_greedy_composition`` is on.
     """
     states = {
         _states(cause, effect): SystemStateSpecification(cause, effect)
@@ -1225,7 +1224,7 @@ def _choose_state_at_zero(
                 system, first, distinctions
             )
         except UnresolvedCompositionError:
-            if config.infrastructure.allow_greedy_composition:
+            if config.allow_greedy_composition:
                 return analysis
             raise
         maximizers = _members(winners, orbits)
@@ -1382,7 +1381,7 @@ def _find_mip(
         if scheme is directed_set_partitions:
             total = combinatorics.directed_set_partition_count(
                 len(system),
-                include_total=bool(config.formalism.iit.system_partition_include_total),
+                include_total=bool(config.system_partition_include_total),
             )
         else:
             # Every directed set partition disconnects the system. Others may not.
@@ -1404,9 +1403,7 @@ def _find_mip(
         criterion=system_criterion(system, states, error),
         keep=keep,
         total=total,
-        shortcircuit_func=(
-            utils.is_falsy if config.formalism.iit.shortcircuit_sia else None
-        ),
+        shortcircuit_func=(utils.is_falsy if config.shortcircuit_partitions else None),
         desc="Evaluating partitions",
         **parallel_kwargs,
     )
@@ -1569,7 +1566,7 @@ def ces(
     ~pyphi.exceptions.UnresolvedCompositionError
         If tied distinctions leave too many combinations to find the one with the
         largest Φ exactly, and
-        ``config.infrastructure.allow_greedy_composition`` is off.
+        ``config.allow_greedy_composition`` is off.
 
     Notes
     -----
@@ -1616,7 +1613,7 @@ def _ces(
     analysis: Any = precomputed_sia
     if analysis is None:
         # A registered version of IIT can define this analysis in its own way.
-        formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+        formalism = FORMALISM_REGISTRY[config.iit_version]
         with _escalation.capture(system) as captured:
             analysis = formalism.evaluate_system(
                 system,
@@ -1655,7 +1652,7 @@ def _ces(
         scope=resolved_scope,
     )
 
-    if config.infrastructure.validate_phi_bounds:
+    if config.validate_phi_bounds:
         n = len(system.unit_indices)
         bounds.check_phi_bound(
             result.sum_phi_distinctions,

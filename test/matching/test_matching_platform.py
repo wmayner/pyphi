@@ -30,7 +30,7 @@ def matching_bundle():
     substrate = examples.grid3_substrate()
     ps = PerceptualSystem(substrate, system_indices=(1, 2), sensory_indices=(0,))
     ttpm = ps.triggered_tpm(tau=2, tau_clamp=1)
-    with pyphi.config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         perceptions = ps.perceptions(tau=2, tau_clamp=1)
         world = {(0,): 0.75, (1,): 0.25}
         analysis = MatchingAnalysis(perceptions=perceptions, world_distribution=world)
@@ -137,7 +137,7 @@ def test_repr_of_analytical_perception_and_differentiation_does_not_materialize(
 
 
 # ---------------------------------------------------------------------------
-# 2. Provenance, ConfigSnapshot, and Format 3 serialization roundtrips
+# 2. Provenance, Settings, and Format 3 serialization roundtrips
 # ---------------------------------------------------------------------------
 
 
@@ -162,7 +162,7 @@ def test_results_carry_provenance_and_config_without_breaking_equality(matching_
 def test_a_result_records_the_configuration_of_its_structures(matching_bundle):
     """Another version of IIT can be active when M is computed."""
     perceptions, world = matching_bundle["perceptions"], matching_bundle["world"]
-    with pyphi.config.override(**presets.iit4_2023, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2023, progress_bars=False):
         others = matching_bundle["ps"].perceptions(tau=2, tau_clamp=1, parallel=False)
         analysis = MatchingAnalysis(perceptions, world)
         exact = analysis.exact_matching(k=3)
@@ -213,7 +213,7 @@ def test_perceptual_system_handles_custom_state_space_labels():
     sbn[..., 0] = 0.5
     sub = Substrate(sbn, state_space=(("dark", "light"), ("lo", "hi"), ("off", "on")))
     ps = PerceptualSystem(sub, system_indices=(1, 2), sensory_indices=(0,))
-    with pyphi.config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2026, parallel=False, progress_bars=False):
         perceptions = ps.perceptions(tau=1, tau_clamp=1)
     assert set(perceptions) == {(0,), (1,)}
 
@@ -221,7 +221,7 @@ def test_perceptual_system_handles_custom_state_space_labels():
 def test_scope_and_parallel_match_sequential_on_perceptual_system(matching_bundle):
     ps = matching_bundle["ps"]
     scope = pyphi.CESScope.up_to_order(1)
-    with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2026, progress_bars=False):
         p_seq = ps.perceptions(tau=2, tau_clamp=1, scope=scope, parallel=False)
         p_par = ps.perceptions(tau=2, tau_clamp=1, scope=scope, parallel=True)
         assert p_seq == p_par

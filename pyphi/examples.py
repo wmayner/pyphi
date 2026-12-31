@@ -1240,10 +1240,9 @@ def frog_transition(species="F3"):
 
     Notes
     -----
-    The paper's code uses the settings ``alpha_measure="WPMI"`` and
-    ``mechanism_partition_scheme="WEDGE_TRIPARTITION"`` of
-    ``config.formalism.actual_causation``, which are not the defaults. For these frogs,
-    only the first one changes the account.
+    The paper's code uses the settings ``actual_causation_measure="WPMI"`` and
+    ``actual_causation_partition_scheme="WEDGE_TRIPARTITION"``, which are not the
+    defaults. For these frogs, only the first one changes the account.
     """
     spec = _frog_spec(species)
     return actual.Transition(

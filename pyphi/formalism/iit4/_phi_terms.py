@@ -455,6 +455,11 @@ class PhiTerms:
             return 0.0
         return _phi_of_change(bits, self.selectivity)
 
+    @property
+    def uncertain_below(self) -> float:
+        """The φ below which :meth:`phi` isn't accurate enough."""
+        return max(self.rounding, EXACT_BELOW * self.selectivity)
+
 
 def phi_terms(
     system: Any,
@@ -567,7 +572,7 @@ class PartitionPhi:
     @property
     def uncertain_below(self) -> float:
         """The φ below which :meth:`phi` isn't accurate enough."""
-        return max(self.rounding, EXACT_BELOW * self.selectivity)
+        return max(terms.uncertain_below for terms in self.directions)
 
 
 __all__ = [

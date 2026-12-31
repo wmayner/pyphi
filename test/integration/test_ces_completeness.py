@@ -182,7 +182,7 @@ def _iit4_2023():
     enumerates individual relations by their relata, which the analytical
     backend does not support."""
     with config.override(
-        **presets.iit4_2023,
+        presets.iit4_2023,
         relation_computation="CONCRETE",
         validate_system_states=False,
         progress_bars=False,
@@ -294,7 +294,7 @@ def test_ces_not_complete_on_n3_stochastic_complexes(preset):
     assert not automorphism.are_substrates_isomorphic(sub_a, sub_b)
 
     with config.override(
-        **preset,
+        preset,
         relation_computation="CONCRETE",
         validate_system_states=False,
         progress_bars=False,

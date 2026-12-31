@@ -214,7 +214,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         """
         cm = np.asarray(cm)
         validate.connectivity_matrix(cm, tpm.n_units)
-        if config.infrastructure.validate_connectivity:
+        if config.validate_connectivity:
             validate.connectivity(cm, tpm)
             return tpm
         omitted = (tpm.parents_cm() == 1) & (cm == 0)
@@ -246,7 +246,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 )
             return convert._binary_marginals(
                 checked_state_by_state(array),
-                check_independence=config.infrastructure.validate_conditional_independence,
+                check_independence=config.validate_conditional_independence,
             )
         if columns == 2**rows:
             raise ValueError(

@@ -96,7 +96,7 @@ def test_a_structure_without_distinctions_gives_an_empty_figure(view, empty_stru
     ],
 )
 def test_an_empty_figure_says_what_the_mechanisms_lack(preset, reason):
-    with pyphi.config.override(**preset, progress_bars=False):
+    with pyphi.config.override(preset, progress_bars=False):
         if preset is pyphi.iit3:
             system = pyphi.System(pyphi.Substrate(np.full((4, 2), 0.5)), (0, 0))
             assert not system.all_distinctions()

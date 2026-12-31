@@ -25,7 +25,7 @@ class Owner:
 
 @pytest.fixture(autouse=True)
 def _enough_memory():
-    with config.override(memory_ceiling_bytes=1 << 60):
+    with config.override(maximum_cache_memory_bytes=1 << 60):
         yield
 
 
@@ -60,7 +60,7 @@ def test_a_cached_function_is_in_the_list():
 def test_an_analysis_fills_the_caches_and_clear_all_empties_them(preset, filled):
     cache.clear_all()
     system = examples.basic_system()
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         system.ces()
     sizes = {name.split(".")[-1]: info.currsize for name, info in cache.info().items()}
     assert all(sizes[name] > 0 for name in filled)
@@ -73,7 +73,7 @@ def test_an_analysis_fills_the_caches_and_clear_all_empties_them(preset, filled)
 def test_a_finished_analysis_keeps_no_repertoires(preset):
     """With them, it would take two to five times as much memory."""
     cache.clear_all()
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
     assert cache.info()["repertoires"].misses > 0
     assert _size("repertoires") == 0
@@ -113,7 +113,7 @@ def test_no_results_are_added_while_memory_is_short():
     limited, unlimited = ObjectCache("a"), ObjectCache("b", limited=False)
     owner = Owner()
     limited.get(owner, "early", lambda: 1)
-    with config.override(memory_ceiling_bytes=1):
+    with config.override(maximum_cache_memory_bytes=1):
         assert limited.get(owner, "early", lambda: 2) == 1
         assert limited.get(owner, "late", lambda: 3) == 3
         assert unlimited.get(owner, "late", lambda: 3) == 3
@@ -175,7 +175,9 @@ def test_repertoires_are_kept_with_their_system():
 def test_no_repertoires_are_kept_with_a_limit_of_zero():
     system = examples.basic_system()
     before = _size("repertoires")
-    with config.override(memory_ceiling_percentage=0, memory_ceiling_bytes=None):
+    with config.override(
+        maximum_cache_memory_percentage=0, maximum_cache_memory_bytes=None
+    ):
         repertoire = system.cause_repertoire((0,), (1,))
         assert system.cause_repertoire((0,), (1,)) is not repertoire
     assert _size("repertoires") == before

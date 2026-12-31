@@ -192,7 +192,7 @@ EQUALITY_TOLERANCE = 1e-13
 
 It is both a relative and an absolute tolerance, and allows for the rounding
 that depends on the order of floating-point operations. It is separate from
-``config.numerics.precision``, at which φ is compared.
+``config.precision``, at which φ is compared.
 """
 
 

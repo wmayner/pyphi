@@ -249,7 +249,7 @@ parameter_string = "direction,system,cut,mechanism,purview,expected"
 @pytest.mark.emd
 @skip_if_no_emd_backend
 @pytest.mark.parametrize(parameter_string, scenarios)
-@config.override(**presets.iit3)
+@config.override(presets.iit3)
 def test_find_mip(direction, system, cut, mechanism, purview, expected):
     # Set up testing parameters from scenario
     result = system.find_mip(direction, mechanism, purview)
@@ -306,7 +306,7 @@ def test_find_mip(direction, system, cut, mechanism, purview, expected):
     ],
 )
 def test_reducible_mechanism_has_zero_phi(s, direction, mechanism, purview):
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         assert s.find_mip(direction, mechanism, purview).phi == 0
 
 

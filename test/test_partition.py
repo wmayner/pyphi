@@ -110,9 +110,7 @@ def test_partitioned_repertoire_with_tripartition(s):
         s.partitioned_repertoire(
             Direction.CAUSE,
             tripartition,
-            mechanism_measure=resolve_mechanism_measure(
-                config.formalism.iit.mechanism_phi_measure
-            ),
+            mechanism_measure=resolve_mechanism_measure(config.mechanism_phi_measure),
             state=tuple(s.state[node] for node in tripartition.purview),
         )
         == 0.75
@@ -326,7 +324,7 @@ def test_what_keeps_a_system_connected_is_left_out():
 
     system = examples.iit4_2023_fig1a_system()
     try:
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             expected = system.sia()
             with config.override(system_partition_scheme=name):
                 found = system.sia()
@@ -445,8 +443,8 @@ class TestSchemeRegistrationValidation:
             IIT_4_CONFIG,
             config.override(
                 {
-                    "iit.mechanism_partition_scheme": "TEST_LABELS",
-                    "iit.system_partition_scheme": "TEST_LABELS",
+                    "mechanism_partition_scheme": "TEST_LABELS",
+                    "system_partition_scheme": "TEST_LABELS",
                 }
             ),
         ):

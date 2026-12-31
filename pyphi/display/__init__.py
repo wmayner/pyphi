@@ -4,7 +4,7 @@
 Each result class describes itself as a
 :class:`~pyphi.display.description.Description`, which is then turned into text
 or HTML. To choose how much is shown, set
-``config.infrastructure.repr_verbosity`` to one of the levels ``LOW``,
+``config.repr_verbosity`` to one of the levels ``LOW``,
 ``MEDIUM``, ``HIGH``, ``FULL`` or ``PROVENANCE``; see
 :class:`~pyphi.display.mixin.Displayable`.
 """

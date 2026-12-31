@@ -87,7 +87,7 @@ def test_minimum_without_normalization(seed, direction):
     """If φ isn't normalized, the minimum partition is the one with the least φ."""
     units = (0, 1, 2)
     table = np.random.default_rng(seed).integers(0, 2, (8, 3))
-    with config.override(**iit4_2023, distinction_phi_normalization="NONE"):
+    with config.override(iit4_2023, distinction_phi_normalization="NONE"):
         system = System(Substrate(table), tuple(table[seed].tolist()))
         mip = system.find_mip(direction, units, units)
         least = min(
@@ -108,8 +108,8 @@ def test_eligibility_survives_early_stop_and_relabeling(
 ):
     n = table.shape[1]
     with config.override(
-        **preset,
-        shortcircuit_sia=stop,
+        preset,
+        shortcircuit_partitions=stop,
         parallel=False,
         progress_bars=False,
     ):
@@ -260,7 +260,7 @@ def test_non_complement_decimal_ratio_tie(monkeypatch):
     )
     expected_phi = 0.9 * 0.54 * math.log2((9.0 / 5.0) ** 2)
     with config.override(
-        **iit4_2023,
+        iit4_2023,
         parallel=False,
         progress_bars=False,
     ):
@@ -304,7 +304,7 @@ def test_decimal_mechanism_partition_tie_across_paths(direction):
         tpm = np.column_stack([vals, 1.0 - vals])
         state = (1, 1)
     with config.override(
-        **iit4_2026,
+        iit4_2026,
         parallel=False,
         progress_bars=False,
     ):
@@ -337,7 +337,7 @@ def test_weak_decimal_copy_ties_across_coupling_scales(coupling, preset):
         ]
     )
     cm = np.array([[0, 1], [1, 0]])
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         phis = []
         for kw in ({}, {"cm": cm}):
             sub = Substrate(tpm, **kw)
@@ -394,7 +394,7 @@ def test_decimal_mechanism_ties_preserve_big_phi_and_cm_invariance():
             (1, 0, 1),
         ),
     ]
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         for p, state in cases:
             rounded = np.round(p * 2**20) / 2**20
             got = analyze(Substrate(p), state)
@@ -436,7 +436,7 @@ def test_symmetric_parity_four_units_all_states_and_relabeled():
         for j in range(4):
             tpm[i, j] = (1.0 - q) if (sum(s) - s[j]) % 2 == 1 else q
     cm = np.ones((4, 4), dtype=int) - np.eye(4, dtype=int)
-    with config.override(**iit4_2026, parallel=False, progress_bars=False):
+    with config.override(iit4_2026, parallel=False, progress_bars=False):
         sub = Substrate(tpm, cm=cm)
         phis = []
         for i in range(16):
@@ -455,3 +455,132 @@ def test_symmetric_parity_four_units_all_states_and_relabeled():
         sia_perm = System(reordered, (0, 1, 0, 0)).sia()
         assert sia_perm.partition.num_connections_cut() == 12
         assert float(sia_perm.phi) == pytest.approx(phis[0], rel=1e-13, abs=0)
+
+
+def test_negative_signed_phi_keeps_sia_on_asymmetric_systems(monkeypatch):
+    """Near-zero exact refinement preserves φₛ and maximal_complex on asymmetric systems."""
+    from pyphi.formalism.iit4._phi_terms import PartitionPhi
+
+    substrate = examples.iit4_2023_fig1a_substrate()
+    with config.override(iit4_2023, progress_bars=False):
+        sia = System(substrate, (1, 0, 0)).sia()
+    assert float(sia.phi) == pytest.approx(0.1338731008798765, abs=1e-12)
+    assert float(sia.normalized_phi) == pytest.approx(0.0669365504399382, abs=1e-12)
+
+    rng = np.random.default_rng(2)
+    tpm = rng.uniform(0.1, 0.9, size=(16, 4))
+    asymmetric = Substrate(tpm)
+    state = (0, 0, 1, 1)
+    with config.override(iit4_2023, parallel=False, progress_bars=False):
+        sia = System(asymmetric, state).sia()
+        assert float(sia.phi) == pytest.approx(0.0249924494137713, abs=1e-12)
+        assert float(sia.normalized_phi) == pytest.approx(0.0083308164712571, abs=1e-12)
+
+        patched_all = asymmetric.all_sias(state)
+        patched_mc = asymmetric.maximal_complex(state)
+
+        original_by_direction = PartitionPhi.by_direction
+
+        def force_exact(self, rows, *, exact):
+            return original_by_direction(self, rows, exact=True)
+
+        monkeypatch.setattr(PartitionPhi, "by_direction", force_exact)
+        exact_all = asymmetric.all_sias(state)
+        exact_mc = asymmetric.maximal_complex(state)
+
+    neg_count = 0
+    for got, ref in zip(patched_all, exact_all, strict=True):
+        if got.signed_phi is not None and got.signed_phi < 0:
+            neg_count += 1
+        assert float(got.phi) == pytest.approx(float(ref.phi), abs=1e-12)
+        assert float(got.normalized_phi) == pytest.approx(
+            float(ref.normalized_phi), abs=1e-12
+        )
+        assert got.partition == ref.partition
+        assert got.reasons == ref.reasons
+    assert neg_count > 0
+    assert patched_mc.unit_indices == exact_mc.unit_indices
+    assert float(patched_mc.phi) == pytest.approx(float(exact_mc.phi), abs=1e-12)
+
+
+def test_negative_signed_phi_skips_exact_refinement_far_from_zero(monkeypatch):
+    """Far-from-zero negative signed φ must not trigger exact Fraction evaluation."""
+    from pyphi.formalism.iit4._phi_terms import PhiTerms
+
+    rng = np.random.default_rng(2)
+    asymmetric = Substrate(rng.uniform(0.1, 0.9, size=(16, 4)))
+    state = (0, 0, 1, 1)
+
+    calls = 0
+    original = PhiTerms.exact_phi
+
+    def counted(self, rows):
+        nonlocal calls
+        calls += 1
+        return original(self, rows)
+
+    with config.override(iit4_2023, parallel=False, progress_bars=False):
+        target = None
+        for sia in asymmetric.all_sias(state):
+            if (
+                len(sia.unit_indices) >= 2
+                and sia.signed_phi is not None
+                and sia.signed_phi < -1e-3
+                and sia.cause is not None
+                and sia.effect is not None
+                and abs(sia.cause.signed_phi) > 1e-3
+                and abs(sia.effect.signed_phi) > 1e-3
+            ):
+                target = sia.unit_indices
+                break
+        assert target is not None
+
+        monkeypatch.setattr(PhiTerms, "exact_phi", counted)
+        sia = System(asymmetric, state, subset=target).sia()
+
+    assert float(sia.phi) == 0.0
+    assert sia.signed_phi is not None and sia.signed_phi < -1e-3
+    assert calls == 0
+
+
+def test_negative_signed_phi_refines_near_zero_other_direction():
+    """When one direction is far below zero, a near-zero other direction is still refined."""
+    from pyphi.formalism._ranking import Criterion
+    from pyphi.formalism._ranking import ties as iit4_ties
+    from pyphi.formalism.iit4._minimum import MinimumPartition
+    from pyphi.formalism.iit4._phi_terms import PartitionPhi
+    from pyphi.formalism.iit4._phi_terms import PhiTerms
+
+    class _StubPartitioned:
+        def place(self, kept):
+            return tuple(kept)
+
+        def partition(self, kept):
+            return tuple(kept)
+
+    def unexpected_exact(target, kept):
+        raise AssertionError("far-from-zero direction should not invoke exact_ratio")
+
+    def exact_zero(target, kept):
+        return 1, 1
+
+    cause = PhiTerms(
+        table=np.array([[-0.5, 0.0]]),
+        selectivity=1.0,
+        rounding=1e-14,
+        exact_ratio=unexpected_exact,
+    )
+    effect = PhiTerms(
+        table=np.array([[1e-17, 0.0]]),
+        selectivity=1.0,
+        rounding=1e-14,
+        exact_ratio=exact_zero,
+    )
+    values = PartitionPhi([cause, effect], weight=np.array([1.0, 0.0]))
+    criterion = Criterion(
+        rules=("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI"),
+        tied=lambda vals, least: iit4_ties(vals, least, values.storage_error),
+    )
+    minimum = MinimumPartition(_StubPartitioned(), values, np.array([[0]]), criterion)
+    assert minimum.signed_phi == pytest.approx(-0.5)
+    assert minimum.ties == (((0,), (-0.5, 0.0)),)

@@ -151,7 +151,7 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
     state = (0,) * n
     scope1 = CESScope.up_to_order(1)
 
-    with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(pyphi.iit4_2026, parallel=False, progress_bars=False):
         with config.override(mip_search="UPPER_BOUND"):
             est_sia = pyphi.estimate_analysis(sub, state, compute="sia")
             assert est_sia.system_solver is not None
@@ -209,7 +209,7 @@ def test_majority_ring_matches_its_closed_form(n: int, search: str) -> None:
     phi = min(cause * loss, effect * loss, differentiation)
 
     state = (1,) * n
-    with config.override(**presets.iit4_2026, mip_search=search, parallel=False):
+    with config.override(presets.iit4_2026, mip_search=search, parallel=False):
         sia = System(majority_ring_substrate(n), state).sia()
     assert sia.system_state.cause.state == sia.system_state.effect.state == state
     assert sia.partition.num_connections_cut() == 2 * (n // 2) ** 2
@@ -230,7 +230,7 @@ def test_first_of_three_tied_combinations_is_chosen() -> None:
 
 def test_subset_sia_past_63_units_matches_63_unit_ring() -> None:
     """Compact proper_cause_marginal past 63u gives the same phi as full-rank 63u."""
-    with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(pyphi.iit4_2026, parallel=False, progress_bars=False):
         res63 = pyphi.analyze(
             sparse_ring(63), (0,) * 63, subset=(0, 1, 2), compute="sia"
         )
@@ -256,7 +256,7 @@ def test_named_states_match_positions_in_the_full_pipeline(tmp_path: Path) -> No
     pos_next = (0, 1, 0)
     lbl_next = tuple(names[i] for i in pos_next)
 
-    with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(pyphi.iit4_2026, parallel=False, progress_bars=False):
         ref = pyphi.analyze(canonical, pos_state)
         got = pyphi.analyze(labeled, lbl_state)
         assert got.phi == pytest.approx(ref.phi, rel=0, abs=1e-14)
@@ -337,7 +337,7 @@ def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(
         ),
     )
 
-    with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(pyphi.iit4_2026, parallel=False, progress_bars=False):
         a = pyphi.analyze(sub, (1, 1, 0), scope=dedup_scope)
         b = pyphi.analyze(sub, np_state, scope=dup_scope)
         assert b.big_phi == pytest.approx(a.big_phi, rel=0, abs=1e-14)
@@ -399,7 +399,7 @@ def test_certificates_on_reachable_transitions(data, dense, use_cap):
 
 
 def _check_bound_ordering(sub, state, preset):
-    with config.override(**preset, parallel=False, progress_bars=False):
+    with config.override(preset, parallel=False, progress_bars=False):
         exact = pyphi.analyze(sub, state)
 
         # (a) If both searches evaluate the same specified state, the faster one finds
@@ -460,7 +460,7 @@ def test_certificate_flags_separate_positive_and_negative_cases(
     permanently false or permanently true flag cannot pass vacuously."""
     ring4, st4 = noisy_copy_ring(4, eps=0.05)
     ring26, st26 = noisy_copy_ring(26, eps=0.05)
-    with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
+    with config.override(pyphi.iit4_2026, parallel=False, progress_bars=False):
         # Scoped exact CES certifies a strict lower bound; unscoped CES is exact.
         scoped4 = pyphi.analyze(ring4, st4, scope=CESScope.up_to_order(1), compute="ces")
         full4 = pyphi.analyze(ring4, st4, compute="ces")
@@ -494,7 +494,7 @@ def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
     state = (0,) * 10
     scope1 = CESScope.up_to_order(1)
 
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         est_congruent = pyphi.estimate_analysis(
             sub, state, compute="distinctions", scope=scope1
         )

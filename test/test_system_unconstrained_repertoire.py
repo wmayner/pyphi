@@ -120,7 +120,7 @@ def test_unconstrained_cause_and_effect_same_ndim_on_subsystem(subsys_n0n2):
 
 def test_iit3_maximal_complex_fully_connected_substrate():
     system = examples.rule110_system()
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         complex_ = system.substrate.maximal_complex(system.state)
         assert tuple(complex_.unit_indices) == (0, 1, 2)
         assert abs(float(complex_.phi) - 1.357083) < 1e-4

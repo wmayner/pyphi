@@ -66,7 +66,7 @@ TRUSTED = (
 
 
 def _relations():
-    with config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
+    with config.override(presets.iit4_2023, relation_computation="CONCRETE"):
         return tuple(System(examples.xor_substrate(), (1, 1, 0)).ces().relations)
 
 
@@ -146,7 +146,7 @@ def _observed_key_types(run: Callable[[], object]) -> set[type]:
 
 
 def _iit4_structure() -> None:
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         System(
             substrate=examples.basic_substrate(),
             state=(1, 0, 0),
@@ -155,7 +155,7 @@ def _iit4_structure() -> None:
 
 
 def _iit3_structure() -> None:
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         System(
             substrate=examples.basic_substrate(),
             state=(1, 0, 0),
@@ -171,7 +171,7 @@ def _macro_construction():
     from test.macro.test_macro_goldens import CG_UNITS
     from test.macro.test_macro_tpm import CG_TPM
 
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         macro_tpms(Substrate(CG_TPM), CG_UNITS, ((0, 0, 0, 0),))
 
 

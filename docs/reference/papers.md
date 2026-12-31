@@ -39,7 +39,7 @@ version by default. Explained in {doc}`../theory/intrinsic-information`.
 
 Defines $\varphi_s$ and the partitions of a system in detail. The published values
 need the 2023 version and the paper's treatment of the units outside the system:
-`pyphi.config.override(**pyphi.iit4_2023, background_conditioning="CONDITION_CURRENT_STATE")`.
+`pyphi.config.override(pyphi.iit4_2023, background_conditioning="CONDITION_CURRENT_STATE")`.
 
 | Figure | Example |
 | --- | --- |

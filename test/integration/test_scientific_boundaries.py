@@ -282,7 +282,7 @@ def test_state_escalation_shares_one_identical_unrestricted_sweep(monkeypatch):
         return original(system, **kwargs)
 
     monkeypatch.setattr(_distinctions, "compute_distinctions", counted)
-    with config.override(**pyphi.iit4_2026, parallel=False, disk_cache_results=False):
+    with config.override(pyphi.iit4_2026, parallel=False, disk_cache_results=False):
         system = pyphi.System(sub, (0, 0, 0))
         full = system.ces()
         assert calls == [None]

@@ -218,7 +218,7 @@ def _single_distinction_perception(distinction, perception=None):
 def test_repertoires_are_not_part_of_component_identity():
     # The two distinctions agree in mechanism, state, purviews, specified
     # states and φ, and differ only in the cause repertoire.
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         first = _real_distinction(0.5, cause_repertoire=(0.75, 0.25))
         second = _real_distinction(0.5, cause_repertoire=(0.6, 0.4))
         assert first != second
@@ -236,8 +236,8 @@ def test_repertoires_are_not_part_of_component_identity():
 def test_results_do_not_depend_on_the_order_of_the_structures():
     # φ values 0.5, 0.5 + 0.75ε and 0.5 + 1.5ε: the first and second are equal
     # within tolerance, the second and third too, the first and third not.
-    with config.override(**presets.iit4_2026):
-        epsilon = 10.0**-config.numerics.precision
+    with config.override(presets.iit4_2026):
+        epsilon = 10.0**-config.precision
         a, b, c = (
             _real_distinction(phi)
             for phi in (0.5, 0.5 + 0.75 * epsilon, 0.5 + 1.5 * epsilon)
@@ -265,8 +265,8 @@ def test_results_do_not_depend_on_the_order_of_the_structures():
 
 def test_perceptual_differentiation_never_exceeds_differentiation():
     # The instance with the smaller φ has the larger triggering coefficient.
-    with config.override(**presets.iit4_2026):
-        epsilon = 10.0**-config.numerics.precision
+    with config.override(presets.iit4_2026):
+        epsilon = 10.0**-config.precision
         low, high = _real_distinction(0.5), _real_distinction(0.5 + 0.5 * epsilon)
         d = Differentiation(
             (
@@ -308,7 +308,7 @@ def perceptions():
     ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
     ttpm = ps.triggered_tpm(tau=2, tau_clamp=1)
     result = {}
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         for stimulus in [(0,), (1,)]:
             y = ttpm.argmax_state(stimulus)
             ces = substrate.ces(
@@ -364,7 +364,7 @@ def test_structures_without_relations_sum_their_distinctions():
     ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
     ttpm = ps.triggered_tpm(tau=2, tau_clamp=1)
     structures = []
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         for stimulus in [(0,), (1,)]:
             y = ttpm.argmax_state(stimulus)
             ces = substrate.ces(

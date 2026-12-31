@@ -21,7 +21,7 @@ Whether candidates overlap is decided by their micro units, so that systems of
 macro units can be compared with systems of micro units.
 
 A candidate with φₛ = 0 is not a complex and excludes no other. Values are equal if
-they agree to ``config.numerics.precision``. Under IIT 4.0, every value above 0
+they agree to ``config.precision``. Under IIT 4.0, every value above 0
 counts as positive, however small; under IIT 3.0, it must exceed 0 by more than
 the precision.
 """
@@ -149,7 +149,7 @@ class CondensationOutcome:
 
 
 def _iit3() -> bool:
-    return config.formalism.iit.version == "IIT_3_0"
+    return config.iit_version == "IIT_3_0"
 
 
 def _is_irreducible(phi: float) -> bool:

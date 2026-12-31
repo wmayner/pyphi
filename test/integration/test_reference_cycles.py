@@ -38,7 +38,7 @@ CASES = {
 @pytest.mark.parametrize("name", CASES)
 def test_nothing_is_left_for_the_garbage_collector(name):
     preset, compute = CASES[name]
-    with config.override(**getattr(presets, preset), **OPTIONS):
+    with config.override(getattr(presets, preset), **OPTIONS):
         compute()  # what this keeps for the next call isn't garbage
         gc.collect()
         gc.disable()

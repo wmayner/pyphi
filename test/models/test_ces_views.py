@@ -38,7 +38,7 @@ def xor_ces_analytical(xor_ces):
     "preset", [presets.iit4_2023, presets.iit4_2026], ids=["2023", "2026"]
 )
 def test_view_members_are_a_set_after_label_resolution(preset, relations):
-    with config.override(**preset, relation_computation=relations):
+    with config.override(preset, relation_computation=relations):
         system = examples.xor_system()
         ces = system.ces()
         first, second = ces.distinctions[:2]
@@ -249,7 +249,7 @@ def test_views_do_not_compare_equal_to_parent_structure(xor_ces):
 
 def test_a_view_can_be_plotted_but_not_saved(tmp_path):
     sub = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         ces = pyphi.analyze(sub, (1, 0, 0)).ces
         fold = ces.fold(["B"])
         ind = ces.induce(["B"])

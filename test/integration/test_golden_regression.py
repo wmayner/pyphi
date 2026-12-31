@@ -59,21 +59,11 @@ def test_canonical_iit3_preset_is_exercised() -> None:
     """
     from pyphi.conf import presets
 
-    canonical = presets.iit3["iit"]
-    matching = [
-        f
-        for f in ALL_FIXTURES
-        if isinstance(f.config_overrides.get("iit"), type(canonical))
-        and f.config_overrides["iit"].version == canonical.version
-        and f.config_overrides["iit"].ces_measure == canonical.ces_measure
-        and f.config_overrides["iit"].mechanism_phi_measure
-        == canonical.mechanism_phi_measure
-    ]
-    assert matching, (
-        "No fixture in ALL_FIXTURES exercises the canonical IIT 3.0 preset "
-        f"(version={canonical.version}, ces_measure={canonical.ces_measure}, "
-        f"mechanism_phi_measure={canonical.mechanism_phi_measure}). The "
-        "EMD CES distance code path will go unmaintained again without at "
+    options = ("iit_version", "ces_measure", "mechanism_phi_measure")
+    canonical = {option: presets.iit3[option] for option in options}
+    assert any(canonical.items() <= f.config_overrides.items() for f in ALL_FIXTURES), (
+        f"No fixture in ALL_FIXTURES exercises the canonical IIT 3.0 preset {canonical}. "
+        "The EMD CES distance code path will go unmaintained again without at "
         "least one fixture covering it."
     )
 

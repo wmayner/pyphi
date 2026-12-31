@@ -30,8 +30,7 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._analysis import analysis_context
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf.formalism import IITConfig
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.cost import _estimate_analysis
 from pyphi.data_structures.frozen_map import FrozenMap
 from pyphi.display import FULL
@@ -111,7 +110,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         return float(self.sia.phi)
 
     @property
-    def config(self) -> ConfigSnapshot | None:
+    def config(self) -> Settings | None:
         """The settings that the analysis was computed with.
 
         None if the results were put together without them.
@@ -272,7 +271,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         desc = self.ces._describe(verbosity)
         sections = list(desc.sections)
         # Show a version that is not the default.
-        if self.formalism != IITConfig.version:
+        if self.formalism != Settings.iit_version:
             first = sections[0]
             sections[0] = replace(
                 first, rows=(*first.rows, Row("Formalism", self.formalism))
@@ -370,7 +369,7 @@ class AnalysisRequest:
     :func:`analyze`, :func:`pyphi.estimate_analysis`, :func:`pyphi.sweep` and
     :func:`analyze_trajectory` make requests, so all of them accept the same options
     and check them in the same way. Make one yourself to estimate an analysis and then
-    run it. Its arguments are those of :func:`analyze`, and ``mip_search``.
+    run it. Its arguments are those of :func:`analyze`.
 
     Attributes
     ----------
@@ -497,7 +496,6 @@ class AnalysisRequest:
             parallel=parallel,
             progress=progress,
             mip_search=self.mip_search,
-            isolate=True,
         )
 
     def run(self, *, parallel: bool | None = None, progress: bool | None = None) -> Any:
@@ -588,6 +586,7 @@ def analyze(
     compute: Compute = None,
     scope: Any = None,
     grains: Any = None,
+    mip_search: str | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> Analysis | Any:
@@ -630,6 +629,11 @@ def analyze(
         one system. ``True`` uses the default limits, and a
         :class:`~pyphi.macro.SearchBounds` sets them. It cannot be combined with
         ``subset``, ``compute`` or ``scope``. See :doc:`/howto/grain-search`.
+    mip_search : {"EXACT", "UPPER_BOUND"}, optional
+        How to search for the minimum partition of the system under IIT 4.0. Applied
+        after ``formalism``, so ``mip_search="UPPER_BOUND"`` can be combined with a
+        version preset. By default, the active configuration decides. See
+        :doc:`/howto/large-systems`.
     parallel : bool, optional
         Whether to use several processes. By default, the configuration decides. See
         :doc:`/howto/parallel`.
@@ -676,6 +680,7 @@ def analyze(
         compute=compute,
         scope=scope,
         grains=grains,
+        mip_search=mip_search,
     ).run(parallel=parallel, progress=progress)
 
 
@@ -697,7 +702,7 @@ class TrajectoryAnalysis(
     skipped : tuple[tuple[int, ...], ...]
         The states that were left out because no previous state leads to them, in the
         order in which they first occur.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The settings that were used.
     provenance : Provenance or None
         A record of how the results were computed.
@@ -709,7 +714,7 @@ class TrajectoryAnalysis(
     unique_results: Mapping[tuple[int, ...], Any]
     skipped: tuple[tuple[int, ...], ...]
     _frame: pd.DataFrame
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
     unit_labels: UnitLabels | None = None
 
@@ -741,7 +746,7 @@ class TrajectoryAnalysis(
             Row("Distinct states skipped", len(self.skipped)),
         ]
         if self.config is not None:
-            rows.append(Row("Formalism", self.config.formalism.iit.version))
+            rows.append(Row("Formalism", self.config.iit_version))
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="Trajectory analysis",
@@ -885,7 +890,7 @@ def analyze_trajectory(
     steps = pd.DataFrame(
         {
             "time": range(len(path)),
-            "formalism": settings.formalism.iit.version,
+            "formalism": settings.iit_version,
             "subset": [unit_names(request.subset, substrate.unit_labels)] * len(path),
             "state": list(path),
             "reachable": [state in analyzed for state in path],

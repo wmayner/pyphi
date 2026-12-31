@@ -46,7 +46,7 @@ class NullResultReason(Enum):
         The system is a single unit without a connection to itself.
     MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
         The system is a single unit with a connection to itself, and
-        ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` is
+        ``config.single_micro_units_with_selfloops_have_phi`` is
         off.
     NO_VALID_PARTITIONS
         There is no partition to evaluate.

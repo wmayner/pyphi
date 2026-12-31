@@ -337,6 +337,13 @@ different structures have the same Φ, and the one you get is only a representat
 
 ## Calls that are errors now
 
+- **An option with its former name**, as in `pyphi.config.formalism.iit.version` or
+  `pyphi.config["numerics.precision"]`. Options are no longer in groups, and some have a clearer
+  name ([Options](#former-option-names)). The error gives the new name.
+- **A configuration file from a release candidate**, for the same reason. The error lists the new
+  name of each option. A file that `pyphi.config.to_yaml` wrote contains all options. Keep only
+  those that you changed yourself. The others would replace the new defaults, and PyPhi would
+  compute on one core even with `config.parallel = True`.
 - **States that no state leads to.** `Substrate.complexes`, `all_sias`, `irreducible_sias` and
   the search over grains raise a `StateUnreachableForwardsError`, where they found no
   complexes. So does `sweep` with `subsets="all"`, which left out the state.
@@ -399,13 +406,9 @@ different structures have the same Φ, and the one you get is only a representat
 - **Two distinctions of the same mechanism** in one collection. Φ counted both.
 - **An empty string as a label, and labels that differ only in their case**, such as `"a"` and
   `"A"`. PyPhi shows the state of a unit by the case of its label.
-- **`precision=` together with a preset of IIT 4.0 that has asterisks**, as in
-  `config.override(**pyphi.iit4_2023, precision=6)`, because the preset now sets the precision.
-  Leave them out: `config.override(pyphi.iit4_2023, precision=6)`.
-- **A configuration file with an option that was renamed or removed.** The error says what to
-  do. A file that `pyphi.config.to_yaml` of a release candidate wrote contains all options.
-  Keep only those that you changed yourself. The others would replace the new defaults, and
-  PyPhi would compute on one core even with `config.parallel = True`.
+- **A preset with asterisks together with one of its options**, as in
+  `config.override(**pyphi.iit4_2023, precision=6)`. Leave them out:
+  `config.override(pyphi.iit4_2023, precision=6)`.
 - **`mechanism_phi_measure="INTRINSIC_INFORMATION"`.** This measure is for systems.
 - **`pyphi.measures.distribution.intrinsic_differentiation`** with the state of a purview. The
   state is an index into the repertoire, so it needs one entry for each unit of the network,
@@ -507,7 +510,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.dynamics.number_of_units(tpm)` | `pyphi.Substrate(tpm).size` |
 | `pyphi.distribution.uniform_distribution(n)` | `pyphi.distribution.max_entropy_distribution(range(n), range(n))` |
 | `pyphi.distribution.unflatten(repertoire, purview, n)` | `repertoire.reshape(pyphi.distribution.repertoire_shape(range(n), purview), order="F")` |
-| `with pyphi.core.repertoire_algebra.transient_repertoires():` | `with pyphi.config.override(memory_ceiling_percentage=0):`, which stores no more repertoires either |
+| `with pyphi.core.repertoire_algebra.transient_repertoires():` | `with pyphi.config.override(maximum_cache_memory_percentage=0):`, which stores no more repertoires either |
 | `pyphi.core.repertoire_algebra.clear_caches(system)`, `cache_info()` and `indices2nodes(system, indices)` | `system.clear_caches()`, or `pyphi.cache.clear_all()` for all systems; `pyphi.cache.info()["repertoires"]`; `system.indices2units(indices)` |
 | `expand_cause_repertoire`, `expand_effect_repertoire` and `forward_effect_repertoire` in `pyphi.core.repertoire_algebra` | `system.expand_repertoire(direction, repertoire)`, `system.forward_repertoire(Direction.EFFECT, mechanism, purview)` |
 | `pyphi.measures.distribution.intrinsic_specification` | `generalized_intrinsic_difference` in the same module, which was the same function |
@@ -562,7 +565,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `AnalysisEstimate.capped` | `walk_capped`, which says whether the counting stopped at its limit |
 | `AnalysisEstimate.distinction_units` | `distinction_seconds`. The times of the other steps are `system_partition_seconds` and `specified_state_seconds` |
 | `pyphi.resolve_ties.resolve`, `states` and `purviews` with `operation=` or `default=` | leave both out. They return a tuple of the objects with the largest value |
-| the other functions of `pyphi.resolve_ties`: `partitions`, `sias`, `cascade`, `resolve_state_tie`, `resolve_complex_tie`, `resolve_iit3_complex_tie`, `resolve_ac_partition_tie`, `resolve_ac_causal_link_tie`, `resolve_ac_sia_tie`, `resolve_ac_nexus_tie`, `congruent_distinction_readings`, and the classes `CascadeLevel`, `CascadeOutcome`, `ResolutionContext` and `NotAComplex` | removed. The searches apply the rules in the settings, such as `sia_tie_resolution`, themselves, and results describe their ties |
+| the other functions of `pyphi.resolve_ties`: `partitions`, `sias`, `cascade`, `resolve_state_tie`, `resolve_complex_tie`, `resolve_iit3_complex_tie`, `resolve_ac_partition_tie`, `resolve_ac_causal_link_tie`, `resolve_ac_sia_tie`, `resolve_ac_nexus_tie`, `congruent_distinction_readings`, and the classes `CascadeLevel`, `CascadeOutcome`, `ResolutionContext` and `NotAComplex` | removed. The searches apply the rules in the settings, such as `system_partition_tie_resolution`, themselves, and results describe their ties |
 
 ### Plots
 
@@ -586,7 +589,7 @@ different structures have the same Φ, and the one you get is only a representat
 | --- | --- |
 | the module `pyphi.estimate` (`from pyphi.estimate import estimate_substrate`) | `pyphi.inference`. `pyphi.estimate_substrate`, `pyphi.phi_posterior` and the classes keep their top-level names |
 | `pyphi.analyze`, `pyphi.sweep` and `pyphi.optimize` as modules (`from pyphi.sweep import SweepResult`) | the modules are `pyphi.analysis`, `pyphi.sweeps` and `pyphi.optimization`; the classes are also `pyphi.Analysis`, `pyphi.SweepResult` and `pyphi.OptimizationResult`. The functions keep their top-level names (since rc4) |
-| `analyze(..., parallel_kwargs={...})`; `parallel_kwargs=` on `Substrate.complexes` and the `pyphi.macro` search functions | `parallel=True`, `False` or `None`, and `progress=`. Finer tuning goes through the per-level options in `config.infrastructure`, with `pyphi.config.override`. `bounds=` on the search functions is keyword-only (since rc4) |
+| `analyze(..., parallel_kwargs={...})`; `parallel_kwargs=` on `Substrate.complexes` and the `pyphi.macro` search functions | `parallel=True`, `False` or `None`, and `progress=`. Finer tuning goes through the options for each level, with `pyphi.config.override`. `bounds=` on the search functions is keyword-only (since rc4) |
 | `sweep(..., seed=)` | removed, because no random numbers are drawn; record a seed with `pyphi.provenance.save_data(..., seed=)` |
 | `campaign.prepare(..., directory=d)`, `campaign.prepare_ces(..., directory=d)` | `Campaign.sweep(...).write(d, backend="htcondor")`, `Campaign.ces(...).write(d, backend="htcondor")`, with `from pyphi.campaign import Campaign`. `container_image=` and `request_disk=` belong to `HTCondorBackend`, which can take the place of `"htcondor"`. `resolution_state=` takes a specified state or a mapping from states, and no longer a function or a mapping from cells. `seed=`, `ordering=`, `workloads=` and `strict=` are gone. For only some of the mechanisms, use `scope=` |
 | `campaign.status(d)`, `campaign.collect(d)`, `campaign.scope_report(d)` | methods: `Campaign.open(d).status()`, `.collect()`, `.scope_report()`. `status()` only reads the folder. Before you submit the HTCondor job file again, call `.sync()`, which lists the tasks that are left in `remaining.txt`, as `campaign.status` did |
@@ -644,21 +647,44 @@ different structures have the same Φ, and the one you get is only a representat
 | `pyphi.matching.sample(distribution, size, seed=...)` | removed. `MatchingAnalysis.matching` draws the sequences of stimuli itself |
 | `Differentiation.analytical_differentiation` | `Differentiation.differentiation`, which is just as fast. It gives the same value unless you left out relations, for example with `max_degree`: the old property counted those, too |
 
-### Configuration, examples and imports
+(former-option-names)=
+### Options
 
 | Release candidates | 2.0 |
 | --- | --- |
+| `pyphi.config.numerics.precision`, `pyphi.config["numerics.precision"]` | `pyphi.config.precision`, and in the same way for every option. Those in the next rows also have a new name |
+| `formalism.iit.version` | `iit_version` |
+| `formalism.iit.mip_tie_resolution` | `mechanism_partition_tie_resolution` |
+| `formalism.iit.sia_tie_resolution` | `system_partition_tie_resolution` |
+| `formalism.iit.state_tie_resolution` | `purview_state_tie_resolution` |
+| `formalism.iit.shortcircuit_sia` | `shortcircuit_partitions` |
+| `formalism.actual_causation.alpha_measure` | `actual_causation_measure` |
+| `formalism.actual_causation.mechanism_partition_scheme` | `actual_causation_partition_scheme` |
+| `formalism.actual_causation.partitioned_repertoire_scheme` | `actual_causation_partitioned_repertoire_scheme` |
+| `infrastructure.parallel_partition_evaluation` | `parallel_system_partition_evaluation` |
+| The level `"partitions"`, as in `pyphi.analyze(..., parallel=["partitions"])` and the tools of the MCP server | `"system_partitions"` |
+| `infrastructure.memory_ceiling_percentage`, `infrastructure.memory_ceiling_bytes` | `maximum_cache_memory_percentage`, `maximum_cache_memory_bytes` |
 | Names of options in upper case, as in `pyphi.config.PRECISION`, which gave a warning | lower case, as in `pyphi.config.precision` |
 | The options `cache_potential_purviews`, `actual_causation.version`, `background_scheme` and `alpha_aggregation` | removed, because they had no use |
 | `parallel_backend = "process"` | `"local"`, which did the same |
-| The options `cache_repertoires` and `cache_macro_construction` | removed. With `memory_ceiling_percentage=0`, PyPhi keeps no intermediate results in memory |
+| The options `cache_repertoires` and `cache_macro_construction` | removed. With `maximum_cache_memory_percentage=0`, PyPhi keeps no intermediate results in memory |
 | The option `clear_system_caches_after_computing_sia` | removed. Call `system.clear_caches()` if you keep many systems |
 | The option `parallel_relation_evaluation`; `parallel=`, `progress=`, `chunksize=` and `sequential_threshold=` of `pyphi.relations.concrete_relations` | removed, because it took longer to list relations in parallel |
 | The option `single_micro_nodes_with_selfloops_have_phi` | `single_micro_units_with_selfloops_have_phi` |
 | `label_separator = ""`, the default | the default is `None`: commas separate the labels only if one of them is longer than a letter |
-| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
+| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `system_partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 | The tie rule `"NONE"`, for example in `purview_tie_resolution` | removed, because it compared nothing. Leave it out of a list of rules |
-| `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (rc1–rc4) | pass `config.override(snapshot)` directly, or use `snapshot.as_overrides()` |
+| `pyphi.config.override(**pyphi.iit3)` | `pyphi.config.override(pyphi.iit3)`. The asterisks still work, but not together with another value for an option of the preset |
+| `for name, value in pyphi.iit3.items(): setattr(pyphi.config, name, value)`; `pyphi.config.install_snapshot(snapshot)` | `pyphi.config.update(pyphi.iit3)`; `pyphi.config.update(snapshot)` |
+| `pyphi.iit3["iit"].ces_measure` | `pyphi.iit3["ces_measure"]` |
+| `pyphi.config.items()`, `dict(pyphi.config)` | `pyphi.config.snapshot().as_dict()` |
+| `ConfigSnapshot`, `FormalismConfig`, `IITConfig`, `ActualCausationConfig`, `InfrastructureConfig` and `NumericsConfig` in `pyphi.conf` | `pyphi.conf.Settings`, which has all options as attributes. This is the class of `pyphi.config.snapshot()` and of `config` of a result |
+| `snapshot.as_kwargs()`, `snapshot.as_overrides()` | pass `config.override(snapshot)` directly, or use `snapshot.as_dict()` |
+
+### Examples and imports
+
+| Release candidates | 2.0 |
+| --- | --- |
 | `pyphi.ConfigurationError`, `pyphi.conf.UnregisteredValueError`, `pyphi.formalism.MeasureNotCompatibleError` | the same names in `pyphi.exceptions`, which has all of PyPhi's exceptions |
 | `pyphi.PYPHI_USER_CONFIG_PATH` | `pyphi.conf.PYPHI_USER_CONFIG_PATH` |
 | `pyphi.check_config_constraints`; `register_constraint` and `ConfigConstraint` in `pyphi.conf.constraints`; the functions `check_..._compatible` in `pyphi.formalism.base` | removed. PyPhi checks the settings when they change |

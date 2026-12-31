@@ -95,7 +95,7 @@ def test_transition_options_are_keyword_only():
 
 def test_compute_vocabulary_is_shared():
     s = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         for compute in (None, "sia", "ces", "distinctions", "all_distinctions"):
             pyphi.analyze(s, (1, 0, 0), compute=compute)
             pyphi.sweep(s, states=[(1, 0, 0)], compute=compute, progress=False)
@@ -104,7 +104,7 @@ def test_compute_vocabulary_is_shared():
 
 def test_estimate_analysis_takes_formalism():
     s = examples.basic_substrate()
-    with config.override(**pyphi.iit3):
+    with config.override(pyphi.iit3):
         expected = pyphi.estimate_analysis(s)
     estimate = pyphi.estimate_analysis(s, formalism="IIT_3_0")
     assert estimate == expected
@@ -134,7 +134,7 @@ def test_sweep_df_is_long_format_whatever_the_axis_sizes():
 
 
 def test_sweep_full_rows_report_big_phi():
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         df = pyphi.sweep(
             examples.iit4_2023_fig1a_substrate(),
             states=[(0, 1, 1)],
@@ -148,7 +148,7 @@ def test_sweep_full_rows_report_big_phi():
 
 def test_sweep_ces_rows_match_analysis_to_pandas():
     s = examples.iit4_2023_fig1a_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         swept = pyphi.sweep(s, states=[(0, 1, 1)], compute="ces").df
         full = pyphi.sweep(s, states=[(0, 1, 1)], compute=None).df
         expected = pyphi.analyze(s, (0, 1, 1)).to_pandas()
@@ -162,7 +162,7 @@ def test_analysis_rows_line_up_with_sweep_rows_for_a_subset():
     """state is the substrate's state in both tables; current_state, the
     subset's, is only in the analysis."""
     s = examples.iit4_2023_fig1a_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         swept = pyphi.sweep(s, states=[(0, 1, 1)], subsets=[(1, 2)], compute="ces").df
         row = pyphi.analyze(s, (0, 1, 1), subset=(1, 2)).to_pandas()
     assert list(row.columns[:4]) == ["formalism", "subset", "state", "current_state"]
@@ -179,7 +179,7 @@ def test_analysis_rows_line_up_with_sweep_rows_for_a_subset():
 
 def test_callable_structure_sweep_round_trips_unchanged():
     # A callable returning structures leaves no Analysis columns to backfill.
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         r = pyphi.sweep(
             examples.basic_substrate(),
             states=[(1, 0, 0)],
@@ -191,7 +191,7 @@ def test_callable_structure_sweep_round_trips_unchanged():
 
 
 def test_sweep_distinctions_rows():
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         r = pyphi.sweep(
             examples.iit4_2023_fig1a_substrate(),
             states=[(0, 1, 1)],
@@ -259,7 +259,7 @@ def test_analyze_grains_false_means_no_search():
 
 def test_analyze_parallel_and_progress_do_not_change_the_result(forced_dispatch):
     s = examples.iit4_2023_fig1a_substrate()
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         expected = pyphi.analyze(
             s, (0, 1, 1), compute="sia", parallel=False, progress=False
         )
@@ -350,7 +350,7 @@ def test_progress_must_be_a_bool(run, value):
 
 def test_parallel_accepts_a_numpy_bool():
     s = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         assert (
             pyphi.analyze(s, (1, 0, 0), compute="sia", parallel=np.True_).phi
             == pyphi.analyze(s, (1, 0, 0), compute="sia").phi
@@ -370,7 +370,7 @@ def test_analyze_parallel_reaches_the_grain_search(monkeypatch):
     monkeypatch.setattr(search, "map_reduce", recording)
     s = examples.basic_substrate()
     results = {}
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         for parallel in (False, True):
             seen.clear()
             results[parallel] = pyphi.analyze(
@@ -389,7 +389,7 @@ def test_optimize_goal_replaces_direction():
         np.array([[-0.2, 0.7, 0.2], [0.7, -0.2, 0.0], [0.0, -0.8, 0.2]]),
         [(0, 1), (1, 0)],
     )
-    with config.override(**pyphi.iit4_2026):
+    with config.override(pyphi.iit4_2026):
         r = pyphi.optimize(
             builder,
             (1, 0, 0),
@@ -451,7 +451,7 @@ def test_mechanism_queries_do_not_depend_on_unit_order(formalism):
     from pyphi.direction import Direction
 
     system = examples.basic_system()
-    with config.override(**pyphi.conf.presets.by_name[formalism]):
+    with config.override(pyphi.conf.presets.by_name[formalism]):
         for direction in Direction.both():
             in_order = system.find_mip(direction, (0, 2), (0, 1, 2))
             assert system.find_mip(direction, (2, 0), (2, 1, 0)) == in_order
@@ -483,7 +483,7 @@ def test_transition_queries_do_not_depend_on_unit_order():
 
 def test_compute_full_alias_across_entry_points():
     sub = examples.basic_substrate()
-    with config.override(**pyphi.iit4_2026, progress_bars=False):
+    with config.override(pyphi.iit4_2026, progress_bars=False):
         full = pyphi.analyze(sub, (1, 0, 0), compute="full")
         none = pyphi.analyze(sub, (1, 0, 0), compute=None)
         assert full == none

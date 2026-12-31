@@ -11,7 +11,7 @@ class Account:
     number = 1
 
     def setup(self) -> None:
-        self.ctx = config.override(**presets.iit3)
+        self.ctx = config.override(presets.iit3)
         self.ctx.__enter__()
         self.transition = actual.Transition(
             examples.actual_causation_substrate(),

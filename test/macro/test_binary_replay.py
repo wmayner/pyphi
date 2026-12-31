@@ -47,7 +47,7 @@ def test_a_stricter_event_cannot_create_a_positive_probability():
     sub = Substrate.from_factors(rows, [()] * 4)
     broad = tuple(int(i & 3 == 3) for i in range(16))
     narrow = tuple(int(v and i >> 2 != 1) for i, v in enumerate(broad))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for mapping in (broad, narrow):
             gate = MacroUnit((0, 1, 2, 3), 1, mapping)
             history = ((1, 1, 1, 1),)
@@ -63,7 +63,7 @@ def test_larger_column_is_the_exact_complement_of_the_smaller(flip):
     pair = np.array([0.9, 0.1])[:: 1 - 2 * flip]
     sub = Substrate.from_factors([np.array([1.0, 5 * D]), pair], [(), ()])
     gate = MacroUnit((0, 1), 1, tuple(int(x == 1 + 2 * flip) for x in range(4)))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for tpm in macro_tpms(sub, (gate,), ((1, flip),)):
             np.testing.assert_array_equal(tpm.factor(0)[:, 1], [4 * D] * 2)
 
@@ -79,7 +79,7 @@ def test_likelihood_of_the_more_probable_state(n):
         *([np.array([0.5, 0.5])] * (n - 2)),
     ]
     sub = Substrate.from_factors(rows, [(2,), (2,)] + [()] * (n - 2))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         _check_one_unit(sub, (0,) * n, 1, micro=0.0, macro=D)
 
 
@@ -96,7 +96,7 @@ def test_probability_of_the_more_probable_state(n):
         *([np.array([0.5, 0.5])] * (n - 3)),
     ]
     sub = Substrate.from_factors(rows, [(3,)] * 3 + [()] * (n - 3))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         _check_one_unit(sub, (0, 1, 1) + (0,) * (n - 3), 1, micro=0.0, macro=D)
 
 
@@ -114,7 +114,7 @@ def test_normal_results_are_checked_even_without_underflow():
     rows.extend(np.array([[a, 1 - a], [b, 1 - b]]) for a, b in weights)
     sub = Substrate.from_factors(rows, [(1,)] * len(rows))
 
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         _check_one_unit(sub, (0,) * len(rows), 1, micro=expected, macro=expected)
 
 
@@ -133,7 +133,7 @@ def test_final_bit_with_a_negative_transition_eigenvalue(tau):
         for _ in range(tau):
             value = (1 - value) * (1 - a) + value * b
         expected.append([float(1 - value), float(value)])
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         for tpm in macro_tpms(sub, (gate,), history):
             np.testing.assert_array_equal(tpm.factor(0), expected)
 
@@ -149,7 +149,7 @@ def test_too_many_exact_integers_are_refused(monkeypatch):
         [receiver] + [edge] * 4, [(1,), (1, 2), (2, 3), (3, 4), (4, 0)]
     )
     state = (1, 0, 0, 0, 0)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 3)
         with pytest.raises(
             exceptions.IntractableCauseInversionError, match="exact integers"
@@ -170,7 +170,7 @@ def test_constant_microscopic_receiver_keeps_the_stored_probability(declare):
     table = np.broadcast_to(row, (2,) * (len(parents) + 1))
     sub = Substrate.from_factors([table, np.array([0.5, 0.5])], [parents, ()])
     obs = (0, 0)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(sub, obs, subset=(0,))
         for tpm in (system.proper_cause_marginal, system.proper_effect_marginal):
             assert tpm.factor(0)[0, 1] == T
@@ -198,7 +198,7 @@ def test_variation_on_system_inputs_only(n, declare):
     parents[3] = (0,)
     sub = Substrate.from_factors(rows, parents)
     obs = (0,) * n
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(sub, obs, subset=(1, 3))
         stored = system.proper_cause_marginal.compact_factor(0)
         np.testing.assert_array_equal(stored[..., 1], expected)

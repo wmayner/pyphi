@@ -50,12 +50,12 @@ class RepertoireQueries(RuleBasedStateMachine):
         scope = ExitStack()
         scope.enter_context(
             config.override(
-                background_conditioning=convention, memory_ceiling_percentage=limit
+                background_conditioning=convention, maximum_cache_memory_percentage=limit
             )
         )
         self.scopes.append((scope, previous))
-        assert config.infrastructure.memory_ceiling_percentage == limit
-        assert config.formalism.iit.background_conditioning == convention
+        assert config.maximum_cache_memory_percentage == limit
+        assert config.background_conditioning == convention
 
     @precondition(lambda self: bool(self.scopes))
     @rule()
@@ -69,7 +69,7 @@ class RepertoireQueries(RuleBasedStateMachine):
         previous = config.snapshot()
         with (
             pytest.raises(RuntimeError, match="interrupted"),
-            config.override(memory_ceiling_percentage=0),
+            config.override(maximum_cache_memory_percentage=0),
         ):
             self.compare()
             raise RuntimeError("interrupted")
@@ -88,7 +88,7 @@ class RepertoireQueries(RuleBasedStateMachine):
 
     @invariant()
     def compare(self):
-        convention = config.formalism.iit.background_conditioning
+        convention = config.background_conditioning
         for direction in (Direction.CAUSE, Direction.EFFECT):
             actual = self.system.repertoire(direction, (0,), (0, 2))
             np.testing.assert_array_equal(actual, self.expected[convention, direction])

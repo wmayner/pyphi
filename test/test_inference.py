@@ -349,7 +349,7 @@ def test_phi_posterior_formalism_applies_to_every_draw(flipped_copy_posterior):
     arguments = (flipped_copy_posterior, (0, 0))
     kwargs = {"n_samples": 3, "seed": 5}
     chosen = phi_posterior(*arguments, formalism="IIT_3_0", **kwargs)
-    with pyphi.config.override(**pyphi.iit3):
+    with pyphi.config.override(pyphi.iit3):
         ambient = phi_posterior(*arguments, **kwargs)
     default = phi_posterior(*arguments, **kwargs)
     np.testing.assert_array_equal(chosen.samples, ambient.samples)
@@ -668,7 +668,7 @@ def test_unreachable_draw_can_still_end_the_call(small_prior_posterior):
 def test_phi_posterior_parallel_matches_sequential(
     grid3_posterior, small_prior_posterior
 ):
-    with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2026, progress_bars=False):
         seq = phi_posterior(
             grid3_posterior, (0, 0, 0), n_samples=8, seed=7, parallel=False
         )
@@ -777,7 +777,7 @@ def test_complex_identity_above_moves_weak_complexes_to_no_complex():
 
 
 def test_complex_phi_samples_are_those_of_each_draws_complex(flipped_copy_posterior):
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         pp = phi_posterior(flipped_copy_posterior, (1, 0), n_samples=6, seed=11)
         rng = np.random.default_rng(11)
         for units, value in zip(pp.complex_samples, pp.complex_phi_samples, strict=True):
@@ -882,7 +882,7 @@ def test_mean_margins_flag_a_tie_at_the_posterior_mean(formalism):
 
 
 def test_mean_margins_are_those_of_the_candidate_system(flipped_copy_posterior):
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         mean = flipped_copy_posterior.mean_substrate()
         for subset in [None, (0,), (1,)]:
             pp = phi_posterior(
@@ -922,11 +922,11 @@ def test_result_records_the_formalism_it_was_computed_under(
     chosen = phi_posterior(
         flipped_copy_posterior, (1, 0), formalism=formalism, **arguments
     )
-    assert chosen.config.formalism.iit.version == formalism
+    assert chosen.config.iit_version == formalism
     assert formalism in repr(chosen)
     with presets.use(formalism):
         ambient = phi_posterior(flipped_copy_posterior, (1, 0), **arguments)
-        assert ambient.config.formalism == pyphi.config.snapshot().formalism
+        assert ambient.config == pyphi.config.snapshot()
     assert ambient == chosen
     assert isinstance(chosen.provenance.wall_time, float)
     assert chosen.provenance.wall_time > 0
@@ -942,14 +942,14 @@ def test_results_under_different_formalisms_are_unequal(flipped_copy_posterior):
             assert first != second
     # The formalism is part of equality even where the draws coincide.
     base = _bare_phi_posterior([0.0, 0.0])
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         new = _bare_phi_posterior([0.0, 0.0], config=pyphi.config.snapshot())
-    with pyphi.config.override(**presets.iit4_2023):
+    with pyphi.config.override(presets.iit4_2023):
         old = _bare_phi_posterior([0.0, 0.0], config=pyphi.config.snapshot())
     assert new != old
     assert new != base
     # Infrastructure settings are not.
-    with pyphi.config.override(**presets.iit4_2026, progress_bars=True):
+    with pyphi.config.override(presets.iit4_2026, progress_bars=True):
         other = _bare_phi_posterior([0.0, 0.0], config=pyphi.config.snapshot())
     assert new == other
 
@@ -1140,7 +1140,7 @@ def test_smoothing_raises_phi_from_zero_under_the_2026_formalism():
     from pyphi import Substrate
 
     pon = _ground_truth_pon(examples.basic_substrate())
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         phis = []
         for eps in (0.0, 0.001, 0.02, 0.1):
             smoothed = np.clip(pon, eps, 1.0 - eps)
@@ -1186,20 +1186,20 @@ def test_posterior_mean_and_draws_are_biased_in_the_formalisms_direction(
 def test_phi_posterior_under_the_default_formalism(grid3_posterior):
     """The module's results under IIT 4.0 (2026), set explicitly and by name."""
     arguments = {"n_samples": 12, "seed": 99}
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         ambient = phi_posterior(grid3_posterior, (0, 0, 0), **arguments)
     named = phi_posterior(
         grid3_posterior, (0, 0, 0), formalism="IIT_4_0_2026", **arguments
     )
     assert ambient == named
-    assert ambient.config.formalism.iit.version == "IIT_4_0_2026"
+    assert ambient.config.iit_version == "IIT_4_0_2026"
     assert ambient.samples.shape == (12,)
     assert (ambient.samples >= 0).all()
     assert sum(ambient.complex_identity.values()) == pytest.approx(1.0)
     older = phi_posterior(
         grid3_posterior, (0, 0, 0), formalism="IIT_4_0_2023", **arguments
     )
-    assert older.config.formalism.iit.version == "IIT_4_0_2023"
+    assert older.config.iit_version == "IIT_4_0_2023"
     assert ambient != older
 
 
@@ -1773,7 +1773,7 @@ def test_phi_posterior_on_a_ternary_substrate(formalism, ternary_posterior):
     result = phi_posterior(
         ternary_posterior, state, n_samples=n_samples, seed=seed, formalism=formalism
     )
-    assert result.config.formalism.iit.version == formalism
+    assert result.config.iit_version == formalism
     assert result.state == state
     assert result.coverage == ternary_posterior.coverage
     assert result.coverage.alphabet == TERNARY

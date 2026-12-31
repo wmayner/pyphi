@@ -11,7 +11,7 @@ directory, or a later change of PyPhi's defaults, would change its numbers. So a
 preset:
 
 ```python
-with pyphi.config.override(**pyphi.iit4_2026):
+with pyphi.config.override(pyphi.iit4_2026):
     analysis = pyphi.analyze(substrate, state)
 ```
 

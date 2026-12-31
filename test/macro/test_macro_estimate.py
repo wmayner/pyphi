@@ -92,7 +92,7 @@ class TestCounts:
     )
     def test_counts_equal_those_of_a_full_listing(self, n, bounds):
         bounds = SearchBounds(**bounds)
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             est = estimate_search(_units(n), bounds=bounds)
         judgments, units, systems = _listed(n, bounds)
         assert est.judgments_by_level == judgments
@@ -102,7 +102,7 @@ class TestCounts:
 
     def test_large_networks_are_counted_at_once(self):
         """Listing the systems of 12 units would take hours."""
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             est = estimate_search(_units(12), bounds=SearchBounds(max_micro_units=1))
             assert est.distinct_systems_upper_bound == 2**12 - 1
             est = estimate_search(_units(12))
@@ -149,7 +149,7 @@ class TestCounts:
         from pyphi import partition
 
         # Built-in closed-form schemes count exact partitions past the cap.
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             est_closed = estimate_search(_units(10), bounds=SearchBounds(max_depth=0))
         assert est_closed.is_exact is True
         assert est_closed.partitions_capped is False
@@ -166,7 +166,7 @@ class TestCounts:
             "DIRECTED_SET_PARTITION",
             custom_scheme,
         )
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             est = estimate_search(_units(10), bounds=SearchBounds(max_depth=0))
         assert est.is_exact is True
         assert est.partitions_capped is True
@@ -177,7 +177,7 @@ class TestCounts:
         factors = [rng.dirichlet(np.ones(k), size=(2, 3)) for k in (2, 3)]
         substrate = Substrate(FactoredTPM(factors))
         message = r"must be binary; got alphabet sizes \(2, 3\)"
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             with pytest.raises(ValueError, match=message):
                 estimate_analysis(substrate, grains=True)
             with pytest.raises(ValueError, match=message):
@@ -185,7 +185,7 @@ class TestCounts:
 
     def test_estimate_requires_iit4(self):
         with (
-            config.override(**presets.iit3),
+            config.override(presets.iit3),
             pytest.raises(ValueError, match="IIT_3_0"),
         ):
             estimate_search(_units(2), bounds=SearchBounds())
@@ -196,7 +196,7 @@ class TestAgainstRealSweeps:
         from test.macro.test_macro_criteria import min_substrate
 
         substrate = min_substrate()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0), bounds=SearchBounds())
         est = SearchBounds().estimate(substrate)
         # Worst case achieved: min's only candidate decomposition passes.
@@ -207,7 +207,7 @@ class TestAgainstRealSweeps:
 
         substrate = min_substrate()
         bounds = SearchBounds(mappings="EXHAUSTIVE")
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0), bounds=bounds)
         est = bounds.estimate(substrate)
         assert est.distinct_systems_upper_bound == len(result.records) == 10
@@ -217,7 +217,7 @@ class TestAgainstRealSweeps:
 
         substrate = bu_substrate()
         bounds = SearchBounds(max_depth=0)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0), bounds=bounds)
         est = bounds.estimate(substrate)
         # The universe state is reachable, so every micro candidate's cause
@@ -229,7 +229,7 @@ class TestAgainstRealSweeps:
         from test.macro.test_macro_criteria import bu_substrate
 
         substrate = bu_substrate()
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0), bounds=SearchBounds())
         est = SearchBounds().estimate(substrate)
         assert est.distinct_systems_upper_bound >= len(result.records)
@@ -239,7 +239,7 @@ class TestAgainstRealSweeps:
 
         substrate = min_substrate()
         bounds = SearchBounds(max_depth=0)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0), bounds=bounds)
         est = bounds.estimate(substrate)
         assert est.is_exact is True
@@ -256,7 +256,7 @@ class TestAgainstRealSweeps:
         bounds = SearchBounds(
             max_depth=1, max_update_grain=2, max_micro_units=max_micro_units
         )
-        with config.override(**presets.iit4_2026):
+        with config.override(presets.iit4_2026):
             result = intrinsic_units(substrate, ((0, 0, 0), (0, 0, 0)), bounds=bounds)
             est = bounds.estimate(substrate)
         # The search's verdicts open with one trivial verdict per micro unit.
@@ -267,7 +267,7 @@ class TestAgainstRealSweeps:
 
         substrate = decaying_chain_substrate()
         bounds = SearchBounds(max_depth=0)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0, 0), bounds=bounds)
         est = bounds.estimate(substrate)
         # 15 nonempty subsets enumerated; unreachable-state candidates
@@ -279,7 +279,7 @@ class TestAgainstRealSweeps:
 class TestPartitionWeights:
     def test_partition_counts_pinned(self):
         # Measured values under DIRECTED_SET_PARTITION.
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             est = estimate_search(_units(5), bounds=SearchBounds(max_depth=0))
         assert est.partitions_by_unit_count == {
             1: 1,
@@ -290,7 +290,7 @@ class TestPartitionWeights:
         }
 
     def test_partition_sweeps_are_weighted_sum(self):
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             est = estimate_search(_units(3), bounds=SearchBounds(max_depth=0))
         expected = sum(
             est.systems_by_unit_count[m] * est.partitions_by_unit_count[m]
@@ -350,7 +350,7 @@ def test_estimate_search_matches_search_bounds_estimate():
     assert next(iter(function)) == "substrate"
     assert function["bounds"].kind is inspect.Parameter.KEYWORD_ONLY
     assert function["formalism"].kind is method["formalism"].kind
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         substrate = _units(3)
         bounds = SearchBounds(max_depth=0)
         assert estimate_search(substrate, bounds=bounds) == bounds.estimate(substrate)
@@ -359,9 +359,9 @@ def test_estimate_search_matches_search_bounds_estimate():
 def test_estimate_search_accepts_formalism_override():
     """formalism= applies only for the call, even when active config is IIT 3.0."""
     bounds = SearchBounds(max_depth=0)
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         est_fn = estimate_search(_units(3), bounds=bounds, formalism="IIT_4_0_2023")
         est_meth = bounds.estimate(_units(3), formalism="IIT_4_0_2023")
-        assert config.formalism.iit.version == "IIT_3_0"
+        assert config.iit_version == "IIT_3_0"
     assert est_fn == est_meth
     assert est_fn.distinct_systems_upper_bound == 7

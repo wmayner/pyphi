@@ -91,4 +91,4 @@ def _restore_config_after_test():
     try:
         yield
     finally:
-        pyphi.config.install_snapshot(snapshot)
+        pyphi.config.update(snapshot)

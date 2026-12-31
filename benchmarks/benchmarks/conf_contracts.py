@@ -10,18 +10,18 @@ from pyphi import examples
 from pyphi import validate
 from pyphi.conf import _helpers
 from pyphi.conf import presets
-from pyphi.conf.constraints import check_config_constraints
-from pyphi.conf.infrastructure import InfrastructureConfig
+from pyphi.conf.constraints import check_settings
+from pyphi.conf.settings import Settings
 from pyphi.core._unit_tables import UnitTables
 from pyphi.labels import UnitLabels
 
 
 class ConfigOverrides:
-    """Scoped override, layer instantiation, and cross-field constraint throughput."""
+    """Entering an override, creating settings and checking that they agree."""
 
     def setup(self) -> None:
         # Warm lazy registry imports outside timed methods.
-        check_config_constraints(config)
+        check_settings(config.snapshot())
 
     def time_override_infra_two_flags(self) -> None:
         with config.override(progress_bars=False, parallel=False):
@@ -32,28 +32,28 @@ class ConfigOverrides:
             pass
 
     def time_override_preset_iit3(self) -> None:
-        with config.override(**presets.iit3):
+        with config.override(presets.iit3):
             pass
 
     def time_override_preset_iit4_2023(self) -> None:
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             pass
 
-    def time_check_config_constraints(self) -> None:
-        check_config_constraints(config)
+    def time_check_settings(self) -> None:
+        check_settings(config.snapshot())
 
-    def time_infrastructure_config_init(self) -> None:
-        InfrastructureConfig()
+    def time_settings_init(self) -> None:
+        Settings()
 
 
 class ConfigSnapshotsAndHelpers:
-    """Snapshot diff/export and parallel-kwarg validation helpers."""
+    """Comparing and exporting settings, and checking the arguments for parallel work."""
 
     def setup(self) -> None:
         self.snap = config.snapshot()
         with config.override(precision=6, progress_bars=False):
             self.other_snap = config.snapshot()
-        self.opt = config.infrastructure.parallel_partition_evaluation
+        self.opt = config.parallel_system_partition_evaluation
         self.valid_kwargs = {"parallel": False, "progress": False, "chunksize": 4}
 
     def time_snapshot_diff_equal(self) -> None:
@@ -62,8 +62,8 @@ class ConfigSnapshotsAndHelpers:
     def time_snapshot_diff_changed(self) -> None:
         self.snap.diff(self.other_snap)
 
-    def time_snapshot_as_overrides(self) -> None:
-        self.snap.as_overrides()
+    def time_snapshot_as_dict(self) -> None:
+        self.snap.as_dict()
 
     def time_parallel_kwargs(self) -> None:
         _helpers.parallel_kwargs(self.opt, progress=False)

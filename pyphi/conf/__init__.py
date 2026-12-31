@@ -1,18 +1,7 @@
-"""PyPhi's settings: the ``pyphi.config`` object, the presets and the option classes.
+"""PyPhi's settings: the ``pyphi.config`` object, the options and the presets.
 
-``pyphi.config`` holds the options that are in effect. They are in three groups,
-or layers:
-
-- ``formalism`` (:class:`~pyphi.conf.FormalismConfig`): what is computed, that
-  is, the version of IIT, its measures and partitions, and how ties are
-  resolved.
-- ``infrastructure`` (:class:`~pyphi.conf.InfrastructureConfig`): how PyPhi
-  runs, that is, speed, memory, printed output and checks.
-- ``numerics`` (:class:`~pyphi.conf.NumericsConfig`): how close two numbers must
-  be to count as equal.
-
-An option can be read by its name, set by assignment, or changed for one block
-of code::
+``pyphi.config`` has an attribute for each option. An option can be read by its name, set
+by assignment, or changed for one block of code::
 
     pyphi.config.precision
     pyphi.config.progress_bars = False
@@ -22,7 +11,7 @@ of code::
 The presets :data:`~pyphi.conf.presets.iit3`,
 :data:`~pyphi.conf.presets.iit4_2023` and :data:`~pyphi.conf.presets.iit4_2026`
 hold the settings of each version of IIT. Each result records the settings that
-it was computed with as a :class:`~pyphi.conf.ConfigSnapshot`.
+it was computed with as a :class:`~pyphi.conf.settings.Settings` object.
 
 If the working directory has a file called ``pyphi_config.yml`` when PyPhi is
 imported, the options in it are applied.
@@ -35,36 +24,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pyphi.conf._field_routing import FIELD_TO_LAYER
-from pyphi.conf._global import _GlobalConfig
+from pyphi.conf._config import Config
 from pyphi.conf._helpers import fallback
 from pyphi.conf._helpers import parallel_kwargs
 from pyphi.conf._helpers import reject_unknown_kwargs
-from pyphi.conf.formalism import ActualCausationConfig
-from pyphi.conf.formalism import FormalismConfig
-from pyphi.conf.formalism import IITConfig
-from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.conf.numerics import NumericsConfig
 from pyphi.conf.presets import iit3
 from pyphi.conf.presets import iit4_2023
 from pyphi.conf.presets import iit4_2026
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.exceptions import ConfigurationError
 
 PYPHI_USER_CONFIG_PATH = Path("pyphi_config.yml")
 
-config: _GlobalConfig = _GlobalConfig()
+config = Config()
 
 __all__ = [
-    "FIELD_TO_LAYER",
     "PYPHI_USER_CONFIG_PATH",
-    "ActualCausationConfig",
-    "ConfigSnapshot",
+    "Config",
     "ConfigurationError",
-    "FormalismConfig",
-    "IITConfig",
-    "InfrastructureConfig",
-    "NumericsConfig",
+    "Settings",
     "config",
     "fallback",
     "iit3",

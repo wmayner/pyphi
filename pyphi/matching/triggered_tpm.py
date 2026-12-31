@@ -148,7 +148,7 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         -------
         tuple[tuple[int, ...], ...]
             The system states whose probability equals the largest one up to
-            ``config.numerics.precision``, in little-endian order.
+            ``config.precision``, in little-endian order.
         """
         row = self.row(stimulus)
         flat = row.ravel(order="F")

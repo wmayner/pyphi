@@ -48,8 +48,8 @@ select both::
 
     FORMALISM_REGISTRY.register("MY_IIT_4_0", MyFormalism())
 
-    options = {"iit.version": "MY_IIT_4_0", "mechanism_phi_measure": "MY_MEASURE"}
-    with pyphi.config.override(**pyphi.iit4_2023), pyphi.config.override(options):
+    options = {"iit_version": "MY_IIT_4_0", "mechanism_phi_measure": "MY_MEASURE"}
+    with pyphi.config.override(pyphi.iit4_2023), pyphi.config.override(options):
         ...
 """
 
@@ -160,7 +160,7 @@ class DistanceResult(float):
     -----
     Copies, and the results of :func:`min` and :func:`max`, keep the attributes.
     Arithmetic returns an ordinary ``float`` without them. Comparisons are exact.
-    Where PyPhi treats values within ``config.numerics.precision`` as equal, it uses
+    Where PyPhi treats values within ``config.precision`` as equal, it uses
     the functions of :mod:`pyphi.numerics` instead.
 
     Examples
@@ -297,14 +297,14 @@ distribution_measures = MeasureRegistry("distances between distributions", ("p",
 A measure takes two distributions ``p`` and ``q``, arrays of the same shape, and returns
 a ``float`` or a :class:`DistanceResult`. If it has an optional ``direction`` parameter,
 PyPhi passes the causal direction to it. IIT 3.0 takes its measure for mechanisms from
-this registry (``config.formalism.iit.mechanism_phi_measure``).
+this registry (``config.mechanism_phi_measure``).
 """
 
 composite_measures = MeasureRegistry("composite measures", COMPOSITE_PARAMETERS)
 """The registered measures for φ and intrinsic information in IIT 4.0.
 
-``mechanism_phi_measure``, ``system_phi_measure`` and ``specification_measure`` of
-``config.formalism.iit`` take their values from it. PyPhi calls a measure with the
+The options ``mechanism_phi_measure``, ``system_phi_measure`` and
+``specification_measure`` take their values from it. PyPhi calls a measure with the
 keyword arguments ``forward_repertoire``, ``partitioned_forward_repertoire`` and
 ``selectivity_repertoire``. They are arrays when every state is evaluated, and single
 probabilities when one state is. The function also takes an optional ``state``: if it is
@@ -316,7 +316,7 @@ actual_causation_measures = MeasureRegistry("measures of causal strength")
 """The registered measures of causal strength for actual causation.
 
 A measure takes two probabilities ``p`` and ``q`` and returns a ``float``. The option
-``config.formalism.actual_causation.alpha_measure`` takes its value from this registry.
+``config.actual_causation_measure`` takes its value from this registry.
 """
 
 
@@ -901,7 +901,7 @@ def intrinsic_information(
         \text{differentiation}(s)\bigr)
 
     When it is selected for the system
-    (``config.formalism.iit.system_phi_measure = "INTRINSIC_INFORMATION"``), partitions
+    (``config.system_phi_measure = "INTRINSIC_INFORMATION"``), partitions
     are still scored with the generalized intrinsic difference, and φₛ cannot exceed
     the intrinsic information of the system's specified state (Eq. 23 in that paper).
 

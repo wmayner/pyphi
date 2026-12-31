@@ -27,6 +27,7 @@ for units with more than two states.
 from math import floor
 from math import log2
 from math import log10
+from numbers import Integral
 
 import numpy as np
 
@@ -101,7 +102,8 @@ def le_index2state(i, n_units):
     Raises
     ------
     ValueError
-        If the units have no state with this number.
+        If ``i`` or ``n_units`` is not a nonnegative integer, or if the units
+        have no state with this number.
 
     Examples
     --------
@@ -110,12 +112,21 @@ def le_index2state(i, n_units):
     >>> le_index2state(7, 8)
     (1, 1, 1, 0, 0, 0, 0, 0)
     """
-    if not 0 <= i < 2**n_units:
+    if isinstance(n_units, (bool, np.bool_)) or not isinstance(n_units, Integral):
+        raise ValueError(f"n_units must be a nonnegative integer; got {n_units!r}")
+    num_units = int(n_units)
+    if num_units < 0:
+        raise ValueError(f"n_units must be a nonnegative integer; got {n_units!r}")
+    if isinstance(i, (bool, np.bool_)) or not isinstance(i, Integral):
+        raise ValueError(f"state index must be a nonnegative integer; got {i!r}")
+    idx = int(i)
+    if idx < 0 or idx.bit_length() > num_units:
+        upper = (1 << num_units) - 1 if num_units <= 64 else f"2**{num_units} - 1"
         raise ValueError(
-            f"the states of {n_units} binary units have the numbers 0 to "
-            f"{2**n_units - 1}; got {i}"
+            f"the states of {num_units} binary units have the numbers 0 to "
+            f"{upper}; got {idx}"
         )
-    return tuple(int(i >> n) & 1 for n in range(n_units))
+    return tuple((idx >> n) & 1 for n in range(num_units))
 
 
 def be2le_state_by_state(tpm):

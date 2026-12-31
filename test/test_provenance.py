@@ -81,19 +81,19 @@ def test_every_config_carrying_result_carries_provenance():
     from pyphi import actual
     from pyphi import examples
     from pyphi.conf import presets
-    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.conf.settings import Settings
     from pyphi.direction import Direction
     from pyphi.formalism import iit3
 
     system = examples.basic_system()
     results = [system.sia(), system.ces()]  # IIT 4.0 SIA + CES
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         results.append(iit3.sia(system))  # IIT 3.0 SIA
     transition = examples.prevention_transition()
     results.append(actual.sia(transition, Direction.BIDIRECTIONAL))  # AcSIA
 
     for result in results:
-        assert isinstance(result.config, ConfigSnapshot)
+        assert isinstance(result.config, Settings)
         assert isinstance(result.provenance, Provenance)
 
 

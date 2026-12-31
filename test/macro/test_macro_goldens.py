@@ -139,7 +139,7 @@ class TestFastMicroSweeps:
     def test_committed_value_reproduces(self, name, label, value):
         substrate = MICRO_SUBSTRATES[name]()
         state = (1 if name == "bbx_micro" else 0,) * substrate.size
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             phi = System(substrate, state, subset=indices_of(name, label)).sia().phi
         assert phi == pytest.approx(value, abs=1e-13)
 
@@ -162,7 +162,7 @@ class TestBuDocumentedDeviation:
         summary = load_summary("bu_micro")
         substrate = bu_substrate()
         state = (0, 0, 0)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             assert System(substrate, state, subset=(0,)).sia().phi == 1.0
             assert System(substrate, state, subset=(1,)).sia().phi == 1.0
             assert System(substrate, state, subset=(2,)).sia().phi == 0.0
@@ -216,7 +216,7 @@ class TestMacroNetworkGoldens:
     @pytest.mark.parametrize("label", [ALPHA, BETA, ALPHA + BETA])
     def test_cg_macro_from_authors_literal_tpm(self, label):
         value = load_summary("cg_macro")[label]
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             phi = (
                 System(
                     _authors_cg_macro_substrate(),
@@ -230,14 +230,14 @@ class TestMacroNetworkGoldens:
 
     def test_min_macro_from_authors_tpm(self):
         value = load_summary("min_macro")[ALPHA]
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             phi = System(_authors_min_macro_substrate(), (0,)).sia().phi
         assert phi == pytest.approx(value, abs=1e-13)
 
     @pytest.mark.parametrize("label", [ALPHA, BETA, ALPHA + BETA])
     def test_bbx_macro_from_construction_tpm(self, label):
         value = load_summary("bbx_macro")[label]
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             phi = (
                 System(
                     _bbx_macro_substrate(), (1, 1), subset=indices_of("bbx_macro", label)
@@ -256,14 +256,14 @@ class TestFormalismCandidateGoldens:
     def test_cg_one_unit_candidates(self):
         substrate = Substrate(CG_TPM, unit_labels=tuple("ABCD"))
         state = (0, 0, 0, 0)
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             for unit in CG_UNITS:
                 system = MacroSystem.from_micro(substrate, (unit,), (state,))
                 assert system.sia().phi == pytest.approx(0.007115237059108961, abs=1e-13)
 
     def test_bbx_one_unit_candidates(self):
         ones = (1,) * 8
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             for unit in BBX_UNITS:
                 system = MacroSystem.from_micro(bbx_substrate(), (unit,), (ones, ones))
                 assert system.sia().phi == pytest.approx(
@@ -283,7 +283,7 @@ class TestFormalismCandidateGoldens:
             background_apportionment=(4, 5, 6, 7),
         )
         ones = (1,) * 8
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             system = MacroSystem.from_micro(bbx_substrate(), (unit,), (ones, ones))
             assert system.sia().phi == pytest.approx(3.8676199517666156e-05, abs=1e-13)
 
@@ -294,7 +294,7 @@ class TestFormalismCandidateGoldens:
         # implementation time).
         state = (0, 0, 0, 0)
         substrate = Substrate(CG_TPM, unit_labels=tuple("ABCD"))
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             _, effect = macro_tpms(substrate, CG_UNITS, (state,))
             exact = Substrate(effect, unit_labels=("a", "b"))
             assert System(exact, (0, 0), subset=(0,)).sia().phi == pytest.approx(

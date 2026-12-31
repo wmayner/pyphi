@@ -109,7 +109,6 @@ All three now ship as the ``iit4_2023_fig1a``/``iit4_2023_fig6*``/
 from __future__ import annotations
 
 import itertools
-from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -161,7 +160,7 @@ _FIG2_DISTINCTIONS = {
 @pytest.fixture
 def _iit4_2023():
     with config.override(
-        **presets.iit4_2023, validate_system_states=False, progress_bars=False
+        presets.iit4_2023, validate_system_states=False, progress_bars=False
     ):
         yield
 
@@ -169,7 +168,7 @@ def _iit4_2023():
 @pytest.fixture
 def _iit4_2026():
     with config.override(
-        **presets.iit4_2026, validate_system_states=False, progress_bars=False
+        presets.iit4_2026, validate_system_states=False, progress_bars=False
     ):
         yield
 
@@ -348,7 +347,7 @@ _FIG12_CONCEPT_PHI = {
 @pytest.fixture
 def _iit3():
     with config.override(
-        **presets.iit3, validate_system_states=False, progress_bars=False
+        presets.iit3, validate_system_states=False, progress_bars=False
     ):
         yield
 
@@ -484,13 +483,10 @@ _P53_STATE = (0, 0, 1)  # (P, Mc, Mn)
 def _iit3_nonbinary():
     """IIT 3.0 with the multi-valued config from Gómez et al. (2020) methods."""
     with config.override(
-        **{k: v for k, v in presets.iit3.items() if k != "iit"},
-        iit=replace(
-            presets.iit3["iit"],
-            mechanism_phi_measure="AID",
-            ces_measure="SUM_SMALL_PHI",
-            mechanism_partition_scheme="WEDGE_TRIPARTITION",
-        ),
+        presets.iit3,
+        mechanism_phi_measure="AID",
+        ces_measure="SUM_SMALL_PHI",
+        mechanism_partition_scheme="WEDGE_TRIPARTITION",
         validate_system_states=False,
         progress_bars=False,
     ):
@@ -1054,10 +1050,8 @@ def _iit4_2023_current_state_background():
     """IIT 4.0 (2023) with background units conditioned on their current
     state, the convention of Marshall et al. (2023) Section 2.1."""
     with config.override(
-        **{k: v for k, v in presets.iit4_2023.items() if k != "iit"},
-        iit=replace(
-            presets.iit4_2023["iit"], background_conditioning="CONDITION_CURRENT_STATE"
-        ),
+        presets.iit4_2023,
+        background_conditioning="CONDITION_CURRENT_STATE",
         validate_system_states=False,
         progress_bars=False,
     ):
@@ -1114,7 +1108,7 @@ def test_marshall_2023_fig2_fault_lines(
 def test_marshall_2023_fig2a_two_equivalent_mips(_iit4_2023_current_state_background):
     """Fig 2A: two equivalent minimum partitions, cutting {AB} away from {CD}
     or {AD} away from {BC}. The SIA resolves the tie canonically (the
-    ``PARTITION_LEX`` component of ``sia_tie_resolution``) and signals it
+    ``PARTITION_LEX`` component of ``system_partition_tie_resolution``) and signals it
     through a zero partition margin; each cut is also evaluated on its own."""
     from pyphi.partition import system_partitions
 

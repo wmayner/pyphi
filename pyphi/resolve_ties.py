@@ -2,15 +2,15 @@
 """How PyPhi chooses between candidates, and what it does when they tie.
 
 At several points an analysis selects the best of many candidates, and small,
-symmetric or deterministic systems often have more than one. Four options under
-``config.formalism.iit`` control the choice:
+symmetric or deterministic systems often have more than one. Four options of
+``pyphi.config`` control the choice:
 
-- ``state_tie_resolution``: the state that a mechanism specifies for a purview.
+- ``purview_state_tie_resolution``: the state that a mechanism specifies for a purview.
   Keeps the candidates with the largest value.
 - ``purview_tie_resolution``: the purview of a mechanism. Keeps the largest.
-- ``mip_tie_resolution``: the minimum partition of a mechanism. Keeps the
+- ``mechanism_partition_tie_resolution``: the minimum partition of a mechanism. Keeps the
   smallest.
-- ``sia_tie_resolution``: the minimum partition of a system. Keeps the
+- ``system_partition_tie_resolution``: the minimum partition of a system. Keeps the
   smallest.
 
 The value that is compared comes from a named strategy, such as ``"PHI"`` for φ
@@ -66,7 +66,7 @@ def _tied_with_extremum[U](
 ) -> tuple[U, ...]:
     """Return the objects whose key ties the extremum.
 
-    Keys tie up to ``config.numerics.precision`` (via
+    Keys tie up to ``config.precision`` (via
     :func:`pyphi.numerics.eq`) when the extremum or any key is a
     floating-point number. When every key is exact (integers, bytes,
     tuples), keys compare exactly.
@@ -108,10 +108,10 @@ class PhiObjectTieResolutionRegistry(Registry):
     """The strategies for choosing between candidates, by name.
 
     :data:`phi_object_tie_resolution_strategies` holds the names that can be used
-    in ``state_tie_resolution``, ``purview_tie_resolution``, ``mip_tie_resolution``
-    and ``sia_tie_resolution`` under ``config.formalism.iit``. A strategy gives the
-    value to compare for a candidate. The state and purview options keep the
-    candidates with the largest value, and the two partition options those with
+    in the options ``purview_state_tie_resolution``, ``purview_tie_resolution``,
+    ``mechanism_partition_tie_resolution`` and ``system_partition_tie_resolution``. A
+    strategy gives the value to compare for a candidate. The state and purview options
+    keep the candidates with the largest value, and the two partition options those with
     the smallest:
 
     - ``"PHI"``: φ.
@@ -249,7 +249,7 @@ def resolve[T](candidates: Iterable[T], strategy: str | Sequence[str]) -> tuple[
 
     Notes
     -----
-    Floating-point values tie up to ``config.numerics.precision``. Under IIT 4.0, a
+    Floating-point values tie up to ``config.precision``. Under IIT 4.0, a
     positive value of ``"PHI"`` or ``"NORMALIZED_PHI"`` never ties with zero.
     """
     best = tuple(candidates)
@@ -262,7 +262,7 @@ def resolve[T](candidates: Iterable[T], strategy: str | Sequence[str]) -> tuple[
         best = _tied_with_extremum(best, values, largest)
         if (
             name in POSITIVE_BEATS_ZERO
-            and config.formalism.iit.version != "IIT_3_0"
+            and config.iit_version != "IIT_3_0"
             and largest > 0
         ):
             best = tuple(candidate for candidate in best if value(candidate) > 0)
@@ -280,10 +280,10 @@ def states[T](
         The analyses of one mechanism and purview, one for each candidate state.
     strategy : str or Sequence[str], optional
         How to choose; see :class:`PhiObjectTieResolutionRegistry`. The largest
-        values are kept. Defaults to ``config.formalism.iit.state_tie_resolution``.
+        values are kept. Defaults to ``config.purview_state_tie_resolution``.
     """
     if strategy is None:
-        strategy = config.formalism.iit.state_tie_resolution
+        strategy = config.purview_state_tie_resolution
     return resolve(rias, strategy)
 
 
@@ -303,9 +303,9 @@ def purviews[T](
     strategy : str or Sequence[str], optional
         How to choose; see :class:`PhiObjectTieResolutionRegistry`. The largest
         values are kept. Defaults to
-        ``config.formalism.iit.purview_tie_resolution``.
+        ``config.purview_tie_resolution``.
     """
     if strategy is None:
-        strategy = config.formalism.iit.purview_tie_resolution
+        strategy = config.purview_tie_resolution
     ties = resolve(mice, strategy)
     return ties if ties[0] else ties[:1]

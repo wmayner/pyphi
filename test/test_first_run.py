@@ -155,7 +155,7 @@ def test_sweep_records_the_version_name_for_a_preset_name():
 
 @pytest.mark.parametrize("verbosity", [2, 3])
 def test_the_card_says_why_a_deterministic_system_has_zero_system_phi(verbosity):
-    with pyphi.config.override(**pyphi.iit4_2026, repr_verbosity=verbosity):
+    with pyphi.config.override(pyphi.iit4_2026, repr_verbosity=verbosity):
         deterministic = pyphi.analyze(examples.basic_substrate(), (1, 0, 0))
         probabilistic = pyphi.analyze(
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1)
@@ -338,7 +338,7 @@ def test_loading_a_damaged_gzip_file_names_the_path(tmp_path, damage):
 
 
 def test_the_card_says_why_a_system_that_is_not_strongly_connected_has_zero_phi():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0), subset=(0, 1))
     assert analysis.sia.current_state == (1, 0)
     card = str(analysis)
@@ -347,7 +347,7 @@ def test_the_card_says_why_a_system_that_is_not_strongly_connected_has_zero_phi(
 
 
 def test_an_empty_subset_says_the_system_has_no_units():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         analysis = pyphi.analyze(examples.basic_substrate(), (1, 0, 0), subset=())
     assert "no units" in str(analysis)
 

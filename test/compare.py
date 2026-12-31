@@ -18,11 +18,11 @@ import numpy as np
 import pandas as pd
 
 from pyphi import serialize
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.labels import UnitLabels
 from pyphi.serialize import convert
 
-_UNSHARED = {tuple, list, dict, set, frozenset, float, ConfigSnapshot, UnitLabels}
+_UNSHARED = {tuple, list, dict, set, frozenset, float, Settings, UnitLabels}
 _ATOMS = (type(None), bool, int, str, bytes, complex, Decimal, Enum, np.generic)
 
 # Attributes that an object fills in when they are needed.
@@ -60,7 +60,7 @@ def _parts(x: Any) -> dict[str, Any]:
     if isinstance(x, pd.DataFrame):
         types = {"types": list(map(str, x.dtypes)), "names": list(x.index.names)}
         return x.to_dict("split") | types
-    if isinstance(x, ConfigSnapshot):
+    if isinstance(x, Settings):
         return asdict(x)
     parts = _attributes(x)
     items: Any = ()

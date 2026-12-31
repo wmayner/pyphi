@@ -8,7 +8,7 @@
   φₛ = min(φ_c, φ_e, ii(s)).
 
 Distinctions and relations have the same φ under both. To select a version, use
-``pyphi.config.override(**pyphi.iit4_2023)`` or the ``formalism`` argument of
+``pyphi.config.override(pyphi.iit4_2023)`` or the ``formalism`` argument of
 :func:`pyphi.analyze`. The computations are in :mod:`pyphi.formalism.iit4`.
 """
 
@@ -187,7 +187,7 @@ def _given_or_configured(measure: Any, option: str) -> Any:
         if option == "system_phi_measure"
         else resolve_mechanism_measure
     )
-    return resolve(getattr(config.formalism.iit, option))
+    return resolve(getattr(config, option))
 
 
 def _find_mip_iit4(
@@ -313,8 +313,8 @@ class _IIT4Formalism:
 
         :func:`pyphi.formalism._queries.find_mip` calls this once it has excluded the
         cases that need no search. See :func:`_find_mip_iit4`. The measures default to
-        ``config.formalism.iit.mechanism_phi_measure`` and
-        ``config.formalism.iit.specification_measure``.
+        ``config.mechanism_phi_measure`` and
+        ``config.specification_measure``.
         """
         return _find_mip_iit4(
             system,
@@ -363,7 +363,7 @@ class _IIT4Formalism:
             The specified state of the purview.
         mechanism_measure : callable, optional
             The measure of φ. Defaults to
-            ``config.formalism.iit.mechanism_phi_measure``.
+            ``config.mechanism_phi_measure``.
         repertoire : numpy.ndarray, optional
             The repertoire of the mechanism over the purview, if already computed.
         partitioned_repertoire : float, optional
@@ -414,10 +414,10 @@ class _IIT4Formalism:
             The system in its current state.
         system_measure : callable, optional
             The system φ measure. Defaults to
-            ``config.formalism.iit.system_phi_measure``.
+            ``config.system_phi_measure``.
         specification_measure : callable, optional
             The measure of intrinsic specification. Defaults to
-            ``config.formalism.iit.specification_measure``.
+            ``config.specification_measure``.
         **kwargs
             Other options of :func:`pyphi.formalism.iit4.sia`.
 
@@ -456,10 +456,10 @@ class _IIT4Formalism:
             The system in its current state.
         system_measure : callable, optional
             The system φ measure. Defaults to
-            ``config.formalism.iit.system_phi_measure``.
+            ``config.system_phi_measure``.
         specification_measure : callable, optional
             The measure of intrinsic specification. Defaults to
-            ``config.formalism.iit.specification_measure``.
+            ``config.specification_measure``.
         **kwargs
             Other options of :func:`pyphi.formalism.iit4.ces`.
 

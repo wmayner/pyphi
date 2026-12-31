@@ -180,7 +180,7 @@ Eqs. 3–20 differently, so do not cite preprint numbers.
 Albantakis et al. (2019), *What Caused What?*, Entropy 21: 459. Eqs. 1–17,
 Definitions 1–4.
 - Eqs. 11–12 — cause and effect information as **pointwise mutual information**
-  (`log₂(p/q)`), the `alpha_measure="PMI"`.
+  (`log₂(p/q)`), the `actual_causation_measure="PMI"`.
 - Eqs. 15–16 — integrated cause/effect information α over the MIP.
 - Definitions 1–2 — the actual cause and actual effect (the occurrence
   maximizing α, with a minimality condition).

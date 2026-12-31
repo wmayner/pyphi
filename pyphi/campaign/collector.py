@@ -44,7 +44,7 @@ from pyphi.campaign.store import resolution_state_filename
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.direction import Direction
 from pyphi.formalism import _queries
 from pyphi.formalism._partition_search import combine_ranges
@@ -96,7 +96,7 @@ def _named_cells(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, ...]
     ]
 
 
-def _settings(manifest: CampaignManifest) -> ConfigSnapshot:
+def _settings(manifest: CampaignManifest) -> Settings:
     """Return the configuration of the analyses, as :func:`pyphi.sweep` records it."""
     with config.override(**execution_overrides(manifest.config_overrides, None)):
         return _sweep_settings(formalism for _, formalism, *_ in manifest.cells)
@@ -142,9 +142,7 @@ def _intrinsic_specification(system: Any) -> Any:
     _warn_missing_resolution_state(system)
     return system_intrinsic_specification(
         system,
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
+        specification_measure=resolve_mechanism_measure(config.specification_measure),
     )
 
 
@@ -158,7 +156,7 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
         "phi": math.nan,
         "reasons": [NullResultReason.NOT_COMPUTED],
     }
-    if config.formalism.iit.version == "IIT_3_0":
+    if config.iit_version == "IIT_3_0":
         sia = _null_sia(system, **not_computed)
     else:
         if resolution_state is None:
@@ -399,7 +397,7 @@ def _merge_cell(
     if manifest.compute == "all_distinctions":
         result: Any = distinctions
     elif manifest.compute == "distinctions":
-        if config.formalism.iit.version == "IIT_3_0":
+        if config.iit_version == "IIT_3_0":
             result = ResolvedDistinctions(distinctions, scope=effective_scope)
         elif resolution_state is not None:
             result = distinctions.resolve_congruence(

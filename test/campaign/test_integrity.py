@@ -115,7 +115,7 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
         precision=6,
         parallel=False,
         progress_bars=False,
-        shortcircuit_sia=False,
+        shortcircuit_partitions=False,
     ):
         camp = Campaign.ces(
             substrate, states=STATE, formalisms=None, seconds_per_job=0.0002
@@ -125,7 +125,7 @@ def test_manifest_config_and_ambient_ces_are_reproducible(tmp_path):
         for task_id in range(camp.n_tasks):
             assert _run(directory, task_id) == 0
         result = Campaign.open(directory).collect_one()
-    assert result.config.numerics.precision == result.sia.config.numerics.precision == 6
+    assert result.config.precision == result.sia.config.precision == 6
     assert float(result.sia.phi) == float(direct.sia.phi)
     assert result.sia.partition_margin == direct.sia.partition_margin
     assert result.sia.runner_up == direct.sia.runner_up

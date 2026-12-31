@@ -17,7 +17,7 @@ class AnalysisSettings:
         self.context = ExitStack()
         self.context.enter_context(
             config.override(
-                **iit4_2026,
+                iit4_2026,
                 parallel=False,
                 progress_bars=False,
                 disk_cache_results=False,
@@ -64,7 +64,7 @@ class StateEscalation:
         self.context = ExitStack()
         self.context.enter_context(
             config.override(
-                **iit4_2026,
+                iit4_2026,
                 parallel=False,
                 progress_bars=False,
                 disk_cache_results=False,

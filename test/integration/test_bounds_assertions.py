@@ -50,28 +50,28 @@ def _ceiling(value: float, *, certified: bool = True):
 
 def test_raises_on_in_domain_overshoot() -> None:
     with (
-        config.override(**presets.iit4_2023, validate_phi_bounds=True),
+        config.override(presets.iit4_2023, validate_phi_bounds=True),
         pytest.raises(BoundViolationError),
     ):
         check_phi_bound(1.0, _ceiling(0.0), system=_binary_system(), label="x")
 
 
 def test_passes_within_bound() -> None:
-    with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+    with config.override(presets.iit4_2023, validate_phi_bounds=True):
         check_phi_bound(0.5, _ceiling(0.5), system=_binary_system(), label="x")
         # within float tolerance of the ceiling
         check_phi_bound(0.5 + 1e-15, _ceiling(0.5), system=_binary_system(), label="x")
 
 
 def test_noop_when_flag_off() -> None:
-    with config.override(**presets.iit4_2023, validate_phi_bounds=False):
+    with config.override(presets.iit4_2023, validate_phi_bounds=False):
         check_phi_bound(1.0, _ceiling(0.0), system=_binary_system(), label="x")
 
 
 def test_skips_non_binary_system() -> None:
     # k-ary phi can legitimately exceed the binary |M||Z| bound, so the check
     # must skip non-binary systems rather than false-flag them.
-    with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+    with config.override(presets.iit4_2023, validate_phi_bounds=True):
         check_phi_bound(1.0, _ceiling(0.0), system=_kary_system(), label="x")
 
 
@@ -98,14 +98,14 @@ def test_skips_macro_system() -> None:
     # have phi_s > 0 while n(n-1) = 0). The check must skip it; here a value
     # that would otherwise violate the ceiling must not raise.
     macro = _macro_system()
-    with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+    with config.override(presets.iit4_2023, validate_phi_bounds=True):
         check_phi_bound(1e9, _ceiling(0.0), system=macro, label="x")
 
 
 def test_skips_out_of_domain_config() -> None:
     # Under IIT 3.0 the real bound thunk raises ValueError (out of the
     # certified version/measure domain); the check must swallow it.
-    with config.override(**presets.iit3, validate_phi_bounds=True):
+    with config.override(presets.iit3, validate_phi_bounds=True):
         check_phi_bound(
             1e9,
             lambda: bounds.distinction_phi_upper_bound((0,), (1,)),
@@ -115,7 +115,7 @@ def test_skips_out_of_domain_config() -> None:
 
 
 def test_skips_uncertified_bound() -> None:
-    with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+    with config.override(presets.iit4_2023, validate_phi_bounds=True):
         check_phi_bound(
             1.0, _ceiling(0.0, certified=False), system=_binary_system(), label="x"
         )
@@ -126,7 +126,7 @@ def test_skips_uncertified_bound() -> None:
 
 def test_iit4_pipeline_within_bounds() -> None:
     """A real IIT 4.0 SIA computes clean with validation on (no overshoot)."""
-    with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+    with config.override(presets.iit4_2023, validate_phi_bounds=True):
         sia = _binary_system().sia()
     assert sia.phi is not None
 
@@ -142,7 +142,7 @@ def test_sia_overshoot_is_detected(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     )
     with (
-        config.override(**presets.iit4_2023, validate_phi_bounds=True),
+        config.override(presets.iit4_2023, validate_phi_bounds=True),
         pytest.raises(BoundViolationError),
     ):
         _binary_system().sia()
@@ -160,7 +160,7 @@ def test_ces_bound_validations_request_certified_bounds(monkeypatch):
         return original(value, bound_thunk, **kwargs)
 
     monkeypatch.setattr(bounds, "check_phi_bound", capture)
-    with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+    with config.override(presets.iit4_2023, validate_phi_bounds=True):
         _binary_system().ces()
     for label in ("sum phi_relations", "big_phi"):
         assert label in captured

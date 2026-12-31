@@ -85,7 +85,7 @@ def _count(key):
     with (
         mock.patch.object(_resources, "time", SimpleNamespace(monotonic=lambda: now)),
         config.override(
-            **preset, parallel=False, progress_bars=False, validate_phi_bounds=True
+            preset, parallel=False, progress_bars=False, validate_phi_bounds=True
         ),
     ):
         # Some work is done only once in a process, such as importing a module. Leave
@@ -129,7 +129,7 @@ def test_inner_loops_skip_the_public_unit_coercion(preset):
     Those check their arguments each time, which took a quarter of the time of
     an analysis."""
     substrate = examples.basic_substrate()
-    with config.override(**getattr(presets, preset)):
+    with config.override(getattr(presets, preset)):
         counts = count_calls(
             lambda: pyphi.analyze(substrate, (1, 0, 0), progress=False),
             [("system.py", "forward_probability"), ("system.py", "repertoire")],

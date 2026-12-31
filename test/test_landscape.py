@@ -197,7 +197,7 @@ def test_an_empty_grid_raises():
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
 def test_section_round_trip(axis, tmp_path, suffix):
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         section = landscape_section(axis, STATE, [0.55, 0.7])
     path = tmp_path / f"section{suffix}"
     pyphi.save(section, path)
@@ -206,7 +206,7 @@ def test_section_round_trip(axis, tmp_path, suffix):
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
 def test_perturbation_round_trip(axis, tmp_path, suffix):
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         perturbation = perturb(axis, STATE, 0.7)
     path = tmp_path / f"perturbation{suffix}"
     pyphi.save(perturbation, path)
@@ -222,7 +222,7 @@ def test_perturbation_with_an_undefined_margin_round_trips(axis, tmp_path):
 
     A single-unit candidate system has one partition, so no partition margin.
     """
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         perturbation = perturb(axis, STATE, 1.1, subset=(0,))
     assert math.isnan(perturbation.margin_derivatives["partition"])
     path = tmp_path / "perturbation.json"
@@ -231,7 +231,7 @@ def test_perturbation_with_an_undefined_margin_round_trips(axis, tmp_path):
 
 
 def test_single_results_are_one_row_frames(axis):
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         sia = pyphi.analyze(axis(0.7), STATE, compute="sia")
         perturbation = perturb(axis, STATE, 0.7)
     for frame in (sia.to_pandas(), perturbation.to_pandas()):
@@ -246,7 +246,7 @@ def test_optimization_result_card_is_compact():
     builder = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
     )
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = pyphi.optimize(builder, STATE, [(-1, 1)], seed=0, maxiter=2, popsize=3)
     text = repr(result)
     assert text.count("\n") < 15
@@ -266,7 +266,7 @@ def test_section_rows_match_direct_analysis_under_other_formalisms(
     substrate at that point computed directly, for the whole system and for
     a subset."""
     grid = [0.3, 0.7, 1.1]
-    with pyphi.config.override(**pyphi.conf.presets.by_name[formalism]):
+    with pyphi.config.override(pyphi.conf.presets.by_name[formalism]):
         section = landscape_section(
             axis, STATE, grid, subset=subset, formalism=formalism
         )
@@ -312,12 +312,14 @@ def _permuted_axis(order):
 
 
 @pytest.mark.parametrize("formalism", ["IIT_4_0_2026", "IIT_4_0_2023"])
-@pytest.mark.parametrize("shortcircuit_sia", [True, False])
-def test_signed_values_ignore_the_ambient_early_stop(axis, formalism, shortcircuit_sia):
+@pytest.mark.parametrize("shortcircuit_partitions", [True, False])
+def test_signed_values_ignore_the_ambient_early_stop(
+    axis, formalism, shortcircuit_partitions
+):
     """A reducible point is evaluated over every partition whatever
-    ``shortcircuit_sia`` says, also when ``formalism=`` applies a preset
+    ``shortcircuit_partitions`` says, also when ``formalism=`` applies a preset
     (which carries its own value of the option)."""
-    with pyphi.config.override(shortcircuit_sia=shortcircuit_sia):
+    with pyphi.config.override(shortcircuit_partitions=shortcircuit_partitions):
         section = landscape_section(axis, STATE, [PLATEAU_THETA], formalism=formalism)
         perturbation = perturb(axis, STATE, PLATEAU_THETA, formalism=formalism)
     row = section.df.iloc[0]
@@ -329,7 +331,7 @@ def test_signed_values_ignore_the_ambient_early_stop(axis, formalism, shortcircu
     # Several partitions have a negative value, so the margin is unknown.
     assert math.isnan(row["partition_margin"])
     assert row["effectively_tied"] is None
-    assert not section.sias[0].config.formalism.iit.shortcircuit_sia
+    assert not section.sias[0].config.shortcircuit_partitions
     assert perturbation.value == pytest.approx(-0.201205859, abs=1e-9)
     assert perturbation.derivative == pytest.approx(-0.000402574, abs=1e-6)
 
@@ -343,7 +345,7 @@ def test_margin_of_the_partition_compares_signed_values():
         return pyphi.Substrate(1 / (1 + np.exp(-(offset + theta * slope))))
 
     known = []
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         measure = resolve_system_measure(pyphi.config.system_phi_measure)
         section = landscape_section(builder, (0, 1), np.linspace(-3, 3, 25))
         for row, sia in zip(section.df.itertuples(), section.sias, strict=True):
@@ -371,7 +373,7 @@ def test_margin_of_the_partition_compares_signed_values():
 
 def test_fig1a_plateau_score_and_derivative_agree_across_unit_orders():
     values, derivatives = [], []
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         for order in itertools.permutations(range(3)):
             builder, state = _permuted_axis(order)
             section = landscape_section(builder, state, [PLATEAU_THETA])
@@ -386,7 +388,7 @@ def test_the_early_stop_alone_would_depend_on_unit_order():
     early stop reports a different signed value for two orders of the same
     units."""
     values = set()
-    with pyphi.config.override(**pyphi.iit4_2026, shortcircuit_sia=True):
+    with pyphi.config.override(pyphi.iit4_2026, shortcircuit_partitions=True):
         for order in ((0, 1, 2), (1, 0, 2)):
             builder, state = _permuted_axis(order)
             sia = pyphi.analyze(builder(PLATEAU_THETA), state, compute="sia")
@@ -401,7 +403,7 @@ def test_section_records_the_terms_of_phi_and_which_one_binds(axis):
     """Between θ = 0.471 and 0.475 the smaller of the cause and effect
     integrations changes, with the partition and both specified states
     fixed. φ_s has a corner there, and the regime changes."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         section = landscape_section(axis, STATE, [0.471, 0.475])
     left, right = section.df.iloc[0], section.df.iloc[1]
     assert left["cause_phi"] == pytest.approx(0.262872030, abs=1e-8)
@@ -419,7 +421,7 @@ def test_section_records_the_terms_of_phi_and_which_one_binds(axis):
 
 
 def test_perturb_flags_a_corner_inside_one_partition_and_state(axis):
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = perturb(axis, STATE, 0.473, h=2e-3)
     assert result.left_derivative == pytest.approx(-0.47333, abs=1e-4)
     assert result.right_derivative == pytest.approx(-0.64159, abs=1e-4)
@@ -564,7 +566,7 @@ def test_perturb_under_iit3_of_a_reducible_system_is_zero():
 
 
 def test_perturb_under_iit4_does_not_depend_on_the_step(axis):
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         small = perturb(axis, STATE, 0.6, h=1e-7)
         default = perturb(axis, STATE, 0.6)
     assert small.derivative == pytest.approx(default.derivative, rel=1e-5)
@@ -628,7 +630,7 @@ def test_a_partition_tied_by_symmetry_is_at_distance_zero(theta):
     """On a symmetric substrate the minimum partition is tied at every θ:
     the margin is rounding error (1e-16) and so is its slope (0 or ±3e-13).
     The distance to a switch is 0 at each of these points."""
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         result = perturb(_symmetric, (1, 1, 1), theta)
     assert result.sias[1].phi > 0
     assert result.sias[1].effectively_tied

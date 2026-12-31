@@ -79,7 +79,7 @@ def _sia_with_alphas(monkeypatch, make_alphas):
     ``make_alphas(n_cuts)`` returns the α assigned to each evaluated
     partition, in evaluation order.
     """
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         transition = _or_and_transition()
         cuts = list(compute._get_partitions(transition, Direction.BIDIRECTIONAL))
         alphas = make_alphas(len(cuts))
@@ -134,7 +134,7 @@ class _StubAlphaMeasure:
 
 def _find_mip_with_alphas(monkeypatch, make_alphas):
     """Run the real ``find_mip`` with per-partition α values injected."""
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         transition = _or_and_transition()
         mechanism = purview = (0, 1)
         partitions = compute._configured_partition_scheme()(
@@ -203,7 +203,9 @@ class TestAcSiaEndToEnd:
         t = _reducible_transition()
         with (
             IIT_4_CONFIG,
-            pyphi.config.override(precision=13, parallel=False, shortcircuit_sia=False),
+            pyphi.config.override(
+                precision=13, parallel=False, shortcircuit_partitions=False
+            ),
         ):
             cuts = list(compute._get_partitions(t, Direction.BIDIRECTIONAL))
             assert len(cuts) == 11
@@ -232,7 +234,7 @@ class TestAcSiaEndToEnd:
         t = _reducible_transition()
         with IIT_4_CONFIG, pyphi.config.override(precision=13, parallel=False):
             cuts = list(compute._get_partitions(t, Direction.BIDIRECTIONAL))
-            with pyphi.config.override(shortcircuit_sia=False):
+            with pyphi.config.override(shortcircuit_partitions=False):
                 minima = [tied.partition for tied in actual.sia(t).partition_ties]
             evaluate, evaluated = compute._evaluate_partition, []
 
@@ -256,7 +258,7 @@ class TestAcSiaEndToEnd:
     @pytest.mark.parametrize("stops", [True, False])
     def test_worker_processes_find_the_same_ties(self, forced_dispatch, stops):
         t = _reducible_transition()
-        with IIT_4_CONFIG, pyphi.config.override(shortcircuit_sia=stops):
+        with IIT_4_CONFIG, pyphi.config.override(shortcircuit_partitions=stops):
             with pyphi.config.override(parallel=False):
                 expected = actual.sia(t)
             with forced_dispatch():
@@ -270,7 +272,7 @@ class TestAcSiaEndToEnd:
     def test_sia_populates_ties(self):
         # The canonical OR-AND example; ties may or may not exist, but the
         # attribute must be populated and consistent.
-        with pyphi.config.override(**presets.iit3):
+        with pyphi.config.override(presets.iit3):
             sia = pyphi.actual.sia(_or_and_transition())
         assert isinstance(sia.ties, tuple)
         assert sia in sia.ties or sia.ties == (sia,)
@@ -279,7 +281,7 @@ class TestAcSiaEndToEnd:
 
     def test_causal_nexus_deterministic(self):
         substrate = actual_causation_substrate()
-        with pyphi.config.override(**presets.iit3):
+        with pyphi.config.override(presets.iit3):
             a = pyphi.actual.causal_nexus(substrate, (1, 0), (1, 0))
             b = pyphi.actual.causal_nexus(substrate, (1, 0), (1, 0))
         # The same transition (cause/effect index sets) must win both times.

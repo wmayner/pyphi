@@ -22,7 +22,7 @@ STATE = (1, 0)
 
 
 def analyze(preset):
-    with pyphi.config.override(**preset):
+    with pyphi.config.override(preset):
         pyphi.analyze(pyphi.Substrate(TPM), STATE)
 
 

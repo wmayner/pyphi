@@ -59,18 +59,18 @@ class TestReuse:
         substrate = Substrate(CG_TPM)
         first, second = CG_UNITS
         changed = CG_VARIANT_UNITS[1]
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             macro_tpms(substrate, (first, second), (CG_STATE,))
             macro_tpms(substrate, (first, changed), (CG_STATE,))
         assert computed == [first, second, changed]
 
     def test_a_search_computes_each_unit_once(self, computed):
-        with config.override(**presets.iit4_2023, progress_bars=False, parallel=False):
+        with config.override(presets.iit4_2023, progress_bars=False, parallel=False):
             shared = complexes(Substrate(CG_TPM), CG_STATE)
             assert len(computed) == len(set(computed))
             units = len(computed)
             computed.clear()
-            with config.override(memory_ceiling_percentage=0):
+            with config.override(maximum_cache_memory_percentage=0):
                 fresh = complexes(Substrate(CG_TPM), CG_STATE)
             assert len(computed) > 10 * units
         assert [(r.system, r.phi) for r in shared.records] == [
@@ -116,8 +116,8 @@ class TestByteIdentity:
     def test_cache_on_off_and_hit_paths_agree_exactly(self, name):
         make_substrate, units, history = CONSTRUCTION_CASES[name]
         cache = macro_tpm_module._CONSTRUCTION_CACHE
-        with config.override(**presets.iit4_2023):
-            with config.override(memory_ceiling_percentage=0):
+        with config.override(presets.iit4_2023):
+            with config.override(maximum_cache_memory_percentage=0):
                 off = _factor_bytes(macro_tpms(make_substrate(), units, history))
             assert cache.cache_info().currsize == 0
             substrate = make_substrate()
@@ -153,7 +153,7 @@ class TestIsolation:
         ]
         histories = [((x,) * 5, (y,) * 5) for x, y in ((1, 1), (0, 1), (1, 0))]
         cases = list(product(systems, histories))
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             shared = [_factor_bytes(macro_tpms(substrate, *case)) for case in cases]
             fresh = [_factor_bytes(macro_tpms(Substrate(tpm), *case)) for case in cases]
         assert shared == fresh
@@ -165,7 +165,7 @@ class TestIsolation:
         a = Substrate(CG_TPM)
         b = Substrate(_perturbed_cg_tpm(0.123))
         assert a._fingerprint != b._fingerprint
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             macro_tpms(a, CG_UNITS, (CG_STATE,))
             b_cached = _factor_bytes(macro_tpms(b, CG_UNITS, (CG_STATE,)))
             b_fresh = _factor_bytes(
@@ -183,7 +183,7 @@ class TestConcurrency:
         CI lane; a benign double-compute is allowed, corruption is not)."""
         substrate = Substrate(CG_TPM)
         variant_sets = [CG_UNITS, CG_VARIANT_UNITS] * 4
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             with ThreadPoolExecutor(max_workers=4) as pool:
                 results = list(
                     pool.map(

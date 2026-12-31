@@ -270,7 +270,7 @@ relations between them, can differ.
 ## What counts as equal
 
 Computed numbers have rounding errors. PyPhi therefore treats two values as equal if they
-agree to `config.numerics.precision` decimal places, 13 by default. This holds for states,
+agree to `config.precision` decimal places, 13 by default. This holds for states,
 purviews, $\Phi$ and overlapping systems. Fewer places are correct for a unit that is in a
 {ref}`very improbable state <extreme-probabilities>`. There are two exceptions:
 

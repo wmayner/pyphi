@@ -107,7 +107,7 @@ def test_only_complexes_without_common_units_pass_the_check():
 
 
 def test_grain_search_complex_frames_name_their_micro_units():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         system = pyphi.examples.iit4_2023_fig1a_system()
         result = pyphi.analyze(system.substrate, system.state, grains=True)
         frame = pd.concat([c.to_pandas() for c in result.complexes])

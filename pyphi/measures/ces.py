@@ -2,7 +2,7 @@
 
 In IIT 3.0, a system's Φ is the difference between its cause-effect structure
 before and after its minimum information partition. The option
-``config.formalism.iit.ces_measure`` selects how the difference is measured:
+``config.ces_measure`` selects how the difference is measured:
 
 - ``EMD`` (:func:`emd`) is the extended earth mover's distance of Oizumi et al.
   (2014).
@@ -40,7 +40,7 @@ A measure takes the distinctions of the two structures and a keyword argument
 ``system``, the :class:`~pyphi.system.System` that they belong to, which it can ignore.
 It returns a number. A registered measure can be given by name to :func:`ces_distance`.
 It cannot be selected in the configuration, because
-``config.formalism.iit.ces_measure`` accepts only the measures that the selected version
+``config.ces_measure`` accepts only the measures that the selected version
 of IIT defines.
 """
 
@@ -48,20 +48,20 @@ of IIT defines.
 def _ground_distance() -> DistributionMeasure:
     """Return the measure of the distance between two repertoires for :func:`emd`.
 
-    It is the one named by ``config.formalism.iit.mechanism_phi_measure``.
+    It is the one named by ``config.mechanism_phi_measure``.
 
     Raises
     ------
     ConfigurationError
         If the measure depends on the order of the two repertoires.
     """
-    name = config.formalism.iit.mechanism_phi_measure
+    name = config.mechanism_phi_measure
     measure = distribution.resolve_distribution_measure(name)
     if getattr(measure, "asymmetric", False):
         raise ConfigurationError(
             f"ces_measure='EMD' uses mechanism_phi_measure={name!r} as the distance "
             f"between two concepts, but this measure is not symmetric. Fix: set "
-            f"formalism.iit.ces_measure='SUM_SMALL_PHI'."
+            f"ces_measure='SUM_SMALL_PHI'."
         )
     return measure
 
@@ -103,7 +103,7 @@ def emd(
     -----
     The distance between two concepts is the distance between their cause repertoires
     plus that between their effect repertoires, by the measure that
-    ``config.formalism.iit.mechanism_phi_measure`` names. The repertoires are first
+    ``config.mechanism_phi_measure`` names. The repertoires are first
     extended to all the units of the system, because the space of concepts has an axis
     for every past and future state of the system. This matters only for a measure
     that changes if an unconstrained unit is added, such as ``PSQ2``.
@@ -116,7 +116,7 @@ def emd(
     measure = _ground_distance()
     # A unit in neither purview doesn't change the earth mover's distance between two
     # repertoires. Without it, the distance is found faster.
-    only_purviews = config.formalism.iit.mechanism_phi_measure == "EMD"
+    only_purviews = config.mechanism_phi_measure == "EMD"
 
     def distance(c1: Distinction, c2: Distinction) -> float:
         total = 0.0
@@ -218,7 +218,7 @@ def ces_distance(
         The structures, or their distinctions.
     measure : str, optional
         The name of a measure in :data:`measures`. ``None`` uses
-        ``config.formalism.iit.ces_measure``.
+        ``config.ces_measure``.
     system : System, optional
         The system that the structures belong to. ``"EMD"`` requires it, and
         ``"SUM_SMALL_PHI"`` ignores it.
@@ -237,7 +237,7 @@ def ces_distance(
     ValueError
         If ``"EMD"`` is evaluated without a ``system``.
     """
-    measure_name: str = config.formalism.iit.ces_measure if measure is None else measure
+    measure_name: str = config.ces_measure if measure is None else measure
     dist: float = measures[measure_name](
         _distinctions_of(C1), _distinctions_of(C2), system=system
     )

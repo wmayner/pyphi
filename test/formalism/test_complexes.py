@@ -174,7 +174,7 @@ class TestSiaCesConsistencyIIT30:
     )
     def test_sia_ces_matches_standalone_ces(self, substrate_factory, state):
         """iit3.sia and iit3.ces produce the same SIA phi for the same system."""
-        with config.override(**presets.iit3, progress_bars=False):
+        with config.override(presets.iit3, progress_bars=False):
             substrate = substrate_factory()
             system = System(substrate, state, subset=substrate.unit_indices)
             ces_sia_phi = iit3.ces(system).sia.phi
@@ -204,11 +204,9 @@ class TestCauseEffectStructureIIT40:
 
     def _measure_kwargs(self):
         return {
-            "system_measure": resolve_system_measure(
-                config.formalism.iit.system_phi_measure
-            ),
+            "system_measure": resolve_system_measure(config.system_phi_measure),
             "specification_measure": resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
+                config.specification_measure
             ),
         }
 
@@ -331,7 +329,7 @@ def test_iit3_ces_returns_cause_effect_structure(s):
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.relations import NullRelations
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         result = iit3.ces(s)
 
     assert isinstance(result, CauseEffectStructure)
@@ -349,7 +347,7 @@ def test_iit3_sia_carries_unpartitioned_distinctions(s):
     MIP-cut structure. The SIA does not expose ``ces``, ``substrate``, or
     ``partitioned_ces``.
     """
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = iit3.sia(s)
 
     assert not hasattr(sia, "ces"), "no sia.ces; use sia.distinctions"
@@ -365,7 +363,7 @@ def test_iit3_sia_carries_unpartitioned_distinctions(s):
 
 
 def test_iit3_partitions_with_the_same_phi_have_complete_analyses():
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = iit3.sia(examples.rule110_system())
     assert [float(tie.phi) for tie in sia.ties] == pytest.approx([1.357083] * 3)
     assert len({tie.partition for tie in sia.ties}) == 3
@@ -382,7 +380,7 @@ def test_iit3_ces_reuses_sia_distinctions(s):
     """``ces`` reuses the SIA's unpartitioned distinctions rather than recomputing."""
     from unittest.mock import patch
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = iit3.sia(s)
         assert sia.distinctions is not None
 
@@ -497,7 +495,7 @@ def test_congruence_resolution_maximizes_structure_phi():
         dtype=float,
     )
     with config.override(
-        **presets.by_name["IIT_4_0_2026"],
+        presets.by_name["IIT_4_0_2026"],
         parallel=False,
         progress_bars=False,
         validate_system_states=False,
@@ -506,11 +504,9 @@ def test_congruence_resolution_maximizes_structure_phi():
         for state, expected in [((1, 0, 0), 2.649812), ((1, 1, 1), 4.720081)]:
             result = ces(
                 System(substrate, state),
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
+                system_measure=resolve_system_measure(config.system_phi_measure),
                 specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
+                    config.specification_measure
                 ),
             )
             assert float(result.big_phi) == pytest.approx(expected, abs=1e-6)
@@ -553,7 +549,7 @@ class TestS1TerminalTieBranch:
     def test_mirror_tied_pair_fails_exclusion_end_to_end(self):
         substrate = _mirror_symmetric_substrate()
         state = (0, 0, 0)
-        with config.override(**presets.iit4_2023, validate_system_states=False):
+        with config.override(presets.iit4_2023, validate_system_states=False):
             ab = System(substrate, state, subset=(0, 1)).sia()
             bc = System(substrate, state, subset=(1, 2)).sia()
             abc = System(substrate, state, subset=(0, 1, 2)).sia()
@@ -601,7 +597,7 @@ class TestS1TerminalTieBranch:
             ]
         )
         substrate = pyphi.Substrate(tpm)
-        with config.override(**presets.iit4_2026, progress_bars=False):
+        with config.override(presets.iit4_2026, progress_bars=False):
             empty = substrate.complexes((1, 0, 0), parallel=False)
             lower = substrate.complexes((0, 0, 0), parallel=False)
 

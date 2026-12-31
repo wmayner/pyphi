@@ -117,7 +117,7 @@ class TestJudgeCandidate:
 def test_phi_of_a_single_micro_unit(make_substrate, unit, phi):
     substrate = make_substrate()
     system = MacroSystem.from_micro(substrate, [micro_unit(unit)], (0,) * substrate.size)
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         assert system.sia().phi == phi
 
 

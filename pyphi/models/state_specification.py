@@ -287,7 +287,7 @@ class StateSpecification(
 class DistinctionPhiNormalizationRegistry(Registry):
     """The rules for normalizing the φ of a mechanism over a partition.
 
-    ``config.formalism.iit.distinction_phi_normalization`` names the one in use. Each is
+    ``config.distinction_phi_normalization`` names the one in use. Each is
     a function with the parameters of :func:`normalization_factor`.
     """
 
@@ -332,9 +332,9 @@ def normalization_factor(
     -------
     float
         1 divided by ``partition.max_possible_phi(alphabet_sizes, direction)``, or 1 if
-        ``config.formalism.iit.distinction_phi_normalization`` is ``"NONE"``.
+        ``config.distinction_phi_normalization`` is ``"NONE"``.
     """
-    rule = config.formalism.iit.distinction_phi_normalization
+    rule = config.distinction_phi_normalization
     return distinction_phi_normalizations[rule](partition, alphabet_sizes, direction)
 
 

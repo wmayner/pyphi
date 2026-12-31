@@ -142,7 +142,7 @@ class Transition(Serializable):
     A unit that is considered only as an effect is a background unit too. The
     background units are held at their state at t−1 for causes and for effects, as the
     background variables of the paper's causal model are (Sections 2.1 and 3.3). The
-    option ``config.formalism.iit.background_conditioning`` has no effect here.
+    option ``config.background_conditioning`` has no effect here.
 
     Examples
     --------
@@ -657,7 +657,7 @@ class Transition(Serializable):
         -------
         float
             The cause information, which is the same for every setting of
-            ``config.formalism.actual_causation.alpha_measure``. It is negative when
+            ``config.actual_causation_measure``. It is negative when
             the mechanism makes the purview's state less probable.
         """
         return self._ratio(Direction.CAUSE, mechanism, purview)
@@ -682,7 +682,7 @@ class Transition(Serializable):
         -------
         float
             The effect information, which is the same for every setting of
-            ``config.formalism.actual_causation.alpha_measure``. It is negative when
+            ``config.actual_causation_measure``. It is negative when
             the mechanism makes the purview's state less probable.
         """
         return self._ratio(Direction.EFFECT, mechanism, purview)
@@ -704,7 +704,7 @@ class Transition(Serializable):
             The partition, which also says what the mechanism and the purview are.
         partitioned_repertoire_scheme : callable, optional
             The rule that combines the parts. By default, the one that
-            ``config.formalism.actual_causation.partitioned_repertoire_scheme``
+            ``config.actual_causation_partitioned_repertoire_scheme``
             selects. ``"PRODUCT"``, the initial setting, multiplies the repertoires
             of the parts (Albantakis et al. 2019, Eq. 10 for causes and Eq. 8 for
             effects).
@@ -983,10 +983,10 @@ def account(
         measured (Section 2.4). By default they are left out.
     parallel : bool, optional
         Whether to analyze the mechanisms in parallel. By default
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
 
     Returns
     -------
@@ -1053,10 +1053,10 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
         ``BIDIRECTIONAL``, gives 𝒜, over both (Eq. A3).
     parallel : bool, optional
         Whether to evaluate the partitions in parallel. By default
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
 
     Returns
     -------
@@ -1077,7 +1077,7 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
     Notes
     -----
     The search stops at the first partition with 𝒜 = 0. To compare all the
-    partitions and list those that tie, set ``shortcircuit_sia=False``.
+    partitions and list those that tie, set ``shortcircuit_partitions=False``.
     """
     direction = validate._coerce_direction(direction, allow_bi=True)
     return compute._sia(transition, direction, parallel=parallel, progress=progress)

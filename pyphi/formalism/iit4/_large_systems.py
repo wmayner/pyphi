@@ -162,7 +162,7 @@ def elimination_entries(substrate: Any, units: Sequence[int]) -> int | None:
     units : sequence of int
         The units of the system.
     """
-    measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
+    measure = resolve_mechanism_measure(config.specification_measure)
     if not _applies(substrate, units, measure):
         return None
     tpm = substrate.tpm

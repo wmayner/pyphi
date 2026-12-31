@@ -327,12 +327,12 @@ def test_result_diff_config_diff_is_a_read_only_mapping():
         level="system",
         delta_phi=0.0,
         mip_changed=False,
-        config_diff={"numerics.precision": (13, 6)},
+        config_diff={"precision": (13, 6)},
     )
-    assert diff.config_diff == {"numerics.precision": (13, 6)}
-    assert dict(diff.config_diff) == {"numerics.precision": (13, 6)}
+    assert diff.config_diff == {"precision": (13, 6)}
+    assert dict(diff.config_diff) == {"precision": (13, 6)}
     with pytest.raises(TypeError):
-        diff.config_diff["numerics.precision"] = (13, 7)
+        diff.config_diff["precision"] = (13, 7)
     hash(diff)
 
 

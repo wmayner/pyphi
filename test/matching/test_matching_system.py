@@ -94,7 +94,7 @@ def test_kary_perceptions_and_exact_matching():
         _kary_substrate(), system_indices=(1, 2), sensory_indices=(0,)
     )
     world = {(0,): 0.6, (1,): 0.3, (2,): 0.1}
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         perceptions = system.perceptions(tau=2, tau_clamp=2)
     analysis = MatchingAnalysis(perceptions, world)
     result = analysis.exact_matching(k=3, subsequence_max=True)
@@ -185,7 +185,7 @@ def test_the_cards_show_tied_responses(tau, tied):
         system_indices=("A", "B"),
         sensory_indices=("X",),
     )
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         perceptions = system.perceptions(tau=tau, tau_clamp=tau, parallel=False)
     analysis = MatchingAnalysis(perceptions, {(0,): 0.5, (1,): 0.5})
     for stimulus, perception in perceptions.items():
@@ -283,7 +283,7 @@ def test_a_response_that_the_stimulus_excludes_has_no_causes():
     )
     assert system.triggered_states(tau=2, tau_clamp=1)[1,] == (0, 1)
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pytest.raises(StateUnreachableError, match="tau_clamp"),
     ):
         system.perceptions(tau=2, tau_clamp=1, parallel=False)

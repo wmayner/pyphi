@@ -48,3 +48,16 @@ def test_tables_are_not_converted_for_a_sum_that_is_too_large(monkeypatch):
     table, divisor = marginals.exact_factor(0)
     assert table is marginals.compact_factor(0)
     assert divisor == 1
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_integers_rejects_nonfinite_values(bad):
+    """Non-finite floats must not silently cast to int64 min (-1024)."""
+    with pytest.raises(ValueError, match="finite"):
+        _dyadic.integers(np.array([bad, 1.0]))
+
+
+def test_integers_accepts_empty_array():
+    numerators, divisor = _dyadic.integers(np.array([], dtype=float))
+    assert numerators.shape == (0,)
+    assert divisor == 1

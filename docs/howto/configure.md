@@ -21,7 +21,7 @@ IIT exactly, on one core. These are the settings that people change most:
 | compute an earlier version of IIT | the `formalism` argument ({ref}`below <configure-version>`) |
 | print shorter or longer results | `repr_verbosity`, from 0 to 4; `repr_max_table_rows` |
 | keep results on disk and reuse them | `disk_cache_results = True` ({doc}`cache`) |
-| limit the memory for caches | `memory_ceiling_percentage` ({doc}`cache`) |
+| limit the memory for caches | `maximum_cache_memory_percentage` ({doc}`cache`) |
 | search large systems faster, without a guarantee | `mip_search = "UPPER_BOUND"` ({doc}`large-systems`) |
 
 {doc}`/reference/configuration` describes every setting.
@@ -55,31 +55,24 @@ pyphi.config.repr_verbosity
 ## Keep settings for a project
 
 Put a file with the name `pyphi_config.yml` in the folder where you start Python. PyPhi reads
-it when it is imported. List only what you want to change, under the group that the setting
-belongs to:
+it when it is imported. List only what you want to change:
 
 ```yaml
-infrastructure:
-  progress_bars: false
-  parallel_workers: 8
-numerics:
-  precision: 10
+progress_bars: false
+parallel_workers: 8
+precision: 10
 ```
 
-There are three groups. They tell you what a setting can affect:
-
-`formalism`
-: What is computed: the version of IIT, its measures, its partitions and its rules for ties.
-  **These settings change results.**
-
-`numerics`
-: `precision`, the number of decimal places at which two values of $\varphi$ count as equal.
-  This matters for {doc}`ties <tie-breaking>`.
-
-`infrastructure`
-: How it is computed and shown: cores, caches, checks and output.
-
 To read a file from somewhere else, call `pyphi.config.load_yaml(path)`.
+
+## Settings that change results
+
+Some settings decide what is computed: the version of IIT, its measures, its partitions and its
+rules for ties. `precision` is one of them, too. It is the number of decimal places at which two
+values of $\varphi$ count as equal, which matters for {doc}`ties <tie-breaking>`.
+
+The others decide how it is computed and shown, for example the cores, the caches and the
+output. {doc}`/reference/configuration` lists the two kinds separately.
 
 (configure-version)=
 ## Choose a version of IIT
@@ -97,19 +90,18 @@ print(earlier.formalism, round(earlier.phi, 4))
 For several calculations, use a preset, which contains all the settings of a version:
 
 ```{code-cell} python
-with pyphi.config.override(**pyphi.iit4_2023):
+with pyphi.config.override(pyphi.iit4_2023):
     complexes = substrate.complexes(state)
 ```
 
 The presets are `pyphi.iit4_2026` (the default), `pyphi.iit4_2023` and `pyphi.iit3`.
 {doc}`earlier-versions` explains what they compute.
 
-To use a version until you choose another one, or until Python ends, assign the values of its
-preset:
+To use a version until you choose another one, or until Python ends, apply its preset with
+`update`:
 
 ```python
-for name, value in pyphi.iit4_2023.items():
-    setattr(pyphi.config, name, value)
+pyphi.config.update(pyphi.iit4_2023)
 ```
 
 ### Change one setting of a version
@@ -118,12 +110,11 @@ A preset has every setting that affects results, and replaces what comes before 
 change after it:
 
 ```{code-cell} python
-with pyphi.config.override(**pyphi.iit4_2023, mip_tie_resolution="PHI"):
+with pyphi.config.override(pyphi.iit4_2023, mechanism_partition_tie_resolution="PHI"):
     changed = pyphi.analyze(substrate, state)
 ```
 
-The presets also set `precision`: to 6 for IIT 3.0, and to 13 for the others. To change that, leave
-out the asterisks: `pyphi.config.override(pyphi.iit3, precision=8)`.
+The presets also set `precision`: to 6 for IIT 3.0, and to 13 for the others.
 
 The `formalism` argument also applies the complete preset, so it would undo the change. The
 result is no longer the version that was published. If you report it, say what you changed.

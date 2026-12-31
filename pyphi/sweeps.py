@@ -38,7 +38,7 @@ from pyphi.analysis import _structure_record
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -94,7 +94,7 @@ class SweepResult(
         The ``(substrate, formalism, subset, state)`` combinations left out of
         ``df`` because the state cannot be reached from any state, and so cannot
         be analyzed. They are given as in the first four columns of ``df``.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses. If the sweep compares versions of IIT, it is
         the active configuration, to which the preset of each version is applied.
     provenance : Provenance or None
@@ -120,7 +120,7 @@ class SweepResult(
     - ``signed_phi``, ``signed_normalized_phi``: the same values before a negative
       number is replaced by 0. Where φₛ = 0, the search can stop before it has
       found the minimum partition. These values then belong to the partition at
-      which it stopped, unless you set ``shortcircuit_sia=False``.
+      which it stopped, unless you set ``shortcircuit_partitions=False``.
     - ``is_irreducible``: whether φₛ is positive at the configured precision.
     - ``cause_phi``, ``effect_phi``, ``intrinsic_information``: the cause
       integration φ_c and the effect integration φ_e, both signed, and the
@@ -193,7 +193,7 @@ class SweepResult(
     df: pd.DataFrame
     results: list[Any]
     skipped: list[tuple[Any, str, tuple, tuple]]
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -432,7 +432,7 @@ def _require_reachable(
         key = label, formalism, state
         if errors.get(key, key) is None:
             continue
-        with config.override(**formalism_preset(formalism)):
+        with config.override(formalism_preset(formalism)):
             try:
                 System(substrates[label], state, subset=subset)
             except _UNREACHABLE as error:
@@ -628,13 +628,13 @@ def _build_df(
     return pd.concat([axes, _quantity_frame(rows, compute)], axis=1)
 
 
-def _sweep_settings(formalisms: Iterable[str | None]) -> ConfigSnapshot:
+def _sweep_settings(formalisms: Iterable[str | None]) -> Settings:
     """Return the configuration of a sweep, given the version of each cell.
 
     The preset of a version is included only if there is no other version.
     """
     version, *others = set(formalisms)
-    with config.override(**({} if others else formalism_preset(version))):
+    with config.override({} if others else formalism_preset(version)):
         return config.snapshot()
 
 
@@ -693,10 +693,10 @@ def sweep(
         ``subsets="all"``, these are then skipped.
     parallel : bool, optional
         Whether to analyze the combinations in parallel processes. By default,
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default,
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
 
     Returns
     -------
@@ -750,7 +750,7 @@ def sweep(
     )
     results = dict(zip(distinct, computed, strict=True))
     compute = requests[0].compute
-    active = config.formalism.iit.version
+    active = config.iit_version
     keys, analyzed, skipped = [], [], []
     for cell in cells:
         key = _named(cell, by_label[cell[0]].unit_labels, active)

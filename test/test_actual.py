@@ -581,12 +581,7 @@ def ac_cut(direction, *parts):
     return models.DirectedJointPartition(direction, JointPartition(*parts))
 
 
-@config.override(
-    actual_causation=replace(
-        config.formalism.actual_causation,
-        mechanism_partition_scheme="WEDGE_TRIPARTITION",
-    )
-)
+@config.override(actual_causation_partition_scheme="WEDGE_TRIPARTITION")
 @pytest.mark.parametrize(
     "direction,answer",
     [
@@ -690,7 +685,7 @@ class TestActualCausationIIT30:
         Substrate: two OR gates with full all-to-all connectivity. Both fixtures
         transition state -> state (fixed point), so the only thing that changes
         between them is whether the shared fixed point is ``(0, 0)`` or
-        ``(1, 1)``. Ratios are computed with ``alpha_measure="PMI"``
+        ``(1, 1)``. Ratios are computed with ``actual_causation_measure="PMI"``
         (inherited from ``IIT_3_CONFIG``), so each ratio is
         ``log2(constrained / unconstrained)``.
 
@@ -734,28 +729,21 @@ class TestActualCausationIIT30:
     def test_sia_cause_direction(self, transition):
         """Cause-direction SIA under the AC default (JOINT_PARTITION_ALL).
 
-        The AC formalism uses its own ``mechanism_partition_scheme`` (default
-        ``JOINT_PARTITION_ALL``, the 2019-paper family), independent of the IIT
+        Actual causation uses ``actual_causation_partition_scheme`` (default
+        ``JOINT_PARTITION_ALL``, the 2019-paper family), independent of the
         ``mechanism_partition_scheme`` pinned by ``IIT_3_CONFIG``. For a
         first-order occurrence the paper permits only the full cut, giving
-        α = rho = log₂(4/3). Selecting ``JOINT_BIPARTITION`` on the AC field is a
-        deliberate variant that admits the paper-forbidden m=1 partitions and
-        drives the cause direction to 0 — see
-        :meth:`test_sia_cause_direction_bipartition_variant`.
+        α = rho = log₂(4/3). ``JOINT_BIPARTITION`` is a deliberate variant that
+        admits the paper-forbidden m=1 partitions and drives the cause direction
+        to 0 — see :meth:`test_sia_cause_direction_bipartition_variant`.
         """
         sia_cause = actual.sia(transition, Direction.CAUSE)
         assert np.isclose(sia_cause.alpha, np.log2(4 / 3))
         assert sia_cause.direction == Direction.CAUSE
 
     def test_sia_cause_direction_bipartition_variant(self, transition):
-        """Selecting JOINT_BIPARTITION on the AC field reproduces the m=1
-        deflation to α = 0 as a deliberate, opt-in variant."""
-        with config.override(
-            actual_causation=replace(
-                config.formalism.actual_causation,
-                mechanism_partition_scheme="JOINT_BIPARTITION",
-            )
-        ):
+        """With JOINT_BIPARTITION, a deliberate variant, α = 0 for m=1."""
+        with config.override(actual_causation_partition_scheme="JOINT_BIPARTITION"):
             sia_cause = actual.sia(transition, Direction.CAUSE)
         assert sia_cause.alpha == 0.0
 
@@ -765,18 +753,11 @@ class TestActualCausationIIT30:
         assert np.isclose(sia_effect.alpha, 0.4150374992788)
         assert sia_effect.direction == Direction.EFFECT
 
-    @config.override(
-        actual_causation=replace(
-            config.formalism.actual_causation,
-            mechanism_partition_scheme="WEDGE_TRIPARTITION",
-        )
-    )
+    @config.override(actual_causation_partition_scheme="WEDGE_TRIPARTITION")
     def test_prevention(self, prevention):
-        """Prevention example under an explicit AC ``WEDGE_TRIPARTITION`` choice.
+        """Prevention example under an explicit ``WEDGE_TRIPARTITION`` choice.
 
-        The scheme is selected on the actual-causation config field (a
-        deliberate variant), not silently inherited from the IIT field. On this
-        example the AC default ``JOINT_PARTITION_ALL`` gives the same values.
+        The default, ``JOINT_PARTITION_ALL``, gives the same values here.
         """
         assert np.isclose(actual.sia(prevention, Direction.CAUSE).alpha, 0.4150374992788)
         assert actual.sia(prevention, Direction.EFFECT).alpha == 0.0
@@ -788,7 +769,7 @@ class TestActualCausationIIT30:
         Verifies cause and effect accounts including each RIA's mechanism,
         purview, direction, state, alpha, probability, partitioned probability,
         and partition. Values verified against current code under
-        ``IIT_3_CONFIG`` with ``alpha_measure="PMI"``.
+        ``IIT_3_CONFIG`` with ``actual_causation_measure="PMI"``.
         """
         cause_account = actual.account(transition, Direction.CAUSE)
         assert len(cause_account) == 1
@@ -1222,43 +1203,32 @@ def test_paper_fig12_probabilistic_alpha(probabilistic_substrate):
 
 
 class TestACMechanismPartitionScheme:
-    """AC partition enumeration is governed by the AC config field, not IIT."""
+    """Actual causation has its own option for the partitions."""
 
     def _witness(self):
         # Minimal first-order-occurrence-over-multi-unit-purview witness.
         sub = Substrate(np.array([[0, 0], [1, 0], [1, 0], [1, 1]]))
         return actual.Transition(sub, (1, 0), (1, 0), (0, 1), (0, 1))
 
-    def test_ac_uses_its_own_default_not_the_iit_field(self):
-        # Even with the IIT field pinned to the paper-forbidden bipartition
-        # family, AC uses its own default JOINT_PARTITION_ALL and returns rho.
+    def test_ac_uses_its_own_default_not_the_option_of_iit(self):
+        # Even with IIT's option set to the paper-forbidden bipartition family,
+        # actual causation uses its own default, JOINT_PARTITION_ALL, and gives rho.
         t = self._witness()
-        with config.override(
-            iit=replace(
-                config.formalism.iit, mechanism_partition_scheme="JOINT_BIPARTITION"
-            )
-        ):
+        with config.override(mechanism_partition_scheme="JOINT_BIPARTITION"):
             ria = t.find_mip(Direction.CAUSE, (0,), (0, 1))
         assert np.isclose(ria.alpha, np.log2(4 / 3))
 
-    def test_iit_field_does_not_affect_ac_but_ac_field_does(self):
+    def test_option_of_iit_does_not_affect_ac_but_its_own_does(self):
         t = self._witness()
-        # IIT field varies; AC field fixed at the default -> α is constant.
+        # IIT's option varies, and that of actual causation does not: α is constant.
         vals = []
         for iit_scheme in ("JOINT_PARTITION_ALL", "JOINT_BIPARTITION"):
-            with config.override(
-                iit=replace(config.formalism.iit, mechanism_partition_scheme=iit_scheme)
-            ):
+            with config.override(mechanism_partition_scheme=iit_scheme):
                 vals.append(t.find_mip(Direction.CAUSE, (0,), (0, 1)).alpha)
         assert np.isclose(vals[0], vals[1])
 
-        # AC field drives the result: bipartition on the AC field gives 0.
-        with config.override(
-            actual_causation=replace(
-                config.formalism.actual_causation,
-                mechanism_partition_scheme="JOINT_BIPARTITION",
-            )
-        ):
+        # The option of actual causation determines the result.
+        with config.override(actual_causation_partition_scheme="JOINT_BIPARTITION"):
             assert t.find_mip(Direction.CAUSE, (0,), (0, 1)).alpha == 0.0
 
 
@@ -1407,7 +1377,7 @@ def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
         Substrate(tpm), (1, 0, 0), (1, 1, 1), (0, 1, 2), (0, 1, 2)
     )
     try:
-        with config.override(**{"actual_causation.mechanism_partition_scheme": name}):
+        with config.override(actual_causation_partition_scheme=name):
             ria = transition.find_mip(Direction.EFFECT, (1, 2), (0,))
     finally:
         del partition_types.store[name]
@@ -1611,7 +1581,7 @@ def test_signed_mip_probability_boundaries(monkeypatch, p, q, measure, expected)
         actual.Transition, "partitioned_probability", lambda *_a, **_kw: q
     )
 
-    with config.override(**{"formalism.actual_causation.alpha_measure": measure}):
+    with config.override(actual_causation_measure=measure):
         signed = transition.find_mip(Direction.EFFECT, (0,), (0,), allow_neg=True)
         default = transition.find_mip(Direction.EFFECT, (0,), (0,))
 
@@ -1624,7 +1594,7 @@ def test_a_registered_measure_of_causal_strength_can_be_selected(monkeypatch):
     transition = examples.prevention_transition()
     usual = actual.account(transition)
     monkeypatch.setitem(measures.store, "TWICE", lambda p, q: 2 * measures["PMI"](p, q))
-    with config.override(alpha_measure="TWICE"):
+    with config.override(actual_causation_measure="TWICE"):
         doubled = actual.account(transition)
     assert [link.alpha for link in doubled] == [2 * link.alpha for link in usual] != []
 

@@ -53,7 +53,7 @@ def test_all_states():
 
 def test_eq():
     phi = 0.5
-    epsilon = 10 ** (-config.numerics.precision)
+    epsilon = 10 ** (-config.precision)
     close_enough = phi - epsilon / 2
     not_quite = phi - epsilon * 2
     assert numerics.eq(phi, close_enough)

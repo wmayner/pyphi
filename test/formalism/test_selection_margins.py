@@ -54,7 +54,7 @@ def test_tie_members_share_runner_up_fields(xor_sia):
 
 def test_state_margin_none_when_no_competitor():
     system = examples.basic_system()
-    measure = resolve_mechanism_measure(config.formalism.iit.specification_measure)
+    measure = resolve_mechanism_measure(config.specification_measure)
     spec = ra.intrinsic_specification(
         system,
         Direction.CAUSE,
@@ -118,9 +118,9 @@ def test_2026_cap_does_not_change_margins():
     # the ii(s) cap afterwards, so both selection margins are identical.
     from pyphi.conf import presets
 
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         sia_2026 = examples.basic_system().sia()
-    with pyphi.config.override(**presets.iit4_2023):
+    with pyphi.config.override(presets.iit4_2023):
         sia_2023 = examples.basic_system().sia()
     assert float(sia_2026.partition_margin) == pytest.approx(
         float(sia_2023.partition_margin)
@@ -210,9 +210,9 @@ def test_partition_margin_none_when_sweep_shortcircuits():
 
 
 def test_partition_margin_exact_without_shortcircuit():
-    """With ``shortcircuit_sia=False`` all partitions are compared, so there is a
+    """With ``shortcircuit_partitions=False`` all partitions are compared, so there is a
     margin even when φ_s = 0. Here φ is 0 for four of them, so it is a tie."""
-    with pyphi.config.override(shortcircuit_sia=False):
+    with pyphi.config.override(shortcircuit_partitions=False):
         sia = pyphi.analyze(_fig1a_substrate(0.9), (1, 0, 0), compute="sia")
     assert float(sia.partition_margin) == pytest.approx(0.0)
     assert sia.effectively_tied
@@ -220,7 +220,7 @@ def test_partition_margin_exact_without_shortcircuit():
 
 def test_shortcircuit_off_preserves_values(basic_sia):
     """Disabling the short-circuit changes no computed φ value."""
-    with pyphi.config.override(shortcircuit_sia=False):
+    with pyphi.config.override(shortcircuit_partitions=False):
         exhaustive = examples.basic_system().sia()
     assert float(exhaustive.phi) == pytest.approx(float(basic_sia.phi))
     assert float(exhaustive.normalized_phi) == pytest.approx(
@@ -260,7 +260,7 @@ def test_ria_partition_margin_none_without_competitor(basic_mice_effect):
 
 
 def test_tied_partitions_have_the_same_margin():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         ties = examples.xor_system().mic((0, 1)).partition_ties
     assert len(ties) > 1
     assert [tie.partition_margin for tie in ties] == [0.0] * len(ties)
@@ -419,7 +419,7 @@ def _tie_counts(sia):
 
 
 def test_card_counts_tied_states_and_their_minimum_partitions():
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         one_partition = examples.basic_substrate(), (1, 1, 0)
         three_partitions = examples.rule110_substrate(), (1, 1, 1)
         one_state = examples.grid3_substrate(), (0, 0, 0)

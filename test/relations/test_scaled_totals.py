@@ -165,11 +165,9 @@ def real_structure(request):
         system = getattr(examples, f"{request.param}_system")()
         distinctions = iit4.ces(
             system,
-            system_measure=resolve_system_measure(
-                config.formalism.iit.system_phi_measure
-            ),
+            system_measure=resolve_system_measure(config.system_phi_measure),
             specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
+                config.specification_measure
             ),
         ).distinctions
         enumerated = enumerate_relations(distinctions)

@@ -239,7 +239,7 @@ def test_structure_of_a_reducible_system_with_distinctions_is_truthy():
     # Under IIT 4.0 (2026) the intrinsic-information requirement makes this
     # system reducible (φₛ = 0), yet it specifies distinctions and relations.
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(progress_bars=False),
     ):
         analysis = pyphi.analyze(examples.basic_substrate(), (0, 0, 0))
@@ -374,7 +374,7 @@ def test_diff_reports_structure_and_system_integrated_information(smaller, ces):
 def test_diff_with_equal_system_phi_still_reports_the_change_in_big_phi():
     # Under IIT 4.0 (2026) both states have φₛ = 0 and different Φ.
     with (
-        pyphi.config.override(**presets.iit4_2026),
+        pyphi.config.override(presets.iit4_2026),
         pyphi.config.override(progress_bars=False),
     ):
         a = pyphi.analyze(examples.basic_substrate(), (1, 0, 0)).ces

@@ -38,9 +38,7 @@ def _resolution_state(system):
 
     return system_intrinsic_specification(
         system,
-        specification_measure=resolve_mechanism_measure(
-            _config.formalism.iit.specification_measure
-        ),
+        specification_measure=resolve_mechanism_measure(_config.specification_measure),
     )
 
 
@@ -71,7 +69,7 @@ def test_sharded_equals_unsharded(tmp_path, formalism, seconds):
     assert isinstance(sweep_res, SweepResult)
     result = Campaign.open(directory).collect_one()
     assert result == sweep_res.results[0]
-    with config.override(**presets.by_name[formalism], **PIN):
+    with config.override(presets.by_name[formalism], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
     assert len(result.distinctions) == len(reference.distinctions)
@@ -93,7 +91,7 @@ def test_divided_system_search_equals_undivided(tmp_path, monkeypatch):
     """The search for φₛ is divided if it evaluates the partitions one by one."""
     directory = tmp_path / "enum-camp"
     with config.override(
-        **presets.by_name["IIT_4_0_2026"],
+        presets.by_name["IIT_4_0_2026"],
         **PIN,
         system_partition_scheme="EDGE_CUT_ALL",
     ):
@@ -126,7 +124,7 @@ def test_search_over_one_system_partition_is_not_divided(tmp_path):
     directory = tmp_path / "camp"
     substrate = Substrate(np.array([[0.2], [0.9]]))
     with config.override(
-        **presets.by_name["IIT_4_0_2026"], **PIN, system_partition_scheme="EDGE_CUT_ALL"
+        presets.by_name["IIT_4_0_2026"], **PIN, system_partition_scheme="EDGE_CUT_ALL"
     ):
         Campaign.ces(
             substrate, states=(0,), formalisms=None, seconds_per_job=1e-8
@@ -139,7 +137,7 @@ def test_search_over_one_system_partition_is_not_divided(tmp_path):
 def test_iit3_campaign_completes_and_equals_unsharded(tmp_path):
     directory = _campaign(tmp_path, "IIT_3_0")
     result = Campaign.open(directory).collect_one()
-    with config.override(**presets.by_name["IIT_3_0"], **PIN):
+    with config.override(presets.by_name["IIT_3_0"], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
     assert sorted(
@@ -189,7 +187,7 @@ def test_partial_collect_before_the_sia_finishes(tmp_path, formalism):
 
 
 def test_resolution_state_is_rejected_under_iit3(tmp_path):
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         state = _resolution_state(System(examples.basic_substrate(), BASIC_STATE))
     with pytest.raises(ValueError, match=r"IIT 3\.0"):
         Campaign.ces(
@@ -245,9 +243,7 @@ def test_scope_report_written_and_certified(tmp_path, mip_search, monkeypatch):
     directory = tmp_path / "camp"
     scope = CESScope(mechanisms=AxisScope(containing=(0,)))
     substrate, state = examples.grid3_substrate(), (0, 0, 0)
-    with config.override(
-        **presets.by_name["IIT_4_0_2026"], **PIN, mip_search=mip_search
-    ):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN, mip_search=mip_search):
         Campaign.ces(
             substrate,
             states=state,
@@ -296,7 +292,7 @@ def test_scope_report_written_and_certified(tmp_path, mip_search, monkeypatch):
 def test_precomputed_sia_mode(tmp_path):
     import pyphi
 
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         sia = pyphi.System(examples.basic_substrate(), BASIC_STATE).sia()
     directory = _campaign(tmp_path, "IIT_4_0_2026", sia=sia)
     result = Campaign.open(directory).collect_one()
@@ -325,7 +321,7 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
     from pyphi.models import NullSystemIrreducibilityAnalysis
 
     directory = tmp_path / "camp"
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         system = System(examples.basic_substrate(), BASIC_STATE)
         state = _resolution_state(system)
     Campaign.ces(
@@ -434,7 +430,7 @@ def test_multi_state_collect_returns_sweep_result(tmp_path):
     with pytest.raises(ValueError, match="single-cell"):
         Campaign.open(directory).scope_report()
     for state, structure in zip(states, result.results, strict=True):
-        with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+        with pyphi.config.override(presets.by_name["IIT_4_0_2026"], **PIN):
             local = pyphi.System(substrate, state).ces()
         assert sorted(
             (tuple(d.mechanism), round(float(d.phi), 10)) for d in structure.distinctions
@@ -461,7 +457,7 @@ def test_weakly_connected_subset_collects(tmp_path):
     ).write(directory)
     _run_all(directory)
     result = Campaign.open(directory).collect_one()
-    with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with pyphi.config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         local = pyphi.System(substrate, BASIC_STATE, subset=(0, 1)).ces()
     assert float(result.sia.phi) == float(local.sia.phi)
     assert sorted(
@@ -488,7 +484,7 @@ def test_multi_subset_sweep_collects_each_cell(tmp_path):
     result = Campaign.open(directory).collect()
     assert isinstance(result, SweepResult)
     for subset, structure in zip(subsets, result.results, strict=True):
-        with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+        with pyphi.config.override(presets.by_name["IIT_4_0_2026"], **PIN):
             local = pyphi.System(substrate, BASIC_STATE, subset=subset).ces()
         assert sorted(
             (tuple(d.mechanism), round(float(d.phi), 10)) for d in structure.distinctions
@@ -525,7 +521,7 @@ def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
     result = Campaign.open(directory).collect()
     assert isinstance(result, SweepResult)
     assert len(result.results) == 2
-    with config.override(**presets.iit4_2026, **PIN):
+    with config.override(presets.iit4_2026, **PIN):
         for substrate, ces in zip((first, second), result.results, strict=True):
             direct = System(substrate, state).ces(scope=scope)
             assert ces == direct
@@ -537,7 +533,7 @@ def test_assemble_without_sia_warns_when_resolution_state_missing(monkeypatch):
     import pyphi.campaign.collector as collect_mod
 
     monkeypatch.setattr(collect_mod, "_RESOLUTION_STATE_WARN_UNITS", 2)
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         system = System(examples.basic_substrate(), (1, 0, 0))
         distinctions = system.all_distinctions()
         with pytest.warns(PyPhiWarning, match="resolution_state"):
@@ -549,7 +545,7 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
 
     substrate = examples.basic_substrate()
     states = [(1, 0, 0), (1, 1, 0)]
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    with config.override(presets.by_name["IIT_4_0_2026"], **PIN):
         resolution = {tuple(s): _resolution_state(System(substrate, s)) for s in states}
 
     multi_dir = tmp_path / "multi"
@@ -615,7 +611,7 @@ def test_unsharded_by_default(tmp_path, formalism):
     assert 1 <= len(tasks) <= 2
     _run_all(directory)
     result = Campaign.open(directory).collect_one()
-    with config.override(**presets.by_name[formalism], **PIN):
+    with config.override(presets.by_name[formalism], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
     assert sorted(
@@ -634,7 +630,7 @@ def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
     sub = examples.iit4_2023_fig1a_substrate()
     state = (0, 0, 0)
     scope = CESScope.up_to_order(3, max_purview_order=1)
-    with config.override(**presets.iit4_2026, **PIN):
+    with config.override(presets.iit4_2026, **PIN):
         Campaign.ces(sub, states=state, scope=scope, seconds_per_job=0.044).write(
             directory
         )

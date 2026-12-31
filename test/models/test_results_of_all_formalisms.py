@@ -11,7 +11,7 @@ def test_iit3_and_iit4_sia_repr_share_columns(s):
     from pyphi.formalism import FORMALISM_REGISTRY
     from pyphi.formalism import iit3
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         repr_3 = repr(iit3.sia(s))
 
     repr_4 = repr(FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s))
@@ -30,7 +30,7 @@ def test_iit3_sia_repr_html(s):
     """IIT 3.0 SIA has a Jupyter HTML repr."""
     from pyphi.formalism import iit3
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = iit3.sia(s)
     html = sia._repr_html_()
     assert "<table" in html or "<div" in html
@@ -47,7 +47,7 @@ def test_iit4_sia_repr_html(s):
 def test_iit3_ces_repr_html(s):
     from pyphi.formalism import iit3
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         ces = iit3.ces(s)
     html = ces._repr_html_()
     assert "<table" in html or "<div" in html
@@ -56,7 +56,7 @@ def test_iit3_ces_repr_html(s):
 def test_acsia_repr_html(transition):
     from pyphi import actual
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         acsia = actual.sia(transition)
     html = acsia._repr_html_()
     assert "<table" in html or "<div" in html
@@ -67,7 +67,7 @@ def test_iit3_sia_neq_iit4_sia(s):
     from pyphi.formalism import FORMALISM_REGISTRY
     from pyphi.formalism import iit3
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia_3 = iit3.sia(s)
     sia_4 = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
 
@@ -81,7 +81,7 @@ def test_iit3_sia_eq_via_notimplemented_on_unrelated(s):
     """Compare an IIT 3.0 SIA to an unrelated type — returns False, no raise."""
     from pyphi.formalism import iit3
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = iit3.sia(s)
     assert (sia == "not a sia") is False
     assert (sia == 42) is False
@@ -93,7 +93,7 @@ def test_iit3_ces_json_round_trip(s):
     from pyphi.formalism import iit3
     from pyphi.models.ces import CauseEffectStructure
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         ces = iit3.ces(s)
 
     encoded = serialize.dumps(ces)
@@ -111,7 +111,7 @@ def test_iit3_sia_json_round_trip(s):
     from pyphi.formalism import iit3
     from pyphi.models.sia import IIT3SystemIrreducibilityAnalysis
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = iit3.sia(s)
 
     encoded = serialize.dumps(sia)
@@ -145,7 +145,7 @@ def test_acsia_json_round_trip(transition):
     from pyphi import serialize
     from pyphi.models.actual_causation import AcSystemIrreducibilityAnalysis
 
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         acsia = actual.sia(transition)
 
     encoded = serialize.dumps(acsia)

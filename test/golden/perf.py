@@ -89,7 +89,7 @@ def build_system(fixture) -> System:
 def applies(fixture, grain: str) -> bool:
     if grain in fixture.skip_layers:
         return False
-    if fixture.config_overrides["iit"].version == "IIT_3_0":
+    if fixture.config_overrides["iit_version"] == "IIT_3_0":
         # IIT 3.0 defines neither relations nor a specified state.
         return grain not in ("phi_structure", "specified_state")
     return True
@@ -107,9 +107,7 @@ def _compute_specified_state(system: System) -> None:
 
     system_intrinsic_specification(
         system,
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
+        specification_measure=resolve_mechanism_measure(config.specification_measure),
     )
 
 

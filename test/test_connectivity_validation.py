@@ -163,13 +163,13 @@ def test_opt_out_allows_under_specified():
 
 
 def test_validate_connectivity_default_on():
-    assert config.infrastructure.validate_connectivity is True
+    assert config.validate_connectivity is True
 
 
 def test_validate_connectivity_round_trips_through_override():
     with config.override(validate_connectivity=False):
-        assert config.infrastructure.validate_connectivity is False
-    assert config.infrastructure.validate_connectivity is True
+        assert config.validate_connectivity is False
+    assert config.validate_connectivity is True
 
 
 def test_validate_connectivity_rejects_non_bool():
@@ -256,7 +256,7 @@ def test_a_state_by_state_table_has_only_the_real_connections(n):
 def test_phi_is_zero_for_a_state_by_state_table_with_a_missing_connection(preset):
     """The second unit depends only on itself."""
     tpm = np.array([[0.2, 0.2], [0.4, 0.2], [0.8, 0.4], [0.7, 0.4]])
-    with config.override(**preset):
+    with config.override(preset):
         table = convert.state_by_unit2state_by_state(tpm)
         assert Substrate(table).sia((0, 0)).phi == 0
 

@@ -27,7 +27,7 @@ from test.conftest import skip_if_no_emd_backend
 
 def test_sweep_over_states_shape_and_parity():
     substrate = examples.basic_substrate()  # 3 binary nodes; 6 of 8 reachable
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = sweep(substrate, states="all")
     assert isinstance(result, SweepResult)
     assert len(result.df) == 6  # one row per reachable state
@@ -36,7 +36,7 @@ def test_sweep_over_states_shape_and_parity():
     assert list(result.df.columns[:4]) == ["substrate", "formalism", "subset", "state"]
     assert len(result.results) == 6
     # parity: each row's phi == a direct recompute
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         for state, phi in zip(result.df.state, result.df.phi, strict=True):
             direct = System(substrate, state).sia().phi
             assert math.isclose(phi, float(direct))
@@ -48,7 +48,7 @@ def test_sweep_explicit_unreachable_state_fails_loud():
     from pyphi import exceptions
 
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2023):  # noqa: SIM117
+    with config.override(presets.iit4_2023):  # noqa: SIM117
         with pytest.raises(exceptions.StateUnreachableForwardsError):
             sweep(substrate, states=[(0, 1, 0)])
 
@@ -65,7 +65,7 @@ def test_sweep_over_formalisms():
 
 def test_sweep_compute_ces_columns():
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = sweep(substrate, states=[(1, 0, 0)], compute="ces")
         direct = System(substrate, (1, 0, 0)).ces()
     row = result.df.iloc[0]
@@ -78,7 +78,7 @@ def test_sweep_compute_ces_columns():
 
 def test_sweep_over_subsets_enumerates_powerset():
     substrate = examples.basic_substrate()  # 3 nodes -> 7 non-empty subsets
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = sweep(substrate, states=[(1, 0, 0)], subsets="all")
     # subsets="all" auto-enumerates, so cells unreachable for a sub-subsystem
     # are skipped and recorded rather than raising.
@@ -123,7 +123,7 @@ def test_number_of_combinations_is_right(monkeypatch):
 
 def test_sweep_custom_callable():
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         result = sweep(substrate, states=[(1, 0, 0)], compute=lambda s: s.sia())
     assert "phi" in result.df.columns
     assert len(result.results) == 1
@@ -131,7 +131,7 @@ def test_sweep_custom_callable():
 
 def test_parallel_equals_sequential():
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         seq = sweep(substrate, states="all", parallel=False)
         par = sweep(substrate, states="all", parallel=True)
     pd.testing.assert_frame_equal(seq.df, par.df)
@@ -186,7 +186,7 @@ def test_sweep_on_unreachable_overrides_default():
 
     substrate = examples.basic_substrate()
     # Explicit state list normally raises on unreachable (0, 1, 0); on_unreachable="skip" skips it.
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         with pytest.raises(exceptions.StateUnreachableError):
             sweep(substrate, states=[(0, 1, 0), (1, 0, 0)])
         skipped = sweep(substrate, states=[(0, 1, 0), (1, 0, 0)], on_unreachable="skip")
@@ -232,10 +232,10 @@ def test_sweep_parallel_false_overrides_global_parallel():
     seen: list[bool] = []
 
     def probe(system):
-        seen.append(config.infrastructure.parallel)
+        seen.append(config.parallel)
         return system.sia()
 
-    with config.override(**presets.iit4_2026, parallel=True, progress_bars=False):
+    with config.override(presets.iit4_2026, parallel=True, progress_bars=False):
         sweep(substrate, states=[(1, 0, 0)], compute=probe, parallel=False)
     assert seen == [False]
 
@@ -245,7 +245,7 @@ def test_sweep_unknown_compute_string_raises_valueerror():
     import pytest
 
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2023):  # noqa: SIM117
+    with config.override(presets.iit4_2023):  # noqa: SIM117
         with pytest.raises(ValueError, match="SIA"):
             sweep(substrate, states=[(1, 0, 0)], compute="SIA")
 
@@ -260,10 +260,10 @@ def test_sweep_progress_false_silences_sequential_path():
     seen: list[bool] = []
 
     def probe(system):
-        seen.append(config.infrastructure.progress_bars)
+        seen.append(config.progress_bars)
         return system.sia()
 
-    with config.override(**presets.iit4_2023, progress_bars=True):
+    with config.override(presets.iit4_2023, progress_bars=True):
         sweep(
             substrate,
             states=[(1, 0, 0)],
@@ -277,7 +277,7 @@ def test_sweep_progress_false_silences_sequential_path():
 def test_sia_rows_describe_the_analysis():
     substrate = examples.iit4_2023_fig1a_substrate()
     state = (1, 0, 0)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         row = sweep(substrate, states=[state]).df.iloc[0]
         sia = System(substrate, state).sia()
     assert row["phi"] == row["signed_phi"] == sia.phi > 0
@@ -331,7 +331,7 @@ class TestSubstratesAxis:
             labels[0]: examples.basic_substrate(),
             labels[1]: examples.xor_substrate(),
         }
-        with config.override(**presets.iit4_2023):
+        with config.override(presets.iit4_2023):
             result = sweep(substrates, states="all")
         assert result.skipped
         assert set(result.df.substrate) == set(labels)
@@ -397,21 +397,16 @@ def test_sweep_default_formalism_honors_ambient_customizations():
     The fixture has power: under IIT_3_0 the customized ces_measure changes
     Phi from 2.3125 (preset) to 1.0833, so a preset substitution is visible.
     """
-    from dataclasses import replace
 
     substrate = examples.basic_substrate()
     state = (1, 0, 0)
     preset = presets.by_name["IIT_3_0"]
-    custom_iit = replace(preset["iit"], ces_measure="SUM_SMALL_PHI")
     with config.override(
-        **{k: v for k, v in preset.items() if k != "iit"},
-        iit=custom_iit,
-        parallel=False,
-        progress_bars=False,
+        preset, ces_measure="SUM_SMALL_PHI", parallel=False, progress_bars=False
     ):
         direct = float(System(substrate, state).sia().phi)
         preset_value = None
-        with config.override(iit=preset["iit"]):
+        with config.override(preset):
             preset_value = float(System(substrate, state).sia().phi)
         assert direct != preset_value  # the customization has an effect
         result = sweep(substrate, states=[state], parallel=False)
@@ -449,9 +444,9 @@ def test_a_sweep_records_its_settings():
         rough = sweep(_fig1a(), **options)
         one = sweep(_fig1a(), **options, formalisms="IIT_3_0")
         two = sweep(_fig1a(), **options, formalisms=["IIT_3_0", "IIT_4_0_2023"])
-    assert rough.config.numerics.precision == 6
+    assert rough.config.precision == 6
     assert rough != sweep(_fig1a(), **options)
-    assert one.config.formalism.iit.version == "IIT_3_0"
+    assert one.config.iit_version == "IIT_3_0"
     # The preset of each version is applied to the active configuration.
     assert two.config == rough.config
 
@@ -459,7 +454,7 @@ def test_a_sweep_records_its_settings():
 def test_flat_label_subset_is_one_subset_like_indices():
     """A flat sequence of labels is one subset, as analyze(subset=...) reads it."""
     substrate = examples.basic_substrate()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         by_label = sweep(substrate, states=[(1, 0, 0)], subsets=("A", "B"))
         by_index = sweep(substrate, states=[(1, 0, 0)], subsets=(0, 1))
     assert len(by_label.df) + len(by_label.skipped) == 1
@@ -537,7 +532,7 @@ def test_mixed_subset_sweep_round_trips(mixed_subset_sweep, tmp_path):
 
 
 def test_duplicate_formalisms_run_once():
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         result = sweep(
             examples.basic_substrate(),
             states=(1, 0, 0),
@@ -689,7 +684,7 @@ def test_every_subset_row_matches_a_direct_analysis(name, kwargs, state, compute
         return pytest.approx(x, rel=1e-10, abs=1e-10)
 
     substrate = random_substrate(**kwargs)
-    with config.override(**presets.by_name[name]):
+    with config.override(presets.by_name[name]):
         result = sweep(
             substrate,
             states=[state],

@@ -1,6 +1,6 @@
 """φ, causes, effects and distinctions, as each version of IIT defines them.
 
-``config.formalism.iit.version`` selects the version. The methods of
+``config.iit_version`` selects the version. The methods of
 :class:`~pyphi.system.System` call these functions, which take measures as objects and
 not by name. Where a parameter has the type ``Any``, units can be given as indices or
 labels in any order. Otherwise they are indices in ascending order.
@@ -121,9 +121,9 @@ def check_measure(argument: str, measure: Any, option: str) -> None:
     is not a registered measure, and is not checked.
     """
     name = getattr(measure, "name", None)
-    if name is None or not config.infrastructure.validate_config:
+    if name is None or not config.validate_config:
         return
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+    formalism = FORMALISM_REGISTRY[config.iit_version]
     message = incompatibility(formalism, option, name, f"{argument}={name!r}")
     if message is not None:
         raise MeasureNotCompatibleError(message)
@@ -143,7 +143,7 @@ def evaluate_partition(
     Searches call this for every partition, so nothing is checked here. The version is
     looked up by its name because a search can run in other processes.
     """
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+    formalism = FORMALISM_REGISTRY[config.iit_version]
     return formalism.evaluate_mechanism_partition(
         system, direction, mechanism, purview, partition, **options
     )
@@ -191,7 +191,7 @@ def find_mip_by_enumeration(
     specified states.
 
     Analyses are kept only while they can affect the result, so memory does not grow with
-    the number of partitions. If ``shortcircuit_sia`` is on, the search stops at a
+    the number of partitions. If ``shortcircuit_partitions`` is on, the search stops at a
     partition with φ = 0, and the partitions after it are not even constructed.
     """
     total = None
@@ -219,9 +219,7 @@ def find_mip_by_enumeration(
         criterion=mechanism_criterion(system, mechanism, purview, state, error),
         map_kwargs=options,
         total=total,
-        shortcircuit_func=(
-            utils.is_falsy if config.formalism.iit.shortcircuit_sia else None
-        ),
+        shortcircuit_func=(utils.is_falsy if config.shortcircuit_partitions else None),
         desc="Evaluating mechanism partitions",
         **parallel_kwargs,
     )
@@ -262,9 +260,9 @@ def find_mip(
     the mechanism.
     """
     mechanism, purview = system._coerce_pair(mechanism, purview)
-    formalism: Any = FORMALISM_REGISTRY[config.formalism.iit.version]
+    formalism: Any = FORMALISM_REGISTRY[config.iit_version]
     specification = {"state": state, "specification_measure": specification_measure}
-    if config.formalism.iit.version == "IIT_3_0":
+    if config.iit_version == "IIT_3_0":
         reject_specified_states(**specification)
         specification = {}
     elif state is not None:
@@ -293,7 +291,7 @@ def find_mip(
         partitions=partitions,
         mechanism_measure=mechanism_measure,
         parallel_kwargs=conf.parallel_kwargs(
-            config.infrastructure.parallel_mechanism_partition_evaluation,
+            config.parallel_mechanism_partition_evaluation,
             parallel=parallel,
             progress=progress,
             chunksize=chunksize,
@@ -394,9 +392,7 @@ def search_purviews(
     candidates = purviews.purviews
     if not candidates:
         return (), ()
-    options = conf.parallel_kwargs(
-        config.infrastructure.parallel_purview_evaluation, **parallel_kwargs
-    )
+    options = conf.parallel_kwargs(config.parallel_purview_evaluation, **parallel_kwargs)
     if _purview_search.applies():
         search = partial(_purview_search.find_mice, system, direction, mechanism)
         count = _part_count(len(candidates), options)
@@ -467,7 +463,7 @@ def find_mice(
     # numerics: exact — a distance. The rules for ties can choose a smaller φ.
     margin = max(0.0, float(ties[0].phi) - max(others)) if others else None
     best = result_type.from_analysis(ties[0], ties, margin)
-    if config.infrastructure.validate_phi_bounds and best.purview:
+    if config.validate_phi_bounds and best.purview:
         _check_bounds(best, system)
     return best
 
@@ -541,7 +537,7 @@ def distinction(
         null = null_analysis(system, direction, mechanism, reason=reason)
         return _RESULT_TYPES[direction].from_analysis(null)
 
-    shortcircuit = config.formalism.iit.shortcircuit_distinctions
+    shortcircuit = config.shortcircuit_distinctions
     if shortcircuit and not effects.purviews:
         cause = left_out(Direction.CAUSE)
     else:
@@ -566,7 +562,7 @@ def sia(system: System, **options: Any) -> Any:
             "partitions, so it isn't defined for a system that is already partitioned; "
             "`system.apply_partition(None)` restores its connections"
         )
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+    formalism = FORMALISM_REGISTRY[config.iit_version]
     start = time.perf_counter()
     result = formalism.evaluate_system(system, **options)
     return stamp_wall_time(result, time.perf_counter() - start)

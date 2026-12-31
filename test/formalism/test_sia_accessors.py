@@ -13,19 +13,19 @@ from pyphi.utils import positive_part
 
 @pytest.fixture(scope="module")
 def fig1a_sia_2026():
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         return examples.iit4_2023_fig1a_system().sia()
 
 
 @pytest.fixture(scope="module")
 def basic_sia_2026():
-    with config.override(**presets.iit4_2026, progress_bars=False):
+    with config.override(presets.iit4_2026, progress_bars=False):
         return examples.basic_system().sia()
 
 
 @pytest.fixture(scope="module")
 def basic_sia_2023():
-    with config.override(**presets.iit4_2023, progress_bars=False):
+    with config.override(presets.iit4_2023, progress_bars=False):
         return examples.basic_system().sia()
 
 
@@ -46,7 +46,7 @@ def test_phi_bounded_by_ii_under_2026(fig1a_sia_2026):
     ii = fig1a_sia_2026.intrinsic_information
     assert ii is not None
     assert pyphi.numerics.is_positive(ii)
-    assert float(fig1a_sia_2026.phi) <= ii + 10**-config.numerics.precision
+    assert float(fig1a_sia_2026.phi) <= ii + 10**-config.precision
 
 
 def test_integrated_fraction_is_phi_over_ii(fig1a_sia_2026):

@@ -107,11 +107,11 @@ def test_matches_the_general_search(name, rule):
 @pytest.mark.parametrize(
     "options",
     [
-        {"mip_tie_resolution": ("PHI", "PARTITION_LEX")},
-        {"shortcircuit_sia": False},
+        {"mechanism_partition_tie_resolution": ("PHI", "PARTITION_LEX")},
+        {"shortcircuit_partitions": False},
         {"precision": 6},
-        {"state_tie_resolution": "PARTITION_LEX"},
-        {"state_tie_resolution": "NORMALIZED_PHI"},
+        {"purview_state_tie_resolution": "PARTITION_LEX"},
+        {"purview_state_tie_resolution": "NORMALIZED_PHI"},
         {"purview_tie_resolution": ("PHI", "NEGATIVE_PURVIEW_SIZE")},
         {"purview_tie_resolution": ("NORMALIZED_PHI",)},
         {"specification_measure": "INTRINSIC_INFORMATION"},
@@ -168,7 +168,7 @@ LARGER_SYSTEMS = {
     + [(name, "iit4_2023") for name in ("binary", "nonbinary", "background", "macro")],
 )
 def test_distinctions_match(name, preset, monkeypatch):
-    with config.override(**getattr(presets, preset), **QUIET):
+    with config.override(getattr(presets, preset), **QUIET):
         found = LARGER_SYSTEMS[name]().ces().distinctions
         with monkeypatch.context() as patch:
             evaluate_every_purview(patch)
@@ -283,7 +283,10 @@ def test_phi_over_the_linked_units_bounds_phi(rule):
     ]:
         substrate = rule_substrate(int(rng.integers(1000)), sizes)
         state = tuple(int(rng.integers(size)) for size in sizes)
-        with IIT_4_CONFIG, config.override(**QUIET, mip_tie_resolution=rule):
+        with (
+            IIT_4_CONFIG,
+            config.override(**QUIET, mechanism_partition_tie_resolution=rule),
+        ):
             system = System(substrate, state, subset=subset)
             purviews = tuple(powerset(system.unit_indices, nonempty=True))
             for direction, mechanism in sides(system):
@@ -441,7 +444,7 @@ def test_a_larger_purview_wins_through_a_tied_state(monkeypatch):
     def build_system():
         return System(substrate, (0,) * 8)
 
-    options = {"state_tie_resolution": "NORMALIZED_PHI"}
+    options = {"purview_state_tie_resolution": "NORMALIZED_PHI"}
     with IIT_4_CONFIG, config.override(**QUIET, **options):
         mechanism = (0, 1, 2, 3)
         smaller = build_system().find_mip(EFFECT, mechanism, (4,))
@@ -732,7 +735,7 @@ def test_tied_states_can_have_very_different_minimum_partitions(monkeypatch):
     pair = np.array([[7 / 16, 5 / 16, 6 / 16], off, off, [5 / 16, 6 / 16, 7 / 16]])
     gain = np.array([0.25, 0.5, 0.5])
     substrate = Substrate(np.vstack([pair * (1 - gain), pair * (1 + gain)]))
-    options = {"state_tie_resolution": "NORMALIZED_PHI"}
+    options = {"purview_state_tie_resolution": "NORMALIZED_PHI"}
     with IIT_4_CONFIG, config.override(**QUIET, precision=13, **options):
         found = assert_finds_the_best(
             monkeypatch,
@@ -818,7 +821,10 @@ def test_a_small_loss_does_not_end_the_search(monkeypatch):
         system = System(substrate, first_state(substrate))
         return system.mie(mechanism, purviews=purviews)
 
-    with IIT_4_CONFIG, config.override(**QUIET, precision=6, shortcircuit_sia=True):
+    with (
+        IIT_4_CONFIG,
+        config.override(**QUIET, precision=6, shortcircuit_partitions=True),
+    ):
         found = search()
         with monkeypatch.context() as patch:
             evaluate_every_purview(patch)
@@ -860,8 +866,8 @@ def test_impossible_state_with_a_partition_that_rounds_to_zero(monkeypatch):
         [np.stack([1 - p, p], axis=-1) for p in (x, y)], parents=[pair, pair]
     )
     options = {
-        "shortcircuit_sia": False,
-        "mip_tie_resolution": ["NORMALIZED_PHI", "PARTITION_LEX"],
+        "shortcircuit_partitions": False,
+        "mechanism_partition_tie_resolution": ["NORMALIZED_PHI", "PARTITION_LEX"],
     }
     with IIT_4_CONFIG, config.override(**QUIET, precision=13, **options):
         assert_finds_the_best(

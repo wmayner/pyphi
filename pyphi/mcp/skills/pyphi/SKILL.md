@@ -65,7 +65,7 @@ gets another object. Read `references/migration.md` before you change old code.
   working directory or a later change of the defaults can't change the numbers:
 
   ```python
-  with pyphi.config.override(**pyphi.iit4_2026):
+  with pyphi.config.override(pyphi.iit4_2026):
       analysis = pyphi.analyze(substrate, state)
   ```
 

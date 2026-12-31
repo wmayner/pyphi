@@ -8,7 +8,6 @@ references that a worker can import.
 
 from __future__ import annotations
 
-import dataclasses
 import gzip
 import hashlib
 import importlib
@@ -122,7 +121,7 @@ def wire_overrides() -> dict[str, Any]:
     def enc_hook(x: Any) -> Any:
         return dict(x) if isinstance(x, Mapping) else str(x)
 
-    overrides = config.snapshot().as_overrides()
+    overrides = config.snapshot().as_dict()
     for name in ("parallel", "parallel_workers", "parallel_backend", "progress_bars"):
         del overrides[name]
     return json.loads(json.dumps(msgspec.to_builtins(overrides, enc_hook=enc_hook)))
@@ -155,14 +154,8 @@ def _digest(value: Any) -> str:
 
 
 def active_config_digest() -> str:
-    """Return a checksum of the configuration options that can change a result.
-
-    These are the formalism and numerics options.
-    """
-    snapshot = config.snapshot()
-    return _digest(
-        [dataclasses.asdict(snapshot.formalism), dataclasses.asdict(snapshot.numerics)]
-    )
+    """Return a checksum of the configuration options that can change a result."""
+    return _digest(config.snapshot().affecting_results())
 
 
 def config_digests(
@@ -190,7 +183,7 @@ def config_digests(
     digests: dict[str, str] = {}
     for formalism in dict.fromkeys(formalisms):
         with config.override(**execution_overrides(overrides, formalism)):
-            for option, _, name, entry in registered_entries(config.formalism):
+            for option, _, name, entry in registered_entries(config.snapshot()):
                 if not is_part_of_pyphi(entry):
                     raise ConfigurationError(
                         f"the function {name!r} for {option} is not part of PyPhi. A "

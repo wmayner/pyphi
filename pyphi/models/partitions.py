@@ -912,7 +912,7 @@ class TotalCut(EdgeCut):
 
     Under IIT 4.0 it is the only partition of a single unit. Larger systems are
     divided by a :class:`DirectedSetPartition`, which never cuts a unit from
-    itself; ``config.formalism.iit.system_partition_include_total`` adds the total
+    itself; ``config.system_partition_include_total`` adds the total
     partition to those.
 
     Parameters

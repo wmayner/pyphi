@@ -22,7 +22,7 @@ def _one_row(frame):
 def test_sia_to_pandas_series_has_phi():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         sia = substrate.sia(state)
     s = _one_row(sia.to_pandas())
     assert float(s["phi"]) == float(sia.phi)
@@ -32,7 +32,7 @@ def test_tables_of_several_analyses_can_be_joined():
     """A missing number is NaN, so a column has the same type in every table."""
     integrated = pyphi.System(examples.basic_substrate(), examples.basic_state())
     reducible = pyphi.System(Substrate([[0.0, 0.0], [1.0, 1.0]] * 2), (1, 1))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         tables = [system.sia().to_pandas() for system in (integrated, reducible)]
     assert tables[0].partition_margin[0] >= 0
     # pandas warns if a missing number has another type, and warnings are errors here.
@@ -44,7 +44,7 @@ def test_tables_of_several_analyses_can_be_joined():
 def test_iit3_sia_to_pandas_series_has_phi():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit3):
+    with config.override(presets.iit3):
         sia = substrate.sia(state)
     s = _one_row(sia.to_pandas())
     assert float(s["phi"]) == float(sia.phi)
@@ -56,7 +56,7 @@ def test_complex_and_excluded_to_pandas_series():
 
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         sia = substrate.sia(state)
     cx = Complex(sia, substrate, unit_indices=sia.unit_indices, is_maximal=True)
     s = _one_row(cx.to_pandas())
@@ -71,7 +71,7 @@ def test_complex_and_excluded_to_pandas_series():
 def test_ces_to_pandas_dataframe_of_distinctions():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         ces = substrate.ces(state)
     df = ces.to_pandas()
     assert isinstance(df, pd.DataFrame)
@@ -80,7 +80,7 @@ def test_ces_to_pandas_dataframe_of_distinctions():
 
 def test_relations_to_pandas_dataframe():
     # B and C both specify A in state 0, and are not related in any other way.
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         relations = examples.basic_system().ces().relations.materialize()
     purview = {"purview": ("A",), "specified_state": (0,)}
     row = {"relata": (("B",), ("C",)), "phi": 0.125, "degree": 2, **purview}
@@ -95,7 +95,7 @@ def test_tables_have_values_of_built_in_types():
     # A Parquet file, for example, cannot store a type of PyPhi's own.
     from pyphi import actual
 
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         system = examples.basic_system()
         ces = system.ces()
         complexes = system.substrate.complexes(system.state)
@@ -192,7 +192,7 @@ def test_system_to_pandas_per_unit_state():
 def test_partition_to_pandas_cut_grid():
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         sia = substrate.sia(state)
     partition = sia.partition
     df = partition.to_pandas()

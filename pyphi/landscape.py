@@ -36,7 +36,7 @@ From one regime to the next:
 is negative. ``signed_phi`` and ``signed_normalized_phi`` are the values before
 negative numbers are replaced by 0, so they still vary there. To make them
 comparable, the functions in this module look for the partition with the lowest
-value even where φₛ = 0 (``shortcircuit_sia=False``). If partitions that sever
+value even where φₛ = 0 (``shortcircuit_partitions=False``). If partitions that sever
 different numbers of connections tie exactly on a negative value, the order of
 the units decides which ``signed_phi`` is reported.
 
@@ -66,7 +66,7 @@ from pyphi._workflow import formalism_preset
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -92,7 +92,7 @@ def _check_quantity(quantity: Any, formalism: str | None) -> None:
         raise ValueError(
             f"unknown quantity {quantity!r}; expected one of {', '.join(_QUANTITIES)}"
         )
-    version = config.formalism.iit.version if formalism is None else formalism
+    version = config.iit_version if formalism is None else formalism
     if version == "IIT_3_0" and quantity != "phi":
         raise ValueError(
             f"quantity {quantity!r} is not available under {version}; use quantity='phi'"
@@ -148,7 +148,7 @@ class LandscapeSection(
         The full analysis behind each row of ``df``.
     skipped : list of float
         The parameter values left out of ``df`` because the state cannot be reached.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
         The software, the machine and the running time.
@@ -163,7 +163,7 @@ class LandscapeSection(
     df: pd.DataFrame
     sias: list[Any]
     skipped: list[float]
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -206,7 +206,7 @@ class LandscapeSection(
             rows.append(Row("θ", f"{low} to {high}"))
         rows += [Row("Regimes", n_regimes), Row("Skipped", len(self.skipped))]
         if self.config is not None:
-            rows.append(Row("Formalism", self.config.formalism.iit.version))
+            rows.append(Row("Formalism", self.config.iit_version))
         sections = [Section(rows=tuple(rows))]
         if len(df):
             phi = system_phi_label(getattr(self.sias[0], "config", None), self.sias[0])
@@ -280,10 +280,10 @@ def landscape_section(
         (the default), or leave it out of the table and list it in ``skipped``.
     parallel : bool, optional
         Whether to analyze the values in parallel processes. By default,
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default,
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
 
     Returns
     -------
@@ -302,7 +302,7 @@ def landscape_section(
     Notes
     -----
     Each value takes one full analysis, which doesn't stop early where φₛ = 0
-    (``shortcircuit_sia=False``). To compare a row with a result of
+    (``shortcircuit_partitions=False``). To compare a row with a result of
     :func:`pyphi.analyze`, use that setting there too.
 
     Examples
@@ -331,7 +331,7 @@ def landscape_section(
     if not thetas:
         raise ValueError("grid is empty")
     preset = formalism_preset(presets.canonical(formalism))
-    with config.override(**preset, shortcircuit_sia=False):
+    with config.override(preset, shortcircuit_partitions=False):
         resolved_config = config.snapshot()
         result = sweep(
             [builder(theta) for theta in thetas],
@@ -352,7 +352,7 @@ def landscape_section(
         for before, after in pairwise(selections.itertuples(index=False, name=None))
     )
     df["regime"] = list(accumulate(changes, initial=0))[: len(df)]
-    _compare_signed_values(df, resolved_config.numerics.precision)
+    _compare_signed_values(df, resolved_config.precision)
     return LandscapeSection(
         df=df,
         sias=result.results,
@@ -403,7 +403,7 @@ class Perturbation(
         partition is compared, so Φ can jump even if this is ``True``.
     sias : tuple of SystemIrreducibilityAnalysis
         The analyses at θ − h, θ and θ + h.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
         The software, the machine and the running time.
@@ -420,7 +420,7 @@ class Perturbation(
     margin_derivatives: dict[str, float]
     same_regime: bool
     sias: tuple[Any, Any, Any]
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _pandas_record(self) -> dict[str, Any]:
@@ -461,7 +461,7 @@ class Perturbation(
             Row("Same regime", self.same_regime),
         ]
         if self.config is not None:
-            rows.append(Row("Formalism", self.config.formalism.iit.version))
+            rows.append(Row("Formalism", self.config.iit_version))
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="Perturbation",
@@ -555,7 +555,7 @@ def perturb(
     Notes
     -----
     This takes three full analyses, which don't stop early where φₛ = 0
-    (``shortcircuit_sia=False``), as in :func:`landscape_section`.
+    (``shortcircuit_partitions=False``), as in :func:`landscape_section`.
 
     Under IIT 3.0, Φ can jump between the three values without a change of the
     partition. Only a difference between the one-sided derivatives shows that.

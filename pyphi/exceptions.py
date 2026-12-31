@@ -286,15 +286,30 @@ class UnresolvedCompositionError(RuntimeError):
     ----------
     distinctions : ResolvedDistinctions
         The distinctions with the best choice of causes and effects found.
+    selection : bool
+        True when the error is raised during a comparison of systems or tied
+        states, where ``allow_greedy_composition=True`` does not apply.
     """
 
-    def __init__(self, distinctions: "ResolvedDistinctions") -> None:
+    def __init__(
+        self,
+        distinctions: "ResolvedDistinctions",
+        *,
+        selection: bool = False,
+    ) -> None:
         self.distinctions = distinctions
+        self.selection = selection
+        guidance = (
+            "A comparison between systems or tied states needs the exact value, "
+            "so allow_greedy_composition=True does not apply."
+            if selection
+            else "To accept it, set allow_greedy_composition=True"
+        )
         super().__init__(
             "The causes and effects of the distinctions tie in so many ways that the "
             "search for the combination with the largest Φ reached its limit. The "
-            "attribute 'distinctions' of this error has the best combination found. To "
-            "accept it, set allow_greedy_composition=True"
+            "attribute 'distinctions' of this error has the best combination found. "
+            f"{guidance}"
         )
 
     def __reduce__(self):
@@ -305,7 +320,7 @@ class BoundViolationError(AssertionError):
     """A computed φ exceeded an upper bound that is proved for it.
 
     This means that PyPhi computed φ incorrectly. It is raised only when
-    ``config.infrastructure.validate_phi_bounds`` is set and the bound's
+    ``config.validate_phi_bounds`` is set and the bound's
     assumptions hold: an IIT 4.0 formalism with its own measures, binary units
     and, for the size-based bound on φₛ, a partition that severs no
     self-connection.

@@ -26,6 +26,7 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from dataclasses import replace
 from itertools import chain
 from itertools import islice
 from numbers import Integral
@@ -243,7 +244,7 @@ def map_fold[T, R](
     elif not isinstance(chunksize, Integral) or chunksize < 1:
         raise ValueError(f"chunksize must be a positive integer, not {chunksize!r}")
     parallel = fallback(check_parallel_flag(parallel), True)
-    show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
+    show = fallback(check_progress_flag(progress), config.progress_bars)
     total = fallback(try_len(items, *more_items), total)
     stream = enumerate(zip(items, *more_items, strict=False))
     task = _workers.Task(fn, map_kwargs or {}, shortcircuit_func)
@@ -269,7 +270,7 @@ def map_fold[T, R](
         complete = following is None
         if workers is not None and following is not None and not stopped:
             # Only the first items have been evaluated here, if any.
-            settings = config.snapshot().without_parallelism()
+            settings = replace(config.snapshot(), parallel=False)
             workers.start(_workers.Job(task, folder, settings))
             count, complete = _fold_chunks(
                 workers,

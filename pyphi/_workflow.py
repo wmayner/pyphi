@@ -22,7 +22,6 @@ from pyphi.conf import fallback
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
-from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.parallel import map_reduce
 
 # A dynamically-unreachable state has no defined cause/effect repertoire, so its
@@ -80,29 +79,31 @@ def run_batch[T, R](
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
     extra_overrides : Mapping[str, Any], optional
-        Other configuration options to set, such as ``{"shortcircuit_sia": False}``.
+        Other configuration options to set, such as
+        ``{"shortcircuit_partitions": False}``.
     parallel : bool, optional
         Whether to use parallel processes. By default,
-        ``config.infrastructure.parallel`` decides.
+        ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar. By default,
-        ``config.infrastructure.progress_bars`` decides.
+        ``config.progress_bars`` decides.
     desc : str, optional
         The label of the progress bar.
     chunksize : int, optional
         The largest number of items that are sent to a process at a time (default 1).
         With None, :func:`pyphi.parallel.map_reduce` chooses it.
     """
+    canonical = presets.canonical(formalism)
+    extra = extra_overrides or {}
+    presets._warn_if_mip_search_reset(canonical, mip_search=extra.get("mip_search"))
     overrides: dict[str, Any] = {
-        **formalism_preset(presets.canonical(formalism)),
-        **(extra_overrides or {}),
+        **formalism_preset(canonical),
+        **extra,
         "parallel": False,
         "progress_bars": False,
     }
-    parallel = fallback(check_parallel_flag(parallel), config.infrastructure.parallel)
-    progress = fallback(
-        check_progress_flag(progress), config.infrastructure.progress_bars
-    )
+    parallel = fallback(check_parallel_flag(parallel), config.parallel)
+    progress = fallback(check_progress_flag(progress), config.progress_bars)
     with config.override(**overrides):
         return map_reduce(
             worker,
@@ -141,26 +142,6 @@ def _same_table(a: Any, b: Any) -> bool:
     return a.equals(b)
 
 
-def scientific_config(snapshot: ConfigSnapshot | None) -> tuple[Any, Any] | None:
-    """Return the parts of a configuration that affect computed values.
-
-    Parameters
-    ----------
-    snapshot : ConfigSnapshot or None
-        The configuration.
-
-    Returns
-    -------
-    tuple or None
-        The ``formalism`` and ``numerics`` layers. The ``infrastructure`` layer is left
-        out, so that results computed with, for example, a different number of processes
-        can compare equal. None if ``snapshot`` is None.
-    """
-    if snapshot is None:
-        return None
-    return (snapshot.formalism, snapshot.numerics)
-
-
 class ComparedByValue:
     """Makes two results of a class equal if their attributes have the same values.
 
@@ -177,8 +158,9 @@ class ComparedByValue:
             return NotImplemented
         for name in self.__dataclass_fields__:  # pyright: ignore[reportAttributeAccessIssue]
             mine, theirs = getattr(self, name), getattr(other, name)
-            if name == "config":
-                mine, theirs = scientific_config(mine), scientific_config(theirs)
+            if name == "config" and mine is not None and theirs is not None:
+                # The number of processes, for example, may differ.
+                mine, theirs = mine.affecting_results(), theirs.affecting_results()
             if name != "provenance" and not same_value(mine, theirs):
                 return False
         return True

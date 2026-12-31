@@ -30,7 +30,7 @@ def test_resultdiff_describe_and_pandas():
         changes=(
             Change(kind="distinction_gained", key=(0,), a_value=None, b_value=0.25),
         ),
-        config_diff={"numerics.precision": (13, 6)},
+        config_diff={"precision": (13, 6)},
     )
     assert "ΔΦ_s = +0.10" in repr(rd)
     assert "distinction gained" in repr(rd)
@@ -61,7 +61,7 @@ def test_two_reducible_results_have_no_changed_mip():
     # that cuts the first from itself makes a difference.
     tpm = [[0.25, 0.5], [0.75, 0.5], [0.25, 0.5], [0.75, 0.5]]
     pair = (Direction.EFFECT, (0, 1), (0, 1))
-    with pyphi.config.override(**presets.iit4_2023):
+    with pyphi.config.override(presets.iit4_2023):
         system = pyphi.System(pyphi.Substrate(tpm), (0, 0))
         results = [
             system.find_mip(*pair, partitions=[partition])
@@ -84,7 +84,7 @@ def test_opposite_specified_states_are_changes(preset):
     # Each unit copies the other, with noise. In states (0, 0) and (1, 1) every φ and
     # every purview is the same, but all that is specified is the other way around.
     tpm = [[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]
-    with pyphi.config.override(**getattr(presets, preset)):
+    with pyphi.config.override(getattr(presets, preset)):
         a, b = (
             pyphi.System(pyphi.Substrate(tpm), state).ces() for state in [(0, 0), (1, 1)]
         )
@@ -116,7 +116,7 @@ def test_opposite_specified_states_are_changes(preset):
 def test_distinction_diff_names_the_changed_purview():
     # Both units have the same probabilities, so φ is the same over either.
     tpm = [[0.1, 0.1], [0.5, 0.5], [0.5, 0.5], [0.9, 0.9]]
-    with pyphi.config.override(**presets.iit4_2023):
+    with pyphi.config.override(presets.iit4_2023):
         system = pyphi.System(pyphi.Substrate(tpm), (0, 0))
         a, b = (
             Distinction((0,), system.mic((0,)), system.mie((0,), purviews=[purview]))
@@ -134,7 +134,7 @@ def test_config_diff_surfaces_precision_change(s):
     with pyphi.config.override(precision=6):
         b = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
     common = _diff_common(a, b)
-    assert "numerics.precision" in common["config_diff"]
+    assert "precision" in common["config_diff"]
 
 
 def test_iit4_sia_diff(s):
@@ -163,7 +163,7 @@ def test_ces_diff_distinctions_and_relations(s):
     from pyphi.formalism import iit3
     from pyphi.models.diff import ResultDiff
 
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         a = iit3.ces(s)
         b = iit3.ces(s)
     rd = a.diff(b)
@@ -178,7 +178,7 @@ def test_mechanism_diff(s):
     from pyphi.formalism import iit3
     from pyphi.models.diff import ResultDiff
 
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         da = iit3.concept(s, (1,))
         db = iit3.concept(s, (1,))
     rd = da.diff(db)
@@ -227,7 +227,7 @@ def test_diff_is_total(s):
             FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s),
         )
     )
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         pairs.append((iit3.sia(s), iit3.sia(s)))
         pairs.append((iit3.ces(s), iit3.ces(s)))
         da, db = iit3.concept(s, (1,)), iit3.concept(s, (1,))
@@ -272,7 +272,7 @@ def _rows(card, first):
 
 
 def test_the_card_names_what_changed_in_words_and_labels():
-    with pyphi.config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
+    with pyphi.config.override(presets.iit4_2023, relation_computation="CONCRETE"):
         a = pyphi.analyze(_copies(0.1), (0, 0))
         b = pyphi.analyze(_copies(0.2), (1, 1))
         renamed = pyphi.analyze(_copies(0.2, ("Ret", "MT")), (1, 1))
@@ -296,7 +296,7 @@ def test_the_card_names_what_changed_in_words_and_labels():
 
 
 def test_values_that_are_equal_up_to_rounding_are_not_changes():
-    with pyphi.config.override(**presets.iit4_2023):
+    with pyphi.config.override(presets.iit4_2023):
         a = pyphi.analyze(_copies(0.1), (0, 0))
         b = pyphi.analyze(_copies(0.1 + 1e-15), (0, 0))
     assert a.phi != b.phi
@@ -334,7 +334,7 @@ def test_ces_diff_with_differing_relation_sets():
     state_a = examples.basic_state()
     state_b = tuple(1 - s if i == 0 else s for i, s in enumerate(state_a))
     # Per-relation gained/lost rows require enumerating the relation set.
-    with pyphi.config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
+    with pyphi.config.override(presets.iit4_2023, relation_computation="CONCRETE"):
         a = substrate.ces(state_a)
         b = substrate.ces(state_b)
     n_a = a.relations.num_relations()
@@ -361,7 +361,7 @@ def test_ces_diff_relation_statistic_deltas_on_analytical():
     substrate = examples.basic_substrate()
     state_a = examples.basic_state()
     state_b = tuple(1 - v if i == 0 else v for i, v in enumerate(state_a))
-    with pyphi.config.override(**presets.iit4_2023, relation_computation="ANALYTICAL"):
+    with pyphi.config.override(presets.iit4_2023, relation_computation="ANALYTICAL"):
         a = substrate.ces(state_a)
         b = substrate.ces(state_b)
     assert isinstance(a.relations, AnalyticalRelations)  # precondition
@@ -375,7 +375,7 @@ def test_ces_diff_relation_statistic_deltas_on_analytical():
 @pytest.fixture(scope="module")
 def structure_of():
     """Return a structure of the given distinctions, with its relations listed or not."""
-    with pyphi.config.override(**presets.iit4_2023):
+    with pyphi.config.override(presets.iit4_2023):
         analyzed = examples.basic_substrate().ces(examples.basic_state())
 
     def build(members, listed):
@@ -458,7 +458,7 @@ def test_mip_reshuffle_and_genuine_change_branches():
 def test_distinction_diff_detects_genuine_mip_change(s):
     from pyphi.formalism import iit3
 
-    with pyphi.config.override(**presets.iit3):
+    with pyphi.config.override(presets.iit3):
         da = iit3.concept(s, (1,))
         db = iit3.concept(s, (0, 1))
     assert da.diff(db).mip_changed
@@ -592,7 +592,7 @@ def test_actual_causation_diffs_name_the_compared_quantity():
 
 def test_a_different_subset_is_not_a_different_substrate():
     substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-    with pyphi.config.override(**presets.iit4_2026):
+    with pyphi.config.override(presets.iit4_2026):
         ab, bc = (
             pyphi.analyze(substrate, (0, 1, 1), subset=subset)
             for subset in (("A", "B"), ("B", "C"))

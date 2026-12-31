@@ -12,8 +12,6 @@ These tests cover units with any numbers of states, which can differ between uni
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import numpy as np
 import pytest
 
@@ -80,13 +78,10 @@ def test_kary_emd_runs_as_iit3_mechanism_measure():
     """EMD computes a system phi as the IIT 3.0 mechanism measure on a k>2
     substrate (the multi-valued p53-Mdm2 network), which previously raised."""
     with config.override(
-        **{k: v for k, v in presets.iit3.items() if k != "iit"},
-        iit=replace(
-            presets.iit3["iit"],
-            mechanism_phi_measure="EMD",
-            ces_measure="SUM_SMALL_PHI",
-            mechanism_partition_scheme="WEDGE_TRIPARTITION",
-        ),
+        presets.iit3,
+        mechanism_phi_measure="EMD",
+        ces_measure="SUM_SMALL_PHI",
+        mechanism_partition_scheme="WEDGE_TRIPARTITION",
         validate_system_states=False,
         progress_bars=False,
     ):

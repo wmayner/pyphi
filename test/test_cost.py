@@ -29,7 +29,7 @@ from test.example_substrates import noisy_copy_grid
 
 @pytest.fixture(autouse=True)
 def _pin_formalism():
-    with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+    with pyphi.config.override(presets.iit4_2026, progress_bars=False):
         yield
 
 
@@ -80,7 +80,7 @@ MECHANISM_SIZES = {
     ],
 )
 def test_mechanism_formulas_match_generator(scheme, m, p):
-    with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
+    with pyphi.config.override(mechanism_partition_scheme=scheme):
         assert partition_sweep_count(m, p) == sum(
             1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
         )
@@ -256,7 +256,7 @@ class TestBudget:
             partition.partition_types.store, "ONLY_ONE_PARTITION", one_partition
         )
         ring = noisy_ring(6, seed=0)
-        with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
+        with pyphi.config.override(mechanism_partition_scheme=scheme):
             exact = estimate_analysis(ring, scope=scope)
             partial = [
                 estimate_analysis(ring, scope=scope, limit=limit)
@@ -561,7 +561,7 @@ class TestSpecifiedStateAxis:
         spec = system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(
-                pyphi.config.formalism.iit.specification_measure
+                pyphi.config.specification_measure
             ),
         )
 
@@ -581,11 +581,11 @@ def test_system_partition_include_total_changes_the_count():
     from pyphi.conf import config
 
     substrate = examples.basic_substrate()
-    with config.override(**{"iit.system_partition_include_total": False}):
+    with config.override(system_partition_include_total=False):
         off_1 = pyphi.cost.estimate_analysis(substrate).system_partitions
-    with config.override(**{"iit.system_partition_include_total": True}):
+    with config.override(system_partition_include_total=True):
         on = pyphi.cost.estimate_analysis(substrate).system_partitions
-    with config.override(**{"iit.system_partition_include_total": False}):
+    with config.override(system_partition_include_total=False):
         off_2 = pyphi.cost.estimate_analysis(substrate).system_partitions
     assert on == off_1 + 1  # the total cut is one extra partition
     assert off_2 == off_1  # no cross-poisoning
@@ -672,13 +672,13 @@ def test_relation_ceiling_respects_the_representation_budget():
 def test_estimate_of_a_search_that_leaves_most_partitions_out():
     """Its work doesn't grow with the number of partitions."""
     sub = majority_ring_substrate(14)
-    with pyphi.config.override(**pyphi.iit4_2026):
+    with pyphi.config.override(pyphi.iit4_2026):
         searched = estimate_analysis(sub, compute="sia")
         assert searched.system_solver == "searched"
         assert "exact search" in str(searched)
         assert searched.system_partition_seconds < 10
 
-    with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
+    with pyphi.config.override(pyphi.iit4_2026, system_partition_tie_resolution="PHI"):
         est_enum = estimate_analysis(sub, compute="sia")
         assert est_enum.system_solver == "enumerated"
         assert est_enum.system_partition_seconds > 1e-4 * est_enum.system_partitions
@@ -693,7 +693,7 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
 
     # The states of 14 units are listed.
     ring14 = majority_ring_substrate(14)
-    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+    with pyphi.config.override(pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est14 = estimate_analysis(ring14, compute="sia")
     assert est14.system_solver == "upper_bound"
     assert "faster search (can miss the minimum)" in str(est14)
@@ -702,7 +702,7 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     # Those of 100 units can't be. The connections allow to find the specified ones.
     ring100 = majority_ring_substrate(100)
     scope = CESScope.up_to_order(3)
-    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+    with pyphi.config.override(pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est100 = estimate_analysis(ring100, compute="full", scope=scope)
     assert est100.system_solver == "upper_bound"
     assert est100.system_partition_seconds < 5
@@ -724,7 +724,7 @@ def test_high_treewidth_grid_exceeds_the_factored_search_limit():
     from pyphi.scope import CESScope
 
     grid, _ = noisy_copy_grid(12)
-    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+    with pyphi.config.override(pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         sia = estimate_analysis(grid, compute="sia")
         distinctions = estimate_analysis(
             grid, compute="distinctions", scope=CESScope.up_to_order(2)
@@ -941,8 +941,8 @@ def test_estimated_times_agree_with_measured_ones():
     from test.golden.perf_fixtures import noisy_ring
 
     one_by_one = {
-        "iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION",
-        "iit.system_partition_scheme": "DIRECTED_BIPARTITION",
+        "mechanism_partition_scheme": "WEDGE_TRIPARTITION",
+        "system_partition_scheme": "DIRECTED_BIPARTITION",
     }
     up_to_3 = CESScope.up_to_order(3)
     cases = {

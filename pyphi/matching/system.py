@@ -223,7 +223,7 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         -------
         dict[tuple[int, ...], tuple[int, ...]]
             The system state for each stimulus. If several states are equally
-            probable, up to ``config.numerics.precision``, it is the first in
+            probable, up to ``config.precision``, it is the first in
             little-endian order; :meth:`.TriggeredTPM.argmax_states` lists all of
             them.
         """
@@ -289,7 +289,7 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         their activation function "are irrelevant as these units are always clamped to a
         particular stimulus" (S1 Text). For other systems, IIT 4.0 infers the previous
         state of the units outside the system from the current state of the substrate.
-        The option for this, ``config.formalism.iit.background_conditioning``, has no
+        The option for this, ``config.background_conditioning``, has no
         effect here.
 
         The paper defines perceptual richness P(x, y) for a stimulus x and the

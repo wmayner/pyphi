@@ -86,7 +86,7 @@ class BelowCutoff(Exception):
 
 def partition_rules() -> tuple[str, ...]:
     """Return the configured rules for ties between partitions."""
-    return resolve_ties.rules(config.formalism.iit.mip_tie_resolution)
+    return resolve_ties.rules(config.mechanism_partition_tie_resolution)
 
 
 def applies(measure: Any = None) -> bool:
@@ -101,16 +101,15 @@ def applies(measure: Any = None) -> bool:
     measure : callable, optional
         The measure of φ. By default, the configured one.
     """
-    iit = config.formalism.iit
     if not _tables.enabled():
         return False
     if measure is None:
-        measure = resolve_mechanism_measure(iit.mechanism_phi_measure)
+        measure = resolve_mechanism_measure(config.mechanism_phi_measure)
     return (
-        iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
+        config.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         and partition_types["JOINT_PARTITION_ALL"] is all_joint_partitions
         and measure is generalized_intrinsic_difference
-        and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
+        and config.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
         and PARTITION_RULES.issuperset(partition_rules())
     )
 
@@ -323,7 +322,7 @@ def minimum_partition(
             table.kept(direction),
             criterion,
             table.n_severed if set(sizes) == {2} else None,
-            stop=config.formalism.iit.shortcircuit_sia,
+            stop=config.shortcircuit_partitions,
         )
     rows = _searched(values, direction, len(targets), criterion.rules, phi_cutoff)
     return MinimumPartition(pair, values, rows, criterion)
@@ -345,7 +344,7 @@ def _searched(
     # can tie with one whose normalized φ is lower.
     most = phi_cutoff / (n_targets * float(values.weight[0]))
     floor: float | None = most - tie_width(most, values.storage_error)
-    if not floor and not config.formalism.iit.shortcircuit_sia:
+    if not floor and not config.shortcircuit_partitions:
         floor = None
     decides = deciding_rule(rules)
     rows, complete = minimum_partitions(

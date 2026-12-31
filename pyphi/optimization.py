@@ -43,7 +43,7 @@ from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
-from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.conf.settings import Settings
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -69,7 +69,7 @@ _CLAMPED_QUANTITIES = frozenset({"phi", "normalized_phi"})
 
 
 def _never_stops_early(quantity: Any) -> bool:
-    """Whether candidates are analyzed with ``shortcircuit_sia=False``.
+    """Whether candidates are analyzed with ``shortcircuit_partitions=False``.
 
     True for the signed quantities, whose values where φₛ = 0 depend on
     which partition the analysis reports, and for a callable, which can read
@@ -255,7 +255,7 @@ class OptimizationResult(
         The number of candidates tried.
     n_unreachable : int
         The number of candidates whose state could not be reached.
-    config : ConfigSnapshot or None
+    config : Settings or None
         The configuration of the analyses.
     provenance : Provenance or None
         The software, the machine and the running time.
@@ -278,7 +278,7 @@ class OptimizationResult(
     settings: dict[str, Any]
     n_evaluations: int
     n_unreachable: int
-    config: ConfigSnapshot | None = None
+    config: Settings | None = None
     provenance: Provenance | None = None
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -319,7 +319,7 @@ class OptimizationResult(
             Row("Seed", self.seed),
         ]
         if self.config is not None:
-            rows.append(Row("Formalism", self.config.formalism.iit.version))
+            rows.append(Row("Formalism", self.config.iit_version))
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="OptimizationResult",
@@ -546,10 +546,10 @@ def optimize(
         others and continue (the default), or raise an error.
     parallel : bool, optional
         Whether to analyze the candidates of a generation in parallel processes. By
-        default, ``config.infrastructure.parallel`` decides.
+        default, ``config.parallel`` decides.
     progress : bool, optional
         Whether to show a progress bar, which advances once per generation. By
-        default, ``config.infrastructure.progress_bars`` decides.
+        default, ``config.progress_bars`` decides.
 
     Returns
     -------
@@ -583,9 +583,9 @@ def optimize(
     notes of :mod:`pyphi.landscape` describe how each quantity changes with a
     parameter.
 
-    With ``"phi"`` and ``"normalized_phi"``, the active ``shortcircuit_sia`` setting
-    applies, so an analysis can stop early where φₛ = 0. With other quantities, it
-    doesn't (``shortcircuit_sia=False``).
+    With ``"phi"`` and ``"normalized_phi"``, the active ``shortcircuit_partitions``
+    setting applies, so an analysis can stop early where φₛ = 0. With other quantities,
+    it doesn't (``shortcircuit_partitions=False``).
 
     Examples
     --------
@@ -610,7 +610,7 @@ def optimize(
         raise ValueError(f"goal must be 'maximize' or 'minimize', got {goal!r}")
     skip = check_on_unreachable(on_unreachable) == "skip"
     parallel = check_parallel_flag(parallel)
-    show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
+    show = fallback(check_progress_flag(progress), config.progress_bars)
     # The result keeps these numbers, so they must be of a type that can be saved.
     seed = as_integer("seed", seed, minimum=0)
     popsize = as_integer("popsize", popsize, minimum=1)
@@ -625,8 +625,10 @@ def optimize(
     _check_inputs(builder, box, state, subset, formalism)
 
     sign = -1.0 if goal == "maximize" else 1.0  # scipy minimizes
-    overrides = {"shortcircuit_sia": False} if _never_stops_early(quantity) else {}
-    with config.override(**formalism_preset(formalism), **overrides):
+    overrides = (
+        {"shortcircuit_partitions": False} if _never_stops_early(quantity) else {}
+    )
+    with config.override(formalism_preset(formalism), **overrides):
         resolved_config = config.snapshot()
     analyze = functools.partial(
         run_batch,
@@ -679,9 +681,7 @@ def optimize(
             stacklevel=2,
         )
     best_params, best_value, best_sia = candidates.best or (outcome.x, math.nan, None)
-    with config.override(
-        formalism=resolved_config.formalism, numerics=resolved_config.numerics
-    ):
+    with config.override(resolved_config.affecting_results()):
         best_substrate = builder(best_params.copy())
         if best_sia is not None:
             best_system = System(best_substrate, state, subset=subset)

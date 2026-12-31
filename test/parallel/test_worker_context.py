@@ -6,7 +6,6 @@ import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import fields
 from threading import Barrier
 from threading import Timer
 from threading import get_ident
@@ -28,12 +27,7 @@ caller_context = ContextVar("caller_context", default="unset")
 
 
 def _worker_details(value):
-    settings = config.infrastructure
-    flags = tuple(
-        getattr(settings, field.name)["parallel"]
-        for field in fields(settings)
-        if field.name.startswith("parallel_") and field.name.endswith("_evaluation")
-    )
+    enabled = config.parallel
     worker = (os.getpid(), get_ident())
     with config.override(parallel=True):
         nested = map_reduce(
@@ -46,10 +40,9 @@ def _worker_details(value):
         )
     return (
         value,
-        config.formalism.iit.version,
-        config.numerics.precision,
-        settings.parallel,
-        flags,
+        config.iit_version,
+        config.precision,
+        enabled,
         nested == [worker] * 3,
         {name: os.environ.get(name) for name in BLAS_ENV},
     )
@@ -74,17 +67,17 @@ def test_worker_configuration_prevents_nested_dispatch(backend):
         precision=8,
         parallel=True,
         parallel_workers=2,
-        parallel_partition_evaluation={"parallel": True},
+        parallel_system_partition_evaluation={"parallel": True},
         parallel_complex_evaluation={"parallel": True},
     ):
         results = _outer(backend)
-        assert config.infrastructure.parallel is True
-        assert config.infrastructure.parallel_partition_evaluation["parallel"] is True
-    for index, (value, version, precision, enabled, flags, no_nested, env) in enumerate(
+        assert config.parallel is True
+        assert config.parallel_system_partition_evaluation["parallel"] is True
+    for index, (value, version, precision, enabled, no_nested, env) in enumerate(
         results
     ):
         assert (value, version, precision) == (index, formalism, 8)
-        assert not enabled and not any(flags) and no_nested
+        assert not enabled and no_nested
         if backend == "local":
             assert env == BLAS_ENV
 
@@ -102,7 +95,7 @@ def test_concurrent_thread_dispatch_copies_each_callers_execution_context():
                 def worker(_):
                     barrier.wait(timeout=10)
                     return (
-                        config.formalism.iit.version,
+                        config.iit_version,
                         config.precision,
                         caller_context.get(),
                     )
@@ -139,7 +132,7 @@ def test_settings_changed_in_a_worker_stay_there():
 def _worker_budget(_):
     return (
         _resources.memory_ceiling(),
-        config.infrastructure.memory_ceiling_bytes,
+        config.maximum_cache_memory_bytes,
         os.getpid(),
     )
 
@@ -163,14 +156,14 @@ def test_local_processes_share_percentage_budget_only(monkeypatch):
         )
 
     with config.override(
-        parallel=True, parallel_workers=2, memory_ceiling_percentage=50
+        parallel=True, parallel_workers=2, maximum_cache_memory_percentage=50
     ):
         assert _resources.memory_ceiling() == 800
         assert all(row == (800, None, os.getpid()) for row in dispatch("thread"))
         for limit, setting, pid in dispatch("local"):
             assert (limit, setting) == (300, None)
             assert pid != os.getpid()
-        with config.override(memory_ceiling_bytes=1234):
+        with config.override(maximum_cache_memory_bytes=1234):
             assert all(row[:2] == (1234, 1234) for row in dispatch("local"))
         monkeypatch.setattr(_resources, "memory_in_use", lambda: 900)
         assert all(row[:2] == (0, None) for row in dispatch("local"))

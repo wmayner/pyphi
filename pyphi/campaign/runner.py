@@ -91,11 +91,11 @@ def _outcomes(compute: Callable[[Any], Any], parts: Sequence[Any]) -> list[CellO
     If the task has several processes, they divide the parts among them. With
     fewer parts than processes, they divide the work within each part.
     """
-    workers = config.infrastructure.parallel_workers
+    workers = config.parallel_workers
     return map_reduce(
         partial(_outcome, compute),
         parts,
-        parallel=config.infrastructure.parallel,
+        parallel=config.parallel,
         sequential_threshold=workers,
     )
 
@@ -165,7 +165,7 @@ def _run_ces_shard(
             # of them, so another attempt can have another number of processes.
             search = partial(
                 search_purviews,
-                parallel=config.infrastructure.parallel,
+                parallel=config.parallel,
                 sequential_threshold=2,
             )
             return _outcomes(search, [spec.purviews])

@@ -77,7 +77,7 @@ def _start() -> Any:
 def _call(settings: Any, share: int | None, fn: Callable[..., Any], args: Any) -> Any:
     """Call a function with these settings, and ``share`` as the limit of the caches."""
     worker_share.set(share)
-    with config._use_snapshot(settings):  # pyright: ignore[reportPrivateUsage]
+    with config.override(settings):
         return fn(*args)
 
 

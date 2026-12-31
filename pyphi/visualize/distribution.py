@@ -196,7 +196,7 @@ _FORWARD_REPERTOIRE_MEASURES = (
 
 def _repertoire_comparison(system: Any, sia: Any) -> dict[Direction, tuple[Any, Any]]:
     """Return the forward repertoires of a system before and after its partition."""
-    measure = config.formalism.iit.mechanism_phi_measure
+    measure = config.mechanism_phi_measure
     if measure not in _FORWARD_REPERTOIRE_MEASURES:
         raise NotImplementedError(
             "plot_repertoires compares the forward repertoires of IIT 4.0, which "
@@ -269,8 +269,7 @@ def plot_repertoires(
     recorded = sia.config
     sia = getattr(sia, "sia", sia)
     check_sia(system, sia, for_ces=False)
-    recorded = recorded or config
-    with config.override(formalism=recorded.formalism, numerics=recorded.numerics):
+    with config.override(recorded.affecting_results() if recorded else None):
         system._recheck_state()
         repertoires = _repertoire_comparison(system, sia)
 

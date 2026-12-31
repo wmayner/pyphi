@@ -20,6 +20,7 @@ from contextlib import nullcontext
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Substrate
 from pyphi import System
 from pyphi import _symmetry
@@ -71,7 +72,7 @@ def test_zero_capped_state_tie_skips_composition_escalation(monkeypatch):
         raise AssertionError("Composition escalation must not run for φ_s = 0 ties")
 
     monkeypatch.setattr(_distinctions, "compute_distinctions", explode)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         sia = System(examples.xor_substrate(), (0, 0, 0)).sia()
     assert float(sia.phi) == pytest.approx(0.0)
     assert len(sia.ties) == 2
@@ -81,7 +82,7 @@ def test_positive_capped_tie_resolved_by_composition_naturally(noisy_xor_system)
     """The noisy XOR's two φ_s-tied readings support genuinely different
     structures (Φ = 5.55 vs 4.02); Composition selects the congruent
     reading."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         sia = noisy_xor_system.sia()
     assert float(sia.phi) > 0
     assert sia.pre_specificity_phi is None
@@ -98,7 +99,7 @@ def test_positive_phi_tie_extrinsic_keeps_canonical(noisy_xor_system, monkeypatc
 
     monkeypatch.setattr(CauseEffectStructure, "big_phi", property(lambda _self: 1.0))
     monkeypatch.setattr(automorphism, "are_structures_isomorphic", lambda _a, _b: True)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         sia = noisy_xor_system.sia()
     assert float(sia.phi) > 0
     assert sia.pre_specificity_phi is None
@@ -119,7 +120,7 @@ def test_positive_capped_tie_resolved_by_composition(noisy_xor_system, monkeypat
         return 5.0 if cause_state == (1, 1, 1) else 1.0
 
     monkeypatch.setattr(CauseEffectStructure, "big_phi", property(fake_big_phi))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         sia = noisy_xor_system.sia()
     assert float(sia.phi) > 0
     assert tuple(sia.system_state.cause.state) == (1, 1, 1)
@@ -135,10 +136,10 @@ def test_positive_phi_tie_nonisomorphic_is_information_violation(
     readings' genuinely non-isomorphic structures."""
     from pyphi.models.ces import CauseEffectStructure
 
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         expected_tied_phi = float(noisy_xor_system.sia().phi)
     monkeypatch.setattr(CauseEffectStructure, "big_phi", property(lambda _self: 1.0))
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         sia = noisy_xor_system.sia()
     assert float(sia.phi) == pytest.approx(0.0)
     assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
@@ -195,7 +196,7 @@ EXTERNAL_TIE_CASES = [
 def test_state_tie_matches_external_exact_reference(tpm, state, nodes, expected):
     """A tied specified-state pair resolves to the maximal φ_s (S1), matching
     an independent exact-arithmetic implementation of IIT 4.0 (2023)."""
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         sia = System(Substrate(np.array(tpm)), state, subset=nodes).sia()
     assert float(sia.phi) == pytest.approx(expected, rel=1e-9)
 
@@ -257,7 +258,7 @@ def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
     expected = 0.25 * math.log2(16 / 9)
 
     with config.override(
-        **presets.iit4_2023, single_micro_units_with_selfloops_have_phi=True
+        presets.iit4_2023, single_micro_units_with_selfloops_have_phi=True
     ):
         analysis = pyphi.analyze(substrate, state)
         sia = analysis.sia
@@ -326,7 +327,7 @@ def test_state_relabeling_preserves_extrinsic_tie_issue_162(eps: float, preset: 
     states = list(all_states((2, 2)))
     xor = np.array([[a ^ b, a ^ b] for a, b in states], dtype=float)
     xor = xor * (1.0 - eps) + (1.0 - xor) * eps
-    with config.override(**getattr(presets, preset), progress_bars=False):
+    with config.override(getattr(presets, preset), progress_bars=False):
         ref = System(Substrate(xor), (1, 1)).sia()
         assert float(ref.phi) > 0
         assert ref.state_tie is not None
@@ -364,7 +365,7 @@ def test_mirror_images_with_several_best_structures_tie_extrinsically(preset, fl
     alike, also if the states of some units have other names."""
     tpm, state = _rename_binary_network(_ring_of_three(), (1, 1, 1), range(3), flips)
     substrate = Substrate(tpm)
-    with config.override(**getattr(presets, preset), progress_bars=False):
+    with config.override(getattr(presets, preset), progress_bars=False):
         system = System(substrate, state)
         sia = system.sia()
         structures = [system.ces(sia=tie) for tie in sia.ties]
@@ -402,7 +403,7 @@ def test_equivalent_states_of_a_unit_tie_extrinsically():
         )
         table /= table.sum(axis=1, keepdims=True)
         marginals.append(table.reshape(3, 3, 3, 3))
-    with config.override(**presets.iit4_2023, progress_bars=False):
+    with config.override(presets.iit4_2023, progress_bars=False):
         sia = System(Substrate(marginals=marginals), (0, 0, 0)).sia()
     assert sia.phi == pytest.approx(0.053073, abs=1e-6)
     assert sia.state_tie.status == "extrinsic"
@@ -423,7 +424,7 @@ def test_mirror_images_need_no_structure(monkeypatch):
     # The rotations of the ring turn the tied states into each other. Without them, the
     # causes and effects that agree with each state are compared.
     for symmetries in (nullcontext(), _symmetry.disabled()):
-        with config.override(**presets.iit4_2023), symmetries:
+        with config.override(presets.iit4_2023), symmetries:
             sia = System(Substrate(_ring_of_three()), (1, 1, 1)).sia()
         assert len(sia.state_tie.maximizers) == 3
         assert not resolved
@@ -440,7 +441,7 @@ def _nonunique_tpm() -> np.ndarray:
 
 def test_the_analyses_of_states_that_give_different_structures_are_kept():
     """A reader can compare the structures that make φₛ zero."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(Substrate(_nonunique_tpm()), (1, 1, 1))
         sia = system.sia()
         structures = [system.ces(sia=tie) for tie in sia.ties]
@@ -508,7 +509,7 @@ def test_the_state_of_a_reducible_system_does_not_depend_on_the_unit_order(
     p_on, state, reason, states, big_phi
 ):
     """The reported state is one that no criterion ruled out, and Φ belongs to it."""
-    with config.override(**presets.iit4_2023):
+    with config.override(presets.iit4_2023):
         for order in itertools.permutations(range(3)):
             p, own = _rename_binary_network(np.array(p_on), state, order, (0, 0, 0))
             structure = System(Substrate(p), own).ces()
@@ -538,7 +539,7 @@ def test_the_structure_is_that_of_the_state_with_the_largest_big_phi(flips):
     xor = np.array([[a ^ b, a ^ b] for a, b in all_states((2, 2))], dtype=float)
     tpm, state = _rename_binary_network(xor, (0, 0), (0, 1), flips)
     other = tuple(1 - x for x in state)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(Substrate(tpm), state)
         sia = system.sia()
         structure = system.ces()
@@ -558,7 +559,7 @@ def test_the_structure_is_that_of_the_state_with_the_largest_big_phi(flips):
 
 def test_different_structures_with_the_largest_big_phi_are_reported_at_zero():
     """The units specify the same two states with and without the unconnected one."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         alone = System(Substrate(_nonunique_tpm()), (1, 1, 1))
         structures = [alone.ces(sia=tie) for tie in alone.sia().ties]
         system = System(
@@ -583,7 +584,7 @@ def test_different_structures_with_the_largest_big_phi_are_reported_at_zero():
 def test_every_state_is_compared_if_distinctions_are_missing(given):
     """The rotations of the ring turn three tied states into each other. The structures
     differ in Φ nevertheless if only one mechanism is considered."""
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(
             _beside_a_unit_that_is_always_off(_ring_of_three()), (1, 1, 1, 0)
         )
@@ -622,7 +623,7 @@ def test_states_with_the_same_causes_and_effects_are_compared_once(monkeypatch):
     ]
     cm = np.zeros((6, 6), dtype=int)
     cm[0], cm[1, :2] = 1, 1
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         structure = System(Substrate(np.array(p_on), cm=cm), (1,) * 6).ces()
     tie = structure.sia.state_tie
     assert tie.status == "extrinsic"
@@ -631,7 +632,7 @@ def test_states_with_the_same_causes_and_effects_are_compared_once(monkeypatch):
 
 
 def test_distinctions_of_one_of_the_states_decide_between_them():
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(example_substrates.and_xor_substrate(), (0, 1))
         sia = system.sia()
         assert len(sia.ties) == 2
@@ -649,7 +650,7 @@ def test_big_phi_is_not_compared_if_the_largest_is_not_certain(monkeypatch):
     analysis of the system chose."""
     monkeypatch.setattr(_composition, "_MAX_COMBINATIONS", 1)
     monkeypatch.setattr(_composition, "_MAX_WORK", 0)
-    with config.override(**presets.iit4_2026):
+    with config.override(presets.iit4_2026):
         system = System(examples.basic_substrate(), (1, 1, 0))
         sia = system.sia()
         with pytest.raises(UnresolvedCompositionError):
@@ -670,7 +671,7 @@ def test_genuinely_nonisomorphic_3u_tie_stays_nonunique_under_all_namings(preset
     """A 3-unit network with genuinely non-isomorphic tied Φ-structures stays
     NONUNIQUE_SYSTEM_STATE across all 48 unit/state relabelings."""
     tpm = _nonunique_tpm()
-    with config.override(**getattr(presets, preset), progress_bars=False):
+    with config.override(getattr(presets, preset), progress_bars=False):
         for order in itertools.permutations(range(3)):
             for flips in itertools.product((0, 1), repeat=3):
                 rtpm, rstate = _rename_binary_network(tpm, (1, 1, 1), order, flips)
@@ -686,7 +687,7 @@ def test_genuinely_nonisomorphic_3u_tie_stays_nonunique_under_all_namings(preset
 def test_tied_states_give_the_same_result_every_time(parallel, forced_dispatch):
     """Fifty searches agree with the same sequential reference."""
     substrate = example_substrates.and_xor_substrate()
-    with config.override(**presets.iit4_2026, parallel=False):
+    with config.override(presets.iit4_2026, parallel=False):
         baseline = System(substrate, (0, 1)).sia()
         assert len(baseline.system_state.cause.ties) == 2
         with forced_dispatch() if parallel else config.override(parallel=False):
@@ -694,3 +695,30 @@ def test_tied_states_give_the_same_result_every_time(parallel, forced_dispatch):
                 result = System(substrate, (0, 1)).sia()
                 assert result == baseline
                 assert result.phi == baseline.phi
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_parity_ring_two_step_resolves_state_tie_without_unresolved_composition(preset):
+    """The marginalized 2-step TPM of a 5-unit noisy parity ring resolves its state tie.
+
+    The exact 2-step state-by-state TPM is conditionally dependent; taking its
+    per-unit marginals yields a symmetric, fully connected 5-unit substrate with
+    a state tie that resolves without raising ``UnresolvedCompositionError``.
+    """
+    n, eps = 5, 0.06
+    sbn = np.zeros((1 << n, n), dtype=float)
+    for s in range(1 << n):
+        bits = [(s >> u) & 1 for u in range(n)]
+        for u in range(n):
+            tgt = bits[(u - 1) % n] ^ bits[(u + 1) % n]
+            sbn[s, u] = (1.0 - eps) if tgt == 1 else eps
+    sbs1 = np.asarray(pyphi.convert.state_by_unit2state_by_state(sbn), dtype=float)
+    sbs2 = np.asarray(pyphi.timescale.dense_time(sbs1, 2), dtype=float)
+    sbn2 = np.asarray(
+        pyphi.convert.state_by_state2state_by_unit(sbs2), dtype=float
+    ).reshape(1 << n, n, order="F")
+
+    substrate = Substrate(sbn2)
+    with config.override(**getattr(presets, preset), progress_bars=False):
+        sia = System(substrate, (0, 0, 0, 0, 0)).sia()
+    assert float(sia.phi) == pytest.approx(0.5491317433981062, abs=1e-10)

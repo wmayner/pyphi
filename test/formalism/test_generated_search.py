@@ -27,10 +27,10 @@ from test.hypothesis_utils import small_system
 def test_search_matches_the_general_search(data, preset, dense, stop, direction):
     """The general search evaluates every partition, or stops at the first with φ = 0."""
     with config.override(
-        **getattr(presets, preset),
+        getattr(presets, preset),
         parallel=False,
         progress_bars=False,
-        shortcircuit_sia=stop,
+        shortcircuit_partitions=stop,
     ):
         system = data.draw(small_system(fully_connected=dense))
         pair = data.draw(mechanism_purview_pair(system))

@@ -5,7 +5,7 @@
 Two values that should be equal often differ slightly after floating-point
 arithmetic. These functions treat them as equal if they differ by at most 10⁻ᵖ, or
 by 10⁻ᵖ times the larger one if that exceeds 1, where p is
-``config.numerics.precision`` (13 by default). Use them in place of ``==``, ``<``
+``config.precision`` (13 by default). Use them in place of ``==``, ``<``
 and ``>`` to compare values that were computed in different ways.
 
 Notes
@@ -42,10 +42,10 @@ def tolerance(precision: int | None = None) -> float:
     Parameters
     ----------
     precision : int, optional
-        The number of decimal places p. Defaults to ``config.numerics.precision``.
+        The number of decimal places p. Defaults to ``config.precision``.
     """
     if precision is None:
-        precision = config.numerics.precision
+        precision = config.precision
     return 10.0 ** -int(precision)
 
 
@@ -73,7 +73,7 @@ def eq(x: float, y: float, *, precision: int | None = None) -> bool:
     x, y : float
         A value to compare.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
 
     Examples
     --------
@@ -111,7 +111,7 @@ def lt(x: float, y: float, *, precision: int | None = None) -> bool:
     x, y : float
         A value to compare.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
     """
     # Need ``bool`` to cast from numpy to native Boolean
     return not eq(x, y, precision=precision) and bool(x < y)
@@ -127,7 +127,7 @@ def le(x: float, y: float, *, precision: int | None = None) -> bool:
     x, y : float
         A value to compare.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
     """
     # Need ``bool`` to cast from numpy to native Boolean
     return eq(x, y, precision=precision) or bool(x < y)
@@ -141,7 +141,7 @@ def is_zero(x: float, *, precision: int | None = None) -> bool:
     x : float
         The value.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
     """
     return eq(x, 0.0, precision=precision)
 
@@ -154,7 +154,7 @@ def is_positive(x: float, *, precision: int | None = None) -> bool:
     x : float
         The value.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
     """
     # Need ``bool`` to cast from numpy to native Boolean
     return not eq(x, 0, precision=precision) and bool(x > 0)
@@ -198,7 +198,7 @@ def eq_mask(
     value : float
         The value to compare each element with.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
 
     Returns
     -------
@@ -237,7 +237,7 @@ def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndar
     array : numpy.ndarray
         The array.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
 
     Returns
     -------
@@ -292,8 +292,8 @@ def round_to_precision(x: float, *, precision: int | None = None) -> float:
     x : float
         The value.
     precision : int, optional
-        The number of decimal places. Defaults to ``config.numerics.precision``.
+        The number of decimal places. Defaults to ``config.precision``.
     """
     if precision is None:
-        precision = config.numerics.precision
+        precision = config.precision
     return round(x, int(precision))

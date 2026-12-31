@@ -201,7 +201,7 @@ def test_grid3_tie_is_between_two_partitions_before_label_order():
 
     system = examples.grid3_system()
     with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
-        assert pyphi.config.formalism.iit.sia_tie_resolution == (
+        assert pyphi.config.system_partition_tie_resolution == (
             "NORMALIZED_PHI",
             "SIGNED_NORMALIZED_PHI",
             "NEGATIVE_PHI",
