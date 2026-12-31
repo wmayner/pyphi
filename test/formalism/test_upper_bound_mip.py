@@ -501,3 +501,27 @@ def test_an_impossible_state_makes_no_difference_over_any_partition():
     system = System(substrate, (1, 1, 1))
     phi_c = _upper_bound_mip._DirectionPhi(system, Direction.CAUSE, (0, 1, 1))
     assert not phi_c(_all_partitions(3)).any()
+
+
+@pytest.mark.usefixtures("small_systems_too")
+def test_upper_bound_matches_exact_on_four_unit_random_substrate():
+    """UPPER_BOUND matches EXACT on this 4-unit substrate."""
+    rng = np.random.default_rng(2026122851)
+    tpm = np.empty((16, 4), dtype=float)
+    state = (0, 0, 0, 0)
+    for n, count in ((3, 60), (4, 17)):
+        for k in range(count):
+            if k < 10:
+                tpm = rng.integers(0, 2, size=(1 << n, n)).astype(float)
+                tpm = np.clip(tpm * 0.90 + 0.05, 0.0, 1.0)
+            else:
+                tpm = rng.uniform(0.02, 0.98, size=(1 << n, n))
+            state = tuple(int(b) for b in rng.integers(0, 2, size=n))
+    substrate = Substrate(tpm)
+    exact, found = _search(substrate, state, preset="iit4_2023")
+    assert float(found.phi) == pytest.approx(float(exact.phi), abs=1e-12)
+    assert float(found.normalized_phi) == pytest.approx(
+        float(exact.normalized_phi), abs=1e-12
+    )
+    assert float(found.phi) == pytest.approx(0.03020541, abs=1e-7)
+    assert float(found.normalized_phi) == pytest.approx(0.00431506, abs=1e-7)
