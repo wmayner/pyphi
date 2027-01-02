@@ -85,6 +85,8 @@ def test_macro_search_options_are_keyword_only(f):
     assert "parallel_kwargs" not in params
     for name in ("bounds", "parallel", "progress"):
         assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, name
+    if "subset" in params:
+        assert params["subset"].kind is inspect.Parameter.KEYWORD_ONLY, f
 
 
 def test_transition_options_are_keyword_only():

@@ -611,8 +611,9 @@ def estimate_analysis(
         (:attr:`AnalysisEstimate.equivalent_mechanisms`). The other counts do not depend
         on it.
     subset : sequence of int or str, optional
-        The units of the system, as indices or labels. By default, the whole
-        substrate.
+        The units of the system, as indices or labels. With ``grains``, restricts the
+        candidate systems of the search to units in ``subset`` while keeping the rest
+        as background. By default, the whole substrate.
     formalism : str, optional
         The version of IIT, such as ``"IIT_4_0_2023"``. By default, the active
         configuration is used.
@@ -621,8 +622,9 @@ def estimate_analysis(
         analysis (``None`` or ``"full"``). A function cannot be estimated.
     grains : bool or SearchBounds, optional
         ``True`` or a :class:`~pyphi.macro.SearchBounds` to estimate the search over
-        grains instead of the analysis of one system. It cannot be combined with
-        ``subset``, ``compute``, or ``scope``.
+        grains instead of the analysis of one system. Combine with ``subset`` to
+        estimate a search restricted to a subset of units. It cannot be combined with
+        ``compute`` or ``scope``.
     limit : int, optional
         The largest number of steps to spend on counting, 10⁶ by default, which take
         a few seconds. If a system needs more, counting stops, and the result has

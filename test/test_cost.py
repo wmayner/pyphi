@@ -1004,8 +1004,13 @@ def test_estimate_analysis_grains_delegates_to_estimate_search():
     history = [(1, 0, 0), (0, 0, 1)]
     assert estimate_analysis(sub, history, grains=bounds) == est
 
-    with pytest.raises(ValueError, match="grains cannot be combined with subset"):
-        estimate_analysis(sub, subset=(0, 1), grains=True)
+    assert estimate_analysis(sub, subset=(0, 1), grains=True) == estimate_search(
+        sub, subset=(0, 1)
+    )
+    assert estimate_analysis(sub, subset=("B", "A"), grains=bounds) == estimate_search(
+        sub, subset=(0, 1), bounds=bounds
+    )
+    assert estimate_analysis(sub, subset=(0, 1, 2), grains=True) == estimate_search(sub)
     with pytest.raises(ValueError, match="grains cannot be combined with compute"):
         estimate_analysis(sub, compute="sia", grains=True)
     with pytest.raises(ValueError, match="grains cannot be combined with scope"):

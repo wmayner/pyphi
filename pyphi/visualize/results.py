@@ -1044,6 +1044,13 @@ def plot_complexes(
     rows = rows[: max(max_candidates, len(complexes))]
     title = f"{count(len(complexes), 'complex', 'complexes')} among "
     title += count(len(result.records), "candidate system")
+    if getattr(result, "subset", None) is not None:
+        labels = (
+            result.records[0].system.micro_substrate.unit_labels
+            if result.records
+            else None
+        )
+        title += f" in {fmt_units(result.subset, labels)}"
     if len(rows) < len(result.records):
         title += f" ({len(result.records) - len(rows):,} not shown)"
     if not rows:

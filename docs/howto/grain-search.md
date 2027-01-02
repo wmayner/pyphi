@@ -145,6 +145,28 @@ exhaustive.macro_units == best.macro_units
 A complex is the best system *within these limits*. Wider limits can yield a different complex,
 so report the search bounds alongside your result.
 
+### Restrict candidates to a subset
+
+Pass `subset` to limit candidate systems to a subset of micro units (by index or label) while
+keeping every other unit of the substrate in the universe as background:
+
+```{code-cell} python
+restricted = pyphi.analyze(substrate, state, subset=("A", "B"), grains=True)
+restricted
+```
+
+Units outside `subset` still condition causes and effects and remain available for background
+apportionment when `apportionment="ENUMERATE"`.
+
+Because recursive exclusion compares overlapping candidates, a restricted search returns the
+complexes *among candidates within `subset`*, which can differ from a full search whenever a
+better candidate includes units outside `subset` (as above, where the full complex spans all
+four units). When every unit outside `subset` has no inputs or no outputs in the substrate—for
+instance, feedforward sensory or readout units—no candidate containing one can have
+$\varphi_s > 0$, so restricting `subset` to the remaining units matches the full search while
+evaluating far fewer candidates. `result.subset` records the restricted indices, and
+`pyphi.estimate_analysis(substrate, subset=..., grains=...)` counts the reduced search space.
+
 (cost-of-a-grain-search)=
 ### Estimate the cost first
 

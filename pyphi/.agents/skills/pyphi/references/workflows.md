@@ -23,7 +23,7 @@ directly, use `https://pyphi.readthedocs.io/en/latest/_sources/<page>.md.txt`.
 | Task | Use | Page |
 | --- | --- | --- |
 | Find the complexes of a network | `substrate.complexes(state)`, `substrate.maximal_complex(state)` | `tutorials/recursive-exclusion` |
-| Search for the spatiotemporal grain at which a system exists | `pyphi.analyze(substrate, state, grains=True)` | `howto/grain-search` |
+| Search for the spatiotemporal grain at which a system exists | `pyphi.analyze(substrate, state, grains=True)` (add `subset=...` to restrict candidates while keeping the rest as background) | `howto/grain-search` |
 | Identify actual causes and effects of a transition | `pyphi.actual.Transition(...)`, `pyphi.actual.account(transition)` | `tutorials/actual-causation` |
 | Analyze multiple states, systems, or networks, or compare IIT versions | `pyphi.sweep(...)` | `howto/sweep` |
 | Analyze a trajectory of states | `pyphi.analyze_trajectory(substrate, states)` | `howto/dynamics` |

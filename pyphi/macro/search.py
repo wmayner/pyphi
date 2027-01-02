@@ -28,6 +28,7 @@ import os
 import warnings
 from collections import Counter
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from dataclasses import replace
 from functools import cache
@@ -63,6 +64,7 @@ from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.system import _require_macro_formalism
 from pyphi.macro.tpm import _normalized_history
+from pyphi.macro.tpm import _require_binary
 from pyphi.macro.tpm import _system_micro_indices
 from pyphi.macro.tpm import _validate_units
 from pyphi.macro.units import MacroUnit
@@ -245,6 +247,7 @@ class SearchBounds:
         self,
         substrate,
         *,
+        subset: Iterable[int | str] | None = None,
         formalism: str | None = None,
     ) -> SearchEstimate:
         """Count the candidate systems within these bounds, without running the search.
@@ -256,7 +259,12 @@ class SearchBounds:
         Parameters
         ----------
         substrate : Substrate
-            The substrate to search. Only its number of units matters.
+            The substrate to search. Only its number of units matters, and which of them
+            are in ``subset``.
+        subset : Iterable[int or str], optional
+            The micro units to form candidate systems from, as indices or labels. By
+            default, all units of the substrate. Units outside ``subset`` remain
+            available as apportioned background.
         formalism : str, optional
             The version of IIT to count for, such as ``"IIT_4_0_2023"``. By default, the
             configuration decides.
@@ -268,7 +276,9 @@ class SearchBounds:
         """
         from pyphi.macro.estimate import estimate_search
 
-        return estimate_search(substrate, bounds=self, formalism=formalism)
+        return estimate_search(
+            substrate, subset=subset, bounds=self, formalism=formalism
+        )
 
 
 _DEFAULT_BOUNDS = SearchBounds()
@@ -656,6 +666,14 @@ class DecompositionVerdict:
     verdict: UnitVerdict
 
 
+def _search_subset(
+    substrate: Substrate, subset: Iterable[int | str] | None
+) -> tuple[int, ...] | None:
+    """Return the sorted unit indices restricting a search, or None for all units."""
+    indices = substrate.unit_labels.coerce_to_indices(subset)
+    return None if indices == substrate.unit_indices else indices
+
+
 class _Search:
     """One search, with the systems that it has built and what it knows of their φₛ.
 
@@ -672,6 +690,7 @@ class _Search:
             "progress": check_progress_flag(progress),
         }
         _require_macro_formalism()
+        _require_binary(substrate)
         self.substrate = substrate
         self.micro_history = _normalized_history(
             substrate, micro_history, bounds.max_micro_grain
@@ -1045,10 +1064,14 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
     verdicts : tuple[DecompositionVerdict, ...]
         A verdict for every micro unit, and for every combination of constituents,
         background apportionment, and micro grain that the search tried.
+    subset : tuple[int, ...] or None
+        The indices of the micro units that the search was restricted to, in ascending
+        order, or ``None`` if all units of the substrate were included.
     """
 
     units: tuple[MacroUnit, ...]
     verdicts: tuple[DecompositionVerdict, ...]
+    subset: tuple[int, ...] | None = None
 
     def units_by_footprint(self) -> dict[tuple[int, ...], tuple[MacroUnit, ...]]:
         """Group the units by the micro units that they are made of.
@@ -1089,11 +1112,18 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
         n_micro = sum(map(_is_micro, self.units))
         n_derived = len(self.units) - n_micro
         n_valid = sum(v.verdict.valid for v in self.verdicts)
-        rows = (
-            Row("Units", f"{len(self.units)} ({n_micro} micro, {n_derived} derived)"),
-            Row("Verdicts", f"{len(self.verdicts)} ({n_valid} valid)"),
+        rows: list[Row] = []
+        if self.subset is not None:
+            rows.append(Row("Subset", fmt.fmt_units(self.subset)))
+        rows.extend(
+            (
+                Row(
+                    "Units", f"{len(self.units)} ({n_micro} micro, {n_derived} derived)"
+                ),
+                Row("Verdicts", f"{len(self.verdicts)} ({n_valid} valid)"),
+            )
         )
-        sections = [Section(rows=rows)]
+        sections = [Section(rows=tuple(rows))]
         if self.units:
             sections.append(
                 Section(
@@ -1112,13 +1142,13 @@ class IntrinsicUnitsResult(Displayable, ToPandasMixin):
                     ),
                 )
             )
+        parts = [f"{len(self.units)} units", f"{len(self.verdicts)} verdicts"]
+        if self.subset is not None:
+            parts.insert(0, f"subset={fmt.fmt_units(self.subset)}")
         return Description(
             title="IntrinsicUnitsResult",
             sections=tuple(sections),
-            compact=(
-                f"IntrinsicUnitsResult({len(self.units)} units,"
-                f" {len(self.verdicts)} verdicts)"
-            ),
+            compact=f"IntrinsicUnitsResult({', '.join(parts)})",
         )
 
 
@@ -1126,6 +1156,7 @@ def intrinsic_units(
     substrate: Substrate,
     micro_history,
     *,
+    subset: Iterable[int | str] | None = None,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -1143,6 +1174,10 @@ def intrinsic_units(
         The substrate of the micro units, all of which must be binary.
     micro_history : sequence
         The states of the substrate, as for :func:`complexes`.
+    subset : Iterable[int or str], optional
+        The micro units to form units from, as indices or labels. By default, all units
+        of the substrate. Units outside ``subset`` remain in the substrate as background
+        and stay available for background apportionment.
     bounds : SearchBounds, optional
         Which macro units to consider. By default, ``SearchBounds()``.
     parallel : bool, optional
@@ -1154,17 +1189,25 @@ def intrinsic_units(
     -------
     IntrinsicUnitsResult
         The units, and the verdict on every candidate.
+
+    Notes
+    -----
+    Whether a macro unit is an intrinsic unit depends only on systems inside its own
+    footprint (Marshall et al. 2026, Eq. 17), so restricting ``subset`` gives the same
+    intrinsic units within ``subset`` as a search over the whole substrate.
     """
     search = _Search(substrate, micro_history, bounds, parallel, progress)
-    units, verdicts = search.units()
+    within = _search_subset(substrate, subset)
+    units, verdicts = search.units(within)
     search.warn_dropped()
-    return IntrinsicUnitsResult(units=units, verdicts=verdicts)
+    return IntrinsicUnitsResult(units=units, verdicts=verdicts, subset=within)
 
 
 def valid_systems(
     substrate: Substrate,
     micro_history,
     *,
+    subset: Iterable[int | str] | None = None,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -1182,6 +1225,10 @@ def valid_systems(
         The substrate of the micro units, all of which must be binary.
     micro_history : sequence
         The states of the substrate, as for :func:`complexes`.
+    subset : Iterable[int or str], optional
+        The micro units to form candidate systems from, as indices or labels. By
+        default, all units of the substrate. Units outside ``subset`` remain in the
+        substrate as background and stay available for background apportionment.
     bounds : SearchBounds, optional
         Which macro units to consider. By default, ``SearchBounds()``.
     parallel : bool, optional
@@ -1195,7 +1242,8 @@ def valid_systems(
         The systems, without those in a state that no earlier state could have led to.
     """
     search = _Search(substrate, micro_history, bounds, parallel, progress)
-    units, _ = search.units()
+    within = _search_subset(substrate, subset)
+    units, _ = search.units(within)
     systems = search.distinct_systems(_assemble_systems(units, bounds))
     search.warn_dropped()
     return tuple(systems)
@@ -1237,11 +1285,15 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
     ties : tuple[tuple[MacroSystem, ...], ...]
         Groups of overlapping candidates that have the same φₛ and also the same Φ, so
         that none of them is a complex.
+    subset : tuple[int, ...] or None
+        The indices of the micro units that candidate systems were restricted to, in
+        ascending order, or ``None`` if all units of the substrate were included.
     """
 
     complexes: tuple[Any, ...]
     records: tuple[EvaluationRecord, ...]
     ties: tuple[tuple[MacroSystem, ...], ...]
+    subset: tuple[int, ...] | None = None
 
     @property
     def maximal_complex(self):
@@ -1321,11 +1373,20 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        rows = [
-            Row("Complexes", len(self.complexes)),
-            Row("Candidate systems", len(self.records)),
-            Row("Unresolved ties", len(self.ties)),
-        ]
+        rows: list[Row] = []
+        subset_label: str | None = None
+        if self.subset is not None:
+            substrate = self.records[0].system.micro_substrate if self.records else None
+            labels = None if substrate is None else substrate.unit_labels
+            subset_label = fmt.fmt_units(self.subset, labels)
+            rows.append(Row("Subset", subset_label))
+        rows.extend(
+            (
+                Row("Complexes", len(self.complexes)),
+                Row("Candidate systems", len(self.records)),
+                Row("Unresolved ties", len(self.ties)),
+            )
+        )
         # As on an Analysis card, the version of IIT is shown only when it is
         # not the default. It is read from the complexes' analyses, so a
         # result with no complex has none to show.
@@ -1349,13 +1410,16 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
                     ),
                 )
             )
+        parts = [
+            f"{len(self.complexes)} complexes",
+            f"{len(self.records)} candidate systems",
+        ]
+        if subset_label is not None:
+            parts.insert(0, f"subset={subset_label}")
         return Description(
             title=cls,
             sections=tuple(sections),
-            compact=(
-                f"{cls}({len(self.complexes)} complexes,"
-                f" {len(self.records)} candidate systems)"
-            ),
+            compact=f"{cls}({', '.join(parts)})",
         )
 
 
@@ -1384,6 +1448,7 @@ def complexes(
     substrate: Substrate,
     micro_history,
     *,
+    subset: Iterable[int | str] | None = None,
     bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -1408,6 +1473,11 @@ def complexes(
         above 1, it must be a sequence of states at successive updates, oldest first and
         ending with the current one. At least ``bounds.max_micro_grain`` of them are
         needed.
+    subset : Iterable[int or str], optional
+        The micro units to form candidate systems from, as indices or labels. By
+        default, all units of the substrate. Units outside ``subset`` remain in the
+        substrate as background, including for cause-side conditioning and background
+        apportionment (see Notes).
     bounds : SearchBounds, optional
         Which macro units to consider. By default, ``SearchBounds()``, which considers
         those made of up to four micro units, over a single update.
@@ -1420,13 +1490,14 @@ def complexes(
     Returns
     -------
     ComplexesResult
-        The complexes, all candidate systems, and any ties.
+        The complexes, all candidate systems, any ties, and ``subset`` if restricted.
 
     Raises
     ------
     ValueError
         If the substrate is not binary, ``micro_history`` is too short or has an invalid
-        state, or the active settings are those of IIT 3.0.
+        state, ``subset`` names an unknown or repeated unit, or the active settings are
+        those of IIT 3.0.
     pyphi.exceptions.StateUnreachableError
         If a state in ``micro_history`` cannot follow the one before it, or if nothing
         leads to the current state and ``bounds`` allows no unit with several updates.
@@ -1444,6 +1515,15 @@ def complexes(
     If overlapping candidates have the same φₛ, the one with the higher Φ is the
     complex. If Φ is also equal, none of them is a complex, and they are listed in
     ``ties``.
+
+    With ``subset``, the search compares only candidate systems built from units in
+    ``subset`` while evaluating each candidate's φₛ over the full substrate. Because
+    exclusion (Eq. 20) compares overlapping candidates, the result is the complexes
+    among candidates within ``subset``, which can differ from a search over the whole
+    substrate whenever a candidate including units outside ``subset`` would have a
+    higher φₛ. If every unit outside ``subset`` has no inputs or no outputs in the
+    substrate, no candidate containing one can have φₛ > 0 (or form an intrinsic unit
+    under Eq. 16), so the complexes and their φₛ match the full search.
 
     The number of candidates grows extremely fast with the size of the substrate. Count
     them first with :func:`~pyphi.macro.estimate.estimate_search`.
@@ -1463,7 +1543,8 @@ def complexes(
     ((0, 1), (0, 1, 1, 1))
     """
     search = _Search(substrate, micro_history, bounds, parallel, progress)
-    units, _ = search.units()
+    within = _search_subset(substrate, subset)
+    units, _ = search.units(within)
     systems = search.distinct_systems(_assemble_systems(units, bounds))
     phis = search.evaluate(systems)
     candidates = [
@@ -1482,4 +1563,5 @@ def complexes(
         complexes=found,
         records=tuple(map(EvaluationRecord, systems, phis)),
         ties=tuple(tuple(c.system_provider() for c in tied) for tied in ties),
+        subset=within,
     )

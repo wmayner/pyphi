@@ -378,8 +378,9 @@ class AnalysisRequest:
     state : tuple of int or None
         The state of every unit of the network, as indices. An estimate does not need
         it. For a search over grains, it is a tuple of such states, oldest first.
-    subset : tuple of int or None
-        The units of the system, as indices. None for a search over grains.
+    subset : tuple of int
+        The units of the system, or the micro units that a search over grains is
+        restricted to, as indices.
     formalism : str or None
         The version of IIT, such as ``"IIT_4_0_2023"``. None stands for the active
         configuration.
@@ -429,9 +430,8 @@ class AnalysisRequest:
         _check_substrate(self.substrate)
         _check_options(self.compute, self.scope)
         grains = self._bounds()
-        state, subset = self.state, self.subset
-        if grains is None:
-            subset = self.substrate.unit_labels.coerce_to_indices(subset)
+        subset = self.substrate.unit_labels.coerce_to_indices(self.subset)
+        state = self.state
         if state is not None:
             state = self._indices(state, grains)
         for name, value in {
@@ -450,11 +450,11 @@ class AnalysisRequest:
             return None
         from pyphi.macro import SearchBounds
 
-        for name in ("subset", "compute", "scope"):
+        for name in ("compute", "scope"):
             if getattr(self, name) is not None:
                 raise ValueError(
                     f"grains cannot be combined with {name}: the search compares the "
-                    "φₛ of all systems at every grain"
+                    "φₛ of systems across grains"
                 )
         bounds = SearchBounds() if self.grains is True else self.grains
         if not isinstance(bounds, SearchBounds):
@@ -514,6 +514,7 @@ class AnalysisRequest:
                 return complexes(
                     self.substrate,
                     self.state,
+                    subset=self.subset,
                     bounds=self.grains,
                     parallel=parallel,
                     progress=progress,
@@ -550,7 +551,9 @@ class AnalysisRequest:
             if self.grains is not None:
                 from pyphi.macro import estimate_search
 
-                return estimate_search(self.substrate, bounds=self.grains)
+                return estimate_search(
+                    self.substrate, subset=self.subset, bounds=self.grains
+                )
 
             return _estimate_analysis(self, limit)
 
@@ -601,7 +604,9 @@ def analyze(
         grains with update grains above 1, a sequence of such states, oldest first.
     subset : Sequence of int or str, optional
         The units of the system, as indices or labels. The other units are treated as
-        background. By default, the system is the whole substrate.
+        background. With ``grains``, restricts the candidate systems of the search to
+        units in ``subset`` while keeping all units of the substrate as background; see
+        :func:`pyphi.macro.complexes`. By default, the whole substrate.
     formalism : str, optional
         An earlier version of IIT to use for this call, ``"IIT_4_0_2023"`` or
         ``"IIT_3_0"``. Its complete preset is applied, which overrides your settings.
@@ -628,8 +633,10 @@ def analyze(
     grains : bool or SearchBounds, optional
         Search for the grain of the units at which φₛ is highest, instead of analyzing
         one system. ``True`` uses the default limits, and a
-        :class:`~pyphi.macro.SearchBounds` sets them. It cannot be combined with
-        ``subset``, ``compute``, or ``scope``. See :doc:`/howto/grain-search`.
+        :class:`~pyphi.macro.SearchBounds` sets them. Combine with ``subset`` to
+        restrict candidate systems to a subset of units while keeping the rest as
+        background. It cannot be combined with ``compute`` or ``scope``. See
+        :doc:`/howto/grain-search`.
     mip_search : {"EXACT", "UPPER_BOUND"}, optional
         How to search for the minimum partition of the system under IIT 4.0. Applied
         after ``formalism``, so ``mip_search="UPPER_BOUND"`` can be combined with a

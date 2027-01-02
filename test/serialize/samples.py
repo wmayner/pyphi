@@ -132,6 +132,7 @@ def complexes_and_macro_units() -> Iterator[Any]:
         yield random_substrate(7, (2, 2, 2), unit_labels="ABC").complexes((1, 0, 1))
         substrate = random_substrate(8, (2, 2), unit_labels="AB")
         yield pyphi.analyze(substrate, (1, 0), grains=True)
+        yield pyphi.analyze(substrate, (1, 0), subset=("A",), grains=True)
         both_on = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
         system = MacroSystem.from_micro(substrate, (both_on,), ((1, 1),))
         yield system

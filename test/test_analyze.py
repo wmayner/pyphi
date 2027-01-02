@@ -226,12 +226,28 @@ def test_analyze_grains_iit3_raises():
 
 
 def test_analyze_grains_mutual_exclusions():
+    from pyphi.scope import CESScope
+
     substrate = examples.basic_substrate()
     state = examples.basic_state()
-    with pytest.raises(ValueError, match="subset"):
-        analyze(substrate, state, grains=True, subset=(0,))
     with pytest.raises(ValueError, match="compute"):
         analyze(substrate, state, grains=True, compute="sia")
+    with pytest.raises(ValueError, match="scope"):
+        analyze(substrate, state, grains=True, scope=CESScope.up_to_order(1))
+
+
+def test_analyze_grains_subset_matches_macro_complexes():
+    from pyphi.macro.search import SearchBounds
+    from pyphi.macro.search import complexes
+
+    substrate = examples.iit4_2023_fig1a_substrate()
+    state = (0, 1, 1)
+    with config.override(presets.iit4_2026):
+        via_indices = analyze(substrate, state, subset=(0, 1), grains=True)
+        via_labels = analyze(substrate, state, subset=("B", "A"), grains=True)
+        direct = complexes(substrate, state, subset=(0, 1), bounds=SearchBounds())
+    assert via_indices == via_labels == direct
+    assert via_indices.subset == (0, 1)
 
 
 def test_analyze_grains_rejects_non_bounds():

@@ -29,20 +29,21 @@ def _units(n):
     return random_substrate(n, seed=0)
 
 
-def _listed(n, bounds):
+def _listed(n, bounds, subset=None):
     """The candidates, units and systems of a search in which every unit is valid.
 
     They are listed with the functions of the search itself. Returns the numbers of
     candidates and of units after each level, and the systems by their number of units.
     """
-    last = pool = [micro_unit(index) for index in range(n)]
+    indices = tuple(range(n)) if subset is None else tuple(subset)
+    last = pool = [micro_unit(index) for index in indices]
     judgments = []
     units = []
     for _ in range(bounds.max_depth):
         candidates = [
             candidate
-            for size in range(1, min(n, bounds.max_micro_units) + 1)
-            for footprint in itertools.combinations(range(n), size)
+            for size in range(1, min(len(indices), bounds.max_micro_units) + 1)
+            for footprint in itertools.combinations(indices, size)
             for candidate in _candidates(footprint, pool, n, bounds)
             if any(unit in last for unit in candidate.constituents)
         ]
@@ -99,6 +100,111 @@ class TestCounts:
         assert est.worst_case_pool_by_level == units
         assert est.systems_by_unit_count == systems
         assert est.distinct_systems_upper_bound == systems.total()
+
+    @pytest.mark.parametrize(
+        ("n", "subset", "bounds"),
+        [
+            (4, (), {}),
+            (4, (0,), {}),
+            (4, (0, 2), {}),
+            (4, (0, 1, 2), {}),
+            (4, (0, 1, 2, 3), {}),
+            (4, (0, 2), {"max_depth": 0}),
+            (5, (0, 1), {"max_micro_units": 2, "max_update_grain": 2}),
+            (
+                5,
+                (0, 1),
+                {
+                    "max_micro_units": 2,
+                    "max_update_grain": 2,
+                    "apportionment": "ENUMERATE",
+                    "max_background": 1,
+                },
+            ),
+            (
+                5,
+                (0, 1),
+                {
+                    "max_micro_units": 2,
+                    "max_update_grain": 2,
+                    "apportionment": "ENUMERATE",
+                    "max_background": 2,
+                },
+            ),
+            (
+                4,
+                (1, 3),
+                {
+                    "max_micro_units": 2,
+                    "max_update_grain": 2,
+                    "max_depth": 2,
+                    "apportionment": "ENUMERATE",
+                    "max_background": 2,
+                },
+            ),
+            (
+                4,
+                (2,),
+                {
+                    "max_micro_units": 2,
+                    "max_update_grain": 2,
+                    "max_depth": 2,
+                    "apportionment": "ENUMERATE",
+                    "max_background": 2,
+                },
+            ),
+            (5, (0, 2, 4), {"mappings": "EXHAUSTIVE", "max_micro_units": 3}),
+        ],
+    )
+    def test_subset_counts_equal_those_of_a_full_listing(self, n, subset, bounds):
+        bounds = SearchBounds(**bounds)
+        with config.override(presets.iit4_2026):
+            est = estimate_search(_units(n), subset=subset, bounds=bounds)
+        judgments, units, systems = _listed(n, bounds, subset=subset)
+        assert est.n == len(subset)
+        assert est.subset == (None if len(subset) == n else tuple(sorted(subset)))
+        assert est.judgments_by_level == judgments
+        assert est.worst_case_pool_by_level == units
+        assert est.systems_by_unit_count == systems
+        assert est.distinct_systems_upper_bound == systems.total()
+
+    def test_subset_estimate_accepts_labels_and_normalizes_full_subset(self):
+        substrate = Substrate(
+            np.full((8, 3), 0.5),
+            unit_labels=("A", "B", "C"),
+        )
+        with config.override(presets.iit4_2026):
+            by_indices = estimate_search(substrate, subset=(0, 2))
+            by_labels = estimate_search(substrate, subset=("C", "A"))
+            via_bounds = SearchBounds().estimate(substrate, subset=("A", "C"))
+            full = estimate_search(substrate)
+            all_units = estimate_search(substrate, subset=("C", "A", "B"))
+        assert by_indices == by_labels == via_bounds
+        assert by_indices.n == 2
+        assert by_indices.subset == (0, 2)
+        assert all_units == full
+        assert all_units.subset is None
+
+    def test_subset_estimate_display_card_and_empty_subset(self):
+        with config.override(presets.iit4_2026):
+            full = estimate_search(_units(4))
+            restricted = estimate_search(_units(4), subset=(0, 2))
+            empty = estimate_search(_units(4), subset=())
+        assert "Subset" not in repr(full)
+        assert "subset=" not in full._describe(2).compact
+        desc = restricted._describe(2)
+        rows = {
+            row.label: row.value for section in desc.sections for row in section.rows
+        }
+        assert rows["Subset"] == "0,2"
+        assert desc.compact.startswith("SearchEstimate(subset=0,2, ")
+        assert desc.sections[1].label == "Systems by unit count"
+        empty_desc = empty._describe(2)
+        assert len(empty_desc.sections) == 1
+        assert empty.distinct_systems_upper_bound == 0
+        assert empty.partition_sweeps_upper_bound == 0
+        assert empty.partitions_capped is False
+        assert empty_desc.compact.startswith("SearchEstimate(subset=∅, ")
 
     def test_large_networks_are_counted_at_once(self):
         """Listing the systems of 12 units would take hours."""
@@ -348,12 +454,20 @@ def test_estimate_search_matches_search_bounds_estimate():
     function = inspect.signature(estimate_search).parameters
     method = inspect.signature(SearchBounds.estimate).parameters
     assert next(iter(function)) == "substrate"
+    assert (
+        function["subset"].kind
+        is method["subset"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
     assert function["bounds"].kind is inspect.Parameter.KEYWORD_ONLY
     assert function["formalism"].kind is method["formalism"].kind
     with config.override(presets.iit4_2026):
         substrate = _units(3)
         bounds = SearchBounds(max_depth=0)
         assert estimate_search(substrate, bounds=bounds) == bounds.estimate(substrate)
+        assert estimate_search(
+            substrate, subset=(0, 2), bounds=bounds
+        ) == bounds.estimate(substrate, subset=(0, 2))
 
 
 def test_estimate_search_accepts_formalism_override():

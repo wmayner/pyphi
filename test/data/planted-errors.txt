@@ -574,6 +574,10 @@ A competitor can have background that the unit doesn't have.
 pyphi/macro/search.py: and «set(unit.background_apportionment) <= allowed → True»
 test/macro/test_competitor_grain.py::test_competitors_use_only_background_that_the_unit_has[2-background0]
 
+Estimating a restricted grain search leaves out external units that can be apportioned as background.
+pyphi/macro/estimate.py: n_external = «substrate.size - n_subset → 0»
+test/macro/test_macro_estimate.py::TestCounts::test_subset_counts_equal_those_of_a_full_listing[5-subset7-bounds7]
+
 # Perception and matching
 
 The information in a mechanism's state is its number of units.
